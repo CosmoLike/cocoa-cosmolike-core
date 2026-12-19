@@ -132,54 +132,6 @@ class RandomNumber
     RandomNumber(RandomNumber const&) = delete;
 };
 
-// ---------------------------------------------------------------------------
-// Abort unless k is a positive wavenumber (the spectra tables are read
-// at ln k).
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   k     - wavenumber in (c/H0)^-1
-//
-// Returns:
-//   nothing; k <= 0 (or NaN) aborts (spdlog::critical + exit)
-// ---------------------------------------------------------------------------
-static inline void check_wavenumber(const char* fname, const double k)
-{
-  if (!(k > 0)) {
-    spdlog::critical("{}: k = {} not positive", fname, k);
-    exit(1);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Abort unless the k array is non-empty and every entry is positive.
-//
-// Parameters:
-//   fname - name of the calling wrapper, for the message
-//   k     - wavenumbers in (c/H0)^-1
-//
-// Returns:
-//   nothing; an empty array or any k(i) <= 0 aborts (spdlog::critical +
-//   exit)
-// ---------------------------------------------------------------------------
-static inline void check_wavenumbers(
-    const char* fname, const arma::Col<double>& k)
-{
-  if (0 == k.n_elem) {
-    spdlog::critical("{}: k array size = 0", fname);
-    exit(1);
-  }
-  for (arma::uword i=0; i<k.n_elem; i++) {
-    if (!(k(i) > 0)) {
-      spdlog::critical("{}: k({}) = {} not positive", fname, i, k(i));
-      exit(1);
-    }
-  }
-}
-
 // Ask the linked OpenBLAS for one thread. Explicit CosmoLike OpenMP
 // loops own parallelism; this setting is not restored after inversion.
 // A pthreads OpenBLAS keeps the limit; an OpenMP OpenBLAS resizes its

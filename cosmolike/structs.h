@@ -11,6 +11,12 @@ extern "C" {
 #define MAX_GRID_SEGMENTS 10
 
 #define CHAR_MAX_SIZE 1024
+#define ARCMIN_TO_RAD 2.90888208665721580e-4
+
+// First and second indices of nuisance.photoz[sample][parameter][bin].
+enum { PHOTOZ_SOURCE, PHOTOZ_LENS };
+enum { PHOTOZ_SHIFT, PHOTOZ_STRETCH };
+
 // Capacity of every fixed tomography array (nuisance.gb, photo-z shifts,
 // redshift.*_zdist tables, cache keys, ...): bins per sample must stay
 // below it.
@@ -758,6 +764,9 @@ extern nuisanceparams nuisance;
 extern lim limits;
 
 extern Ntab Ntable;
+// A new model starts a new set of unboosted grid sizes. This counter
+// lives outside Ntab so the layout of the exported table stays fixed.
+extern uint64_t ntable_reset_epoch;
 
 extern FPT FPTbias;
 

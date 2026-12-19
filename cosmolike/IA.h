@@ -4,6 +4,9 @@
 extern "C" {
 #endif
 
+// Rows of nuisance.ia for binned or power-law alignments.
+enum { IA_ROW_A1, IA_ROW_A2, IA_ROW_BTA };
+
 // Intrinsic-alignment model (nuisance.IA_MODEL, set by init_IA_fastpt in
 // IA_interface.cpp): NLA, the linear tidal alignment only, or TATT,
 // which adds tidal torquing and density weighting (Blazek et al. 2019,

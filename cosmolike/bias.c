@@ -16,7 +16,7 @@
 
 // ---------------------------------------------------------------------------
 // Linear galaxy bias b1 of clustering bin ni at redshift z, by the model
-// in like.galaxy_bias_model[0] (gb = nuisance.gb):
+// in like.galaxy_bias_model[GB_B1] (gb = nuisance.gb):
 //
 //   B1_PER_BIN             b1 = gb[0][ni]
 //   B1_PER_BIN_EVOLV       b1 = gb[0][ni] (1 + z)/(1 + zmean(ni))
@@ -42,8 +42,8 @@
 double gb1(const double z, const int ni)
 { // g = galaxy, b1 = linear galaxy bias
   if (ni < -1 || ni >= redshift.clustering_nbin ||
-      (-1 == ni && B1_GROWTH_SCALING != like.galaxy_bias_model[0] &&
-                   B1_POWER_LAW != like.galaxy_bias_model[0]))
+      (-1 == ni && B1_GROWTH_SCALING != like.galaxy_bias_model[GB_B1] &&
+                   B1_POWER_LAW != like.galaxy_bias_model[GB_B1]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -51,17 +51,17 @@ double gb1(const double z, const int ni)
 
   double ans;
 
-  switch(like.galaxy_bias_model[0])
+  switch(like.galaxy_bias_model[GB_B1])
   {
     case B1_PER_BIN:
     {
-      ans = nuisance.gb[0][ni];
+      ans = nuisance.gb[GB_B1][ni];
       break;
     }
 
     case B1_PER_BIN_EVOLV:
     {
-      ans = nuisance.gb[0][ni] * pow((1.0 + z) / (1. + zmean(ni)), 1.0);
+      ans = nuisance.gb[GB_B1][ni] * pow((1.0 + z) / (1. + zmean(ni)), 1.0);
       break;
     }
 
@@ -71,26 +71,26 @@ double gb1(const double z, const int ni)
                 growfac(1. / (1. + 0.5 * (redshift.clustering_zdist_z[RANGE_MIN][ni] +
                                           redshift.clustering_zdist_z[RANGE_MAX][ni])));
       
-      ans = (nuisance.gb[0][ni] - 1.) / z_evolv_passiv + 1.;
+      ans = (nuisance.gb[GB_B1][ni] - 1.) / z_evolv_passiv + 1.;
       break;
     }
 
     case B1_GROWTH_SCALING:
     {
-      ans = nuisance.gb[0][0] / growfac(1. / (z + 1.));
+      ans = nuisance.gb[GB_B1][0] / growfac(1. / (z + 1.));
       break;
     }
 
     case B1_POWER_LAW:
     {
-      ans = nuisance.gb[0][0] * pow(1 + z, nuisance.gb[0][1]);
+      ans = nuisance.gb[GB_B1][0] * pow(1 + z, nuisance.gb[GB_B1][1]);
       break;
     }
 
     default:
     {
-      log_fatal("like.galaxy_bias_model[0] = %d not supported", 
-        like.galaxy_bias_model[0]);
+      log_fatal("like.galaxy_bias_model[GB_B1] = %d not supported",
+        like.galaxy_bias_model[GB_B1]);
       exit(1);  
     }
   }
@@ -99,7 +99,7 @@ double gb1(const double z, const int ni)
 
 // ---------------------------------------------------------------------------
 // Quadratic galaxy bias b2 of clustering bin ni at redshift z, by the
-// model in like.galaxy_bias_model[1]:
+// model in like.galaxy_bias_model[GB_B2]:
 //
 //   B2_PER_BIN   b2 = gb[1][ni]
 //   B2_FROM_B1   b2 = 0.412 - 2.143 b1 + 0.929 b1^2 + 0.008 b1^3,
@@ -118,7 +118,7 @@ double gb1(const double z, const int ni)
 double gb2(const double z, const int ni)
 { // g = galaxy, b2 = non-linear galaxy bias
   if (ni < -1 || ni >= redshift.clustering_nbin ||
-      (-1 == ni && B2_FROM_B1 != like.galaxy_bias_model[1]))
+      (-1 == ni && B2_FROM_B1 != like.galaxy_bias_model[GB_B2]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -126,11 +126,11 @@ double gb2(const double z, const int ni)
 
   double ans;
 
-  switch(like.galaxy_bias_model[1])
+  switch(like.galaxy_bias_model[GB_B2])
   {
     case B2_PER_BIN:
     {
-      ans = nuisance.gb[1][ni];
+      ans = nuisance.gb[GB_B2][ni];
       break;
     }
 
@@ -144,8 +144,8 @@ double gb2(const double z, const int ni)
 
     default:
     {
-      log_fatal("like.galaxy_bias_model[1] = %d not supported", 
-        like.galaxy_bias_model[1]);
+      log_fatal("like.galaxy_bias_model[GB_B2] = %d not supported",
+        like.galaxy_bias_model[GB_B2]);
       exit(1);  
     }
   }
@@ -154,7 +154,7 @@ double gb2(const double z, const int ni)
 
 // ---------------------------------------------------------------------------
 // Tidal galaxy bias bs2 of clustering bin ni at redshift z, by the model
-// in like.galaxy_bias_model[2]:
+// in like.galaxy_bias_model[GB_BS2]:
 //
 //   BS2_PER_BIN   bs2 = gb[2][ni]
 //   BS2_FROM_B1   bs2 = -(4/7)(b1 - 1),  b1 = gb1(z, ni)
@@ -172,7 +172,7 @@ double gb2(const double z, const int ni)
 double gbs2(const double z, const int ni)
 {
   if (ni < -1 || ni >= redshift.clustering_nbin ||
-      (-1 == ni && BS2_FROM_B1 != like.galaxy_bias_model[2]))
+      (-1 == ni && BS2_FROM_B1 != like.galaxy_bias_model[GB_BS2]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -180,11 +180,11 @@ double gbs2(const double z, const int ni)
 
   double ans;
 
-  switch(like.galaxy_bias_model[2])
+  switch(like.galaxy_bias_model[GB_BS2])
   {
     case BS2_PER_BIN:
     {
-      ans = nuisance.gb[2][ni];
+      ans = nuisance.gb[GB_BS2][ni];
       break;
     }
 
@@ -196,8 +196,8 @@ double gbs2(const double z, const int ni)
 
     default:
     {
-      log_fatal("like.galaxy_bias_model[2] = %d not supported", 
-        like.galaxy_bias_model[2]);
+      log_fatal("like.galaxy_bias_model[GB_BS2] = %d not supported",
+        like.galaxy_bias_model[GB_BS2]);
       exit(1);  
     }
   }
@@ -206,7 +206,7 @@ double gbs2(const double z, const int ni)
 
 // ---------------------------------------------------------------------------
 // Third-order nonlocal galaxy bias b3 of clustering bin ni at redshift
-// z, by the model in like.galaxy_bias_model[3]:
+// z, by the model in like.galaxy_bias_model[GB_B3NL]:
 //
 //   B3_PER_BIN   b3 = gb[3][ni]
 //   B3_FROM_B1   b3 = b1 - 1,  b1 = gb1(z, ni)
@@ -229,7 +229,7 @@ double gbs2(const double z, const int ni)
 double gb3(const double z, const int ni)
 {
   if (ni < -1 || ni >= redshift.clustering_nbin ||
-      (-1 == ni && B3_FROM_B1 != like.galaxy_bias_model[3]))
+      (-1 == ni && B3_FROM_B1 != like.galaxy_bias_model[GB_B3NL]))
   {
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
@@ -237,11 +237,11 @@ double gb3(const double z, const int ni)
 
   double ans;
 
-  switch(like.galaxy_bias_model[3])
+  switch(like.galaxy_bias_model[GB_B3NL])
   {
     case B3_PER_BIN:
     {
-      ans = nuisance.gb[3][ni];
+      ans = nuisance.gb[GB_B3NL][ni];
       break;
     }
 
@@ -253,8 +253,8 @@ double gb3(const double z, const int ni)
 
     default:
     {
-      log_fatal("like.galaxy_bias_model[3] = %d not supported", 
-        like.galaxy_bias_model[3]);
+      log_fatal("like.galaxy_bias_model[GB_B3NL] = %d not supported",
+        like.galaxy_bias_model[GB_B3NL]);
       exit(1);  
     }
   }
@@ -280,18 +280,18 @@ double gbmag(const double z, const int ni)
   }
 
   double ans;
-  switch(like.galaxy_bias_model[4])
+  switch(like.galaxy_bias_model[GB_BMAG])
   {
     case BMAG_PER_BIN:
     {
-      ans = nuisance.gb[4][ni];
+      ans = nuisance.gb[GB_BMAG][ni];
       break;
     }
 
     default:
     {
-      log_fatal("like.galaxy_bias_model[4] = %d not supported", 
-        like.galaxy_bias_model[4]);
+      log_fatal("like.galaxy_bias_model[GB_BMAG] = %d not supported",
+        like.galaxy_bias_model[GB_BMAG]);
       exit(1);  
     }
   }
@@ -319,18 +319,18 @@ double gbK(const double z, const int ni)
   }
 
   double ans;
-  switch(like.galaxy_bias_model[5])
+  switch(like.galaxy_bias_model[GB_BK])
   {
     case BK_PER_BIN:
     {
-      ans = nuisance.gb[5][ni];
+      ans = nuisance.gb[GB_BK][ni];
       break;
     }
 
     default:
     {
-      log_fatal("like.galaxy_bias_model[5] = %d not supported", 
-        like.galaxy_bias_model[5]);
+      log_fatal("like.galaxy_bias_model[GB_BK] = %d not supported",
+        like.galaxy_bias_model[GB_BK]);
       exit(1);
     }
   }
@@ -367,7 +367,7 @@ double galpha2(const int ni)
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
   }
-  return nuisance.gb[6][ni];
+  return nuisance.gb[GB_ALPHA2][ni];
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +396,7 @@ double gsel(const int ni)
     log_fatal("error in selecting bin number ni = %d", ni);
     exit(1);
   }
-  return nuisance.gb[7][ni];
+  return nuisance.gb[GB_ASEL][ni];
 }
 
 // ---------------------------------------------------------------------------
@@ -410,7 +410,7 @@ double gsel(const int ni)
 void selection_unsupported(const char* where)
 {
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (0.0 != nuisance.gb[7][i]) {
+    if (0.0 != nuisance.gb[GB_ASEL][i]) {
       log_fatal("A_sel != 0 (bin %d) is implemented in the gg spectra "
                 "only, not in %s: set A_sel = 0 or leave these "
                 "spectra out", i, where);

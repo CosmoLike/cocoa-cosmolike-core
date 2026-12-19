@@ -4,7 +4,8 @@
 extern "C" {
 #endif
 
-int J_table(int Ncols, int Nterms, int (*terms)[Ncols], double *coeff_A,
+int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
+            const double *coeff_A,
                 int (*out)[Ncols], double *coeff_out);
 
 #ifdef __cplusplus

@@ -1,4 +1,5 @@
 #include "cosmolike/cosmo2D_wrapper.hpp"
+#include "cosmolike/generic_interface.hpp"
 
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo2D.h"
@@ -51,7 +52,7 @@ namespace cosmolike_interface
 //
 //   theta_i = (2/3) (tmax^3 - tmin^3) / (tmax^2 - tmin^2),
 //
-// divided by 2.90888208665721580e-4 = pi/10800 (one arcmin in radians)
+// divided by ARCMIN_TO_RAD = pi/10800 (one arcmin in radians)
 // to convert radians -> arcmin. Same edges as the bin-averaged
 // real-space kernels in cosmo2D.c.
 //
@@ -62,34 +63,8 @@ namespace cosmolike_interface
 //   arma::Col of length Ntable.Ntheta: the bin-center angles in arcmin
 // ---------------------------------------------------------------------------
 arma::Col<double> get_binning_real_space()
-{  
-  if (Ntable.Ntheta <= 0 || !(Ntable.vt[RANGE_MIN] > 0.0) ||
-      !(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN])) {
-    spdlog::critical("get_binning_real_space: invalid angular binning");
-    exit(1);
-  }
-
-  // fill::none skips the zero fill: the loop below writes every entry
-  arma::Col<double> result(Ntable.Ntheta, arma::fill::none);
-
-  // bin i spans [thetamin, thetamax] on the log grid; its center is the
-  // area-weighted mean angle of that annulus
-  const double log_theta_min = std::log(Ntable.vt[RANGE_MIN]);
-  const double dlnt =
-      (std::log(Ntable.vt[RANGE_MAX]) - log_theta_min) /
-      Ntable.Ntheta;
-  for (int i = 0; i < Ntable.Ntheta; i++) {  
-    const double thetamin =
-        std::exp(log_theta_min + (i + 0.0) * dlnt);
-    const double thetamax =
-        std::exp(log_theta_min + (i + 1.0) * dlnt);
-    const double theta =
-        (2. / 3.) * (std::pow(thetamax, 3) - std::pow(thetamin, 3)) /
-                                    (thetamax*thetamax    - thetamin*thetamin);
-    result(i) = theta / 2.90888208665721580e-4;
-  }
-
-  return result;
+{
+  return compute_binning_real_space() / ARCMIN_TO_RAD;
 }
 
 // ---------------------------------------------------------------------------

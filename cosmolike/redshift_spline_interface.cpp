@@ -21,41 +21,6 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
-namespace
-{
-// ---------------------------------------------------------------------------
-// The Ntable n(z) selection a sample was last installed with. set_lens_sample
-// and set_source_sample compare it with the current selection: a changed
-// selection forces a reload even when the table values are equal, because
-// the bounds and lens means belong to the selected curve.
-//
-// -1 means never installed, so the first install always rebuilds.
-// ---------------------------------------------------------------------------
-struct SampleSelectionCache
-{
-  int reconstruction = -1;     // Ntable.photoz_histogram_akima
-  int preparation_factor = -1; // Ntable.photoz_histogram_akima_factor
-  int interpolation = -1;      // Ntable.photoz_interpolation_type
-  int zmid = -1;               // Ntable.photoz_zmid_convention
-};
-SampleSelectionCache lens_selection_cache;
-SampleSelectionCache source_selection_cache;
-}
-
-// ---------------------------------------------------------------------------
-// Return both selection caches to "never installed". initial_setup
-// (generic_interface.cpp) calls it after it resets the C state, so the
-// next sample install rebuilds.
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void reset_redshift_sample_selection_caches()
-{
-  lens_selection_cache = SampleSelectionCache{};
-  source_selection_cache = SampleSelectionCache{};
-}
-
 // ---------------------------------------------------------------------------
 // Re-feed the loaded source and lens histograms through their sample
 // setters.
@@ -372,11 +337,11 @@ static arma::Mat<double> read_nz_sample(
 // ---------------------------------------------------------------------------
 static void init_lens_sample(std::string multihisto_file, const int Ntomo)
 {
-  static constexpr std::string_view fname = "init_lens_sample v2.0"sv;
+  static constexpr std::string_view fname = "init_lens_sample"sv;
   debug("{}: {}", fname, errbegins);
   set_lens_sample_size(Ntomo);
   set_lens_sample(read_nz_sample(multihisto_file, Ntomo));
-  debug("{}: Ends", "init_lens_sample v2.0");
+  debug("{}: Ends", "init_lens_sample");
   return;
 }
 
@@ -450,8 +415,9 @@ void init_ntomo_powerspectra()
   int n = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     for (int j=0; j<redshift.shear_nbin; j++) {
-      n += test_zoverlap(i, j);
-      if(test_zoverlap(i,j) == 0) {
+      const int admitted = test_zoverlap(i, j);
+      n += admitted;
+      if (admitted == 0) {
         spdlog::info("{}: GGL pair L{:d}-S{:d} is excluded", fname, i, j);
       }
     }
@@ -499,9 +465,9 @@ py::tuple read_redshift_distributions_from_files(
   std::string lens_multihisto_file, const int lens_ntomo,
   std::string source_multihisto_file, const int source_ntomo)
 {
-  matrix ilt = read_nz_sample(lens_multihisto_file,lens_ntomo);
-  matrix ist = read_nz_sample(source_multihisto_file,source_ntomo);
-  return py::make_tuple(carma::mat_to_arr(ilt), carma::mat_to_arr(ist));
+  matrix lens_table = read_nz_sample(lens_multihisto_file,lens_ntomo);
+  matrix source_table = read_nz_sample(source_multihisto_file,source_ntomo);
+  return py::make_tuple(carma::mat_to_arr(lens_table), carma::mat_to_arr(source_table));
 }
 
 // ---------------------------------------------------------------------------
@@ -635,13 +601,13 @@ void init_gg_cross_pairs(arma::Col<int> pairs_flat)
 
   // split the flat list into the two bin columns set_gg_cross_pairs takes
   const int npairs = static_cast<int>(pairs_flat.n_elem) / 2;
-  arma::Col<int> bi(npairs);
-  arma::Col<int> bj(npairs);
+  arma::Col<int> bin_i(npairs);
+  arma::Col<int> bin_j(npairs);
   for (int n=0; n<npairs; n++) {
-    bi(n) = pairs_flat(2*n);
-    bj(n) = pairs_flat(2*n + 1);
+    bin_i(n) = pairs_flat(2*n);
+    bin_j(n) = pairs_flat(2*n + 1);
   }
-  set_gg_cross_pairs(bi.memptr(), bj.memptr(), npairs);
+  set_gg_cross_pairs(bin_i.memptr(), bin_j.memptr(), npairs);
   Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: npairs = {}; {}", fname, npairs, errends);
 }
@@ -721,11 +687,12 @@ void set_lens_sample(arma::Mat<double> input_table)
   // selected curve, not just the file. Changing 3x to 5x narrows its
   // edges even when Akima remains enabled, and the Z_LOW/Z_MID reading
   // moves every histogram edge by half a cell.
-  int& reconstruction_cache = lens_selection_cache.reconstruction;
-  int& preparation_factor_cache = lens_selection_cache.preparation_factor;
-  int& interpolation_cache = lens_selection_cache.interpolation;
-  int& zmid_cache = lens_selection_cache.zmid;
-  int cache_update =
+  static uint64_t seen_epoch = 0;
+  static int reconstruction_cache = -1;
+  static int preparation_factor_cache = -1;
+  static int interpolation_cache = -1;
+  static int zmid_cache = -1;
+  int cache_update = (seen_epoch != ntable_reset_epoch) ||
       (reconstruction_cache != Ntable.photoz_histogram_akima) ||
       (preparation_factor_cache != Ntable.photoz_histogram_akima_factor) ||
       (interpolation_cache != Ntable.photoz_interpolation_type) ||
@@ -831,29 +798,30 @@ void set_lens_sample(arma::Mat<double> input_table)
     // bin's stretch center inside nz_lens_photoz is the stored value from
     // before this load.
     //
-    // nuisance.photoz[1][0][k] is the shift and nuisance.photoz[1][1][k]
+    // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k] is the shift and nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k]
     // the stretch of lens bin k (index order [sample][param][bin]).
     double zm[MAX_SIZE_ARRAYS];
     double shift[MAX_SIZE_ARRAYS];
     double stretch[MAX_SIZE_ARRAYS];
     for (int k=0; k<Ntomo; k++) {
-      shift[k] = nuisance.photoz[1][0][k];
-      stretch[k] = nuisance.photoz[1][1][k];
-      nuisance.photoz[1][0][k] = 0.0;
-      nuisance.photoz[1][1][k] = 1.0;
+      shift[k] = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k];
+      stretch[k] = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k];
+      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k] = 0.0;
+      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k] = 1.0;
     }
     zmean_all(zm);
 
     // restore the nuisance and store the fiducial means
     for (int k=0; k<Ntomo; k++) {
-      nuisance.photoz[1][0][k] = shift[k];
-      nuisance.photoz[1][1][k] = stretch[k];
+      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k] = shift[k];
+      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k] = stretch[k];
       redshift.clustering_zdist_z[ZDIST_MEAN][k] = zm[k];
       debug("{}: bin {} - {} = {}.", fname, k, "<z_l>", zm[k]);
     }
   }
 
   // record the selection this install used (SampleSelectionCache)
+  seen_epoch = ntable_reset_epoch;
   reconstruction_cache = Ntable.photoz_histogram_akima;
   preparation_factor_cache = Ntable.photoz_histogram_akima_factor;
   interpolation_cache = Ntable.photoz_interpolation_type;
@@ -935,11 +903,12 @@ void set_source_sample(arma::Mat<double> input_table)
   // selected curve, not just the file. Changing 3x to 5x narrows its
   // edges even when Akima remains enabled, and the Z_LOW/Z_MID reading
   // moves every histogram edge by half a cell.
-  int& reconstruction_cache = source_selection_cache.reconstruction;
-  int& preparation_factor_cache = source_selection_cache.preparation_factor;
-  int& interpolation_cache = source_selection_cache.interpolation;
-  int& zmid_cache = source_selection_cache.zmid;
-  int cache_update =
+  static uint64_t seen_epoch = 0;
+  static int reconstruction_cache = -1;
+  static int preparation_factor_cache = -1;
+  static int interpolation_cache = -1;
+  static int zmid_cache = -1;
+  int cache_update = (seen_epoch != ntable_reset_epoch) ||
       (reconstruction_cache != Ntable.photoz_histogram_akima) ||
       (preparation_factor_cache != Ntable.photoz_histogram_akima_factor) ||
       (interpolation_cache != Ntable.photoz_interpolation_type) ||
@@ -1049,6 +1018,7 @@ void set_source_sample(arma::Mat<double> input_table)
   }
 
   // record the selection this install used (SampleSelectionCache)
+  seen_epoch = ntable_reset_epoch;
   reconstruction_cache = Ntable.photoz_histogram_akima;
   preparation_factor_cache = Ntable.photoz_histogram_akima_factor;
   interpolation_cache = Ntable.photoz_interpolation_type;
@@ -1063,7 +1033,7 @@ void set_source_sample(arma::Mat<double> input_table)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Set the per-bin source photo-z shift nuisance.photoz[0][0][i]
+// Set the per-bin source photo-z shift nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i]
 // (nz_source_photoz evaluates n(z - shift)).
 //
 // Cache invalidation:
@@ -1104,9 +1074,9 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if (fdiff(nuisance.photoz[0][0][i], photoz_shift_s(i))) {
+    if (fdiff(nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i], photoz_shift_s(i))) {
       cache_update = 1;
-      nuisance.photoz[0][0][i] = photoz_shift_s(i);
+      nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i] = photoz_shift_s(i);
     }
   }
 
@@ -1119,7 +1089,7 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin lens photo-z shift nuisance.photoz[1][0][i]
+// Set the per-bin lens photo-z shift nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i]
 // (nz_lens_photoz shifts z before the stretch transform).
 //
 // Cache invalidation:
@@ -1156,9 +1126,9 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if (fdiff(nuisance.photoz[1][0][i], photoz_shift_l(i))) {
+    if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i], photoz_shift_l(i))) {
       cache_update = 1;
-      nuisance.photoz[1][0][i] = photoz_shift_l(i);
+      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i] = photoz_shift_l(i);
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -1168,7 +1138,7 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin lens photo-z stretch nuisance.photoz[1][1][i]
+// Set the per-bin lens photo-z stretch nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i]
 // (nz_lens_photoz rescales z around the fiducial bin mean
 // redshift.clustering_zdist_z[ZDIST_MEAN] by 1/stretch).
 //
@@ -1222,9 +1192,9 @@ void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
 
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (fdiff(nuisance.photoz[1][1][i], photoz_stretch_l(i))) {
+    if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i], photoz_stretch_l(i))) {
       cache_update = 1;
-      nuisance.photoz[1][1][i] = photoz_stretch_l(i);
+      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i] = photoz_stretch_l(i);
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -1235,10 +1205,7 @@ void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
 
 // The first call in a setup captures each grid size before scaling it.
 // The local lensing refinement and the global boost can arrive in either order.
-static int n_a_base = 0;
-static int nz_fine_base = 0;
-static double n_a_accuracy_boost = 1.0;
-
+//
 // ---------------------------------------------------------------------------
 // The size of the scale-factor grid of the lensing-efficiency tables,
 // Ntable.N_a, from its unboosted value n_a_base, the last accuracy
@@ -1254,16 +1221,22 @@ static double n_a_accuracy_boost = 1.0;
 // A boost at or below 1 keeps std::ceil(baseline * boost) nodes, and so
 // std::ceil(baseline * boost) - 1 intervals, before r multiplies them.
 // ---------------------------------------------------------------------------
-static void set_n_a(void)
+static void set_n_a(const double accuracy_boost)
 {
-  if (n_a_accuracy_boost > 1.0) {
+  static uint64_t seen_epoch = 0;
+  static int n_a_base = 0;
+  if (seen_epoch != ntable_reset_epoch) {
+    n_a_base = Ntable.N_a;
+    seen_epoch = ntable_reset_epoch;
+  }
+  if (accuracy_boost > 1.0) {
     const int m = static_cast<int>(
-      std::fmin(std::pow(2.0, std::ceil(std::log2(n_a_accuracy_boost))), 16.0));
+      std::fmin(std::pow(2.0, std::ceil(std::log2(accuracy_boost))), 16.0));
     Ntable.N_a = checked_grid_nodes(
         (n_a_base - 1.0)*m*Ntable.N_a_refinement + 1.0, 4);
   }
   else {
-    const int n = checked_grid_nodes(n_a_base*n_a_accuracy_boost, 4);
+    const int n = checked_grid_nodes(n_a_base*accuracy_boost, 4);
     Ntable.N_a = checked_grid_nodes(
         (n - 1.0)*Ntable.N_a_refinement + 1.0, 4);
   }
@@ -1302,23 +1275,12 @@ void init_lensing_efficiency_refinement(const int refinement)
              fname, refinement);
     exit(1);
   }
-  // capture the unboosted size, as init_accuracy_boost does, when this
-  // setter runs first in the setup
-  if (0 == n_a_base) {
-    n_a_base = Ntable.N_a;
-  }
   Ntable.N_a_refinement = refinement;
-  set_n_a();
+  set_n_a(Ntable.accuracy_boost);
   debug("{}: N_a = {}", fname, Ntable.N_a);
   Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: {}", fname, errends);
   return;
-}
-
-// Number of lensing-efficiency grid nodes, for tests. No state changes.
-int get_lensing_efficiency_nodes()
-{
-  return Ntable.N_a;
 }
 
 // ---------------------------------------------------------------------------
@@ -1330,12 +1292,11 @@ int get_lensing_efficiency_nodes()
 // uniform fine grids of nz_source_photoz and nz_lens_photoz.
 //
 // Side effects: captures the unboosted sizes on the first call of a setup
-// (n_a_base, nz_fine_base) and stores the boost for set_n_a.
+// (n_a_base, nz_fine_base) and passes the boost to set_n_a.
 //
 // Cache invalidation:
-// none here. The project's init_accuracy_boost binding calls
-// finalize_accuracy_boost (generic_interface.cpp), which bumps
-// Ntable.random, after every apply_* function.
+// none here. The project's init_accuracy_boost binding updates
+// Ntable.random once all grids are set.
 //
 // Parameters:
 //   accuracy_boost - positive multiplier (validate_accuracy_boost checks it)
@@ -1350,32 +1311,16 @@ void apply_redshift_spline_accuracy_boost(const double accuracy_boost)
     exit(1);
   }
 
-  if (0 == n_a_base) {
-    n_a_base = Ntable.N_a;
-  }
-  n_a_accuracy_boost = accuracy_boost;
-  set_n_a();
+  set_n_a(accuracy_boost);
 
-  if (0 == nz_fine_base) {
+  static uint64_t seen_epoch = 0;
+  static int nz_fine_base = 0;
+  if (seen_epoch != ntable_reset_epoch) {
     nz_fine_base = Ntable.nz_fine_sampling_factor;
+    seen_epoch = ntable_reset_epoch;
   }
   Ntable.nz_fine_sampling_factor =
       checked_grid_nodes(nz_fine_base*accuracy_boost, 1);
-}
-
-// ---------------------------------------------------------------------------
-// Forget the captured baselines and the stored boost, so the next setup
-// captures the unboosted sizes again. The project's initial_setup binding
-// calls it together with the other reset_*_accuracy_baseline functions.
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void reset_redshift_spline_accuracy_baseline()
-{
-  n_a_base = 0;
-  nz_fine_base = 0;
-  n_a_accuracy_boost = 1.0;
 }
 
 } // namespace cosmolike_interface

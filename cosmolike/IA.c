@@ -51,6 +51,8 @@
 //
 // The working copy LF_coefficients starts unset (Phi_star = -1, which
 // f_red_LF and A_LF refuse) until set_LF_GAMA or set_LF_DEEP2 fills it.
+enum { LF_RED, LF_ALL };
+enum { LF_PHI_STAR, LF_ALPHA, LF_M_STAR, LF_Q_INDEX, LF_P_INDEX };
 static double LF_coefficients[2][5] =
  { 
     {-1.,0.,0.,0.,0.},
@@ -158,27 +160,27 @@ double M_abs(const double mag, const double a)
 // ---------------------------------------------------------------------------
 double f_red_LF(const double mag, const double a)
 {
-  if (LF_coefficients[0][0]< 0)
+  if (LF_coefficients[LF_RED][LF_PHI_STAR]< 0)
   {
     log_fatal("Missing Luminosity function");
     exit(1);
   }
 
-  const double LF_alpha = nuisance.ia[0][4];
-  const double LF_P = nuisance.ia[0][5]; 
-  const double LF_Q = nuisance.ia[0][6];
-  const double LF_red_alpha = nuisance.ia[0][7];
-  const double LF_red_P = nuisance.ia[0][8];   
-  const double LF_red_Q = nuisance.ia[0][9]; 
+  const double LF_alpha = nuisance.ia[IA_ROW_A1][4];
+  const double LF_P = nuisance.ia[IA_ROW_A1][5];
+  const double LF_Q = nuisance.ia[IA_ROW_A1][6];
+  const double LF_red_alpha = nuisance.ia[IA_ROW_A1][7];
+  const double LF_red_P = nuisance.ia[IA_ROW_A1][8];
+  const double LF_red_Q = nuisance.ia[IA_ROW_A1][9];
 
   // r-band LF parameters, Tab. 5 in http://arxiv.org/pdf/1111.0166v2.pdf
 
   //red galaxies
-  const double alpha_red = LF_coefficients[0][1] + LF_red_alpha;
-  const double Mstar_red = LF_coefficients[0][2]; //in h = 1 units
-  const double Q_red = LF_coefficients[0][3] + LF_red_Q;
-  const double P_red = LF_coefficients[0][4] + LF_red_P;
-  const double Phistar_red = LF_coefficients[0][0];
+  const double alpha_red = LF_coefficients[LF_RED][LF_ALPHA] + LF_red_alpha;
+  const double Mstar_red = LF_coefficients[LF_RED][LF_M_STAR]; //in h = 1 units
+  const double Q_red = LF_coefficients[LF_RED][LF_Q_INDEX] + LF_red_Q;
+  const double P_red = LF_coefficients[LF_RED][LF_P_INDEX] + LF_red_P;
+  const double Phistar_red = LF_coefficients[LF_RED][LF_PHI_STAR];
 
   double LF_red[3];
   LF_red[0] = Phistar_red*pow(10.0,0.4*P_red*(1./a-1));
@@ -186,11 +188,11 @@ double f_red_LF(const double mag, const double a)
   LF_red[2] = alpha_red;
 
   //all galaxies
-  const double alpha = LF_coefficients[1][1] + LF_alpha;
-  const double Mstar = LF_coefficients[1][2];
-  const double Q = LF_coefficients[1][3] + LF_Q;
-  const double P = LF_coefficients[1][4] + LF_P;
-  const double Phistar = LF_coefficients[1][0];
+  const double alpha = LF_coefficients[LF_ALL][LF_ALPHA] + LF_alpha;
+  const double Mstar = LF_coefficients[LF_ALL][LF_M_STAR];
+  const double Q = LF_coefficients[LF_ALL][LF_Q_INDEX] + LF_Q;
+  const double P = LF_coefficients[LF_ALL][LF_P_INDEX] + LF_P;
+  const double Phistar = LF_coefficients[LF_ALL][LF_PHI_STAR];
 
   double LF_all[3];
   LF_all[0] = Phistar*pow(10.0,0.4*P*(1./a-1));
@@ -218,22 +220,22 @@ double f_red_LF(const double mag, const double a)
 // ---------------------------------------------------------------------------
 double A_LF(double mag, double a)
 { // averaged (L/L_0)^beta over red galaxy LF
-  if (LF_coefficients[0][0]< 0)
+  if (LF_coefficients[LF_RED][LF_PHI_STAR]< 0)
   {
     log_fatal("Missing Luminosity function");
     exit(1);
   }
 
-  const double beta_ia = nuisance.ia[0][3];
-  const double LF_red_alpha = nuisance.ia[0][7];
-  const double LF_red_Q = nuisance.ia[0][9]; 
+  const double beta_ia = nuisance.ia[IA_ROW_A1][3];
+  const double LF_red_alpha = nuisance.ia[IA_ROW_A1][7];
+  const double LF_red_Q = nuisance.ia[IA_ROW_A1][9];
 
   // r-band LF parameters, Tab. 5 in http://arxiv.org/pdf/1111.0166v2.pdf
 
   //red galaxies
-  const double alpha_red = LF_coefficients[0][1] + LF_red_alpha;
-  const double Mstar_red = LF_coefficients[0][2]; //in h = 1 units
-  const double Q_red = LF_coefficients[0][3] + LF_red_Q;
+  const double alpha_red = LF_coefficients[LF_RED][LF_ALPHA] + LF_red_alpha;
+  const double Mstar_red = LF_coefficients[LF_RED][LF_M_STAR]; //in h = 1 units
+  const double Q_red = LF_coefficients[LF_RED][LF_Q_INDEX] + LF_red_Q;
 
   const double Mstar_z = Mstar_red-Q_red*(1./a-1. -.1);
   const double Mlim = M_abs(mag, a);
@@ -259,22 +261,22 @@ double A_LF(double mag, double a)
 // ---------------------------------------------------------------------------
 int check_LF(void)
 {
-  if (LF_coefficients[0][0] < 0) {
+  if (LF_coefficients[LF_RED][LF_PHI_STAR] < 0) {
     log_fatal("Missing luminosity function");
     exit(1);
   }
-  const double LF_Q = nuisance.ia[0][6];
-  const double LF_red_Q = nuisance.ia[0][9]; 
+  const double LF_Q = nuisance.ia[IA_ROW_A1][6];
+  const double LF_red_Q = nuisance.ia[IA_ROW_A1][9];
 
   double a = 1./(1. + redshift.shear_zdist_zall[RANGE_MAX]) + 0.005;
   
   const double MABS = M_abs(survey.m_lim, a);
 
   const double x1 = 
-    LF_coefficients[1][2] - (LF_coefficients[1][3] + LF_Q)*(1./a-1. - 0.1);
+    LF_coefficients[LF_ALL][LF_M_STAR] - (LF_coefficients[LF_ALL][LF_Q_INDEX] + LF_Q)*(1./a-1. - 0.1);
 
   const double x2 = 
-    LF_coefficients[0][2] - (LF_coefficients[0][3] + LF_red_Q)*(1./a-1. - 0.1);
+    LF_coefficients[LF_RED][LF_M_STAR] - (LF_coefficients[LF_RED][LF_Q_INDEX] + LF_red_Q)*(1./a-1. - 0.1);
 
   if (a < 1. && (MABS < x1 || MABS < x2)) {
     return 1;
@@ -306,9 +308,9 @@ double A_IA_Joachimi(const double a)
   const double highz = 0.75;
   const double z = 1.0/a - 1.0;
 
-  const double A_ia = nuisance.ia[0][0];
-  const double eta_ia = nuisance.ia[0][1];
-  const double eta_ia_highz = nuisance.ia[0][2];
+  const double A_ia = nuisance.ia[IA_ROW_A1][0];
+  const double eta_ia = nuisance.ia[IA_ROW_A1][1];
+  const double eta_ia_highz = nuisance.ia[IA_ROW_A1][2];
 
   // A_0* < (L/L_0)^beta > *f_red
   const double A_red = A_ia*A_LF(survey.m_lim, a)*f_red_LF(survey.m_lim, a);
@@ -402,15 +404,15 @@ void IA_A1_Z1Z2(
         log_fatal("Invalid source bins %d, %d", n1, n2);
         exit(1);
       }
-      A_Z1 = nuisance.ia[0][n1];
-      A_Z2 = nuisance.ia[0][n2];
+      A_Z1 = nuisance.ia[IA_ROW_A1][n1];
+      A_Z2 = nuisance.ia[IA_ROW_A1][n2];
       break;
     }
 
     case IA_REDSHIFT_EVOLUTION:
     {
-      const double A_IA = nuisance.ia[0][0];
-      const double eta  = nuisance.ia[0][1];
+      const double A_IA = nuisance.ia[IA_ROW_A1][0];
+      const double eta  = nuisance.ia[IA_ROW_A1][1];
       A_Z1 = A_IA*pow((1.0/a)/nuisance.oneplusz0_ia, eta);
       A_Z2 = A_Z1;
       break;
@@ -500,15 +502,15 @@ void IA_A2_Z1Z2(
         log_fatal("Invalid source bins %d, %d", n1, n2);
         exit(1);
       }
-      A2_Z1 = nuisance.ia[1][n1];
-      A2_Z2 = nuisance.ia[1][n2];
+      A2_Z1 = nuisance.ia[IA_ROW_A2][n1];
+      A2_Z2 = nuisance.ia[IA_ROW_A2][n2];
       break;
     }
 
     case IA_REDSHIFT_EVOLUTION:
     {
-      const double A_IA = nuisance.ia[1][0];
-      const double eta  = nuisance.ia[1][1];
+      const double A_IA = nuisance.ia[IA_ROW_A2][0];
+      const double eta  = nuisance.ia[IA_ROW_A2][1];
       A2_Z1 = A_IA*pow(1.0/(a*nuisance.oneplusz0_ia), eta);
       A2_Z2 = A2_Z1;
       break;
@@ -576,14 +578,14 @@ void IA_BTA_Z1Z2(
         log_fatal("Invalid source bins %d, %d", n1, n2);
         exit(1);
       }
-      BTA_Z1 = nuisance.ia[2][n1];
-      BTA_Z2 = nuisance.ia[2][n2];
+      BTA_Z1 = nuisance.ia[IA_ROW_BTA][n1];
+      BTA_Z2 = nuisance.ia[IA_ROW_BTA][n2];
       break;
     }
 
     case IA_REDSHIFT_EVOLUTION:
     {
-      BTA_Z1 = nuisance.ia[2][0];
+      BTA_Z1 = nuisance.ia[IA_ROW_BTA][0];
       BTA_Z2 = BTA_Z1;
       break;
     }

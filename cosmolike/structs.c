@@ -42,6 +42,7 @@ lim limits =
 };
 
 Ntab Ntable;
+uint64_t ntable_reset_epoch = 1;
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -159,13 +160,13 @@ void reset_survey_struct(void)
   survey.area = 0.0;
   survey.n_gal = 0.0;
   survey.sigma_e = 0.0;
-  // 2.90888208665721580e-4 = pi/(180*60), one arcminute in radians:
+  // ARCMIN_TO_RAD = pi/(180*60), one arcminute in radians:
   // 3600 arcmin^2 per deg^2 times its square converts deg^2 to radian^2,
   // and its inverse square converts per-arcmin^2 to per-radian^2
   survey.area_conversion_factor =
-    60.0 * 60.0 * 2.90888208665721580e-4 * 2.90888208665721580e-4;
+    60.0 * 60.0 * ARCMIN_TO_RAD * ARCMIN_TO_RAD;
   survey.n_gal_conversion_factor =
-    1.0 / 2.90888208665721580e-4 / 2.90888208665721580e-4;
+    1.0 / ARCMIN_TO_RAD / ARCMIN_TO_RAD;
   survey.n_lens = 0.0;
   survey.m_lim = 0.0;
   sprintf(survey.name, "%s", "");
@@ -200,7 +201,7 @@ void reset_nuisance_struct(void)
       nuisance.gb[i][j] = 0.0;
       nuisance.hod[i][j] = 0.0;
       for (int k=0; k<MAX_SIZE_ARRAYS; k++) {
-        if (j==1) {
+        if (PHOTOZ_STRETCH == j) {
           nuisance.photoz[i][j][k] = 1.0;
         } // photo-z stretch params
         else {
@@ -226,6 +227,9 @@ void reset_Ntable_struct(void)
 { // Table-size defaults. Sizes on hot SIMD/OpenMP grids are multiples
   // of 8 (cache line, AVX2 width, common 4/8-thread teams); refinement
   // factors and physical counts need not be.
+  // Invalidate the saved sizes even if the next setup uses the same
+  // defaults. Ordinary boosts only change the table cache key.
+  ++ntable_reset_epoch;
   Ntable.LMAX     = 100000;
   Ntable.random   = 0;
   Ntable.NL_Nell_block = 0;

@@ -10,36 +10,6 @@
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// Diagnostic read of the smoothed linear variance sigma_field^2(M,a).
-// The FFTLog tables in cosmo3D.c integrate each field's spectrum at
-// each scale factor. The field also chooses the mean density in the
-// Lagrangian relation M = (4 pi/3) rho_field R^3.
-//
-// Cache invalidation:
-// none here; the cached table rebuilds on cosmology.random /
-// Ntable.random as usual.
-//
-// Parameters:
-//   M     - halo mass in M_sun/h
-//   a     - scale factor in [limits.a_min, 1]
-//   field - HALO_FIELD_MATTER (0) for total matter; HALO_FIELD_CB (1)
-//           for cold dark matter plus baryons (halo_model/halo.h)
-//
-// Returns:
-//   sigma_field^2(M,a), dimensionless. This diagnostic selection does
-//   not change halo statistics, which always use the cb field.
-// ---------------------------------------------------------------------------
-double compute_sigma2(
-    const double M,   // mass in M_sun/h
-    const double a,   // scale factor
-    const int field  // total matter (0) or cold dark matter + baryons (1)
-  )
-{
-  return sigma2_field(M, a, field);
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL INPUTS FROM cosmo3D.c
 //
 // The halo model is built on top of these; the unit tests compare the

@@ -220,7 +220,8 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 // Returns:
 //   Number of output rows written (always > 0, exits on error if 0)
 // ---------------------------------------------------------------------------
-int J_table(int Ncols, int Nterms, int (*terms)[Ncols], double *coeff_A,
+int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
+            const double *coeff_A,
                 int (*out)[Ncols], double *coeff_out) {
   int row = 0;
   for (int i = 0; i < Nterms; i++) {

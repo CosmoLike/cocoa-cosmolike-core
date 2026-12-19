@@ -6,8 +6,8 @@
 // nine physics interfaces own.
 //
 // Sections, in the order of a likelihood setup. First the setters:
-//   - INIT FUNCTIONS: initial_setup, the two global steps of the accuracy
-//     boost (validate_accuracy_boost, finalize_accuracy_boost) and the
+//   - INIT FUNCTIONS: initial_setup, validation of the global accuracy
+//     boost (validate_accuracy_boost) and the
 //     binning, probe and survey setters;
 //   - SET FUNCTIONS: the shear calibration (the photo-z nuisance setters
 //     are in redshift_spline_interface.cpp);
@@ -68,7 +68,7 @@ namespace cosmolike_interface
 //
 //   accuracyboost    -> init_accuracy_boost (the project's binding:
 //                       validate_accuracy_boost, the apply_*_accuracy_boost
-//                       functions, finalize_accuracy_boost)
+//                       functions and a final cache update)
 //                                              -> Ntable.N_a/N_ell/...
 //                       -> every interpolation-table resolution
 //
@@ -128,7 +128,7 @@ namespace cosmolike_interface
 //   - the two variance workspaces of cosmo3D.c and their FFTW plans
 //     (reset_variance_tables);
 //   - the n(z) file-selection caches of redshift_spline_interface.cpp
-//     (reset_redshift_sample_selection_caches);
+//     (marked stale by reset_Ntable_struct);
 //   - the gg cross-pair list and the k window (reset_gg_cross_pairs,
 //     reset_gg_kwin_struct, both in structs.c).
 //
@@ -146,9 +146,8 @@ namespace cosmolike_interface
 //   - the baryon principal components (BaryonScenario::reset);
 //   - the point masses (PointMass, set to an empty vector).
 //
-// Each project's initial_setup binding then calls the
-// reset_*_accuracy_baseline functions, which forget the unboosted grid
-// sizes of the accuracy boost.
+// reset_Ntable_struct advances ntable_reset_epoch. Each grid captures
+// the new setup's sizes the first time a boost reaches it.
 //
 // Parameters:
 //   (none)
@@ -174,7 +173,6 @@ void initial_setup()
 
   // the C structs, back to the defaults of structs.c
   reset_redshift_struct();
-  reset_redshift_sample_selection_caches();
   reset_nuisance_struct();
   reset_cosmology_struct();
   reset_tomo_struct();
@@ -257,33 +255,13 @@ void validate_accuracy_boost(
   // the gg cross-bin pair rule (gg_pair_glrule, cosmo2D.c) grows by 64
   // nodes per level and reaches its 8192-node cap at 126. Both signs are
   // bounded here, before any reader takes abs().
-  if (integration_accuracy < -126 || integration_accuracy > 126) {
+  constexpr int max_integration_level = 126;
+  if (integration_accuracy < -max_integration_level ||
+      integration_accuracy > max_integration_level) {
     critical("{}: integration_accuracy = {} must be in [-126, 126]",
       fname, integration_accuracy);
     exit(1);
   }
-}
-
-// ---------------------------------------------------------------------------
-// The last step of each project's init_accuracy_boost binding: draw a new
-// Ntable.random once, after every apply_*_accuracy_boost step has written
-// its grids, so every table keyed on it rebuilds at the new sizes.
-//
-// Cache invalidation:
-// bumps Ntable.random.
-//
-// Parameters:
-//   (none)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void finalize_accuracy_boost()
-{
-  static constexpr std::string_view fname = "init_accuracy_boost"sv;
-  Ntable.random = RandomNumber::get_instance().get();
-  debug("{}: {}", fname, errends);
-  return;
 }
 
 // ---------------------------------------------------------------------------
@@ -523,7 +501,6 @@ void init_binning_real_space(
     exit(1);
   }
   // one arcmin in radians, pi/(180 * 60)
-  constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
   const double vtmin = theta_min_arcmin * ARCMIN_TO_RAD;
   const double vtmax = theta_max_arcmin * ARCMIN_TO_RAD;
   // The bin-averaged Legendre kernels (set_bin_average in basics.c, the
@@ -2244,7 +2221,8 @@ matrix compute_baryon_pcas(vector (*predict)())
   // evaluations keep the full CosmoLike team.
   debug("{}: Cholesky Decomposition of the cov Matrix begins", fname);
   set_blas_single_threaded();
-  matrix chol_lower, inv_chol_lower;
+  matrix chol_lower;
+  matrix inv_chol_lower;
   {
     [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
     if (!arma::chol(chol_lower, ip.get_cov_masked_sqzd(), "lower") ||

@@ -107,7 +107,7 @@ void reset_cluster();
 
 // apply_cluster_accuracy_boost sets the four cluster quadrature factors
 // and draws no key: a combined init_accuracy_boost binding draws
-// Ntable.random once, in finalize_accuracy_boost. The standalone
+// Ntable.random once, at the end of the binding. The standalone
 // init_accuracy_boost_cluster also draws Ntable.random itself.
 void apply_cluster_accuracy_boost(
     const double integration_accuracy_cg,

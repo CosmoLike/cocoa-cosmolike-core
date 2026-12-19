@@ -51,9 +51,6 @@ void set_linear_power_spectrum_cb(
     arma::Col<double> io_lnP
   );
 
-// remove the P_cb table; for a caller without a cb spectrum
-void clear_linear_power_spectrum_cb();
-
 // nonlinear P(k, z): same layout and units as set_linear_power_spectrum
 void set_non_linear_power_spectrum(
     arma::Col<double> io_log10k,
@@ -62,10 +59,7 @@ void set_non_linear_power_spectrum(
   );
 
 // Rescale the Gaussian variance and inverse-variance grids. The caller
-// bumps Ntable.random afterwards (finalize_accuracy_boost).
+// bumps Ntable.random afterwards.
 void apply_cosmo3D_accuracy_boost(const double accuracy_boost);
-
-// forget the unboosted grid sizes, so the next boost captures them again
-void reset_cosmo3D_accuracy_baseline();
 
 } // namespace cosmolike_interface

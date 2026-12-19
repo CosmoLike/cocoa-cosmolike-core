@@ -658,6 +658,14 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum_cb"sv;
   debug("{}: {}", fname, errbegins);
+  if (io_lnP.empty()) {
+    if (cosmology.lnPL_cb != NULL) {
+      free(cosmology.lnPL_cb);
+      cosmology.lnPL_cb = NULL;
+      cosmology.random = RandomNumber::get_instance().get();
+    }
+    return;
+  }
 
   // --- 1. THE GRID MUST BE lnPL's ---
   if (io_z.n_elem == 0 || io_log10k.n_elem == 0 ||
@@ -748,30 +756,6 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
     cosmology.random = RandomNumber::get_instance().get();
   }
 
-  debug("{}: {}", fname, errends);
-}
-
-// ---------------------------------------------------------------------------
-// Remove the P_cb table (cosmology.lnPL_cb): the call of a caller that
-// has no cold dark matter + baryon spectrum to hand over. sigma2 aborts
-// if a halo calculation is requested while no table is installed.
-//
-// Cache invalidation:
-// bumps cosmology.random when a table was installed; a call with none
-// installed changes nothing.
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void clear_linear_power_spectrum_cb()
-{
-  static constexpr std::string_view fname = "clear_linear_power_spectrum_cb"sv;
-  debug("{}: {}", fname, errbegins);
-  if (cosmology.lnPL_cb != NULL) {
-    free(cosmology.lnPL_cb);
-    cosmology.lnPL_cb = NULL;
-    cosmology.random = RandomNumber::get_instance().get();
-  }
   debug("{}: {}", fname, errends);
 }
 
@@ -929,15 +913,6 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   debug("{}: {}", fname, errends);
 }
 
-// Unboosted node counts of the Gaussian-variance grids of cosmo3D.c,
-// captured by the first apply_cosmo3D_accuracy_boost of a setup. Zero
-// means not captured yet.
-static struct {
-  int nr;   // Ntable.sigma_gauss_nr: lnR nodes of sigma_G^2 and its slope
-  int na;   // Ntable.sigma_gauss_na: scale-factor rows
-  int ninv; // Ntable.sigma_gauss_ninv: nodes of each row's inverse table
-} gaussian_base = {};
-
 // ---------------------------------------------------------------------------
 // Rescale the Gaussian variance and inverse-variance grids of cosmo3D.c
 // (Ntable.sigma_gauss_nr, sigma_gauss_na and sigma_gauss_ninv).
@@ -947,12 +922,11 @@ static struct {
 // sets each node count to ceil(baseline * boost).
 //
 // Side effects: writes the three Ntable sizes, and captures their
-// baselines in gaussian_base on the first call of a setup.
+// baselines on the first call of a setup.
 //
 // Cache invalidation:
-// none here. The project's init_accuracy_boost binding calls
-// finalize_accuracy_boost (generic_interface.cpp) after every apply_*
-// function; that bump of Ntable.random rebuilds the Gaussian tables.
+// none here. The project's init_accuracy_boost binding updates
+// Ntable.random after all grids are set. That rebuilds these tables.
 //
 // Parameters:
 //   accuracy_boost - positive multiplier (validate_accuracy_boost checks it)
@@ -975,14 +949,16 @@ void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
   // Node counts (baseline - 1)*m + 1 keep every coarser grid's nodes a
   // subset of every finer grid's, so a boost comparison sees only added
   // resolution, never re-placed nodes.
-  if (0 == gaussian_base.nr) {
-    gaussian_base.nr = Ntable.sigma_gauss_nr;
-  }
-  if (0 == gaussian_base.na) {
-    gaussian_base.na = Ntable.sigma_gauss_na;
-  }
-  if (0 == gaussian_base.ninv) {
-    gaussian_base.ninv = Ntable.sigma_gauss_ninv;
+  // A setup captures these sizes once, before scaling any of them.
+  static uint64_t seen_epoch = 0;
+  static int base_nr = 0;  // ln R nodes
+  static int base_na = 0;  // scale-factor rows
+  static int base_ninv = 0;  // inverse nodes per row
+  if (seen_epoch != ntable_reset_epoch) {
+    base_nr = Ntable.sigma_gauss_nr;
+    base_na = Ntable.sigma_gauss_na;
+    base_ninv = Ntable.sigma_gauss_ninv;
+    seen_epoch = ntable_reset_epoch;
   }
 
   // nested doubling above 1; plain scaling of the node counts below
@@ -990,34 +966,20 @@ void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
     const int m = static_cast<int>(
       std::fmin(std::pow(2.0, std::ceil(std::log2(accuracy_boost))), 16.0));
     Ntable.sigma_gauss_nr =
-        checked_grid_nodes((gaussian_base.nr - 1.0)*m + 1.0, 4);
+        checked_grid_nodes((base_nr - 1.0)*m + 1.0, 4);
     Ntable.sigma_gauss_na =
-        checked_grid_nodes((gaussian_base.na - 1.0)*m + 1.0, 4);
+        checked_grid_nodes((base_na - 1.0)*m + 1.0, 4);
     Ntable.sigma_gauss_ninv =
-        checked_grid_nodes((gaussian_base.ninv - 1.0)*m + 1.0, 4);
+        checked_grid_nodes((base_ninv - 1.0)*m + 1.0, 4);
   }
   else {
     Ntable.sigma_gauss_nr =
-        checked_grid_nodes(gaussian_base.nr*accuracy_boost, 4);
+        checked_grid_nodes(base_nr*accuracy_boost, 4);
     Ntable.sigma_gauss_na =
-        checked_grid_nodes(gaussian_base.na*accuracy_boost, 4);
+        checked_grid_nodes(base_na*accuracy_boost, 4);
     Ntable.sigma_gauss_ninv =
-        checked_grid_nodes(gaussian_base.ninv*accuracy_boost, 4);
+        checked_grid_nodes(base_ninv*accuracy_boost, 4);
   }
-}
-
-// ---------------------------------------------------------------------------
-// Forget the captured baselines (gaussian_base = 0), so the first boost of
-// the next setup captures the sizes again. The project's initial_setup
-// binding calls it together with the other reset_*_accuracy_baseline
-// functions.
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void reset_cosmo3D_accuracy_baseline()
-{
-  gaussian_base = {};
 }
 
 } // namespace cosmolike_interface

@@ -92,19 +92,7 @@ namespace cosmolike_interface
 // Returns:
 //   nothing; missing bins abort (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_cluster_bins(const char* fname)
-{
-  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
-    spdlog::critical("{}: cluster selection kernels not set (call "
-                     "set_cluster_zdist first)", fname);
-    exit(1);
-  }
-  if (!(cluster.richness_nbin > 0)) {
-    spdlog::critical("{}: richness bins not set (call "
-                     "init_cluster_richness_bins first)", fname);
-    exit(1);
-  }
-}
+
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -132,7 +120,18 @@ static void check_cluster_bins(const char* fname)
 // ---------------------------------------------------------------------------
 static void warmup_cluster_state(const char* fname)
 {
-  check_cluster_bins(fname);
+  {
+  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+    spdlog::critical("{}: cluster selection kernels not set (call "
+                     "set_cluster_zdist first)", fname);
+    exit(1);
+  }
+  if (!(cluster.richness_nbin > 0)) {
+    spdlog::critical("{}: richness bins not set (call "
+                     "init_cluster_richness_bins first)", fname);
+    exit(1);
+  }
+  }
   warmup_cluster_pair_maps();
   cluster_warmup();
 }
@@ -149,14 +148,7 @@ static void warmup_cluster_state(const char* fname)
 // Returns:
 //   nothing; Ntable.Ntheta = 0 aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_binning_real_space(const char* fname)
-{
-  if (!(Ntable.Ntheta > 0)) {
-    spdlog::critical("{}: angular binning not set (call init_binning "
-                     "first)", fname);
-    exit(1);
-  }
-}
+
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -176,16 +168,7 @@ static void check_binning_real_space(const char* fname)
 // Returns:
 //   nothing; any other value aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_limber_flag(
-    const char* fname,
-    const int limber
-  )
-{
-  if (!(0 == limber || 1 == limber)) {
-    spdlog::critical("{}: limber = {} not supported (0 or 1)", fname, limber);
-    exit(1);
-  }
-}
+
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -200,16 +183,7 @@ static void check_limber_flag(
 // Returns:
 //   nothing; an empty array aborts (spdlog::critical + exit)
 // ---------------------------------------------------------------------------
-static void check_multipoles(
-    const char* fname,
-    const arma::Col<double>& l
-  )
-{
-  if (0 == l.n_elem || !l.is_finite() || l.min() <= 0.0) {
-    spdlog::critical("{}: multipoles must be positive and finite", fname);
-    exit(1);
-  }
-}
+
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -257,7 +231,18 @@ static arma::field<arma::Cube<double>> zero_cubes(
 // ---------------------------------------------------------------------------
 arma::Mat<double> cs_bins()
 {
-  check_cluster_bins("cs_bins");
+  {
+  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+    spdlog::critical("{}: cluster selection kernels not set (call "
+                     "set_cluster_zdist first)", "cs_bins");
+    exit(1);
+  }
+  if (!(cluster.richness_nbin > 0)) {
+    spdlog::critical("{}: richness bins not set (call "
+                     "init_cluster_richness_bins first)", "cs_bins");
+    exit(1);
+  }
+  }
   warmup_cluster_pair_maps();
   arma::Mat<double> result(cluster.cs_npowerspectra, 2);
   for (int n=0; n<cluster.cs_npowerspectra; n++) {
@@ -283,7 +268,18 @@ arma::Mat<double> cs_bins()
 // ---------------------------------------------------------------------------
 arma::Mat<double> cg_bins()
 {
-  check_cluster_bins("cg_bins");
+  {
+  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+    spdlog::critical("{}: cluster selection kernels not set (call "
+                     "set_cluster_zdist first)", "cg_bins");
+    exit(1);
+  }
+  if (!(cluster.richness_nbin > 0)) {
+    spdlog::critical("{}: richness bins not set (call "
+                     "init_cluster_richness_bins first)", "cg_bins");
+    exit(1);
+  }
+  }
   warmup_cluster_pair_maps();
   arma::Mat<double> result(cluster.cg_npowerspectra, 2);
   for (int n=0; n<cluster.cg_npowerspectra; n++) {
@@ -309,7 +305,18 @@ arma::Mat<double> cg_bins()
 // ---------------------------------------------------------------------------
 arma::Mat<double> cc_richness_bins()
 {
-  check_cluster_bins("cc_richness_bins");
+  {
+  if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) {
+    spdlog::critical("{}: cluster selection kernels not set (call "
+                     "set_cluster_zdist first)", "cc_richness_bins");
+    exit(1);
+  }
+  if (!(cluster.richness_nbin > 0)) {
+    spdlog::critical("{}: richness bins not set (call "
+                     "init_cluster_richness_bins first)", "cc_richness_bins");
+    exit(1);
+  }
+  }
   warmup_cluster_pair_maps();
   const int npairs = cluster.richness_nbin*(cluster.richness_nbin + 1)/2;
   arma::Mat<double> result(npairs, 2);
@@ -351,7 +358,13 @@ arma::Mat<double> cc_richness_bins()
 // ---------------------------------------------------------------------------
 py::array_t<double,py::array::f_style> w_gammat_cluster_tomo_cpp()
 {
-  check_binning_real_space("w_gammat_cluster_tomo_cpp");
+  {
+  if (!(Ntable.Ntheta > 0)) {
+    spdlog::critical("{}: angular binning not set (call init_binning "
+                     "first)", "w_gammat_cluster_tomo_cpp");
+    exit(1);
+  }
+  }
   warmup_cluster_state("w_gammat_cluster_tomo_cpp");
 
   const int ntheta = Ntable.Ntheta;
@@ -409,7 +422,13 @@ py::array_t<double,py::array::f_style> w_gammat_cluster_tomo_cpp()
 // ---------------------------------------------------------------------------
 py::array_t<double,py::array::f_style> w_sigma_cluster_tomo_cpp()
 {
-  check_binning_real_space("w_sigma_cluster_tomo_cpp");
+  {
+  if (!(Ntable.Ntheta > 0)) {
+    spdlog::critical("{}: angular binning not set (call init_binning "
+                     "first)", "w_sigma_cluster_tomo_cpp");
+    exit(1);
+  }
+  }
   warmup_cluster_state("w_sigma_cluster_tomo_cpp");
 
   const int ntheta = Ntable.Ntheta;
@@ -479,8 +498,19 @@ py::array_t<double,py::array::f_style> w_cc_tomo_cpp(
     const int limber   // 1 = Limber; 0 = non-Limber
   )
 {
-  check_limber_flag("w_cc_tomo_cpp", limber);
-  check_binning_real_space("w_cc_tomo_cpp");
+  {
+  if (!(0 == limber || 1 == limber)) {
+    spdlog::critical("{}: limber = {} not supported (0 or 1)", "w_cc_tomo_cpp", limber);
+    exit(1);
+  }
+  }
+  {
+  if (!(Ntable.Ntheta > 0)) {
+    spdlog::critical("{}: angular binning not set (call init_binning "
+                     "first)", "w_cc_tomo_cpp");
+    exit(1);
+  }
+  }
   warmup_cluster_state("w_cc_tomo_cpp");
 
   const int ntheta = Ntable.Ntheta;
@@ -530,8 +560,19 @@ py::array_t<double,py::array::f_style> w_cg_tomo_cpp(
     const int limber   // 1 = Limber; 0 = non-Limber
   )
 {
-  check_limber_flag("w_cg_tomo_cpp", limber);
-  check_binning_real_space("w_cg_tomo_cpp");
+  {
+  if (!(0 == limber || 1 == limber)) {
+    spdlog::critical("{}: limber = {} not supported (0 or 1)", "w_cg_tomo_cpp", limber);
+    exit(1);
+  }
+  }
+  {
+  if (!(Ntable.Ntheta > 0)) {
+    spdlog::critical("{}: angular binning not set (call init_binning "
+                     "first)", "w_cg_tomo_cpp");
+    exit(1);
+  }
+  }
   warmup_cluster_state("w_cg_tomo_cpp");
 
   const int ntheta = Ntable.Ntheta;
@@ -671,7 +712,12 @@ py::array_t<double,py::array::f_style> C_cs_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  check_multipoles("C_cs_tomo_limber_cpp", l);
+  {
+  if (0 == l.n_elem || !l.is_finite() || l.min() <= 0.0) {
+    spdlog::critical("{}: multipoles must be positive and finite", "C_cs_tomo_limber_cpp");
+    exit(1);
+  }
+  }
   return to_np4d(C_cs_tomo_limber_cubes("C_cs_tomo_limber_cpp", l));
 }
 
@@ -806,7 +852,12 @@ py::array_t<double,py::array::f_style> C_cc_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  check_multipoles("C_cc_tomo_limber_cpp", l);
+  {
+  if (0 == l.n_elem || !l.is_finite() || l.min() <= 0.0) {
+    spdlog::critical("{}: multipoles must be positive and finite", "C_cc_tomo_limber_cpp");
+    exit(1);
+  }
+  }
   return to_np4d(C_cc_tomo_limber_cubes("C_cc_tomo_limber_cpp", l));
 }
 
@@ -942,7 +993,12 @@ py::array_t<double,py::array::f_style> C_cg_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  check_multipoles("C_cg_tomo_limber_cpp", l);
+  {
+  if (0 == l.n_elem || !l.is_finite() || l.min() <= 0.0) {
+    spdlog::critical("{}: multipoles must be positive and finite", "C_cg_tomo_limber_cpp");
+    exit(1);
+  }
+  }
   return to_np4d(C_cg_tomo_limber_cubes("C_cg_tomo_limber_cpp", l));
 }
 

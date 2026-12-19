@@ -22,7 +22,7 @@
 //   sample = 0 (source/shear)   1 (lens/clustering)
 //   param  = 0 (shift dz)       1 (stretch sigma)
 //
-// so e.g. nuisance.photoz[1][0][3] is the shift of lens bin 3. This
+// so e.g. nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][3] is the shift of lens bin 3. This
 // file applies the stretch only to the lens sample; the source model
 // is shift-only.
 //
@@ -64,6 +64,12 @@
 
 #include "log.c/src/log.h"
 
+static size_t redshift_moment_gl_order(const int level)
+{
+  static const size_t order[] = {256, 512, 1024, 2048, 4096};
+  return level < 5 ? order[level] : 8192;
+}
+
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // integration boundary routines
@@ -74,7 +80,7 @@
 // Highest true redshift where the shifted source n(z) can be nonzero.
 //
 // nz_source_photoz evaluates the tabulated n(z) at z - dz_j (dz_j =
-// nuisance.photoz[0][0][j], the photo-z shift of source bin j), so a
+// nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j], the photo-z shift of source bin j), so a
 // positive shift moves n(z) mass above the table's upper edge zmax_all:
 //
 //   zmax = zmax_all + max(0, max_j dz_j)
@@ -93,7 +99,7 @@ double zmax_source_photoz(void)
 {
   double max_shift = 0.0;
   for (int j=0; j<redshift.shear_nbin; j++) {
-    max_shift = fmax(max_shift, nuisance.photoz[0][0][j]);
+    max_shift = fmax(max_shift, nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j]);
   }
   return redshift.shear_zdist_zall[RANGE_MAX] + max_shift;
 }
@@ -173,7 +179,7 @@ double zmax_ss_limber(void)
   double edge = 0.;
   double support = 0.;
   for (int j = 0; j < redshift.shear_nbin; j++) {
-    const double shift = nuisance.photoz[0][0][j];
+    const double shift = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j];
     if (redshift.shear_zdist_table[j][last] != 0.) {
       edge = fmax(edge, source_spline_end + shift);
     }
@@ -191,7 +197,7 @@ double zmax_ss_limber(void)
 //
 // nz_lens_photoz evaluates the tabulated n(z) at
 // (z - dz_i - zmean_i)/sigma_i + zmean_i (shift dz_i, stretch sigma_i,
-// nuisance.photoz[1][0][i] and [1][1][i]), so the table's upper edge
+// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i] and [1][1][i]), so the table's upper edge
 // zmax_all maps to
 //
 //   z_i = zmean_i + sigma_i (zmax_all - zmean_i) + dz_i,
@@ -212,8 +218,8 @@ double zmax_lens_photoz(void)
   double zmax = zmax_all;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     const double zmean   = redshift.clustering_zdist_z[ZDIST_MEAN][i];
-    const double stretch = nuisance.photoz[1][1][i];
-    const double shift   = nuisance.photoz[1][0][i];
+    const double stretch = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i];
+    const double shift   = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i];
     // Only a positive shift or a stretch > 1 can move the edge above
     // zmax_all. Skipping the other bins is exact, and it keeps the result
     // bitwise equal to zmax_all at the defaults: in floating point
@@ -300,8 +306,8 @@ double amax_source_IA(int ni)
 //   zmax  = (zdist_zmax[ni] - zmean[ni]) * sigma_ni + zmean[ni]
 //   a_min = 1 / (1 + zmax + 2*|dz_ni|)
 //
-// with sigma_ni = nuisance.photoz[1][1][ni] (stretch) and
-// dz_ni = nuisance.photoz[1][0][ni] (shift), so the bound covers the
+// with sigma_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] (stretch) and
+// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni] (shift), so the bound covers the
 // support of nz_lens_photoz after its shift-and-stretch mapping. The
 // mapping moves the stretched edge by exactly dz_ni: one |dz_ni| of
 // padding covers either sign of the shift, the second is margin.
@@ -320,9 +326,9 @@ double amin_lens(int ni)
   }
   const double zmax = 
     (redshift.clustering_zdist_z[RANGE_MAX][ni] 
-      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[1][1][ni]
+      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
-  return 1. / (1 + zmax + 2.*fabs(nuisance.photoz[1][0][ni]));
+  return 1. / (1 + zmax + 2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]));
 }
 
 // ---------------------------------------------------------------------------
@@ -335,8 +341,8 @@ double amin_lens(int ni)
 //   zmin  = (zdist_zmin[ni] - zmean[ni]) * sigma_ni + zmean[ni]
 //   a_max = 1 / (1 + max(zmin - 2*|dz_ni|, 0.001))
 //
-// with sigma_ni = nuisance.photoz[1][1][ni] and dz_ni =
-// nuisance.photoz[1][0][ni]; as in amin_lens, one |dz_ni| of padding
+// with sigma_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] and dz_ni =
+// nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]; as in amin_lens, one |dz_ni| of padding
 // covers either sign of the shift and the second is margin.
 //
 // When magnification bias is active for the bin (gbmag(0, ni) != 0), the
@@ -359,13 +365,13 @@ double amax_lens(int ni)
 
   const double zmin = 
     (redshift.clustering_zdist_z[RANGE_MIN][ni] 
-      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[1][1][ni]
+      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
 
   if (gbmag(0.0, ni) != 0) {
     return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
   }
-  return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[1][0][ni]), 0.001));
+  return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]), 0.001));
 }
 
 // -----------------------------------------------------------------------------
@@ -1370,7 +1376,7 @@ static double nz_histogram_akima(
 
   // Only lenses have a stretch. Skipping the identity transform avoids
   // rounding a point across an endpoint by subtracting/restoring its mean.
-  const double stretch = (0 == sample) ? 1.0 : nuisance.photoz[1][1][nj];
+  const double stretch = (0 == sample) ? 1.0 : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
   if (1.0 != stretch) {
     const double mean = redshift.clustering_zdist_z[ZDIST_MEAN][nj];
     zz = (zz - mean) / stretch + mean;
@@ -1428,7 +1434,7 @@ static double nz_histogram_akima(
 //
 //   At query time, a shift photo-z model is applied:
 //     z -> z - dz_i
-//   where dz_i = nuisance.photoz[0][0][nj] is the per-bin shift.
+//   where dz_i = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][nj] is the per-bin shift.
 //   Unlike nz_lens_photoz, there is no stretch factor, only a shift.
 //
 // RECONSTRUCTION CHOICE:
@@ -1724,7 +1730,7 @@ double nz_source_photoz(double zz, const int nj)
 
   // A positive delta-z moves the distribution to higher redshift;
   // evaluating it here therefore queries the stored curve at z - delta-z.
-  zz = zz - nuisance.photoz[0][0][nj];
+  zz = zz - nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][nj];
 
   // Share the exact cutoff with the shear quadrature.
   if (zz <= zmin_fine || zz >= source_spline_end) {
@@ -1843,11 +1849,7 @@ double zmean_source(int ni)
     // Refine the moment rule up to the shared maximum. Sharper reconstructed
     // edges must be refinable here too. Keeping the old low-order rule
     // would hide moment error behind an otherwise refined projection.
-    const size_t szint = (0 == hdi) ?   256 :
-                        (1 == hdi) ?   512 :
-                        (2 == hdi) ?  1024 :
-                        (3 == hdi) ?  2048 :
-                        (4 == hdi) ?  4096 : 8192;
+    const size_t szint = redshift_moment_gl_order(hdi);
     if (w != NULL) {
       gsl_integration_glfixed_table_free(w);
     }
@@ -1969,8 +1971,8 @@ double pf_histo_n(double z, const int ni)
 //   At query time, a shift-and-stretch photo-z model is applied:
 //     z -> (z - dz_i - zmean_i) / sigma_i + zmean_i
 //   where
-//     - dz_i = nuisance.photoz[1][0][nj] is the per-bin shift;
-//     - sigma_i = nuisance.photoz[1][1][nj] is the per-bin stretch;
+//     - dz_i = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj] is the per-bin shift;
+//     - sigma_i = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] is the per-bin stretch;
 //     - zmean_i = redshift.clustering_zdist_z[ZDIST_MEAN][nj] is the
 //       fiducial mean redshift (the value zmean returns).
 //
@@ -2257,8 +2259,8 @@ double nz_lens_photoz(double zz, int nj)
   // Undo the shift and stretch to query the unmodified stored curve.
   // The final division by stretch below is the Jacobian: widening dz
   // requires lowering the density by the same factor to preserve n(z) dz.
-  zz = (zz - nuisance.photoz[1][0][nj]
-           - redshift.clustering_zdist_z[ZDIST_MEAN][nj]) / nuisance.photoz[1][1][nj]
+  zz = (zz - nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj]
+           - redshift.clustering_zdist_z[ZDIST_MEAN][nj]) / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj]
        + redshift.clustering_zdist_z[ZDIST_MEAN][nj];
 
   // -----------------------------------------------------------------------
@@ -2289,7 +2291,7 @@ double nz_lens_photoz(double zz, int nj)
   //     -> b = (y_{i+1} - y_i)/dx - dx (c_{i+1} + 2 c_i)/3
   //
   // The polynomial is evaluated in Horner form. The final division by
-  // nuisance.photoz[1][1][nj] applies the photo-z stretch factor to
+  // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] applies the photo-z stretch factor to
   // the interpolated n(z) value.
   // -----------------------------------------------------------------------
   // out-of-support test; the upper bound rebuilds the grid edge:
@@ -2307,7 +2309,7 @@ double nz_lens_photoz(double zz, int nj)
   const double b = (dy * inv_dz_fine) - dx * (c_i1 + 2.0 * c_i) / 3.0;
   const double d = (c_i1 - c_i) / (3.0 * dx);
   double res = fine[0][nj+1][index] + delx * (b + delx * (c_i + delx * d));
-  res = res / nuisance.photoz[1][1][nj];
+  res = res / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
   return res;
 }
 
@@ -2395,11 +2397,7 @@ void zmean_all(double* out)
   // Refine the moment rule up to the shared maximum. Sharper reconstructed
   // edges must be refinable here too. The lens mean is the stretch
   // pivot, so its integration error can move the entire distribution.
-  const size_t szint = (0 == hdi) ?   256 :
-                      (1 == hdi) ?   512 :
-                      (2 == hdi) ?  1024 :
-                      (3 == hdi) ?  2048 :
-                      (4 == hdi) ?  4096 : 8192;
+  const size_t szint = redshift_moment_gl_order(hdi);
   gsl_integration_glfixed_table* w = malloc_gslint_glfixed(szint);
 
   (void) nz_lens_photoz(0., 0); // init static vars

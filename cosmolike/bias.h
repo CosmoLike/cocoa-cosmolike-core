@@ -4,6 +4,11 @@
 extern "C" {
 #endif
 
+// Matching rows of nuisance.gb and like.galaxy_bias_model.
+enum {
+  GB_B1, GB_B2, GB_BS2, GB_B3NL, GB_BMAG, GB_BK, GB_ALPHA2, GB_ASEL
+};
+
 // Redshift-evolution models of the galaxy-bias parameters. init_bias
 // (bias_interface.cpp) writes the model of bias row r into
 // like.galaxy_bias_model[r], and the gb* functions of bias.c turn the

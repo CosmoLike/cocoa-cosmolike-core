@@ -68,9 +68,6 @@ void set_source_sample(arma::Mat<double> input_table);
 // count the shear, ggl and clustering spectra; warm the pair maps
 void init_ntomo_powerspectra();
 
-// Clear file-selection caches after initial_setup resets the C state.
-void reset_redshift_sample_selection_caches();
-
 // source photo-z shift, one per source bin
 void set_nuisance_shear_photoz(
     arma::Col<double> photoz_shift_s
@@ -86,19 +83,13 @@ void set_nuisance_clustering_photoz(
 void set_nuisance_clustering_photoz_stretch(arma::Col<double> photoz_stretch_l);
 
 // Scale the lensing-efficiency and redshift sampling grids. The caller
-// bumps Ntable.random afterwards (finalize_accuracy_boost).
+// bumps Ntable.random afterwards.
 void apply_redshift_spline_accuracy_boost(const double accuracy_boost);
-
-// forget the unboosted grid sizes, so the next boost captures them again
-void reset_redshift_spline_accuracy_baseline();
 
 // Integer multiplier of the intervals of the lensing-efficiency scale-factor
 // grid (Ntable.N_a), on top of the accuracy boost; 1 to 16, reset default 1.
 void init_lensing_efficiency_refinement(
     const int refinement
   );
-
-// Lensing-efficiency grid size, for tests. No side effects.
-int get_lensing_efficiency_nodes();
 
 } // namespace cosmolike_interface

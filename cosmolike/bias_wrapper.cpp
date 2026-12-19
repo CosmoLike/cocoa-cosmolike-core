@@ -6,7 +6,6 @@
 #include <spdlog/spdlog.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
-namespace py = pybind11;
 #include "cosmolike/basics_interface.hpp"
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
@@ -14,6 +13,7 @@ namespace py = pybind11;
 #include "cosmolike/structs.h"
 #include "cosmolike/bias_wrapper.hpp"
 
+namespace py = pybind11;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
@@ -70,7 +70,10 @@ py::dict FPT_bias_templates_cpp(
   )
 {
   // validation: positive wavenumbers and 0 < a <= 1
-  check_wavenumbers("FPT_bias_templates_cpp", k);
+  if (k.is_empty() || !k.is_finite() || k.min() <= 0.0) {
+    spdlog::critical("FPT_bias_templates_cpp requires finite positive k");
+    exit(1);
+  }
   if (!(a > 0.0 && a <= 1.0)) {
     spdlog::critical("{}: a = {} outside 0 < a <= 1",
                      "FPT_bias_templates_cpp", a);

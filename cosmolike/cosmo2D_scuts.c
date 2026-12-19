@@ -20,6 +20,9 @@
 #include "structs.h"
 #include "log.c/src/log.h"
 
+enum { SCUTS_SIMD_WIDTH = 4 };
+static const double SCUTS_NO_WINDOW_KMAX = -1.0;
+
 // ---------------------------------------------------------------------------
 // Physical scale cuts from the response function RF (2011.06469 eq 17).
 //
@@ -208,7 +211,7 @@ void limber_krow_blend(
     // (i <= nell - 4); the scalar tail below finishes the last nell % 4
     // nodes.
     int i = 0;
-    for (; i <= nell - 4; i += 4) { // 4 entries per iteration
+    for (; i <= nell - SCUTS_SIMD_WIDTH; i += SCUTS_SIMD_WIDTH) {
       // a[i..i+3]: the lower k-row at ell nodes i..i+3 (loadu reads
       // four consecutive doubles; no aligned address is required)
       const v4d v0 = simde_mm256_loadu_pd(left_row + i);
@@ -1841,7 +1844,7 @@ void C_gg_kwindow_tomo_ells(
     // window for the full spectra, one windowed for the IR parts).
     double** ia = (double**) malloc2d(NSIZE, nell);
     double** ix = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
-    C_gg_kwindow_tomo_ells(-1.0, 1, ells, nell, out, outx);
+    C_gg_kwindow_tomo_ells(SCUTS_NO_WINDOW_KMAX, 1, ells, nell, out, outx);
     C_gg_kwindow_tomo_ells(kmax, 1, ells, nell, ia, ix);
 
     // the UV parts: full minus IR, autos then pairs
@@ -2007,7 +2010,7 @@ void gg_scale_cuts_tomo_ells_work(
   double** ca = (double**) malloc2d(NSIZE, nell);
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
 
-  C_gg_kwindow_tomo_ells(-1.0, 1, ells, nell, ca, cx);
+  C_gg_kwindow_tomo_ells(SCUTS_NO_WINDOW_KMAX, 1, ells, nell, ca, cx);
   for (int s=0; s<NSPEC; s++) {
     for (int i=0; i<nell; i++) {
       full[s][i] = (s < NSIZE) ? ca[s][i] : cx[s - NSIZE][i];
@@ -2274,7 +2277,7 @@ void ss_scale_cuts_tomo_ells_work(
   // the spectra of one evaluation, filled by the driver
   double** cs = (double**) malloc2d(NSPEC, nell);
 
-  C_ss_kwindow_tomo_ells(-1.0, 1, ells, nell, cs);
+  C_ss_kwindow_tomo_ells(SCUTS_NO_WINDOW_KMAX, 1, ells, nell, cs);
   for (int s=0; s<NSPEC; s++) {
     for (int i=0; i<nell; i++) {
       full[s][i] = cs[s][i];
@@ -2397,7 +2400,7 @@ void gs_scale_cuts_tomo_ells_work(
   // the spectra of one evaluation, filled by the driver
   double** cs = (double**) malloc2d(NSPEC, nell);
 
-  C_gs_kwindow_tomo_ells(-1.0, 1, ells, nell, cs);
+  C_gs_kwindow_tomo_ells(SCUTS_NO_WINDOW_KMAX, 1, ells, nell, cs);
   for (int s=0; s<NSPEC; s++) {
     for (int i=0; i<nell; i++) {
       full[s][i] = cs[s][i];
@@ -2832,7 +2835,7 @@ void w_gg_scale_cuts_tomo_work(
   // one run of the driver, entry nz*NTHETA + i
   double* wv = (double*) malloc1d(NSIZE*NTHETA);
 
-  w_gg_kwindow_tomo(-1.0, 1, wv);
+  w_gg_kwindow_tomo(SCUTS_NO_WINDOW_KMAX, 1, wv);
   for (int s=0; s<NSIZE; s++) {
     for (int i=0; i<NTHETA; i++) {
       full[s][i] = wv[s*NTHETA + i];

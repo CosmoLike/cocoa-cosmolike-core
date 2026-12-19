@@ -279,7 +279,6 @@ void init_cmb_cross_correlation (
   // fwhm = beam size in arcmin - cmb.fwhm = beam size in rad
   // Read the only file first, before changing the beam or its range.
   cmb_iface.set_wxk_healpix_window(healpixwin_filename);
-  constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
   cmb_iface.set_wxk_beam_size(fwhm*ARCMIN_TO_RAD);
   cmb_iface.set_wxk_lminmax(lmin, lmax);
   cmb_iface.update_cache(RandomNumber::get_instance().get());
@@ -812,7 +811,7 @@ void reset_cmb()
 // Cache invalidation:
 // none here, although the quadrature rules are keyed on Ntable.random.
 // The callers draw the new key: the project's init_accuracy_boost
-// binding through finalize_accuracy_boost, or init_accuracy_boost_cmb
+// binding after the last grid update, or init_accuracy_boost_cmb
 // below.
 //
 // Parameters:

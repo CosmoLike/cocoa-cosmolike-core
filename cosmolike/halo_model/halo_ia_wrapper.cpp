@@ -125,7 +125,10 @@ double ia_window_2h_cpp(
     const double k   // wavenumber in (c/H0)^-1
   )
 {
-  check_wavenumber("ia_window_2h_cpp", k);
+  if (!std::isfinite(k) || !(k > 0.0)) {
+    spdlog::critical("ia_window_2h_cpp: invalid wavenumber k = {}", k);
+    exit(1);
+  }
   return ia_window_2h(k);
 }
 
@@ -146,7 +149,10 @@ arma::Col<double> ia_window_2h_cpp(
     const arma::Col<double> k   // wavenumbers in (c/H0)^-1
   )
 {
-  check_wavenumbers("ia_window_2h_cpp", k);
+  if (k.empty() || !k.is_finite() || !arma::all(k > 0.0)) {
+    spdlog::critical("ia_window_2h_cpp: wavenumbers must be finite and > 0");
+    exit(1);
+  }
   arma::Col<double> res(k.n_elem, arma::fill::zeros);
   for (arma::uword i=0; i<k.n_elem; i++) {
     res(i) = ia_window_2h(k(i));
@@ -183,7 +189,10 @@ double ia_p1h_dI_cpp(
     const double a    // scale factor
   )
 {
-  check_wavenumber("ia_p1h_dI_cpp", k);
+  if (!std::isfinite(k) || !(k > 0.0)) {
+    spdlog::critical("ia_p1h_dI_cpp: invalid wavenumber k = {}", k);
+    exit(1);
+  }
   if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
     spdlog::critical("ia_p1h_dI_cpp: invalid scale factor a = {}", a);
     exit(1);
@@ -210,7 +219,10 @@ arma::Col<double> ia_p1h_dI_cpp(
     const double a               // scale factor
   )
 {
-  check_wavenumbers("ia_p1h_dI_cpp", k);
+  if (k.empty() || !k.is_finite() || !arma::all(k > 0.0)) {
+    spdlog::critical("ia_p1h_dI_cpp: wavenumbers must be finite and > 0");
+    exit(1);
+  }
   if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
     spdlog::critical("ia_p1h_dI_cpp: invalid scale factor a = {}", a);
     exit(1);
@@ -252,7 +264,10 @@ double ia_p1h_II_cpp(
     const double a    // scale factor
   )
 {
-  check_wavenumber("ia_p1h_II_cpp", k);
+  if (!std::isfinite(k) || !(k > 0.0)) {
+    spdlog::critical("ia_p1h_II_cpp: invalid wavenumber k = {}", k);
+    exit(1);
+  }
   if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
     spdlog::critical("ia_p1h_II_cpp: invalid scale factor a = {}", a);
     exit(1);
@@ -279,7 +294,10 @@ arma::Col<double> ia_p1h_II_cpp(
     const double a               // scale factor
   )
 {
-  check_wavenumbers("ia_p1h_II_cpp", k);
+  if (k.empty() || !k.is_finite() || !arma::all(k > 0.0)) {
+    spdlog::critical("ia_p1h_II_cpp: wavenumbers must be finite and > 0");
+    exit(1);
+  }
   if (!std::isfinite(a) || !(a > 0.0 && a <= 1.0)) {
     spdlog::critical("ia_p1h_II_cpp: invalid scale factor a = {}", a);
     exit(1);

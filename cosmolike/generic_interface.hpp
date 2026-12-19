@@ -7,7 +7,7 @@
 // below in short lambdas and binds them to Python with pybind11.
 //
 // Declared here, defined in generic_interface.cpp:
-//   - initial_setup, the two global steps of the accuracy boost, the
+//   - initial_setup, global accuracy validation, the
 //     binning, probe and survey setters, and the shear-calibration setter;
 //   - DataVectorLayout (the block layout of a data vector) and IP (the
 //     loaded measurement: mask, data, inverse covariance, chi2);
@@ -271,7 +271,6 @@ class IP {
     arma::Mat<double> inv_cov_masked_sqzd_;   // inverse, retained block
 };
 
-
 // ---------------------------------------------------------------------------
 // Class PointMass
 // ---------------------------------------------------------------------------
@@ -322,7 +321,6 @@ class PointMass
 // Global Functions
 // ---------------------------------------------------------------------------
 
-
 // The accuracy boost has no single setter: each project's
 // init_accuracy_boost binding runs three steps.
 //
@@ -331,7 +329,7 @@ class PointMass
 //      (cosmo2D, redshift_spline, nonlimber, halo, cosmo3D, pt_cfastpt
 //      and, in CMB projects, the CMB interface) set their own grids and
 //      quadrature factors;
-//   3. finalize_accuracy_boost draws a new Ntable.random once, so every
+//   3. the project binding draws a new Ntable.random once, so every
 //      table built with the previous grids rebuilds.
 //
 // accuracy_boost finite and > 0; integration_accuracy in [-126, 126]
@@ -340,8 +338,6 @@ void validate_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy
   );
-// the new cache key, after every apply_*_accuracy_boost step
-void finalize_accuracy_boost();
 
 // Ncl log-spaced band centers between lmin and lmax (like.ell);
 // lmax_shear caps the shear-shear bands
@@ -394,7 +390,6 @@ arma::Col<double> compute_binning_real_space();
 // dv + sum_i Q_i PC_i at the retained rows (the baryon PCs)
 arma::Col<double> compute_add_baryons_pcs(
     const arma::Col<double>& Q, const arma::Col<double>& dv);
-
 
 // The 3x2pt data vector, step by step (headers in generic_interface.cpp):
 //   - append_3x2pt_blocks adds the ss, gs and gg blocks to a layout;

@@ -22,7 +22,9 @@ enum {
   FPTIA_MIX_DEE = 8,
   FPTIA_MIX_DBB = 9,
   FPTIA_K       = 10,
-  FPTIA_PLIN    = 11
+  FPTIA_PLIN    = 11,
+  FPTIA_NROWS   = 12,
+  FPTIA_NSPECTRA = FPTIA_K
 };
 
 // Galaxy bias. D1, D2 and S2 denote density, density squared and the
@@ -35,8 +37,20 @@ enum {
   FPTBIAS_S2S2 = 4,
   FPTBIAS_D1P3 = 5,
   FPTBIAS_K    = 6,
-  FPTBIAS_PLIN = 7
+  FPTBIAS_PLIN = 7,
+  FPTBIAS_NROWS = 8,
+  FPTBIAS_NSPECTRA = FPTBIAS_K
 };
+
+// One-loop density and velocity divergences, followed by k and P_lin.
+enum {
+  FPTKAISER_P22_DT, FPTKAISER_P22_TT, FPTKAISER_P13_D, FPTKAISER_P13_T,
+  FPTKAISER_K, FPTKAISER_PLIN, FPTKAISER_NROWS,
+  FPTKAISER_NSPECTRA = FPTKAISER_K
+};
+
+// Common output grid of the density bias and tidal alignment tables.
+int fpt_output_nodes(void);
 
 // The ten one-loop TATT spectra of FPTIA.tab (rows FPTIA_*), built with
 // C-FAST-PT and rebuilt when the cosmology or Ntable changes; layout and

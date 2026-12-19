@@ -128,7 +128,7 @@ void init_fastpt_refinement(const int refinement)
 // ---------------------------------------------------------------------------
 int get_fastpt_nodes()
 {
-  return (1100 + 200*Ntable.FPTboost)*Ntable.FPT_refinement;
+  return fpt_output_nodes();
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ void set_IA_PS(
   static constexpr std::string_view fname = "set_IA_PS"sv;
   // The Python table contains ten IA spectra, k and P_lin. Only
   // FPTIA_K is converted as a wavenumber.
-  constexpr int NIAPS = 12;
+  constexpr int NIAPS = FPTIA_NROWS;
   const double coverH0 = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
 
@@ -334,7 +334,7 @@ void set_bias_PS(
   //
   // Galaxy-shear uses FPTBIAS_D1D2, FPTBIAS_D1S2 and FPTBIAS_D1P3
   // (GS_BIAS_SRC in cosmo2D.c). Galaxy clustering uses all six spectra.
-  constexpr int NBIAS = 8;
+  constexpr int NBIAS = FPTBIAS_NROWS;
   const double coverH0  = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
 
@@ -436,27 +436,20 @@ void set_bias_PS(
   set_FPT_bias_from_python();
 }
 
-// The internal fraction before the first boost, captured once after any
-// project-specific setter (init_fpt_internal_boost) ran; 0 = not captured.
-// A later explicit init_fpt_internal_boost replaces the boosted fraction.
-static double fpt_boost_base = 0.0;
-static bool fpt_boost_base_set = false;
-
 // ---------------------------------------------------------------------------
 // Scale the C-FAST-PT accuracy with the global accuracy_boost. The
 // init_accuracy_boost binding of each project's interface.cpp calls it
-// between validate_accuracy_boost and finalize_accuracy_boost.
+// after validate_accuracy_boost.
 //
 // Ntable.FPT_internal_accuracy_boost = baseline * accuracy_boost, with
-// the baseline captured at the first call after
-// reset_pt_cfastpt_accuracy_baseline.
+// the baseline captured at the first call after initial_setup.
 //
 // Ntable.FPTboost = (int)(accuracy_boost - 1) for accuracy_boost > 1,
 // else 0. The cast truncates: 1.5 gives 0 and 2.9 gives 1. Each unit
 // adds 200 output nodes to get_FPT_IA / get_FPT_bias and 680 internal
 // nodes to get_FPT_kaiser.
 //
-// Cache invalidation: none here; the caller's finalize_accuracy_boost
+// Cache invalidation: none here; the project binding
 // bumps Ntable.random once, after every module applied its boost.
 //
 // Parameters:
@@ -473,9 +466,13 @@ void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
     exit(1);
   }
 
-  if (!fpt_boost_base_set) {
-    fpt_boost_base_set = true;
+  // An explicit FAST-PT choice before the first global boost belongs
+  // to this setup. Later overrides apply until the next global boost.
+  static uint64_t seen_epoch = 0;
+  static double fpt_boost_base = 0.0;
+  if (seen_epoch != ntable_reset_epoch) {
     fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
+    seen_epoch = ntable_reset_epoch;
   }
   if (accuracy_boost > INT_MAX) {
     critical("FAST-PT boost exceeds the supported integer range");
@@ -487,18 +484,6 @@ void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
   validate_fpt_grid(fraction, extra, Ntable.FPT_refinement);
   Ntable.FPT_internal_accuracy_boost = fraction;
   Ntable.FPTboost = extra;
-}
-
-// ---------------------------------------------------------------------------
-// Forget the captured baseline, so the next
-// apply_pt_cfastpt_accuracy_boost captures the current fraction again.
-// The initial_setup binding of each project's interface.cpp calls it.
-// Changes only fpt_boost_base.
-// ---------------------------------------------------------------------------
-void reset_pt_cfastpt_accuracy_baseline()
-{
-  fpt_boost_base_set = false;
-  fpt_boost_base = 0.0;
 }
 
 } // namespace cosmolike_interface

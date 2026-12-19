@@ -9,24 +9,17 @@ void init_nonlimber_accuracy_boost(
   );
 
 // Apply the global boost to the same radial grid: a step of the project's
-// init_accuracy_boost binding, whose finalize_accuracy_boost redraws
+// init_accuracy_boost binding, which redraws
 // Ntable.random once after every table.
 void apply_nonlimber_accuracy_boost(
     const double accuracy_boost
   );
-
-// Forget the previous model's grid size and global boost (the project's
-// initial_setup binding calls it after initial_setup).
-void reset_nonlimber_accuracy_baseline();
 
 // Upper redshift of the galaxy and cluster non-Limber FFTLog grids.
 // Finite and >= 4; reset default 4. Changing it invalidates radial tables.
 void init_nonlimber_zmax(
     const double zmax // maximum redshift, independent of the radial node count
   );
-
-// the current Ntable.NL_zmax (default 4 after initial_setup)
-double get_nonlimber_zmax();
 
 void init_lmax_nonlimber(
     const int lmax
@@ -52,13 +45,6 @@ void init_lowrank_nonlimber_gg(
     const int flag,
     const int nrank,
     const int lmax
-  );
-
-// nonlinear Kaiser terms of the non-Limber gg engines (cosmo2D_nonlimber.c
-// set_nonlinear_kaiser_GG): flag 0 = linear Kaiser (default,
-// bit-identical), 1 = the one-loop velocity spectra in the RSD rows
-void init_nonlinear_kaiser_gg(
-    const int flag
   );
 
 } // namespace cosmolike_interface

@@ -21,10 +21,5 @@ double p_lin_cpp(const double k, const double a);
 // "linear"; the 2-halo term of p_gm/p_gg uses it); units as p_lin_cpp
 double Pdelta_cpp(const double k, const double a);
 
-// linear variance sigma_field^2(M, a), dimensionless; M in M_sun/h,
-// field = HALO_FIELD_MATTER (0, total matter) or HALO_FIELD_CB (1, cold
-// dark matter + baryons)
-double compute_sigma2(const double M, const double a, const int field);
-
 }  // namespace cosmolike_interface
 #endif

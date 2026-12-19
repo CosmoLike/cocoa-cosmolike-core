@@ -217,13 +217,13 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
       }
 
       // store a changed (A1, A2, b_TA) triple and flag the key
-      if (fdiff(nuisance.ia[0][i],A1(i)) ||
-          fdiff(nuisance.ia[1][i],A2(i)) ||
-          fdiff(nuisance.ia[2][i],BTA(i)))
+      if (fdiff(nuisance.ia[IA_ROW_A1][i],A1(i)) ||
+          fdiff(nuisance.ia[IA_ROW_A2][i],A2(i)) ||
+          fdiff(nuisance.ia[IA_ROW_BTA][i],BTA(i)))
       {
-        nuisance.ia[0][i] = A1(i);
-        nuisance.ia[1][i] = A2(i);
-        nuisance.ia[2][i] = BTA(i);
+        nuisance.ia[IA_ROW_A1][i] = A1(i);
+        nuisance.ia[IA_ROW_A2][i] = A2(i);
+        nuisance.ia[IA_ROW_BTA][i] = BTA(i);
         cache_update = 1;
       }
     }
@@ -250,18 +250,18 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
     // power law and flag the key
     constexpr double one_plus_ia_reference_redshift = 1.62;
     if (fdiff(nuisance.oneplusz0_ia, one_plus_ia_reference_redshift) ||
-        fdiff(nuisance.ia[0][0],A1(0)) ||
-        fdiff(nuisance.ia[0][1],A1(1)) ||
-        fdiff(nuisance.ia[1][0],A2(0)) ||
-        fdiff(nuisance.ia[1][1],A2(1)) ||
-        fdiff(nuisance.ia[2][0],BTA(0)))
+        fdiff(nuisance.ia[IA_ROW_A1][0],A1(0)) ||
+        fdiff(nuisance.ia[IA_ROW_A1][1],A1(1)) ||
+        fdiff(nuisance.ia[IA_ROW_A2][0],A2(0)) ||
+        fdiff(nuisance.ia[IA_ROW_A2][1],A2(1)) ||
+        fdiff(nuisance.ia[IA_ROW_BTA][0],BTA(0)))
     {
       nuisance.oneplusz0_ia = one_plus_ia_reference_redshift;
-      nuisance.ia[0][0] = A1(0);
-      nuisance.ia[0][1] = A1(1);
-      nuisance.ia[1][0] = A2(0);
-      nuisance.ia[1][1] = A2(1);
-      nuisance.ia[2][0] = BTA(0);
+      nuisance.ia[IA_ROW_A1][0] = A1(0);
+      nuisance.ia[IA_ROW_A1][1] = A1(1);
+      nuisance.ia[IA_ROW_A2][0] = A2(0);
+      nuisance.ia[IA_ROW_A2][1] = A2(1);
+      nuisance.ia[IA_ROW_BTA][0] = BTA(0);
       cache_update = 1;
     }
   }

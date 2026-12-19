@@ -1,3 +1,6 @@
+#ifndef __COSMOLIKE_HALO_WRAPPER_HPP
+#define __COSMOLIKE_HALO_WRAPPER_HPP
+
 #include <carma.h>
 #include <armadillo>
 #include <map>
@@ -6,8 +9,6 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 
-#ifndef __COSMOLIKE_HALO_WRAPPER_HPP
-#define __COSMOLIKE_HALO_WRAPPER_HPP
 
 namespace cosmolike_interface
 {
@@ -84,23 +85,18 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 
 // halo bias b(nu) at peak height nu = delta_c/sigma_cb(M, a)
-double hb1nu_cpp(const double nu, const double a);
 
 // multiplicity function f(nu) of the halo mass function
-double fnu_cpp(const double nu, const double a);
 
 // halo concentration c(m), Delta = 200 mean (Bhattacharya et al. 2013 by
 // default; like.halo_model[2] selects Duffy et al. 2008)
-double conc_cpp(const double m, const double a);
 
 // d ln nu / d ln M at (M, a), read from the cached sigma2 slope table
-double dlognudlogm_cpp(const double M, const double a);
 
 // -----------------------------------------------------------------------------
 
 // integral of b(nu) f(nu) over the tabulated mass range; 1 - bias_norm is
 // the HMx additive 2-halo correction of a halo-model I11 sum (table in a)
-double bias_norm_cpp(const double a);
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -109,8 +105,6 @@ double bias_norm_cpp(const double a);
 // ---------------------------------------------------------------------------
 
 // Fourier transform of the NFW density profile, normalized to 1 at k = 0
-double u_nfw_c_cpp(const double c, const double k, const double m,
-                   const double a);
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -119,10 +113,8 @@ double u_nfw_c_cpp(const double c, const double k, const double m,
 // ---------------------------------------------------------------------------
 
 // galaxy number density (table)
-double ngal_cpp(const int ni, const double a);
 
 // number-weighted mean galaxy bias (table)
-double bgal_cpp(const int ni, const double a);
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

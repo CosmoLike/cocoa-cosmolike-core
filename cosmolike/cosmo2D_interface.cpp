@@ -60,7 +60,7 @@ void init_ntable_lmax(const int lmax) {
 //
 // apply_cosmo2D_accuracy_boost (a step of the project's
 // init_accuracy_boost binding) also scales this knob, from a baseline
-// captured at its first call after reset_cosmo2D_accuracy_baseline.
+// captured at its first call after initial_setup.
 // Calling this setter afterwards overwrites the boosted value.
 //
 // Cache invalidation:
@@ -104,7 +104,7 @@ void init_ntable_ell_internal(const int nell_internal) {
 //
 // apply_cosmo2D_accuracy_boost (a step of the project's
 // init_accuracy_boost binding) also scales this knob, from a baseline
-// captured at its first call after reset_cosmo2D_accuracy_baseline.
+// captured at its first call after initial_setup.
 // Calling this setter afterwards overwrites the boosted value.
 //
 // Cache invalidation:
@@ -210,24 +210,11 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
 }
 
 // ---------------------------------------------------------------------------
-// The unboosted sizes of the four angular grids, captured by the first
-// apply_cosmo2D_accuracy_boost call after reset_cosmo2D_accuracy_baseline.
-// Every later boost scales these values, so boosts never compound. A
-// member at 0 has not been captured yet.
-// ---------------------------------------------------------------------------
-static struct {
-  int ell_dense;     // Ntable.N_ell[NODES_DENSE]
-  int ell_coarse;    // Ntable.N_ell[NODES_COARSE]
-  int dcdlnk_dense;  // Ntable.dCX_dlnk_nlnk[NODES_DENSE]
-  int dcdlnk_coarse; // Ntable.dCX_dlnk_nlnk[NODES_COARSE]
-} angular_base = {};
-
-// ---------------------------------------------------------------------------
 // Apply the accuracy boost to the angular projections: one step of the
 // project's init_accuracy_boost binding, after validate_accuracy_boost.
 //
 // Writes:
-//   - the four angular grids of angular_base, each ceil(baseline *
+//   - the four angular grids, each ceil(baseline *
 //     accuracy_boost);
 //   - Ntable.high_def_integration (the quadrature level) and the
 //     per-probe node factors Ntable.integration_accuracy_ss, _gs, _gg.
@@ -237,7 +224,7 @@ static struct {
 // (init_accuracy_boost).
 //
 // Cache invalidation:
-// none here; finalize_accuracy_boost draws a new Ntable.random after
+// none here; the project binding draws a new Ntable.random after
 // every apply_*_accuracy_boost step.
 //
 // Parameters:
@@ -280,52 +267,39 @@ void apply_cosmo2D_accuracy_boost(
     }
   }
 
-  if (0 == angular_base.ell_dense) {
-    angular_base.ell_dense = Ntable.N_ell[NODES_DENSE];
+  // A setup captures these sizes once, before scaling any of them.
+  // Zero is a valid coarse-grid size (evaluate every dense node).
+  static uint64_t seen_epoch = 0;
+  static int base_ell_dense = 0;
+  static int base_dcdlnk_dense = 0;
+  static int base_ell_coarse = 0;
+  static int base_dcdlnk_coarse = 0;
+  if (seen_epoch != ntable_reset_epoch) {
+    base_ell_dense = Ntable.N_ell[NODES_DENSE];
+    base_dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+    base_ell_coarse = Ntable.N_ell[NODES_COARSE];
+    base_dcdlnk_coarse = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+    seen_epoch = ntable_reset_epoch;
   }
+
   Ntable.N_ell[NODES_DENSE] =
-      checked_grid_nodes(angular_base.ell_dense*accuracy_boost, 4);
+      checked_grid_nodes(base_ell_dense*accuracy_boost, 4);
 
-  if (0 == angular_base.dcdlnk_dense) {
-    angular_base.dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-  }
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] =
-      checked_grid_nodes(angular_base.dcdlnk_dense*accuracy_boost, 4);
+      checked_grid_nodes(base_dcdlnk_dense*accuracy_boost, 4);
 
-  if (0 == angular_base.ell_coarse) {
-    angular_base.ell_coarse = Ntable.N_ell[NODES_COARSE];
-  }
   Ntable.N_ell[NODES_COARSE] =
-      0 == angular_base.ell_coarse ? 0 :
-      checked_grid_nodes(angular_base.ell_coarse*accuracy_boost, 4);
+      0 == base_ell_coarse ? 0 :
+      checked_grid_nodes(base_ell_coarse*accuracy_boost, 4);
 
-  if (0 == angular_base.dcdlnk_coarse) {
-    angular_base.dcdlnk_coarse = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
-  }
   Ntable.dCX_dlnk_nlnk[NODES_COARSE] =
-      0 == angular_base.dcdlnk_coarse ? 0 :
-      checked_grid_nodes(angular_base.dcdlnk_coarse*accuracy_boost, 4);
+      0 == base_dcdlnk_coarse ? 0 :
+      checked_grid_nodes(base_dcdlnk_coarse*accuracy_boost, 4);
 
   Ntable.high_def_integration = integration_accuracy;
   Ntable.integration_accuracy_ss = integration_accuracy_ss;
   Ntable.integration_accuracy_gs = integration_accuracy_gs;
   Ntable.integration_accuracy_gg = integration_accuracy_gg;
-}
-
-// ---------------------------------------------------------------------------
-// Forget the unboosted angular grid sizes (angular_base), so the next
-// apply_cosmo2D_accuracy_boost captures the current ones. The project's
-// initial_setup binding calls it after initial_setup.
-//
-// Parameters:
-//   (none)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void reset_cosmo2D_accuracy_baseline()
-{
-  angular_base = {};
 }
 
 } // namespace cosmolike_interface

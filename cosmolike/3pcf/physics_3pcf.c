@@ -2026,47 +2026,6 @@ double physics_matter_3pcf(
 // [SECTION] TATT TENSOR ALGEBRA
 // ===========================================================================
 
-// check_ia: require finite IA parameters and known convention
-// selectors before any evaluation path reads them.
-static void check_ia(const physics_ia_3pcf* parameters)
-{
-  if (!(parameters != NULL)) {
-    log_fatal("physics_3pcf: missing alignment parameters");
-    exit(1);
-  }
-  if (!(isfinite(parameters->a1) && isfinite(parameters->eta1)
-        && isfinite(parameters->a2) && isfinite(parameters->eta2)
-        && isfinite(parameters->bta) && isfinite(parameters->ct)
-        && isfinite(parameters->zpivot) && parameters->zpivot > -1.0
-        && isfinite(parameters->c1rho) && parameters->c1rho > 0.0
-        && isfinite(parameters->fb)
-        && isfinite(parameters->feedback_amplitude))) {
-    log_fatal("physics_3pcf: nonfinite alignment or baryon parameter");
-    exit(1);
-  }
-  if (!(parameters->fb == 0.0
-        || parameters->feedback_amplitude == 0.0)) {
-    log_fatal("physics_3pcf: paired feedback cannot be combined with legacy "
-      "bispectrum-only fb");
-    exit(1);
-  }
-  if (!(parameters->power_mode >= 0 && parameters->power_mode <= 2
-        && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
-        && parameters->suppress_only >= 0 && parameters->suppress_only <= 1)) {
-    log_fatal("physics_3pcf: unknown alignment or baryon convention");
-    exit(1);
-  }
-  if (!(parameters->operator_component >= 0
-        && parameters->operator_component <= 4
-        && parameters->intrinsic_legs >= -1
-        && parameters->intrinsic_legs <= 7)) {
-    log_fatal("physics_3pcf: operator_component must be 0..4 and "
-      "intrinsic_legs must be -1..7");
-    exit(1);
-  }
-}
-
-
 // ---------------------------------------------------------------------------
 // ia_coefficients: the TATT amplitude coefficients at one redshift,
 // in the conventions of Gomes et al. (arXiv:2601.09133). With the
@@ -2466,7 +2425,25 @@ void physics_ia_bispectra_3pcf(
     log_fatal("physics_3pcf: invalid alignment query");
     exit(1);
   }
-  check_ia(parameters);
+  if (!(parameters && isfinite(parameters->a1)
+        && isfinite(parameters->eta1) && isfinite(parameters->a2)
+        && isfinite(parameters->eta2) && isfinite(parameters->bta)
+        && isfinite(parameters->ct) && isfinite(parameters->zpivot)
+        && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
+        && parameters->c1rho > 0.0 && isfinite(parameters->fb)
+        && isfinite(parameters->feedback_amplitude)
+        && (parameters->fb == 0.0
+            || parameters->feedback_amplitude == 0.0)
+        && parameters->power_mode >= 0 && parameters->power_mode <= 2
+        && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
+        && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
+        && parameters->operator_component >= 0
+        && parameters->operator_component <= 4
+        && parameters->intrinsic_legs >= -1
+        && parameters->intrinsic_legs <= 7)) {
+    log_fatal("physics_3pcf: invalid alignment or baryon parameters");
+    exit(1);
+  }
   triangle_physics(k1, k2, k3);
 
   const double sides[3] = {k1, k2, k3};
@@ -2499,7 +2476,25 @@ void physics_ia_same_shape_3pcf(
     log_fatal("physics_3pcf: invalid common-shape IA buffers");
     exit(1);
   }
-  check_ia(parameters);
+  if (!(parameters && isfinite(parameters->a1)
+        && isfinite(parameters->eta1) && isfinite(parameters->a2)
+        && isfinite(parameters->eta2) && isfinite(parameters->bta)
+        && isfinite(parameters->ct) && isfinite(parameters->zpivot)
+        && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
+        && parameters->c1rho > 0.0 && isfinite(parameters->fb)
+        && isfinite(parameters->feedback_amplitude)
+        && (parameters->fb == 0.0
+            || parameters->feedback_amplitude == 0.0)
+        && parameters->power_mode >= 0 && parameters->power_mode <= 2
+        && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
+        && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
+        && parameters->operator_component >= 0
+        && parameters->operator_component <= 4
+        && parameters->intrinsic_legs >= -1
+        && parameters->intrinsic_legs <= 7)) {
+    log_fatal("physics_3pcf: invalid alignment or baryon parameters");
+    exit(1);
+  }
 
   triangle_physics(sides[0], sides[1], sides[2]);
   const physics_triangle_geometry geometry = triangle_geometry(sides, 1);
@@ -2578,7 +2573,25 @@ static void field_kernel_physics(
     log_fatal("physics_3pcf: invalid source bin");
     exit(1);
   }
-  check_ia(parameters);
+  if (!(parameters && isfinite(parameters->a1)
+        && isfinite(parameters->eta1) && isfinite(parameters->a2)
+        && isfinite(parameters->eta2) && isfinite(parameters->bta)
+        && isfinite(parameters->ct) && isfinite(parameters->zpivot)
+        && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
+        && parameters->c1rho > 0.0 && isfinite(parameters->fb)
+        && isfinite(parameters->feedback_amplitude)
+        && (parameters->fb == 0.0
+            || parameters->feedback_amplitude == 0.0)
+        && parameters->power_mode >= 0 && parameters->power_mode <= 2
+        && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
+        && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
+        && parameters->operator_component >= 0
+        && parameters->operator_component <= 4
+        && parameters->intrinsic_legs >= -1
+        && parameters->intrinsic_legs <= 7)) {
+    log_fatal("physics_3pcf: invalid alignment or baryon parameters");
+    exit(1);
+  }
 
   const int count = model->kernel_nz;
   double* kernel = calloc1d(count);
@@ -2670,7 +2683,25 @@ physics_projection_3pcf* physics_projector_create_3pcf(
     log_fatal("physics_3pcf: missing projection model or bins");
     exit(1);
   }
-  check_ia(parameters);
+  if (!(parameters && isfinite(parameters->a1)
+        && isfinite(parameters->eta1) && isfinite(parameters->a2)
+        && isfinite(parameters->eta2) && isfinite(parameters->bta)
+        && isfinite(parameters->ct) && isfinite(parameters->zpivot)
+        && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
+        && parameters->c1rho > 0.0 && isfinite(parameters->fb)
+        && isfinite(parameters->feedback_amplitude)
+        && (parameters->fb == 0.0
+            || parameters->feedback_amplitude == 0.0)
+        && parameters->power_mode >= 0 && parameters->power_mode <= 2
+        && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
+        && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
+        && parameters->operator_component >= 0
+        && parameters->operator_component <= 4
+        && parameters->intrinsic_legs >= -1
+        && parameters->intrinsic_legs <= 7)) {
+    log_fatal("physics_3pcf: invalid alignment or baryon parameters");
+    exit(1);
+  }
   if (!(model->feedback || parameters->feedback_amplitude == 0.0)) {
     log_fatal("physics_3pcf: nonzero paired feedback needs response tables "
       "in the physical model");
@@ -3718,7 +3749,25 @@ void physics_nla_power_batch_3pcf(
   double* out                        // C(ell) [nell]
 )
 {
-  check_ia(parameters);
+  if (!(parameters && isfinite(parameters->a1)
+        && isfinite(parameters->eta1) && isfinite(parameters->a2)
+        && isfinite(parameters->eta2) && isfinite(parameters->bta)
+        && isfinite(parameters->ct) && isfinite(parameters->zpivot)
+        && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
+        && parameters->c1rho > 0.0 && isfinite(parameters->fb)
+        && isfinite(parameters->feedback_amplitude)
+        && (parameters->fb == 0.0
+            || parameters->feedback_amplitude == 0.0)
+        && parameters->power_mode >= 0 && parameters->power_mode <= 2
+        && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
+        && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
+        && parameters->operator_component >= 0
+        && parameters->operator_component <= 4
+        && parameters->intrinsic_legs >= -1
+        && parameters->intrinsic_legs <= 7)) {
+    log_fatal("physics_3pcf: invalid alignment or baryon parameters");
+    exit(1);
+  }
   if (!(model && ell && out && nell > 0)) {
     log_fatal("physics_3pcf: invalid angular power buffers");
     exit(1);

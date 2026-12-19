@@ -15,6 +15,30 @@
 
 #include "log.c/src/log.h"
 
+// Exact angular kernel on either side of the analytic r = 1 limit.
+static inline double ta_de2_kernel(const double r)
+{
+  double r2 = r*r, r3 = r2*r, r4 = r2*r2, r5 = r4*r, r6 = r4*r2, r7 = r6*r;
+  return r * (30. + 146*r2 - 110*r4 + 30*r6
+          + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
+}
+
+// Exact angular kernel on either side of the analytic r = 1 limit.
+static inline double mix_b_kernel(const double r)
+{
+  double r2 = r*r, r3 = r2*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4;
+  double rm1 = r2 - 1.;
+  double rm1_2 = rm1*rm1, rm1_4 = rm1_2*rm1_2;
+  return r * ((2. * r * (225. - 600.*r2 + 1198.*r4 - 600.*r6 + 225.*r8)
+          + 225. * rm1_4 * (r2 + 1.) * log(fabs(r-1.)/(r+1.))) / (20160.*r3)
+          - 29./315.*r2) / 2.;
+}
+
+int fpt_output_nodes(void)
+{
+  return (1100 + 200*Ntable.FPTboost)*Ntable.FPT_refinement;
+}
+
 // Pd1p3(k), the one-loop correlator of the density with the third-order
 // bias operator (FPTBIAS_D1P3 in FPTbias.tab, filled by get_FPT_bias).
 // A fixed table: it does not change with cosmology.
@@ -392,7 +416,7 @@ void get_FPT_bias(void)
 {
   const double tab_d1d3_dlnk =
       (tab_d1d3_lnkmax - tab_d1d3_lnkmin) / tab_d1d3_Nk;
-  const int NTAB = 8; // FPTbias.tab rows: 5 spectra, Pd1p3, k, P_lin
+  const int NTAB = FPTBIAS_NROWS; // FPTbias.tab rows: 5 spectra, Pd1p3, k, P_lin
   static double** Fy = NULL;           // per-term FFTLog outputs [NTERMS][N_int]
   static double** regrid_coeff = NULL;  // fpt_regrid spline scratch [5][N_int]
   static fastpt_config config;          // FFTLog padding/window setup
@@ -460,7 +484,7 @@ void get_FPT_bias(void)
     FPTbias.k_cutoff = 1.0e+4;
     // the output grid: FPT_refinement = r multiplies its intervals over
     // the fixed k range, so the r = 1 nodes stay nodes of every finer grid
-    FPTbias.N        = (1100 + 200 * Ntable.FPTboost) * Ntable.FPT_refinement;
+    FPTbias.N        = fpt_output_nodes();
     // internal (convolution) grid, rounded up to even (the FFTLog engine
     // requires it); == N makes tab_int alias tab (the exact single-grid
     // path)
@@ -875,10 +899,10 @@ static void fpt_kaiser_compute(
     }
     const double k3 = exp(3.0*lnk);
     // the factor 2 doubles the half domain
-    out[0][i] = 2.0*k3/(392.0*PI2)*s22dt;
-    out[1][i] = 2.0*k3/(392.0*PI2)*s22tt;
-    out[2][i] = 0.5*k3*P[i]/(252.0*4.0*PI2)*s13d;
-    out[3][i] = 0.5*k3*P[i]/(84.0*4.0*PI2)*s13t;
+    out[FPTKAISER_P22_DT][i] = 2.0*k3/(392.0*PI2)*s22dt;
+    out[FPTKAISER_P22_TT][i] = 2.0*k3/(392.0*PI2)*s22tt;
+    out[FPTKAISER_P13_D][i] = 0.5*k3*P[i]/(252.0*4.0*PI2)*s13d;
+    out[FPTKAISER_P13_T][i] = 0.5*k3*P[i]/(84.0*4.0*PI2)*s13t;
   }
   free(lnP);
   free(cP);
@@ -926,8 +950,8 @@ static void fpt_kaiser_compute(
 // ---------------------------------------------------------------------------
 void get_FPT_kaiser(void)
 {
-  const int NTAB = 6;     // FPTkaiser.tab rows: 4 templates, k, P_lin
-  const int NTEMPL = 4;   // the templates, rows 0..3
+  const int NTAB = FPTKAISER_NROWS;     // FPTkaiser.tab rows: 4 templates, k, P_lin
+  const int NTEMPL = FPTKAISER_NSPECTRA;   // the templates, rows 0..3
   const int NX = 32;      // Gauss-Legendre nodes of the P22 x integral
   const int NPD = 680;    // internal nodes over the 6.8 decades: 100/decade
   const int UPSAMPLE = 4; // output nodes per internal node
@@ -989,20 +1013,20 @@ void get_FPT_kaiser(void)
     // the internal grid: k nodes and P_lin at a = 1, the quadrature input
     #pragma omp parallel for schedule(static)
     for (long i=0; i<Nk; i++) {
-      tab_int[4][i] = exp(lnkmin + i*dlnk);
-      tab_int[5][i] = p_lin(tab_int[4][i], 1.0);
+      tab_int[FPTKAISER_K][i] = exp(lnkmin + i*dlnk);
+      tab_int[FPTKAISER_PLIN][i] = p_lin(tab_int[FPTKAISER_K][i], 1.0);
     }
 
     // the quadrature: the four templates on the internal grid
-    fpt_kaiser_compute((int) Nk, lnkmin, dlnk, tab_int[5], NX, xg, wg,
+    fpt_kaiser_compute((int) Nk, lnkmin, dlnk, tab_int[FPTKAISER_PLIN], NX, xg, wg,
                        tab_int);
 
     // the output grid: k and P_lin on N nodes; fpt_regrid then fills the
     // four template rows by spline interpolation
     #pragma omp parallel for schedule(static)
     for (long i=0; i<Nout; i++) {
-      FPTkaiser.tab[4][i] = exp(lnkmin + i*lnspan/Nout);
-      FPTkaiser.tab[5][i] = p_lin(FPTkaiser.tab[4][i], 1.0);
+      FPTkaiser.tab[FPTKAISER_K][i] = exp(lnkmin + i*lnspan/Nout);
+      FPTkaiser.tab[FPTKAISER_PLIN][i] = p_lin(FPTkaiser.tab[FPTKAISER_K][i], 1.0);
     }
     const int rows[4] = {0, 1, 2, 3};
     fpt_regrid(tab_int, Nk, FPTkaiser.tab, Nout, rows, NTEMPL, regrid_coeff,
@@ -1042,7 +1066,7 @@ enum {
 // bounds how many (J1, J2, Jk) combinations each term can produce.
 // Summing over all input terms gives the total upper bound.
 // ---------------------------------------------------------------------------
-static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
+static int Nmax_from_terms(int N, const int (*terms)[NCOLS]) {
   int Nmax = 0;
   for (int i = 0; i < N; i++) {
     // assumed terms layout: {alpha, beta, l1, l2, l} -> columns 0..4
@@ -1124,7 +1148,7 @@ static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
 // ---------------------------------------------------------------------------
 void get_FPT_IA(void)
 {
-  const int NTAB = 12; // FPTIA.tab rows: 10 spectra, k, P_lin
+  const int NTAB = FPTIA_NROWS; // FPTIA.tab rows: 10 spectra, k, P_lin
   static double *Fy_flat = NULL;        // contiguous per-term FFTLog outputs
   static double **Fy_ptrs = NULL;       // row pointers into Fy_flat
   static double** regrid_coeff = NULL;  // fpt_regrid spline scratch [10][N_int]
@@ -1147,7 +1171,7 @@ void get_FPT_IA(void)
     FPTIA.k_cutoff = 1.0e+4;
     FPTIA.sigma4   = 0.0;
     // the output grid, refined as in get_FPT_bias
-    FPTIA.N        = (1100 + 200 * Ntable.FPTboost) * Ntable.FPT_refinement;
+    FPTIA.N        = fpt_output_nodes();
     // internal (convolution) grid, rounded up to even (the FFTLog engine
     // requires it); == N makes tab_int alias tab (the exact single-grid
     // path)
@@ -1222,7 +1246,7 @@ void get_FPT_IA(void)
     // -------------------------------------------------------------------------
     // Group 0: IA_tt E-mode, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_tt_E[][NCOLS] = {
+    static const int terms_tt_E[][NCOLS] = {
       {0, 0, 0, 0, 0},
       {0, 0, 2, 0, 0},
       {0, 0, 4, 0, 0},
@@ -1236,7 +1260,7 @@ void get_FPT_IA(void)
       {0, 0, 0, 0, 4},
     };
 
-    double coeff_tt_E[] = {
+    static const double coeff_tt_E[] = {
       2*(16./81.),   2*(713./1134.), 2*(38./315.),
       2*(95./162.),  2*(-107./60.),  2*(-19./15.),
       2*(239./756.), 2*(11./9.),     2*(19./27.),
@@ -1246,7 +1270,7 @@ void get_FPT_IA(void)
     // -------------------------------------------------------------------------
     // Group 1: IA_tt B-mode, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_tt_B[][NCOLS] = {
+    static const int terms_tt_B[][NCOLS] = {
       {0, 0, 0, 0, 0},
       {0, 0, 2, 0, 0},
       {0, 0, 4, 0, 0},
@@ -1259,7 +1283,7 @@ void get_FPT_IA(void)
       {0, 0, 1, 1, 3},
     };
 
-    double coeff_tt_B[] = {
+    static const double coeff_tt_B[] = {
       2*(-41./405.), 2*(-298./567.), 2*(-32./315.),
       2*(-40./81.),  2*(59./45.),    2*(16./15.),
       2*(-2./9.),    2*(-20./27.),   2*(-16./27.),
@@ -1269,31 +1293,31 @@ void get_FPT_IA(void)
     // -------------------------------------------------------------------------
     // Group 2: IA_ta deltaE1, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_ta_dE1[][NCOLS] = {
+    static const int terms_ta_dE1[][NCOLS] = {
       { 0,  0, 0, 2, 0},
       { 0,  0, 0, 2, 2},
       { 1, -1, 0, 2, 1},
       {-1,  1, 0, 2, 1},
     };
 
-    double coeff_ta_dE1[] = {2*(17./21.), 2*(4./21.), 1., 1.};
+    static const double coeff_ta_dE1[] = {2*(17./21.), 2*(4./21.), 1., 1.};
 
     // -------------------------------------------------------------------------
     // Group 3: IA_ta 0E0E, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_ta_0E0E[][NCOLS] = {
+    static const int terms_ta_0E0E[][NCOLS] = {
       {0, 0, 0, 0, 0},
       {0, 0, 2, 0, 0},
       {0, 0, 2, 2, 0},
       {0, 0, 0, 4, 0},
     };
 
-    double coeff_ta_0E0E[] = {29./90., 5./63., 19./18., 19./35.};
+    static const double coeff_ta_0E0E[] = {29./90., 5./63., 19./18., 19./35.};
 
     // -------------------------------------------------------------------------
     // Group 4: IA_ta 0B0B, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_ta_0B0B[][NCOLS] = {
+    static const int terms_ta_0B0B[][NCOLS] = {
       {0, 0, 0, 0, 0},
       {0, 0, 2, 0, 0},
       {0, 0, 2, 2, 0},
@@ -1301,12 +1325,12 @@ void get_FPT_IA(void)
       {0, 0, 1, 1, 1},
     };
 
-    double coeff_ta_0B0B[] = {2./45., -44./63., -8./9., -16./35., 2.};
+    static const double coeff_ta_0B0B[] = {2./45., -44./63., -8./9., -16./35., 2.};
 
     // -------------------------------------------------------------------------
     // Group 5: IA_mix A, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_mix_A[][NCOLS] = {
+    static const int terms_mix_A[][NCOLS] = {
       { 0,  0, 0, 0, 0},
       { 0,  0, 2, 0, 0},
       { 0,  0, 0, 0, 2},
@@ -1322,7 +1346,7 @@ void get_FPT_IA(void)
       { 1, -1, 0, 0, 3},
     };
 
-    double coeff_mix_A[] = {
+    static const double coeff_mix_A[] = {
       2*(-31./210.), 2*(-34./63.), 2*(-47./147.), 2*(-8./63.),
       2*(93./70.),   2*(6./35.),   2*(-8./245.),
       2*(-3./10.),   2*(-1./3.),   2*(1./2.),
@@ -1332,7 +1356,7 @@ void get_FPT_IA(void)
     // -------------------------------------------------------------------------
     // Group 6: IA_mix D_EE, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_mix_DEE[][NCOLS] = {
+    static const int terms_mix_DEE[][NCOLS] = {
       {0, 0, 0, 0, 0},
       {0, 0, 2, 0, 0},
       {0, 0, 4, 0, 0},
@@ -1343,7 +1367,7 @@ void get_FPT_IA(void)
       {0, 0, 2, 2, 0},
     };
 
-    double coeff_mix_DEE[] = {
+    static const double coeff_mix_DEE[] = {
       2*(-43./540.), 2*(-167./756.), 2*(-19./105.), 2*(1./18.),
       2*(-7./18.),   2*(11./20.),    2*(19./20.),   2*(-19./54.)
     };
@@ -1351,7 +1375,7 @@ void get_FPT_IA(void)
     // -------------------------------------------------------------------------
     // Group 7: IA_mix D_BB, columns {alpha, beta, l1, l2, l}
     // -------------------------------------------------------------------------
-    int terms_mix_DBB[][NCOLS] = {
+    static const int terms_mix_DBB[][NCOLS] = {
       {0, 0, 0, 0, 0},
       {0, 0, 2, 0, 0},
       {0, 0, 4, 0, 0},
@@ -1362,7 +1386,7 @@ void get_FPT_IA(void)
       {0, 0, 2, 2, 0},
     };
 
-    double coeff_mix_DBB[] = {
+    static const double coeff_mix_DBB[] = {
       2*(13./135.), 2*(86./189.), 2*(16./105.), 2*(2./9.),
       2*(4./9.),    2*(-13./15.), 2*(-4./5.),   2*(8./27.)
     };
@@ -1622,10 +1646,7 @@ void get_FPT_IA(void)
     const double dL = log(k[1] / k[0]);  // log-spacing of k grid
     const long Ncut = floor(3. / dL);     // exact/asymptotic switch index
   
-    double* exps = malloc(sizeof(double) * (size_t)(2*Nk - 1));
-    if (NULL == exps) {
-      log_fatal("malloc failed"); exit(1);
-    }
+    double* exps = (double*) malloc1d(2*Nk - 1);
     for (int i = 0; i < 2*Nk-1; i++) {
       // Precompute r = k'/k ratios for all convolution offsets
       exps[i] = exp(-dL * (i - Nk + 1));
@@ -1673,10 +1694,7 @@ void get_FPT_IA(void)
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     {
-      double* f = malloc(sizeof(double) * (size_t)(2*Nk - 1));
-      if (NULL == f) {
-        log_fatal("malloc failed"); exit(1);
-      }
+      double* f = (double*) malloc1d(2*Nk - 1);
 
       int i;
 
@@ -1690,19 +1708,13 @@ void get_FPT_IA(void)
 
       // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
       for ( ; i < Nk-1; i++) {
-        double r = exps[i];
-        double r2 = r*r, r3 = r2*r, r4 = r2*r2, r5 = r4*r, r6 = r4*r2, r7 = r6*r;
-        f[i] = r * (30. + 146*r2 - 110*r4 + 30*r6
-                + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
+        f[i] = ta_de2_kernel(exps[i]);
       }
 
       // Region 3: r ~ 1, above midpoint (the same exact formula,
       // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
-        double r = exps[i];
-        double r2 = r*r, r3 = r2*r, r4 = r2*r2, r5 = r4*r, r6 = r4*r2, r7 = r6*r;
-        f[i] = r * (30. + 146*r2 - 110*r4 + 30*r6
-                + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
+        f[i] = ta_de2_kernel(exps[i]);
       }
 
       // Region 4: r << 1 (asymptotic expansion for small r)
@@ -1728,10 +1740,7 @@ void get_FPT_IA(void)
       //
       // fftconvolve_real keeps static FFTW plans and buffers, so it is not
       // thread-safe: get_FPT_IA must not run inside a parallel region.
-      double* g = malloc(sizeof(double) * (size_t)(3*Nk - 2));
-      if (NULL == g) {
-        log_fatal("malloc failed"); exit(1);
-      }
+      double* g = (double*) malloc1d(3*Nk - 2);
 
       fftconvolve_real(Pin, f, Nk, 2*Nk-1, g);
       
@@ -1780,10 +1789,7 @@ void get_FPT_IA(void)
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     {
-      double* f = malloc(sizeof(double) * (size_t)(2*Nk - 1));
-      if (NULL == f) {
-        log_fatal("malloc failed"); exit(1);
-      }
+      double* f = (double*) malloc1d(2*Nk - 1);
       int i;
 
       // Region 1: r >> 1 (asymptotic expansion for large r)
@@ -1798,25 +1804,13 @@ void get_FPT_IA(void)
       // The (r^2-1)^4 factor arises from the angular integration of the
       // IA_mix kernel; rm1_4 = (r^2 - 1)^4 is precomputed to avoid pow().
       for ( ; i < Nk-1; i++) {
-        double r = exps[i];
-        double r2 = r*r, r3 = r2*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4;
-        double rm1 = r2 - 1.;
-        double rm1_2 = rm1*rm1, rm1_4 = rm1_2*rm1_2;
-        f[i] = r * ((2. * r * (225. - 600.*r2 + 1198.*r4 - 600.*r6 + 225.*r8)
-                + 225. * rm1_4 * (r2 + 1.) * log(fabs(r-1.)/(r+1.))) / (20160.*r3)
-                - 29./315.*r2) / 2.;
+        f[i] = mix_b_kernel(exps[i]);
       }
 
       // Region 3: r ~ 1, above midpoint (the same exact formula,
       // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
-        double r = exps[i];
-        double r2 = r*r, r3 = r2*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4;
-        double rm1 = r2 - 1.;
-        double rm1_2 = rm1*rm1, rm1_4 = rm1_2*rm1_2;
-        f[i] = r * ((2. * r * (225. - 600.*r2 + 1198.*r4 - 600.*r6 + 225.*r8)
-                + 225. * rm1_4 * (r2 + 1.) * log(fabs(r-1.)/(r+1.))) / (20160.*r3)
-                - 29./315.*r2) / 2.;
+        f[i] = mix_b_kernel(exps[i]);
       }
 
       // Region 4: r << 1 (asymptotic expansion for small r)
@@ -1833,10 +1827,7 @@ void get_FPT_IA(void)
 
       // Convolve Pin with the kernel f, then extract and normalize (the
       // same linear convolution and slice g[Nk - 1 + i] as for deltaE2)
-      double* g = malloc(sizeof(double) * (size_t)(3*Nk - 2));
-      if (NULL == g) {
-        log_fatal("malloc failed"); exit(1);
-      }
+      double* g = (double*) malloc1d(3*Nk - 2);
       
       fftconvolve_real(Pin, f, Nk, 2*Nk-1, g);
       

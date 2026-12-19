@@ -42,7 +42,5 @@ void apply_cosmo2D_accuracy_boost(
     const double integration_accuracy_gs,
     const double integration_accuracy_gg
   );
-// forget the unboosted grid sizes (the initial_setup binding calls it)
-void reset_cosmo2D_accuracy_baseline();
 
 } // namespace cosmolike_interface

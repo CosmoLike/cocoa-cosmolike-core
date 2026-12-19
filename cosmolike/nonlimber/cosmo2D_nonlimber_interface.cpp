@@ -15,14 +15,9 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// The unboosted NL_Nchi and the last global accuracy boost. Both
-// apply_nonlimber_accuracy_boost (a step of the project's
-// init_accuracy_boost binding) and init_nonlimber_accuracy_boost read
-// them, so the same rule holds whichever of the two runs last.
-//
-// The baseline is captured once per setup, by the first of the two to
-// run after reset_nonlimber_accuracy_baseline, before either has scaled
-// NL_Nchi.
+// Both the local FFTLog refinement and the global accuracy boost
+// call set_nl_nchi. Capture the initial size on whichever arrives first.
+// reset_Ntable_struct restores both factors to one for each model.
 //
 // Why the grid doubles. The non-Limber engines include both ends of
 // their log chi grid, with dlnchi = log(chi_max/chi_min)/(NL_Nchi - 1).
@@ -40,31 +35,15 @@ namespace cosmolike_interface
 // combined factor at or below 1 keeps ceil(baseline * factor), as N_a
 // does.
 // ---------------------------------------------------------------------------
-static int nl_nchi_base = 0;
-static double nl_accuracy_boost = 1.0;
-
-// ---------------------------------------------------------------------------
-// Write Ntable.NL_Nchi from the baseline nl_nchi_base and the combined
-// factor f = nl_accuracy_boost * Ntable.NL_Nchi_boost:
-//   - f > 1: NL_Nchi - 1 = (baseline - 1) * m, with m = f rounded up to a
-//     power of two (nested doubling, see above);
-//   - f <= 1: NL_Nchi = ceil(baseline * f).
-//
-// Validation: m above 1024 gives critical() + exit(1).
-//
-// The callers capture the baseline before the call and own the cache
-// key: init_nonlimber_accuracy_boost redraws Ntable.random, and
-// apply_nonlimber_accuracy_boost leaves it to finalize_accuracy_boost.
-//
-// Parameters:
-//   (none; reads the two statics above and Ntable.NL_Nchi_boost)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-static void set_nl_nchi(void)
+static void set_nl_nchi()
 {
-  const double factor = nl_accuracy_boost*Ntable.NL_Nchi_boost;
+  static uint64_t seen_epoch = 0;
+  static int nl_nchi_base = 0;
+  if (seen_epoch != ntable_reset_epoch) {
+    nl_nchi_base = Ntable.NL_Nchi;
+    seen_epoch = ntable_reset_epoch;
+  }
+  const double factor = Ntable.accuracy_boost*Ntable.NL_Nchi_boost;
   if (factor > 1.0) {
     const double m = std::pow(2.0, std::ceil(std::log2(factor)));
     if (m > 1024.0) {
@@ -118,9 +97,6 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
     critical("{}: invalid nonlimber_boost = {}", fname, nonlimber_boost);
     exit(1);
   }
-  if (0 == nl_nchi_base) {
-    nl_nchi_base = Ntable.NL_Nchi;
-  }
   Ntable.NL_Nchi_boost = nonlimber_boost;
   set_nl_nchi();
   debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
@@ -134,11 +110,11 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
 // of the project's init_accuracy_boost binding.
 //
 // Captures the NL_Nchi baseline on the first call after
-// reset_nonlimber_accuracy_baseline, stores the boost, rewrites NL_Nchi
+// initial_setup, stores the boost, rewrites NL_Nchi
 // through set_nl_nchi and stores Ntable.accuracy_boost.
 //
 // Cache invalidation:
-// none here; finalize_accuracy_boost draws a new Ntable.random after
+// none here; the project binding draws a new Ntable.random after
 // every apply_*_accuracy_boost step.
 //
 // Parameters:
@@ -155,34 +131,12 @@ void apply_nonlimber_accuracy_boost(const double accuracy_boost)
     exit(1);
   }
 
-  if (0 == nl_nchi_base) {
-    nl_nchi_base = Ntable.NL_Nchi;
-  }
-  nl_accuracy_boost = accuracy_boost;
-  set_nl_nchi();
   // Above one, this boost also tightens the early-exit tolerances in
   // nonlimber/cosmo2D_nonlimber.c. The final Ntable.random update invalidates
   // the real-space spectra computed with the previous tolerances.
   Ntable.accuracy_boost = accuracy_boost;
+  set_nl_nchi();
   debug("{}: NL_Nchi = {}", "init_accuracy_boost", Ntable.NL_Nchi);
-}
-
-// ---------------------------------------------------------------------------
-// Forget the NL_Nchi baseline and the stored global boost (back to 1), so
-// the next model captures its own baseline. The project's initial_setup
-// binding calls it after initial_setup, whose reset_Ntable_struct
-// (structs.c) restores NL_Nchi and NL_Nchi_boost themselves.
-//
-// Parameters:
-//   (none)
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void reset_nonlimber_accuracy_baseline()
-{
-  nl_nchi_base = 0;
-  nl_accuracy_boost = 1.0;
 }
 
 // ---------------------------------------------------------------------------
@@ -226,22 +180,6 @@ void init_nonlimber_zmax(
     Ntable.random = RandomNumber::get_instance().get();
   }
   debug("{}: {}", fname, errends);
-}
-
-// ---------------------------------------------------------------------------
-// Return Ntable.NL_zmax, the upper redshift of the non-Limber FFTLog
-// distance grids: the value of the last init_nonlimber_zmax call, or the
-// default 4 after initial_setup (reset_Ntable_struct, structs.c).
-//
-// Parameters:
-//   (none)
-//
-// Returns:
-//   the dimensionless upper redshift
-// ---------------------------------------------------------------------------
-double get_nonlimber_zmax()
-{
-  return Ntable.NL_zmax;
 }
 
 // ---------------------------------------------------------------------------
@@ -421,34 +359,6 @@ void init_lowrank_nonlimber_gg(const int flag, const int nrank,
     return;
   }
   set_lowrank_DD_GG(flag, nrank, lmax);
-  debug("{}: {}", fname, errends);
-  return;
-}
-
-// ---------------------------------------------------------------------------
-// Switch the non-Limber galaxy clustering to the nonlinear Kaiser terms,
-// writing structs.c's use_nonlinear_kaiser_GG through
-// set_nonlinear_kaiser_GG: flag 0 = the linear Kaiser RSD rows (the
-// default, bit-identical to the code without the feature), 1 = the RSD
-// rows also carry the one-loop velocity spectra P_delta_Theta and
-// P_Theta_Theta (every gg engine: FKEM, low-rank, the cross pairs).
-// Likelihood yaml key: nonlinear_kaiser. No nuisance random is redrawn:
-// w_gg_tomo keys its cache on the flag and the Fourier path recomputes.
-//
-// Validation: flag in {0, 1}; flag = 1 refuses include_HOD_GX = 1 (both
-// in set_nonlinear_kaiser_GG, which prints the value and exits).
-//
-// Parameters:
-//   flag - 0 = linear Kaiser, 1 = nonlinear Kaiser
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void init_nonlinear_kaiser_gg(const int flag)
-{
-  static constexpr std::string_view fname = "init_nonlinear_kaiser_gg"sv;
-  debug("{}: {}", fname, errbegins);
-  set_nonlinear_kaiser_GG(flag);
   debug("{}: {}", fname, errends);
   return;
 }

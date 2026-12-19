@@ -178,7 +178,7 @@ void check_cluster_state(std::string_view fname)
 //
 // It sets them without drawing a cache key. A combined init_accuracy_boost
 // binding calls it with the other apply_* setters and then draws
-// Ntable.random once, in finalize_accuracy_boost.
+// Ntable.random once, at the end of the binding.
 //
 // Validation: every factor finite and positive, else critical() + exit(1).
 // ---------------------------------------------------------------------------

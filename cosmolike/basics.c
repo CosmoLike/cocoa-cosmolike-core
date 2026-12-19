@@ -136,11 +136,11 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
 // -----------------------------------------------------------------------------
 // What is SIMD, and what is its basic building block?
 // A normal double variable holds 1 number (64 bits).
-// A simde__m256d holds 4 doubles side-by-side (256 bits = 4 x 64).
+// A v4d holds 4 doubles side-by-side (256 bits = 4 x 64).
 //
 // Think of it as a box with 4 slots ("lanes"):
 //
-//   simde__m256d box = [ slot0 | slot1 | slot2 | slot3 ]
+//   v4d box = [ slot0 | slot1 | slot2 | slot3 ]
 //                        64 bit  64 bit  64 bit  64 bit
 //                      <----------- 256 bits ---------->
 //
@@ -151,7 +151,7 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
 //   result = [ 6.0 | 8.0 | 10.0 | 12.0 ]   (one AVX2 instruction on
 //   x86-64; two NEON instructions, one per two-lane half, on arm64)
 // -----------------------------------------------------------------------------
-double simd_horizontal_sum(simde__m256d four_lanes)
+double simd_horizontal_sum(v4d four_lanes)
 { // Takes a 4-lane register and sums all 4 values into a single double
   double tmp[4]; // Store the 4 lanes into a regular C array
   // scalar: for (int l = 0; l < 4; l++) { tmp[l] = four_lanes[l]; }
@@ -200,19 +200,21 @@ double simd_array_sum(
 {
   // setzero: all four lanes of accum_A start at 0.0; lane l collects
   // a[q + l] over the main-loop steps (scalar: sum_A[l] = 0.0)
-  simde__m256d accum_A = simde_mm256_setzero_pd();
+  v4d accum_A = simde_mm256_setzero_pd();
   // setzero: accum_B likewise; lane l collects a[q + 4 + l]
   // (scalar: sum_B[l] = 0.0)
-  simde__m256d accum_B = simde_mm256_setzero_pd();
+  v4d accum_B = simde_mm256_setzero_pd();
  
   int q = 0;
   for (; q <= n - 8; q += 8) { // Main loop: process 8 doubles per iteration
     // loadu reads a[q..q+3] into lanes 0..3 (no 32-byte alignment
     // needed; q <= n - 8 keeps this step's eight reads inside a), and
     // add_pd adds lane by lane: sum_A[l] += a[q + l], l = 0..3
-    accum_A = simde_mm256_add_pd(accum_A, simde_mm256_loadu_pd(a + q));
+    const v4d loaded_A = simde_mm256_loadu_pd(a + q);
+    accum_A = simde_mm256_add_pd(accum_A, loaded_A);
     // loadu reads a[q+4..q+7]; add_pd: sum_B[l] += a[q + 4 + l]
-    accum_B = simde_mm256_add_pd(accum_B, simde_mm256_loadu_pd(a + q + 4));
+    const v4d loaded_B = simde_mm256_loadu_pd(a + q + 4);
+    accum_B = simde_mm256_add_pd(accum_B, loaded_B);
   }
   double result = simd_horizontal_sum(accum_A) + simd_horizontal_sum(accum_B);
   for (; q < n; q++) { // Scalar tail: remaining 0-7 elements, one at a time
@@ -408,6 +410,12 @@ static inline void check_allocator_extents(const char* name, long nx,
   }
 }
 
+static inline size_t pad_to_64(size_t nbytes)
+{
+  const size_t alignment = 64;
+  return nbytes + (alignment - nbytes % alignment) % alignment;
+}
+
 void**** malloc4d(
     const long nx,  // extent of the 1st dimension
     const long ny,  // extent of the 2nd dimension
@@ -419,20 +427,20 @@ void**** malloc4d(
   check_allocator_extents("malloc4d", nx, ny, nz, nw);
 
   size_t nxp = (size_t)nx * sizeof(double***);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(double***);
 
   size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double**);
-  if (nxyp % align != 0) nxyp = nxyp + (align - nxyp % align);
+  nxyp = pad_to_64(nxyp);
   nxyp = nxyp / sizeof(double**);
 
   size_t nxyzp = (size_t)nx * (size_t)ny * (size_t)nz * sizeof(double*);
-  if (nxyzp % align != 0) nxyzp = nxyzp + (align - nxyzp % align);
+  nxyzp = pad_to_64(nxyzp);
   nxyzp = nxyzp / sizeof(double*);
 
   // each row of nw doubles, padded
   size_t nwp = (size_t)nw * sizeof(double);
-  if (nwp % align != 0) nwp = nwp + (align - nwp % align);
+  nwp = pad_to_64(nwp);
   nwp = nwp / sizeof(double);
 
   size_t nbytes = nxp * sizeof(double***) +
@@ -497,17 +505,17 @@ void*** malloc3d(
 
   // first pointer table: nx double** pointers
   size_t nxp = (size_t)nx * sizeof(double**);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(double**);
 
   // second pointer table: (size_t)nx*ny double* pointers
   size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double*);
-  if (nxyp % align != 0) nxyp = nxyp + (align - nxyp % align);
+  nxyp = pad_to_64(nxyp);
   nxyp = nxyp / sizeof(double*);
 
   // each row of nz doubles, padded
   size_t nzp = (size_t)nz * sizeof(double);
-  if (nzp % align != 0) nzp = nzp + (align - nzp % align);
+  nzp = pad_to_64(nzp);
   nzp = nzp / sizeof(double);
 
   size_t nbytes = nxp * sizeof(double**) +
@@ -552,10 +560,10 @@ void** malloc2d_int(
   const size_t align = 64;
   check_allocator_extents("malloc2d_int", nx, ny, 1, 1);
   size_t nxp = (size_t)nx * sizeof(int*);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(int*);
   size_t nyp = (size_t)ny * sizeof(int);
-  if (nyp % align != 0) nyp = nyp + (align - nyp % align);
+  nyp = pad_to_64(nyp);
   nyp = nyp / sizeof(int);
   size_t nbytes = sizeof(int*)*nxp + sizeof(int)*(size_t)nx*nyp;
   if (0 == nbytes) nbytes = align;
@@ -593,11 +601,11 @@ void** malloc2d(
   check_allocator_extents("malloc2d", nx, ny, 1, 1);
 
   size_t nxp = (size_t)nx * sizeof(double*);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp/sizeof(double*);
 
   size_t nyp = (size_t)ny * sizeof(double);
-  if (nyp % align != 0) nyp = nyp + (align - nyp % align);
+  nyp = pad_to_64(nyp);
   nyp = nyp/sizeof(double);
 
   size_t nbytes = sizeof(double*)*nxp+sizeof(double)*(size_t)nx*nyp;
@@ -634,7 +642,7 @@ void* malloc1d_int(
   check_allocator_extents("malloc1d_int", nx, 1, 1, 1);
   size_t nxp = (size_t)nx * sizeof(int);
   if (0 == nxp) nxp = align;
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   void* vec = NULL;
   if (posix_memalign(&vec, align, nxp) != 0) {
     log_fatal("array allocation failed (malloc1d_int)"); exit(EXIT_FAILURE);
@@ -659,7 +667,7 @@ void* malloc1d(
   check_allocator_extents("malloc1d", nx, 1, 1, 1);
   size_t nxp = (size_t)nx * sizeof(double);
   if (0 == nxp) nxp = align;
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   void* vec = NULL;
   if (posix_memalign(&vec, align, nxp) != 0) {
     log_fatal("array allocation failed (malloc1d)"); exit(EXIT_FAILURE);
@@ -721,7 +729,7 @@ void* malloc1d_generic(
   if (0 == nxp) {
     nxp = align;
   }
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   void* vec = NULL;
   if (posix_memalign(&vec, align, nxp) != 0) {
     log_fatal("array allocation failed (malloc1d_generic)");
@@ -789,11 +797,11 @@ void** malloc2d_fftwc(
   check_allocator_extents("malloc2d_fftwc", nx, ny, 1, 1);
 
   size_t nxp = (size_t)nx * sizeof(fftw_complex*);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(fftw_complex*);
 
   size_t nyp = (size_t)ny * sizeof(fftw_complex);
-  if (nyp % align != 0) nyp = nyp + (align - nyp % align);
+  nyp = pad_to_64(nyp);
   nyp = nyp / sizeof(fftw_complex);
 
   size_t nbytes = sizeof(fftw_complex*) * nxp +
@@ -838,7 +846,7 @@ void** malloc2d_fftwp(
   check_allocator_extents("malloc2d_fftwp", nx, ny, 1, 1);
 
   size_t nxp = (size_t)nx * sizeof(fftw_plan*);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(fftw_plan*);
 
   size_t nbytes = sizeof(fftw_plan*) * nxp +
@@ -883,7 +891,7 @@ void*** malloc2d_ptr(
   check_allocator_extents("malloc2d_ptr", nx, ny, 1, 1);
 
   size_t nxp = (size_t)nx * sizeof(double**);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(double**);
 
   size_t nbytes = sizeof(double**) * nxp +
@@ -925,11 +933,11 @@ void**** malloc3d_ptr(
   check_allocator_extents("malloc3d_ptr", nx, ny, nz, 1);
 
   size_t nxp = (size_t)nx * sizeof(double***);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(double***);
 
   size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double**);
-  if (nxyp % align != 0) nxyp = nxyp + (align - nxyp % align);
+  nxyp = pad_to_64(nxyp);
   nxyp = nxyp / sizeof(double**);
 
   size_t nbytes = sizeof(double***) * nxp +
@@ -982,15 +990,15 @@ void*** malloc3d_complex(
   check_allocator_extents("malloc3d_complex", nx, ny, nz, 1);
 
   size_t nxp = (size_t)nx * sizeof(double complex**);
-  if (nxp % align != 0) nxp = nxp + (align - nxp % align);
+  nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(double complex**);
 
   size_t s2p = (size_t)nx * (size_t)ny * sizeof(double complex*);
-  if (s2p % align != 0) s2p = s2p + (align - s2p % align);
+  s2p = pad_to_64(s2p);
   s2p = s2p / sizeof(double complex*);
 
   size_t nzp = (size_t)nz * sizeof(double complex);
-  if (nzp % align != 0) nzp = nzp + (align - nzp % align);
+  nzp = pad_to_64(nzp);
   nzp = nzp / sizeof(double complex);
 
   size_t nbytes = sizeof(double complex**) * nxp +
@@ -1615,25 +1623,30 @@ void spline2d_upsample_uniform(
     //
     // set1 copies one scalar into all four lanes: inv_dx2 = 3/dxc^2, the
     // constant 2.0 and this row's multiplier m = m_q
-    const simde__m256d vinv = simde_mm256_set1_pd(inv_dx2);
-    const simde__m256d vtwo = simde_mm256_set1_pd(2.0);
-    const simde__m256d vm = simde_mm256_set1_pd(m);
+    const v4d vinv = simde_mm256_set1_pd(inv_dx2);
+    const v4d vtwo = simde_mm256_set1_pd(2.0);
+    const v4d vm = simde_mm256_set1_pd(m);
     for (; j <= nyf - 4; j += 4) {
       // s = (t0[j] - 2.0*t1[j]) + t2[j] for columns j..j+3 (lanes 0..3),
       // the second difference at coarse x node q. loadu reads
       // tmp[q-1][j..j+3] (t0), tmp[q][j..j+3] (t1) and tmp[q+1][j..j+3]
       // (t2) without needing 32-byte alignment; mul forms 2.0*t1 (exact),
       // sub gives t0 - 2.0*t1, and add includes t2
-      const simde__m256d s = simde_mm256_add_pd(
-        simde_mm256_sub_pd(simde_mm256_loadu_pd(t0 + j),
-          simde_mm256_mul_pd(vtwo, simde_mm256_loadu_pd(t1 + j))),
-        simde_mm256_loadu_pd(t2 + j));
+      const v4d vt0 = simde_mm256_loadu_pd(t0 + j);
+      const v4d vt1 = simde_mm256_loadu_pd(t1 + j);
+      const v4d vt2 = simde_mm256_loadu_pd(t2 + j);
+      const v4d vtwot1 = simde_mm256_mul_pd(vtwo, vt1);
+      const v4d vdelta = simde_mm256_sub_pd(vt0, vtwot1);
+      const v4d s = simde_mm256_add_pd(vdelta, vt2);
       // c1[j..j+3] = (inv_dx2*s - c0[j..j+3])*m: mul forms the tail's rhs,
       // loadu reads cx[q-1][j..j+3] (c0), and sub and the second mul
       // finish the step, the same three operations as the tail's two
       // statements; storeu writes the four lanes to cx[q][j..j+3]
-      simde_mm256_storeu_pd(c1 + j, simde_mm256_mul_pd(simde_mm256_sub_pd(
-        simde_mm256_mul_pd(vinv, s), simde_mm256_loadu_pd(c0 + j)), vm));
+      const v4d vrhs = simde_mm256_mul_pd(vinv, s);
+      const v4d vc0 = simde_mm256_loadu_pd(c0 + j);
+      const v4d vdiff = simde_mm256_sub_pd(vrhs, vc0);
+      const v4d vc1 = simde_mm256_mul_pd(vdiff, vm);
+      simde_mm256_storeu_pd(c1 + j, vc1);
     }
     for (; j<nyf; j++) {
       const double rhs = inv_dx2 * (t0[j] - 2.0 * t1[j] + t2[j]);
@@ -1662,14 +1675,16 @@ void spline2d_upsample_uniform(
     double* restrict c1 = cx[q];
     int j = 0;
     // set1: this row's multiplier m = m_q in all four lanes
-    const simde__m256d vm = simde_mm256_set1_pd(m);
+    const v4d vm = simde_mm256_set1_pd(m);
     for (; j <= nyf - 4; j += 4) {
       // c1[j..j+3] = -(m*c2[j..j+3]) + c1[j..j+3], rounded as the tail
       // (see above): loadu reads cx[q+1][j..j+3] (c2) and cx[q][j..j+3]
       // (c1), fnmadd forms -(a*b) + c lane by lane, and storeu writes the
       // result back to cx[q][j..j+3] (the loads complete before the store)
-      simde_mm256_storeu_pd(c1 + j, simde_mm256_fnmadd_pd(vm,
-        simde_mm256_loadu_pd(c2 + j), simde_mm256_loadu_pd(c1 + j)));
+      const v4d vc2 = simde_mm256_loadu_pd(c2 + j);
+      const v4d vc1 = simde_mm256_loadu_pd(c1 + j);
+      const v4d updated = simde_mm256_fnmadd_pd(vm, vc2, vc1);
+      simde_mm256_storeu_pd(c1 + j, updated);
     }
     for (; j<nyf; j++) {
       c1[j] -= m * c2[j];
@@ -1693,32 +1708,37 @@ void spline2d_upsample_uniform(
     //
     // set1 copies one scalar into all four lanes: dxc, 2.0, 3.0 and the
     // tail's product 3.0*dxc (computed once, the same double)
-    const simde__m256d vdx = simde_mm256_set1_pd(dxc);
-    const simde__m256d vtwo = simde_mm256_set1_pd(2.0);
-    const simde__m256d vthree = simde_mm256_set1_pd(3.0);
-    const simde__m256d v3dx = simde_mm256_set1_pd(3.0*dxc);
+    const v4d vdx = simde_mm256_set1_pd(dxc);
+    const v4d vtwo = simde_mm256_set1_pd(2.0);
+    const v4d vthree = simde_mm256_set1_pd(3.0);
+    const v4d v3dx = simde_mm256_set1_pd(3.0*dxc);
     for (; j <= nyf - 4; j += 4) {
       // loadu reads four consecutive columns into lanes 0..3, no 32-byte
       // alignment needed: a0 = tmp[q][j..j+3], a1 = tmp[q+1][j..j+3],
       // k0 = cx[q][j..j+3], k1 = cx[q+1][j..j+3]
-      const simde__m256d a0 = simde_mm256_loadu_pd(t0 + j);
-      const simde__m256d a1 = simde_mm256_loadu_pd(t1 + j);
-      const simde__m256d k0 = simde_mm256_loadu_pd(c0 + j);
-      const simde__m256d k1 = simde_mm256_loadu_pd(c1 + j);
+      const v4d a0 = simde_mm256_loadu_pd(t0 + j);
+      const v4d a1 = simde_mm256_loadu_pd(t1 + j);
+      const v4d k0 = simde_mm256_loadu_pd(c0 + j);
+      const v4d k1 = simde_mm256_loadu_pd(c1 + j);
       // bq[j..j+3] = (a1 - a0)/dxc - (dxc*(k1 + 2.0*k0))/3.0, the tail's
       // order (C reads dxc*(..)/3.0 as (dxc*(..))/3.0): sub and div form
       // (a1 - a0)/dxc; mul gives 2.0*k0 (exact, so k1 + 2.0*k0 is the
       // same double fused or not), add k1, mul by dxc and div by 3.0 form
       // the curvature term; the outer sub combines the two, and storeu
       // writes bx[q][j..j+3]
-      simde_mm256_storeu_pd(bq + j, simde_mm256_sub_pd(
-        simde_mm256_div_pd(simde_mm256_sub_pd(a1, a0), vdx),
-        simde_mm256_div_pd(simde_mm256_mul_pd(vdx, simde_mm256_add_pd(k1,
-          simde_mm256_mul_pd(vtwo, k0))), vthree)));
+      const v4d value_difference = simde_mm256_sub_pd(a1, a0);
+      const v4d slope = simde_mm256_div_pd(value_difference, vdx);
+      const v4d double_k0 = simde_mm256_mul_pd(vtwo, k0);
+      const v4d curvature_sum = simde_mm256_add_pd(k1, double_k0);
+      const v4d scaled_curvature = simde_mm256_mul_pd(vdx, curvature_sum);
+      const v4d curvature = simde_mm256_div_pd(scaled_curvature, vthree);
+      const v4d b_value = simde_mm256_sub_pd(slope, curvature);
+      simde_mm256_storeu_pd(bq + j, b_value);
       // dq[j..j+3] = (k1 - k0)/(3.0*dxc): sub, then div by v3dx; storeu
       // writes dx3[q][j..j+3]
-      simde_mm256_storeu_pd(dq + j, simde_mm256_div_pd(
-        simde_mm256_sub_pd(k1, k0), v3dx));
+      const v4d curvature_difference = simde_mm256_sub_pd(k1, k0);
+      const v4d d_value = simde_mm256_div_pd(curvature_difference, v3dx);
+      simde_mm256_storeu_pd(dq + j, d_value);
     }
     for (; j<nyf; j++) {
       bq[j] = (t1[j] - t0[j])/dxc - dxc*(c1[j] + 2.0*c0[j])/3.0;
@@ -1755,19 +1775,21 @@ void spline2d_upsample_uniform(
     // last bit.
     //
     // set1: the offset del in all four lanes
-    const simde__m256d vdel = simde_mm256_set1_pd(del);
+    const v4d vdel = simde_mm256_set1_pd(del);
     for (; j <= nyf - 4; j += 4) {
       // h = del*dq[j..j+3] + c0[j..j+3]: loadu reads dx3[q][j..j+3] and
       // cx[q][j..j+3], and fmadd computes a*b + c lane by lane
-      const simde__m256d h = simde_mm256_fmadd_pd(vdel,
-        simde_mm256_loadu_pd(dq + j), simde_mm256_loadu_pd(c0 + j));
+      const v4d vdq = simde_mm256_loadu_pd(dq + j);
+      const v4d vc0 = simde_mm256_loadu_pd(c0 + j);
+      const v4d h = simde_mm256_fmadd_pd(vdel, vdq, vc0);
       // g = del*h + bq[j..j+3]: loadu reads bx[q][j..j+3], then fmadd
-      const simde__m256d g = simde_mm256_fmadd_pd(vdel, h,
-        simde_mm256_loadu_pd(bq + j));
+      const v4d vbq = simde_mm256_loadu_pd(bq + j);
+      const v4d g = simde_mm256_fmadd_pd(vdel, h, vbq);
       // out[j..j+3] = del*g + t0[j..j+3]: loadu reads tmp[q][j..j+3],
       // fmadd completes the Horner form, and storeu writes zf[i][j..j+3]
-      simde_mm256_storeu_pd(out + j, simde_mm256_fmadd_pd(vdel, g,
-        simde_mm256_loadu_pd(t0 + j)));
+      const v4d vt0 = simde_mm256_loadu_pd(t0 + j);
+      const v4d result = simde_mm256_fmadd_pd(vdel, g, vt0);
+      simde_mm256_storeu_pd(out + j, result);
     }
     for (; j<nyf; j++) {
       out[j] = t0[j] + del*(bq[j] + del*(c0[j] + del*dq[j])); // Horner form
@@ -1985,43 +2007,32 @@ void zero4d(double**** a, const int nx, const int ny, const int nz,
 // stored slightly below its value maps to that integer, while a
 // fractional order is truncated (1.5 -> 1).
 // ---------------------------------------------------------------------------
-void hankel_kernel_FT(
-    double x,           // Fourier-space frequency variable
-    fftw_complex* res,  // output: computed kernel value (real, imaginary)
-    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel
-                        // order mu
-    int argc            // length of arg (unused, kept for callback signature)
-  )
+static inline void hankel_kernel_ft_order(double x, fftw_complex* res,
+    double q, double mu)
 {
   fftw_complex a1, a2, g1, g2;
-
-  // arguments for complex gamma
-  const double q = arg[0];
-  const int mu = (int)(arg[1] + 0.1);
   a1[0] = 0.5 * (1.0 + mu + q);
   a2[0] = 0.5 * (1.0 + mu - q);
   a1[1] = 0.5 * x;
   a2[1] = -a1[1];
-
   cdgamma(a1, &g1);
   cdgamma(a2, &g2);
 
-  // 2^(q + ix) = 2^q exp(i x ln 2): the phase is co + i si
   const double xln2 = x * M_LN2;
   const double si = sin(xln2);
   const double co = cos(xln2);
-
-  // The Gamma ratio without a complex division:
-  //   g1/g2 = g1 conj(g2) / |g2|^2,  with g1 conj(g2) = d1 + i d2
-  // and mod = |g2|^2; pref collects the real factor 2^q / |g2|^2
-  const double d1 = g1[0] * g2[0] + g1[1] * g2[1]; // Re
-  const double d2 = g1[1] * g2[0] - g1[0] * g2[1]; // Im
+  const double d1 = g1[0] * g2[0] + g1[1] * g2[1];
+  const double d2 = g1[1] * g2[0] - g1[0] * g2[1];
   const double mod = g2[0] * g2[0] + g2[1] * g2[1];
   const double pref = exp(M_LN2 * q) / mod;
-
-  // res = pref (co + i si)(d1 + i d2)
   (*res)[0] = pref * (co * d1 - si * d2);
   (*res)[1] = pref * (si * d1 + co * d2);
+}
+
+void hankel_kernel_FT(double x, fftw_complex* res, double* arg, int argc)
+{
+  const int mu = (int)(arg[1] + 0.1);
+  hankel_kernel_ft_order(x, res, arg[0], mu);
 }
 
 // ---------------------------------------------------------------------------
@@ -2137,42 +2148,12 @@ void cdgamma(
 //
 // @see hankel_kernel_FT
 // ---------------------------------------------------------------------------
-void hankel_kernel_FT_3D(
-    double x,           // Fourier-space frequency variable
-    fftw_complex* res,  // output: computed kernel value (real, imaginary)
-    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel
-                        // order mu
-    int argc            // length of arg (unused, kept for callback signature)
-  )
+void hankel_kernel_FT_3D(double x, fftw_complex* res, double* arg, int argc)
 {
-  fftw_complex a1, a2, g1, g2;
-  double           mu;
-  double        mod, xln2, si, co, d1, d2, pref, q;
-  q = arg[0];
-  mu = arg[1];
-
-  // arguments for complex gamma
-  a1[0] = 0.5*(1.0+mu+q);
-  a2[0] = 0.5*(1.0+mu-q);
-  a1[1] = 0.5*x; a2[1]=-a1[1];
-  cdgamma(a1,&g1);
-  cdgamma(a2,&g2);
-
-  // as in hankel_kernel_FT: the phase of 2^(ix) (co, si), the Gamma ratio
-  // g1 conj(g2) / |g2|^2 (d1, d2, mod) and the real factor 2^q / |g2|^2
-  xln2 = x*M_LN2;
-  si   = sin(xln2);
-  co   = cos(xln2);
-  d1   = g1[0]*g2[0]+g1[1]*g2[1]; // Re
-  d2   = g1[1]*g2[0]-g1[0]*g2[1]; // Im
-  mod  = g2[0]*g2[0]+g2[1]*g2[1];
-  pref = exp(M_LN2*q)/mod;
-
-  (*res)[0] = pref*(co*d1-si*d2);
-  (*res)[1] = pref*(si*d1+co*d2);
+  hankel_kernel_ft_order(x, res, arg[0], arg[1]);
 }
 
-
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // FFT-friendly transform lengths.
 //

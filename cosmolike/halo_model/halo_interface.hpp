@@ -13,7 +13,4 @@ void init_ntable_halo_ia_lmax(const int halo_ia_lmax);
 // Scale the six halo grids from the unboosted sizes of this setup.
 void apply_halo_accuracy_boost(const double accuracy_boost);
 
-// Forget the captured sizes (called by the initial_setup binding).
-void reset_halo_accuracy_baseline();
-
 } // namespace cosmolike_interface

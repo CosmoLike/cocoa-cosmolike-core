@@ -77,27 +77,13 @@ void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
 }
 
 // ---------------------------------------------------------------------------
-// The unboosted sizes of the six halo grids, captured by the first
-// apply_halo_accuracy_boost after reset_halo_accuracy_baseline. A zero
-// member is captured again at the next call.
-// ---------------------------------------------------------------------------
-static struct {
-  int mass_coarse;
-  int uks_lnc;
-  int uks_lnz;
-  int nfw;
-  int na_lens;
-  int ia_na;
-} halo_base = {};
-
-// ---------------------------------------------------------------------------
 // Scale the six halo grids from the unboosted sizes of this setup:
 // size = ceil(base * accuracy_boost). Scaling from the captured base, not
 // from the current size, keeps repeated calls from compounding.
 //
 // The caller (the init_accuracy_boost binding of the project) validates
 // the boost first (validate_accuracy_boost) and bumps Ntable.random last
-// (finalize_accuracy_boost), so the tables rebuild once.
+//, so the tables rebuild once.
 //
 // Parameters:
 //   accuracy_boost - finite, positive scale factor of the grid sizes
@@ -112,51 +98,43 @@ void apply_halo_accuracy_boost(const double accuracy_boost)
     exit(1);
   }
 
-  if (0 == halo_base.mass_coarse) {
-    halo_base.mass_coarse = Ntable.N_M[NODES_COARSE];
+  // A setup captures these sizes once, before scaling any of them.
+  // Zero is a valid coarse-grid size (evaluate every dense node).
+  static uint64_t seen_epoch = 0;
+  static int base_mass_coarse = 0;
+  static int base_uks_lnc = 0;
+  static int base_uks_lnz = 0;
+  static int base_nfw = 0;
+  static int base_na_lens = 0;
+  static int base_ia_na = 0;
+  if (seen_epoch != ntable_reset_epoch) {
+    base_mass_coarse = Ntable.N_M[NODES_COARSE];
+    base_uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];
+    base_uks_lnz = Ntable.halo_uks_n[UKS_N_LNZ];
+    base_nfw = Ntable.halo_nfw_n;
+    base_na_lens = Ntable.halo_na_lens;
+    base_ia_na = Ntable.halo_ia_na;
+    seen_epoch = ntable_reset_epoch;
   }
+
   Ntable.N_M[NODES_COARSE] =
-      0 == halo_base.mass_coarse ? 0 :
-      checked_grid_nodes(halo_base.mass_coarse*accuracy_boost, 4);
+      0 == base_mass_coarse ? 0 :
+      checked_grid_nodes(base_mass_coarse*accuracy_boost, 4);
 
-  if (0 == halo_base.uks_lnc) {
-    halo_base.uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];
-  }
   Ntable.halo_uks_n[UKS_N_LNC] =
-      checked_grid_nodes(halo_base.uks_lnc*accuracy_boost, 4);
+      checked_grid_nodes(base_uks_lnc*accuracy_boost, 4);
 
-  if (0 == halo_base.uks_lnz) {
-    halo_base.uks_lnz = Ntable.halo_uks_n[UKS_N_LNZ];
-  }
   Ntable.halo_uks_n[UKS_N_LNZ] =
-      checked_grid_nodes(halo_base.uks_lnz*accuracy_boost, 4);
+      checked_grid_nodes(base_uks_lnz*accuracy_boost, 4);
 
-  if (0 == halo_base.nfw) {
-    halo_base.nfw = Ntable.halo_nfw_n;
-  }
   Ntable.halo_nfw_n =
-      checked_grid_nodes(halo_base.nfw*accuracy_boost, 4);
+      checked_grid_nodes(base_nfw*accuracy_boost, 4);
 
-  if (0 == halo_base.na_lens) {
-    halo_base.na_lens = Ntable.halo_na_lens;
-  }
   Ntable.halo_na_lens =
-      checked_grid_nodes(halo_base.na_lens*accuracy_boost, 4);
+      checked_grid_nodes(base_na_lens*accuracy_boost, 4);
 
-  if (0 == halo_base.ia_na) {
-    halo_base.ia_na = Ntable.halo_ia_na;
-  }
   Ntable.halo_ia_na =
-      checked_grid_nodes(halo_base.ia_na*accuracy_boost, 4);
-}
-
-// ---------------------------------------------------------------------------
-// Forget the captured grid sizes. The initial_setup binding of the
-// project calls it, so the next boost scales the sizes of the new setup.
-// ---------------------------------------------------------------------------
-void reset_halo_accuracy_baseline()
-{
-  halo_base = {};
+      checked_grid_nodes(base_ia_na*accuracy_boost, 4);
 }
 
 } // namespace cosmolike_interface

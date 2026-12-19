@@ -1707,7 +1707,7 @@ py::dict w_gg_scale_cuts_tomo_cpp(
 
   // the bin centers and the upper edge of the angular range, in arcmin;
   // Ntable.vt holds the range in radians
-  const double arcmin = 2.90888208665721580e-4;  // pi/10800, radians
+  const double arcmin = ARCMIN_TO_RAD;  // pi/10800, radians
   const double theta_edge = Ntable.vt[RANGE_MAX]/arcmin;
   vector theta = get_binning_real_space();
 

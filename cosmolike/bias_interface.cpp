@@ -142,7 +142,7 @@ void init_bias(vector bias_z_evol_model)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin linear galaxy bias b1 = nuisance.gb[0][i] (row layout in
+// Set the per-bin linear galaxy bias b1 = nuisance.gb[GB_B1][i] (row layout in
 // the GALAXY BIAS table at the top of this file).
 //
 // Cache invalidation:
@@ -178,9 +178,9 @@ static void set_nuisance_linear_bias(vector B1)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if(fdiff(nuisance.gb[0][i], B1(i))) {
+    if(fdiff(nuisance.gb[GB_B1][i], B1(i))) {
       cache_update = 1;
-      nuisance.gb[0][i] = B1(i);
+      nuisance.gb[GB_B1][i] = B1(i);
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -190,7 +190,7 @@ static void set_nuisance_linear_bias(vector B1)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin quadratic bias b2 = nuisance.gb[1][i] and derive the
+// Set the per-bin quadratic bias b2 = nuisance.gb[GB_B2][i] and derive the
 // coevolution tidal bias gb[2][i] = bs2 = -(4/7)(b1 - 1). Both are written
 // for every bin whose b2 or derived bs2 changed
 // (fdiff on each), so a change of b1 alone still updates bs2.
@@ -242,10 +242,10 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
     // With every b2 fixed to zero, has_b2_galaxies() still disables the
     // one-loop terms, preserving the ordinary linear-bias prediction.
     const double bs2 = (-4./7.)*(B1(i)-1.0);
-    if (fdiff(nuisance.gb[1][i], B2(i)) || fdiff(nuisance.gb[2][i], bs2)) {
+    if (fdiff(nuisance.gb[GB_B2][i], B2(i)) || fdiff(nuisance.gb[GB_BS2][i], bs2)) {
       cache_update = 1;
-      nuisance.gb[1][i] = B2(i);
-      nuisance.gb[2][i] = bs2;
+      nuisance.gb[GB_B2][i] = B2(i);
+      nuisance.gb[GB_BS2][i] = bs2;
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -255,7 +255,7 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin magnification-bias amplitude b_mag = nuisance.gb[4][i].
+// Set the per-bin magnification-bias amplitude b_mag = nuisance.gb[GB_BMAG][i].
 //
 // Cache invalidation:
 // bumps nuisance.random_galaxy_bias when any value
@@ -290,9 +290,9 @@ void set_nuisance_magnification_bias(vector B_MAG)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if(fdiff(nuisance.gb[4][i], B_MAG(i))) {
+    if(fdiff(nuisance.gb[GB_BMAG][i], B_MAG(i))) {
       cache_update = 1;
-      nuisance.gb[4][i] = B_MAG(i);
+      nuisance.gb[GB_BMAG][i] = B_MAG(i);
     }
   }
   if(1 == cache_update || 1 == force_cache_update_test) {
@@ -302,8 +302,8 @@ void set_nuisance_magnification_bias(vector B_MAG)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin third-order bias b3nl = nuisance.gb[3][i] and nonlocal
-// bias bK = nuisance.gb[5][i].
+// Set the per-bin third-order bias b3nl = nuisance.gb[GB_B3NL][i] and nonlocal
+// bias bK = nuisance.gb[GB_BK][i].
 //
 // Cache invalidation:
 // bumps nuisance.random_galaxy_bias when any value
@@ -343,13 +343,13 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if(fdiff(nuisance.gb[3][i], B3nl(i))) {
+    if(fdiff(nuisance.gb[GB_B3NL][i], B3nl(i))) {
       cache_update = 1;
-      nuisance.gb[3][i] = B3nl(i);
+      nuisance.gb[GB_B3NL][i] = B3nl(i);
     }
-    if(fdiff(nuisance.gb[5][i], BK(i))) {
+    if(fdiff(nuisance.gb[GB_BK][i], BK(i))) {
       cache_update = 1;
-      nuisance.gb[5][i] = BK(i);
+      nuisance.gb[GB_BK][i] = BK(i);
     }
   }
 
@@ -384,8 +384,8 @@ void set_nuisance_bias_fastpt(
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin quadratic bias b2 = nuisance.gb[1][i] and the tidal
-// bias bs2 = nuisance.gb[2][i] as given, with no co-evolution tie.
+// Set the per-bin quadratic bias b2 = nuisance.gb[GB_B2][i] and the tidal
+// bias bs2 = nuisance.gb[GB_BS2][i] as given, with no co-evolution tie.
 //
 // set_nuisance_nonlinear_bias derives bs2 from b1 through the
 // co-evolution relation bs2 = -(4/7)(b1 - 1). A model whose tidal bias
@@ -458,10 +458,10 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
   // store each changed (b2, bs2) pair, rows 1 and 2
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (fdiff(nuisance.gb[1][i], B2(i)) || fdiff(nuisance.gb[2][i], BS2(i))) {
+    if (fdiff(nuisance.gb[GB_B2][i], B2(i)) || fdiff(nuisance.gb[GB_BS2][i], BS2(i))) {
       cache_update = 1;
-      nuisance.gb[1][i] = B2(i);
-      nuisance.gb[2][i] = BS2(i);
+      nuisance.gb[GB_B2][i] = B2(i);
+      nuisance.gb[GB_BS2][i] = BS2(i);
     }
   }
 
@@ -498,7 +498,7 @@ void set_nuisance_bias_fastpt_tidal(vector B1, vector B2, vector BS2,
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin redshift-space counterterm alpha_2 = nuisance.gb[6][i]
+// Set the per-bin redshift-space counterterm alpha_2 = nuisance.gb[GB_ALPHA2][i]
 // (galpha2 in bias.c states the convention, that of Maus et al. 2024,
 // arXiv:2404.07312; cosmo2D.c projects the term).
 //
@@ -545,9 +545,9 @@ void set_nuisance_bias_alpha2(vector A2)
       exit(1);
     }
     const double alpha2 = A2(i)/coverH0_squared;
-    if (fdiff(nuisance.gb[6][i], alpha2)) {
+    if (fdiff(nuisance.gb[GB_ALPHA2][i], alpha2)) {
       cache_update = 1;
-      nuisance.gb[6][i] = alpha2;
+      nuisance.gb[GB_ALPHA2][i] = alpha2;
     }
   }
 
@@ -560,7 +560,7 @@ void set_nuisance_bias_alpha2(vector A2)
 
 // ---------------------------------------------------------------------------
 // Set the per-bin orientation-dependent selection coefficient
-// A_sel = nuisance.gb[7][i] (gsel in bias.c states the convention, that
+// A_sel = nuisance.gb[GB_ASEL][i] (gsel in bias.c states the convention, that
 // of Hirata 2009, arXiv:0903.4929; cosmo2D.c projects the term).
 //
 // A_sel is dimensionless. A_sel = 0 in every bin switches the term off:
@@ -599,9 +599,9 @@ void set_nuisance_bias_selection(vector ASEL)
       critical(errnance2, fname, i, errnance);
       exit(1);
     }
-    if (fdiff(nuisance.gb[7][i], ASEL(i))) {
+    if (fdiff(nuisance.gb[GB_ASEL][i], ASEL(i))) {
       cache_update = 1;
-      nuisance.gb[7][i] = ASEL(i);
+      nuisance.gb[GB_ASEL][i] = ASEL(i);
     }
   }
 

@@ -42,9 +42,7 @@ void set_bias_PS(
   );
 
 // Set the FAST-PT internal fraction and output grid boost from the global
-// accuracy_boost; the caller bumps Ntable.random (finalize_accuracy_boost).
-// reset_pt_cfastpt_accuracy_baseline forgets the captured baseline.
+// accuracy_boost; the caller bumps Ntable.random.
 void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost);
-void reset_pt_cfastpt_accuracy_baseline();
 
 } // namespace cosmolike_interface

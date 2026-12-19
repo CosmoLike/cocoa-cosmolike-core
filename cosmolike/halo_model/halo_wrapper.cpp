@@ -96,13 +96,6 @@ namespace cosmolike_interface
 // Returns:
 //   b(nu), dimensionless
 // ---------------------------------------------------------------------------
-double hb1nu_cpp(
-    const double nu,  // peak height
-    const double a    // scale factor
-  )
-{
-  return hb1nu(nu, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -129,13 +122,6 @@ double hb1nu_cpp(
 // Returns:
 //   f(nu), dimensionless (per unit nu)
 // ---------------------------------------------------------------------------
-double fnu_cpp(
-    const double nu,  // peak height
-    const double a    // scale factor
-  )
-{
-  return fnu(nu, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -159,13 +145,6 @@ double fnu_cpp(
 // Returns:
 //   c(m), dimensionless
 // ---------------------------------------------------------------------------
-double conc_cpp(
-    const double m,          // halo mass in M_sun/h
-    const double a          // scale factor
-  )
-{
-  return conc(m, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -190,13 +169,6 @@ double conc_cpp(
 // Returns:
 //   d ln nu/d ln M at fixed a, dimensionless
 // ---------------------------------------------------------------------------
-double dlognudlogm_cpp(
-    const double M,  // halo mass in M_sun/h
-    const double a   // scale factor
-  )
-{
-  return dlognudlogm(M, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -236,12 +208,6 @@ double dlognudlogm_cpp(
 // Returns:
 //   bias_norm(a), dimensionless
 // ---------------------------------------------------------------------------
-double bias_norm_cpp(
-    const double a   // scale factor
-  )
-{
-  return bias_norm(a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -276,15 +242,6 @@ double bias_norm_cpp(
 // Returns:
 //   u(k|m), dimensionless; equals 1 at k = 0
 // ---------------------------------------------------------------------------
-double u_nfw_c_cpp(
-    const double c,   // concentration
-    const double k,   // wavenumber in (c/H0)^-1
-    const double m,   // halo mass in M_sun/h
-    const double a    // scale factor
-  )
-{
-  return u_nfw_c(c, k, m, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -326,17 +283,6 @@ double u_nfw_c_cpp(
 // Returns:
 //   ngal in (c/H0)^-3 (multiply by coverH0^-3 for (h/Mpc)^3)
 // ---------------------------------------------------------------------------
-double ngal_cpp(
-    const int ni,     // lens bin
-    const double a    // scale factor
-  )
-{
-  if (ni < 0 || ni >= redshift.clustering_nbin) {
-    spdlog::critical("ngal_cpp: invalid bin input ni = {}", ni);
-    exit(1);
-  }
-  return ngal(ni, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -355,17 +301,6 @@ double ngal_cpp(
 // Returns:
 //   bgal, dimensionless (order unity)
 // ---------------------------------------------------------------------------
-double bgal_cpp(
-    const int ni,     // lens bin
-    const double a    // scale factor
-  )
-{
-  if (ni < 0 || ni >= redshift.clustering_nbin) {
-    spdlog::critical("bgal_cpp: invalid bin input ni = {}", ni);
-    exit(1);
-  }
-  return bgal(ni, a);
-}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -422,7 +357,10 @@ double p_gm_cpp(
     spdlog::critical("p_gm_cpp: invalid scale factor a = {}", a);
     exit(1);
   }
-  check_wavenumber("p_gm_cpp", k);
+  if (!std::isfinite(k) || !(k > 0.0)) {
+    spdlog::critical("p_gm_cpp: invalid wavenumber k = {}", k);
+    exit(1);
+  }
   if (ni < 0 || ni >= redshift.clustering_nbin) {
     spdlog::critical("p_gm_cpp: invalid bin input ni = {}", ni);
     exit(1);
@@ -456,7 +394,10 @@ arma::Col<double> p_gm_cpp(
     spdlog::critical("p_gm_cpp: invalid scale factor a = {}", a);
     exit(1);
   }
-  check_wavenumbers("p_gm_cpp", k);
+  if (k.empty() || !k.is_finite() || !arma::all(k > 0.0)) {
+    spdlog::critical("p_gm_cpp: wavenumbers must be finite and > 0");
+    exit(1);
+  }
   if (ni < 0 || ni >= redshift.clustering_nbin) {
     spdlog::critical("p_gm_cpp: invalid bin input ni = {}", ni);
     exit(1);
@@ -499,7 +440,10 @@ double p_gg_cpp(
     spdlog::critical("p_gg_cpp: invalid scale factor a = {}", a);
     exit(1);
   }
-  check_wavenumber("p_gg_cpp", k);
+  if (!std::isfinite(k) || !(k > 0.0)) {
+    spdlog::critical("p_gg_cpp: invalid wavenumber k = {}", k);
+    exit(1);
+  }
   if (ni < 0 || ni >= redshift.clustering_nbin) {
     spdlog::critical("p_gg_cpp: invalid bin input ni = {}", ni);
     exit(1);
@@ -539,7 +483,10 @@ arma::Col<double> p_gg_cpp(
     spdlog::critical("p_gg_cpp: invalid scale factor a = {}", a);
     exit(1);
   }
-  check_wavenumbers("p_gg_cpp", k);
+  if (k.empty() || !k.is_finite() || !arma::all(k > 0.0)) {
+    spdlog::critical("p_gg_cpp: wavenumbers must be finite and > 0");
+    exit(1);
+  }
   if (ni < 0 || ni >= redshift.clustering_nbin) {
     spdlog::critical("p_gg_cpp: invalid bin input ni = {}", ni);
     exit(1);
