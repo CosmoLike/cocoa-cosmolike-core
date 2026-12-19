@@ -1201,7 +1201,7 @@ def _write_family_table(
     survey,  # survey label in the table header
     family,  # one of the project's probe and IA labels
     points,  # the (seed, point) pairs of _native_points
-    distances,  # array (n_candidates, 10) of Δχ² against the reference
+    distances,  # array (n_candidates, 10) of Delta chi^2 against the reference
     seconds,  # array (n_candidates,) of times per evaluation [s]
     reference_seconds,  # time per evaluation of the reference [s]
     projection_controls,  # non-Limber controls read from the model in every trial
@@ -1216,7 +1216,7 @@ def _write_family_table(
     Arguments:
       family            = one of the project's probe and IA labels.
       points            = the (seed, point) pairs of _native_points.
-      distances         = Δχ² of each candidate (rows, candidates order) at each point (columns
+      distances         = Delta chi^2 of each candidate (rows, candidates order) at each point (columns
                           in the order printed by _native_points).
       seconds           = mean CosmoLike time per evaluation of each candidate [s].
       reference_seconds = the same for the reference.
@@ -1589,19 +1589,19 @@ def _native_at_least_floor(
 
 
 def _native_postprocessing_choice(
-    distances,  # per family: array (n_candidates, n_points) of eligible Δχ²
+    distances,  # per family: array (n_candidates, n_points) of eligible Delta chi^2
     finer_passes,  # bool array (n_candidates,): passes against the finer reference
     reference_stable,  # True when the reference agrees with the finer reference
     floor,  # loosest allowed setting (_native_mcmc_floor), key order
-    tolerance,  # Δχ² limit at every eligible broad point (0.2)
+    tolerance,  # Delta chi^2 limit at every eligible broad point (0.2)
     candidates,  # quadrature settings in the saved table row order
     families,  # family names, in the order of distances
     seeds,  # eligible seeds, in the column order of every distances array
 ):
     """Choose the postprocessing setting from the measured broad-prior errors.
 
-    The goal is Δχ² < tolerance at every broad (wide-prior) point, not a
-    zero error. The rule uses only the measured Δχ² and the fixed cost order
+    The goal is Delta chi^2 < tolerance at every broad (wide-prior) point, not a
+    zero error. The rule uses only the measured Delta chi^2 and the fixed cost order
     of _native_selection_order; timings never enter, so the same table
     always gives the same choice.
 
@@ -1611,29 +1611,29 @@ def _native_postprocessing_choice(
          configuration (_native_mcmc_floor). When the reference itself
          moves under refinement, or no candidate is eligible, the
          function stops.
-      2. An eligible candidate passes when Δχ² < tolerance at every eligible
+      2. An eligible candidate passes when Delta chi^2 < tolerance at every eligible
          point of every family.
       3. The choice is the first passing candidate in the cost order.
       4. When no candidate passes, postprocessing must bring down the
-         largest error: each eligible candidate gets the score (largest Δχ²
+         largest error: each eligible candidate gets the score (largest Delta chi^2
          over every eligible point of every family, largest per-family
-         median Δχ²). The smallest largest value wins; the median breaks a
+         median Delta chi^2). The smallest largest value wins; the median breaks a
          tie, then the earlier row of the cost order. The warning lines then
-         list, per family, every point with Δχ² >= tolerance at the chosen
+         list, per family, every point with Delta chi^2 >= tolerance at the chosen
          row.
 
     Arguments:
       distances        = list with one numpy array per family, shape (n_candidates, n_points):
-                         the Δχ² of each candidate (rows in candidates order) at each eligible
+                         the Delta chi^2 of each candidate (rows in candidates order) at each eligible
                          point.
-      finer_passes     = numpy bool array, shape (n_candidates,): True when the candidate has Δχ²
+      finer_passes     = numpy bool array, shape (n_candidates,): True when the candidate has Delta chi^2
                          < tolerance against the finer reference at every eligible point of every
                          family. Without a finer reference every entry is True.
       reference_stable = True when the reference and the finer reference agree within tolerance
                          at every eligible point.
       floor            = tuple, one value per key: the absolute level and the multipliers a
                          candidate must reach or exceed.
-      tolerance        = the Δχ² limit, u.CHI2_TOLERANCE (0.2).
+      tolerance        = the Delta chi^2 limit, u.CHI2_TOLERANCE (0.2).
       candidates       = the settings, one per row of every distances array.
       families         = the family names, in the order of distances.
       seeds            = the eligible seeds, one per column of every distances array.
@@ -1722,7 +1722,7 @@ def _native_postprocessing_choice(
             return order, passes, eligible, row, []
 
     # step 4: no row passes; postprocessing must bring down the largest
-    # error. Score each eligible row by the pair (largest Δχ² over every
+    # error. Score each eligible row by the pair (largest Delta chi^2 over every
     # eligible point of every family, largest per-family median) and keep
     # the smallest pair: the median only breaks a tie of the largest values
     chosen = None
@@ -2481,18 +2481,18 @@ def native_integration_suite(
         fiducial, every candidate with the supplied reference on the
         requested likelihood families. Each distance is
 
-            Δχ² = delta^T C^-1 delta,
+            Delta chi^2 = delta^T C^-1 delta,
 
         with delta the candidate vector minus the reference vector and C^-1
-        the masked inverse covariance of that likelihood: the χ² a model with
+        the masked inverse covariance of that likelihood: the chi^2 a model with
         the candidate setting would score against data generated with the
         reference.
 
-        A candidate passes when Δχ² < 0.2 at every eligible point of every
+        A candidate passes when Delta chi^2 < 0.2 at every eligible point of every
         likelihood. The postprocessing setting is the first passing
         candidate in a fixed cost order, fewest galaxy-rule Gauss-Legendre
         nodes first, then fewest shear-rule nodes (_native_selection_order).
-        When no candidate passes, the smallest largest Δχ² over every
+        When no candidate passes, the smallest largest Delta chi^2 over every
         likelihood is chosen (ties: the smaller largest-per-likelihood
         median, then the earlier candidate) and the table records a warning. Timings are recorded
         for information only. Ordinary defaults are validated separately on
@@ -2625,7 +2625,7 @@ def native_integration_suite(
             # the finer reference): the record states the reference's own
             # convergence
             reference_drift = []
-            # inputs of the postprocessing choice: the Δχ² of every
+            # inputs of the postprocessing choice: the Delta chi^2 of every
             # candidate at the eligible points of each family, the seeds of
             # those points, and the two checks against the finer reference
             eligible_distances = []
@@ -2745,9 +2745,9 @@ def native_integration_suite(
                 )
 
             # Selection: the first eligible candidate of the node-count
-            # order with Δχ² < tolerance at every eligible point of every
+            # order with Delta chi^2 < tolerance at every eligible point of every
             # family, or, when none passes, the eligible candidate with the
-            # smallest largest Δχ² (ties: the smaller largest-per-family
+            # smallest largest Delta chi^2 (ties: the smaller largest-per-family
             # median, then the earlier candidate), with a warning. Eligible =
             # passes against the finer reference and reaches mcmc_floor. It
             # stops when the reference is unstable or no candidate is

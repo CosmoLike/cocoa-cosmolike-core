@@ -754,6 +754,7 @@ def nonlimber_suite(
             )
 
     def test(self):
+        """Run the selected Limber versus non-Limber sweep."""
         self._run_sweep()
     test.__name__ = f"test_nonlimber_{kind}"
     test.__doc__ = (f"Limber vs non-Limber {probe}: the five checks "
@@ -975,6 +976,7 @@ def lowrank_gg_suite(
             )
 
     def test(self):
+        """Run the low-rank clustering sweep against FKEM."""
         self._run_sweep()
     test.__name__ = "test_nonlimber_lowrank_gg"
     test.__doc__ = ("FKEM vs low-rank SVD clustering: the five "
@@ -3138,11 +3140,11 @@ def fourier_ss_gs_scale_cut_suite(
 
     Split C_ell into infrared and ultraviolet contributions at k_max/D(z).
     Keep consecutive low-ell bands while |C_UV|/(|C_IR| + |C_UV|) < alpha
-    (arXiv:2603.13031). Shear uses Limber, galaxy–galaxy lensing uses either
+    (arXiv:2603.13031). Shear uses Limber, galaxy-galaxy lensing uses either
     Limber or FKEM. Each projection checks the same frozen Fourier fiducial:
 
       1. Unfiltered spectra match the data-vector path bitwise after applying
-         the source-bin shear calibration (1 + m) to galaxy–galaxy lensing.
+         the source-bin shear calibration (1 + m) to galaxy-galaxy lensing.
       2. Independently computed IR and UV parts sum to the unfiltered spectrum.
       3. With intrinsic alignments disabled, the separate NumPy Limber shear
          integral reproduces the IR spectrum on retained bands.
@@ -3156,7 +3158,7 @@ def fourier_ss_gs_scale_cut_suite(
     Arguments:
       u                = project test inputs.
       name             = public test class name.
-      example          = frozen Fourier cosmic-shear and galaxy–galaxy lensing
+      example          = frozen Fourier cosmic-shear and galaxy-galaxy lensing
                          configuration.
       output_directory = optional destination for native cut grids and configuration.
 

@@ -1530,7 +1530,7 @@ def build_nz_cache_tests(ci):
           preparation_factor = constant cells per input cell of the Akima
                                reconstruction (3, 5 or 7).
           tmp_path           = a new empty folder for the histogram file
-                               (pytest fixture).
+                               (pytest-provided setup).
 
         Side effects:
           changes the OpenMP thread count and the redshift tables of the

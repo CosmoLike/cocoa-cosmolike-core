@@ -277,7 +277,7 @@ def initialize_forecast(
                     tables and core accuracy; gaussian is the optional Gaussian
                     IA model (see gaussian_model). lens_photoz_stretch, when
                     present, supplies the per-bin width factors required by the
-                    DESxPlanck and DES cluster setters.
+                    DES x Planck, DES Y6 and DES cluster setters.
         project   = project directory, a Path or string.
 
     Returns:
@@ -402,9 +402,9 @@ def initialize_forecast(
         "omegan2",
         "lnP_linear_cb",
     )
-    # zip pairs each name with the array in the same position, and dict
-    # turns those pairs into a mapping. A cubic spline in log10(k) splits
-    # each CAMB k interval into power_refinement intervals; z nodes stay.
+    # zip pairs each name with the corresponding CAMB array. dict
+    # stores those pairs so the spline can refine the k intervals while
+    # leaving the z nodes in place.
     tables = refine_power_tables(
         tables=dict(zip(names, arrays)),
         refinement=settings["power_refinement"],
@@ -491,8 +491,8 @@ def initialize_forecast(
     set_gaussian_model(interface=interface, settings=settings)
     interface.set_nuisance_shear_photoz(bias=source_zero)
 
-    # The DESxPlanck and DES cluster setters require a stretch argument;
-    # the other projects' setters accept only the photo-z shift.
+    # The DES x Planck, DES Y6 and DES cluster setters need stretch;
+    # other projects accept only the photo-z shift.
     if "lens_photoz_stretch" in settings:
         interface.set_nuisance_clustering_photoz(
             bias=lens_zero,

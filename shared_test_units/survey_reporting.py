@@ -1405,7 +1405,7 @@ def run_cost(
 # Summarize paired broad-point accuracy and component costs for a survey run.
 #
 # The accuracy scan saves 25 focused and 25 broad joint parameter points per
-# probe. Its finer prediction at every point is the fixed target for Δχ²,
+# probe. Its finer prediction at every point is the fixed target for Delta chi^2,
 # computed with the full masked inverse covariance. This module evaluates the
 # chosen MCMC and postprocessing settings again at each broad point, on the
 # same MPI rank, and checks those scores against the scan. A focused point
@@ -1505,7 +1505,7 @@ def _score_pair(
       precision = full inverse covariance of the masked data vector.
 
     Returns:
-      List of dictionaries in original row order with Δχ² and seconds.
+      List of dictionaries in original row order with Delta chi^2 and seconds.
 
     Raises:
       ValueError if a vector, score or time differs from its required form.
@@ -1551,7 +1551,7 @@ def _summaries(
       broad = mapping of selected and postprocessing measured rows.
 
     Returns:
-      JSON-compatible dictionary with median and maximum Δχ², per-row gain,
+      JSON-compatible dictionary with median and maximum Delta chi^2, per-row gain,
       mean component seconds and median paired cost ratios.
     """
     from . import survey_driver as accuracy

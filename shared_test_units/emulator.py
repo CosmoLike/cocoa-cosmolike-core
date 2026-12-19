@@ -792,7 +792,7 @@ def _sigma8_window_model(
 
 @contextmanager
 def _fisher_window_checks(
-    settings,  # Fisher reference settings, including the optional σ8 window
+    settings,  # Fisher reference settings, including the optional sigma8 window
     run,  # forecast inputs and worker rank
     phase,  # broad or focused
 ):
@@ -1998,7 +1998,7 @@ def _finish_fisher_calibration(
     single_step,  # True for the cheap test
     window_discarded,  # broad draws outside the sigma8 window, or None
     start,  # perf_counter value at the start of the calibration
-    window_batch,  # ordered σ8 checks of focused points, or None
+    window_batch,  # ordered sigma8 checks of focused points, or None
 ):
     """Write the FoM verdict and optional Fisher reference on rank zero.
 
@@ -2065,7 +2065,7 @@ def _save_fisher_reference(
     destination,  # the calibration's fisher/ folder
     single_step,  # True for the cheap test
     window_discarded,  # broad draws outside the sigma8 window, or None
-    window_batch,  # ordered σ8 checks of focused points, or None
+    window_batch,  # ordered sigma8 checks of focused points, or None
 ):
     """Draw focused points and save this calibration's Fisher reference.
 

@@ -1267,7 +1267,7 @@ def build_nonlimber_checks(u, ci, bias, likelihood):
             center=center,
         )
         with model:
-            # Orders below 249 enter the Bessel table; 249–251 straddle the splice.
+            # Orders below 249 enter the Bessel table; 249-251 straddle the splice.
             cap = bias.STUDY_CAP
             ells = np.array([100., cap - 2., cap - 1., float(cap), cap + 1.])
             for observable in ("spectrum", "angular correlation"):
@@ -1365,7 +1365,7 @@ def build_nonlimber_checks(u, ci, bias, likelihood):
 
         Arguments:
           tmp_path = a new empty folder for this test. pytest passes it
-                     because the argument has this name (a pytest fixture).
+                     because the argument has this name (a pytest-provided setup).
         """
         import numpy as np
 
@@ -1428,7 +1428,7 @@ def build_nonlimber_checks(u, ci, bias, likelihood):
         """Report mode writes no yaml; --from-report applies it or refuses an edited file.
 
         Arguments:
-          tmp_path = a new empty folder for this test (pytest fixture).
+          tmp_path = a new empty folder for this test (pytest-provided setup).
         """
         from .survey_reporting import apply_report, apply_settings
 
@@ -1510,7 +1510,7 @@ def build_nonlimber_checks(u, ci, bias, likelihood):
         """Install publishes the per-cap figures; seeding never copies them.
 
         Arguments:
-          tmp_path = a new empty folder for this test (pytest fixture).
+          tmp_path = a new empty folder for this test (pytest-provided setup).
         """
         # Seeding installs only declared outputs, leaving an unrelated cap figure
         # outside the published study.
@@ -1933,9 +1933,9 @@ def _check_joint_score(
     label,  # pair of numerical settings
     row,  # one-based point number
 ):
-    """Reject invalid Δχ² before saving or reusing the joint comparison.
+    """Reject invalid Delta chi^2 before saving or reusing the joint comparison.
 
-    Arguments: value = Δχ² for the named comparison and point.
+    Arguments: value = Delta chi^2 for the named comparison and point.
     Returns: None for a finite, nonnegative distance.
     Raises: ValueError if the prediction or inverse covariance is inconsistent.
     """

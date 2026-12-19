@@ -32,7 +32,7 @@ Follow rank_cpus and run_worker for the CPU masks at startup and launch.
 run_rank_command forwards scripts and modules to that interpreter. For a
 placement failure, follow preflight through check and run_rank to measure,
 which probes the parent and child OpenMP teams. The pytest helpers group
-tests by fixture so the same rank can reuse a model.
+tests by shared test setup so the same rank can reuse a model.
 """
 
 import os
@@ -329,12 +329,11 @@ def run_worker(
 # evaluating any model twice.
 #
 # Tests move in groups. All methods of one test class share the model
-# their class setup builds once (pytest calls that shared setup a
-# fixture; the printed group label "MPI fixture rank" keeps pytest's
-# word). A method whose factory sets mpi_independent_cost carries its
-# own work and is assigned alone. _FIXTURE_COST gives each known class a
-# fixed relative weight; the heaviest groups are placed first on the
-# least loaded rank. The weights never depend on the run's timings, so
+# their class setup builds once. The printed group label retains its
+# historical wording. A method whose factory sets mpi_independent_cost
+# carries its own work and is assigned alone. _FIXTURE_COST gives each
+# known class a fixed relative weight; the heaviest groups go first to
+# the least loaded rank. The weights never depend on the run's timings, so
 # every rank computes the same assignment and a consistency check can
 # compare the plans across ranks.
 #
@@ -430,7 +429,7 @@ class RankTimes:
                 f"teardown {phases['teardown']:.3f} s"
             )
 
-        # Counter accumulates the test phases by parent fixture. The FAST-PT sweep
+        # Counter accumulates the test phases by parent setup. The FAST-PT sweep
         # also reports its local work before ranks wait for one another.
         for parent, seconds in groups.items():
             terminalreporter.write_line(

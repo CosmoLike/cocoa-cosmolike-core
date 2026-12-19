@@ -1690,7 +1690,7 @@ def refine(
         return
 
     # Every saved configuration is rescored against the refined reference;
-    # the saved local ×1 reference survives only as its distance
+    # the saved local x1 reference survives only as its distance
     # (reference_refinement.previous_local1_to_local4_delta_chi2).
     new_cases = {}
     new_vectors = {}

@@ -916,7 +916,7 @@ def _show_point_counts(
     print(highlight_counts(f"      {sample:<16} {counts}"))
     maximum = f"{largest:.2g}"
     if float(maximum) == float(limit):
-        # Table 1 stores a rounded summary, but counts use unrounded Δχ².
+        # Table 1 stores a rounded summary, but counts use unrounded Delta chi^2.
         maximum = f"≥ {limit}" if failed else f"< {limit}"
     line = f"        Maximum Δχ² {maximum}"
     if median is not None:

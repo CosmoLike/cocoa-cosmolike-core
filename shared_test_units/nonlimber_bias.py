@@ -410,15 +410,15 @@ def _print_radial_comparison(
 
 def projection_distances(
     full,  # 50 complete survey means per engine and cap
-    sizes,  # shear, galaxy–shear, clustering and optional CMB-lensing block lengths
+    sizes,  # shear, galaxy-shear, clustering and optional CMB-lensing block lengths
     precision,  # shared masked inverse covariance of the full survey
     compare_caps=(),  # the other compared caps, each a suffix _cap<cap>
 ):
     """Score matched engine and cap pairs; verify every unaffected survey bin.
 
     Each distance uses the full survey precision. Changing the clustering engine
-    leaves both shear and galaxy–shear fixed. Raising the shared non-Limber cap
-    can change galaxy–shear as well as clustering. For each cap of
+    leaves both shear and galaxy-shear fixed. Raising the shared non-Limber cap
+    can change galaxy-shear as well as clustering. For each cap of
     compare_caps the pairs are the three engine pairs at that cap, then
     each engine at that cap against the same engine at the study cap.
     """
@@ -433,7 +433,7 @@ def projection_distances(
     for compare_cap in compare_caps:
         suffix = f"_cap{compare_cap}"
         pairs.extend((a+suffix, b+suffix, clustering_offset) for a, b in engine_pairs)
-        # The FKEM cap also controls galaxy–shear. Shear itself is invariant.
+        # The FKEM cap also controls galaxy-shear. Shear itself is invariant.
         pairs.extend((mode, mode+suffix, sizes[0]) for mode in ("fkem", "svd5", "svd16"))
     for a, b, unchanged in pairs:
         delta = full[a] - full[b]
@@ -459,7 +459,7 @@ def projection_distances(
 
 def paired_bias_distances(
     free_residual,  # FKEM minus SVD at the full input coordinates
-    zero_residual,  # FKEM minus SVD after setting only b₂ to zero
+    zero_residual,  # FKEM minus SVD after setting only b_2 to zero
     precision,  # common masked inverse covariance
 ):
     """Separate the change of the engine residual and its covariance cross term."""
@@ -521,7 +521,7 @@ def native_projection_controls(ci):
     import ctypes
 
     class LimitsPrefix(ctypes.Structure):
-        """Leading fields of structs.h’s native limits object, through the FKEM cap."""
+        """Leading fields of structs.h's native limits object, through the FKEM cap."""
 
         _fields_ = [
             ("a_min", ctypes.c_double),
@@ -751,7 +751,7 @@ class BiasStudy:
         self,
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
-        output,  # directory holding this study’s models, predictions and plots
+        output,  # directory holding this study's models, predictions and plots
         samples,  # number of logarithmically spaced wavenumber cuts
         comm=None,  # MPI communicator, or None for one process
     ):
@@ -967,9 +967,9 @@ class BiasStudy:
         self,
         u,  # project test configuration and model constructor
         mode,  # FKEM, a declared SVD rank or the refined Fisher configuration
-        gs_cap=None,  # optional independent FKEM galaxy–shear cap for an SVD run
+        gs_cap=None,  # optional independent FKEM galaxy-shear cap for an SVD run
     ):
-        """Expand the live 3×2pt model, then change only declared study controls.
+        """Expand the live 3x2pt model, then change only declared study controls.
 
         Return Cobaya settings, the named fiducial and the per-bin amplitude cuts.
         """
@@ -1150,7 +1150,7 @@ class BiasStudy:
         self,
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
-        output,  # directory holding this study’s models, predictions and plots
+        output,  # directory holding this study's models, predictions and plots
         comm,  # MPI communicator, or None for a single process
     ):
         """Verify the saved bias step checks, then build the local full-dimensional Fisher.
@@ -1368,13 +1368,13 @@ class BiasStudy:
         self,
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
-        output,  # directory holding this study’s models, predictions and plots
+        output,  # directory holding this study's models, predictions and plots
         comm=None,  # MPI communicator, or None for a single process
     ):
         """Test five-point derivatives at h and 2h; check the zero crossing.
 
         Save the six centered offsets needed for each pair of five-point derivatives.
-        Lens bin 1 crosses b₂ = 0 while the other bins keep nonzero b₂.
+        Lens bin 1 crosses b_2 = 0 while the other bins keep nonzero b_2.
         Save the symmetric residual to detect an unphysical switch.
 
         Arguments:
@@ -1477,7 +1477,7 @@ class BiasStudy:
     def point_stage(
         self,
         u,  # project test configuration and model constructor
-        output,  # directory holding this study’s models, predictions and plots
+        output,  # directory holding this study's models, predictions and plots
         comm=None,  # distribute the CAMB sigma8 cuts over these ranks
     ):
         """Keep exactly 25 joint prior draws and 25 full-dimensional Fisher draws.
@@ -1486,7 +1486,7 @@ class BiasStudy:
         its bounded covariance. The focused proposal uses that covariance at
         the original center. Thirteen rows lie inside its joint 68% region and
         twelve between its joint 68% and 95% regions (shared draw_focused_rows).
-        Both groups obey the Cobaya priors, including the amplitude–bias cuts.
+        Both groups obey the Cobaya priors, including the amplitude-bias cuts.
         """
         (
             info,
@@ -1711,7 +1711,7 @@ class BiasStudy:
         )
 
     def contour_stage(self, output):
-        """Marginalize the prior-bounded Fisher over each bias–matter-density plane."""
+        """Marginalize the prior-bounded Fisher over each bias-matter-density plane."""
         # Existing bounded points are validated before contours are derived from their
         # weighted covariance.
         from shared_test_units.fisher import (
@@ -1769,18 +1769,18 @@ class BiasStudy:
         self,
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
-        output,  # directory holding this study’s models, predictions and plots
+        output,  # directory holding this study's models, predictions and plots
         comm,  # MPI communicator, or None for a single process
         compare_caps=(),  # other matched FKEM/SVD caps at the same 50 points
         task="compare",  # all engines, paired-zero, missing ranks or mixed caps
-        gs_cap=None,  # separate galaxy–shear cap for the mixed SVD prediction
+        gs_cap=None,  # separate galaxy-shear cap for the mixed SVD prediction
     ):
         """Compare common cosmologies with FKEM, SVD rank 5, and SVD rank 16.
 
         Evaluate the requested engines and ranks, then restore the initial projection
         at the fiducial. Save vectors and precision before checking focused distances.
-        The paired-zero control retains each row’s other sampled parameters. All
-        raw b₂ values zero also disable the derived tidal and nonlinear-bias terms;
+        The paired-zero control retains each row's other sampled parameters. All
+        raw b_2 values zero also disable the derived tidal and nonlinear-bias terms;
         the residual change includes that model switch.
 
         Arguments:
@@ -2118,7 +2118,7 @@ class BiasStudy:
         self,
         u,  # project test configuration and model constructor
         ci,  # loaded project native interface for this process
-        output,  # directory holding this study’s models, predictions and plots
+        output,  # directory holding this study's models, predictions and plots
         comm=None,  # MPI communicator, or None for a single process
     ):
         """Double radial resolution at the largest discrepancy in each group."""
@@ -2252,7 +2252,7 @@ class BiasStudy:
             raise root_exception
 
     def plot_comparison(self, output):
-        """Redraw the FKEM–rank-16 comparison at each saved cap without new models."""
+        """Redraw the FKEM-rank-16 comparison at each saved cap without new models."""
         from cobaya.yaml import yaml_load_file
 
         with np.load(output / "bias_comparison.npz") as table:
@@ -2311,7 +2311,7 @@ class BiasStudy:
         lower,  # common positive lower limit of the log color scale
         svd_rank=16,  # rank of the matched clustering projection
         radial=None,  # non-Limber radial boost common to both projections
-        gs_cap=None,  # galaxy–shear limit when distinct from the clustering limit
+        gs_cap=None,  # galaxy-shear limit when distinct from the clustering limit
     ):
         """Draw each bias against matter density on its bounded Fisher marginal."""
         import matplotlib

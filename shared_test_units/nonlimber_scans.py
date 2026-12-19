@@ -656,7 +656,7 @@ class RealSettingsScan:
         stored_reference=None,  # the stored reference vector of the point, or None
     ):
         """Compare one cosmology across the projection settings on this rank."""
-        # The helper receives this scan’s evaluator so point settings are applied
+        # The helper receives this scan's evaluator so point settings are applied
         # consistently.
         return scan_helpers.scan_point(
             model=model,
@@ -913,7 +913,7 @@ class RealSettingsScan:
         camb_physics,  # dict of checked CAMB settings, completed here
         stored=None,  # reference_store entry of the sample, or None
     ):
-        """Evaluate this rank’s rows and return their scores in point order."""
+        """Evaluate this rank's rows and return their scores in point order."""
         # Local rows reuse the same point evaluator and reference checks as the
         # distributed scan.
         return scan_helpers.scan_local_points(

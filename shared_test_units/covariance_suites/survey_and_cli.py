@@ -15,8 +15,8 @@ Glossary: a covariance is a matrix of correlated observable errors. Limber
 replaces a full radial Bessel projection with a local approximation. A mask
 selects retained observable rows. YAML names the model and accuracy controls;
 the reader must reject misspellings before a long run starts. ``tmp_path``
-is a private output folder supplied by pytest, and a fixture supplies a
-test with setup data when it names that fixture as an argument.
+is a private output folder supplied by pytest. A named setup supplies its
+data when a test declares it as an argument.
 
 With Cocoa's Python environment active, from Cocoa run a focused example::
 
@@ -357,7 +357,7 @@ def build_gaussian_limber(
       tuple, in positional order:
         1. test_resolved_levels_are_independent
         2. test_cluster_rejects_unresolved_levels_before_using_interface
-        3. native_threads: fixture that restores the entering OpenMP setting.
+        3. native_threads: test setup that restores the entering OpenMP setting.
         4. test_gaussian_and_halo_changes_stay_in_their_components
         5. test_limber_spectra_against_data_vector
     """
@@ -1085,6 +1085,7 @@ np.testing.assert_allclose(weights @ (nodes**2), 2./3., rtol=1.e-13)
             )
             np.testing.assert_array_equal(x=result, y=saved)
             def attempt():
+                """Pass a truncated right projection to the native boundary."""
                 ci.covariance_project(
                     left=left,
                     right=np.ascontiguousarray(right[:, :-1]),
@@ -2292,7 +2293,7 @@ def build_wrappers(ci):
         2. test_fourier_wrapper_matches_numpy
         3. test_wrapper_rejects_invalid_shapes_and_fields
         4. test_armadillo_axes_and_input_ownership
-        5. tables: fixture supplying input power tables for refinement checks.
+        5. tables: test setup supplying input power tables for refinement checks.
         6. test_refinement_one_preserves_every_input
         7. test_nested_natural_cubic_all_fields
         8. test_refinement_keeps_inputs_and_boost_eight_nodes
@@ -2550,6 +2551,7 @@ def build_wrappers(ci):
             invalid = dict(kwargs)
             invalid[key] = value
             def attempt():
+                """Pass invalid Gaussian Fourier inputs to the native boundary."""
                 ci.covariance_gaussian_fourier(**invalid)
             assert_aborts(attempt)
 

@@ -1282,7 +1282,7 @@ def random_models_triangle(
             ])
             title_height = 0.93
         else:
-            # The saved contour coordinates are Ωm and 10⁹ Aₛ. The
+            # The saved contour coordinates are Omegam and 10^9 A_s. The
             # other parameter plane retains the sampled galaxy biases.
             axis = axes[0][1]
             # A full-prior axis can compress the 95% contour into a few pixels.
@@ -1571,7 +1571,7 @@ def plot_native_integration(
 
     Two stacked panels share the candidate axis, which lists the
     candidates in the selection's order, from the fewest Gauss-Legendre
-    nodes to the most: the largest Δχ² over the
+    nodes to the most: the largest Delta chi^2 over the
     eligible stress points against the reference, and the percent change in CosmoLike
     evaluation time relative to each family's measured reference. Each
     likelihood keeps one color and marker per probe, filled for NLA and
@@ -1601,7 +1601,7 @@ def plot_native_integration(
     path = os.path.join(directory, "native_integration_selection.txt")
     table = np.loadtxt(fname=path, ndmin=2)
     n_families = len(families)
-    # columns: settings, max Δχ² per family, time per family, the summed
+    # columns: settings, max Delta chi^2 per family, time per family, the summed
     # time, the pass flag and the selected flag
     n_settings = len(keys)
     n_columns = n_settings + 2 * n_families + 3
@@ -2193,7 +2193,7 @@ def plot_fourier_scale_cuts(directory):
             pairs = saved["pairs"]
             largest = saved["lmax"]
             controls = json.loads(saved["settings_json"].item())
-            # Galaxy–galaxy lensing deliberately differs in this single option.
+            # Galaxy-galaxy lensing deliberately differs in this single option.
             limber = controls.pop("adopt_limber_gs")
             if (("gs_limber" == tag and 1 != limber)
                     or ("gs_fkem" == tag and 0 != limber)):

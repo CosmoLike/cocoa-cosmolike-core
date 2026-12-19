@@ -536,8 +536,9 @@ def _matter_covariance_tables(
             # pk is [2,npair]: P(K) and P(Q) for every upper-triangle pair.
             pk = np.array([linear[first], linear[second]])
             # Each worker evaluates P(|K+Q|) for two pairs at a time,
-            # so the npair-by-nangle power table never exists in full;
-            # its values and the three averages are bit-for-bit those of
+            # The shared log_magnitude table has shape [npair,nangle],
+            # while C tiles only P(|K+Q|) for two pairs at a time.
+            # Its values and the three averages are bit-for-bit those of
             # covariance_power_logk followed by covariance_tree_averages.
             angular = interface.covariance_tree_averages_logk(
                 k=np.array([k[first], k[second]]),
@@ -1241,9 +1242,10 @@ def _survey_covariance(
         nbin,
         nnode,
     )
-    # response[rows[:, 0]] picks each row's probe, [nobservable,nbin,nnode];
-    # the None axes spread one radial weight over all nbin bins, and one
-    # bin's mean signal over all radial nodes.
+    # response[rows[:, 0]] keeps each observable's probe sign and shape,
+    # [nobservable,nbin,nnode]. Pair windows weight the halo response;
+    # U_A+U_B subtracts the galaxy-count normalization of the mean.
+    # Neither factor is replaced by its absolute value.
     shell = pair_window[:, None, :]*response[rows[:, 0]]/geometry[2]**2
     shell -= pair_mean[:, None, :]*observable_signal[:, :, None]
     shell = shell.reshape(ndata, nnode)

@@ -1673,7 +1673,7 @@ def redraw(directory):
     from matplotlib.ticker import MaxNLocator
 
     # The saved column names fix the parameter order. Convert the primordial amplitude
-    # to the plotted units of 10⁹ Aₛ.
+    # to the plotted units of 10^9 A_s.
     with np.load(directory / "ee2_predictions.npz") as saved:
         names = list(saved["parameter_names"])
         omega = saved["parameters"][:, names.index("Omm")]

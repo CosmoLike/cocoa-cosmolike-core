@@ -2332,7 +2332,7 @@ def _survey_derivatives(
     project,  # survey folder
     recipe,  # experiment declared by the project
 ):
-    """Use the complete sampling model of a named fixed-ΛCDM survey case.
+    """Use the complete sampling model of a named fixed-LambdaCDM survey case.
 
     Arguments:
       project = project root containing the data-vector driver.
@@ -2384,8 +2384,8 @@ def _survey_derivatives(
 def _derivative_inputs(project):
     """Return the Highest model, its sampled center and stencil steps.
 
-    Use the survey's data-vector test ladder at the ΛCDM center. A
-    declared fixed-ΛCDM simulation retains its fixed dark energy. The
+    Use the survey's data-vector test ladder at the LambdaCDM center. A
+    declared fixed-LambdaCDM simulation retains its fixed dark energy. The
     other forecasts vary both dark-energy coordinates. Abort on a
     changed physics prescription or an active non-Limber early exit."""
     # Matched derivatives must use the Fisher stencil and disable non-Limber early exits.

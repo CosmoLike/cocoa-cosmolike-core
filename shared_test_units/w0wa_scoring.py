@@ -2048,7 +2048,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         """--reselect: the stored distances, the LCDM floor, a refused other scan.
 
         Arguments:
-          tmp_path = pytest fixture: a fresh empty folder for this test.
+          tmp_path = pytest-provided setup: a fresh empty folder for this test.
         """
         import pytest
         likelihood = {'accuracyboost': 1.0, 'internal_accuracyboost': 1.0,
@@ -2120,7 +2120,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         """The LCDM records: one selected row and one selected line, else refused.
 
         Arguments:
-          tmp_path = pytest fixture: a fresh empty folder for this test.
+          tmp_path = pytest-provided setup: a fresh empty folder for this test.
         """
         import pytest
         native = tmp_path / 'native_integration_selection.txt'
@@ -3705,7 +3705,7 @@ def old_record_rows(
       focused_sha = canonical SHA-256 of the current focused rows.
       broad_sha   = canonical SHA-256 of the previous broad rows in order.
       environment = launch variables, or None for the current process.
-      baseline_sha = ΛCDM MCMC setting fingerprint, or None for legacy timings.
+      baseline_sha = LambdaCDM MCMC setting fingerprint, or None for legacy timings.
 
     Raises:
       ValueError when the record holds another setting, finer reference or
@@ -3747,7 +3747,7 @@ def measure_table(
     points,  # ordered broad and focused point lists
     evaluated,  # indices that need new postprocessing predictions
     setting,  # combined postprocessing controls
-    baseline,  # ΛCDM MCMC controls used for the time ratios
+    baseline,  # LambdaCDM MCMC controls used for the time ratios
     work,  # directory of evaluation files
     mpi_comm,  # optional communicator
 ):

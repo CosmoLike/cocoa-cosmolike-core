@@ -1036,7 +1036,7 @@ def limber_spectra(
                     nfield,
                 ))
 
-        # Each batch fills rows first..last-1 (a slice end is exclusive).
+        # The slice first:last fills multipoles in order, excluding last.
         # block.get gives None both when b_spectra is absent and when its
         # value is None, as for NLA or disabled IA.
         snapshot["spectra"][first:last] = block["spectra"]
@@ -1158,9 +1158,8 @@ def gaussian_block(
     if not np.isfinite(area_sr) or not 0.0 < area_sr <= 4.0*np.pi:
         raise ValueError("area_sr must lie in (0,4*pi]")
 
-    # The four cross spectra of the two Wick pairings of an AB-by-CD
-    # block, (AC)(BD) and (AD)(BC). Unpacking assigns the four IDs to four
-    # names in order.
+    # Unpack the four field IDs in order. The Wick pairings of AB
+    # and CD are (AC)(BD) and (AD)(BC).
     (
         field_a,
         field_b,
@@ -1358,7 +1357,7 @@ def shear_gaussian(
             or not np.all(np.isfinite(noise)) or np.any(noise < 0.0)):
         raise ValueError("noise must be a finite nonnegative vector")
 
-    # np.arange excludes its stop value, so stop=ell_max+1 includes ell_max.
+    # The stop in np.arange is exclusive. Add one to include ell_max.
     ell = np.arange(
         start=2,
         stop=ell_max+1,

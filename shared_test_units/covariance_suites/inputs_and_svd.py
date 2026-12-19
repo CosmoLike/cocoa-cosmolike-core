@@ -100,7 +100,7 @@ def build_fftlog(
 
     Returns:
       tuple, in positional order:
-        1. transform_library: fixture exposing the bound native FFTLog calls.
+        1. transform_library: test setup exposing the bound native FFTLog calls.
         2. test_gaussian_bessel_integrals
         3. test_lensing_observer_endpoint
         4. CovarianceSpectra
@@ -109,7 +109,7 @@ def build_fftlog(
     def transform_library():
         """Describe the C array boundary and restore the caller's OpenMP team.
 
-        A pytest fixture: a test that names transform_library as an argument
+        A pytest setup: a test that names transform_library as an argument
         receives the value at the yield; the lines after the yield run when
         that test ends, restoring the OpenMP thread count.
 
@@ -168,7 +168,7 @@ def build_fftlog(
         """Execute twice with one workspace; outputs remain owned by NumPy.
 
         Arguments:
-          library = the transform_library fixture.
+          library = compiled library supplied by transform_library.
           chi     = log-spaced radial grid.
           radial  = 2D array [n_field, len(chi)] of radial functions f(chi).
           powers  = per field, 0 (j_l kernel) or 2 (j_l/(k chi)^2 kernel).
@@ -418,7 +418,7 @@ def build_fftlog(
 
         def compute(
             self,
-            nquad=128,  # Gauss–Legendre nodes per scale-factor panel
+            nquad=128,  # Gauss-Legendre nodes per scale-factor panel
             include_rsd=False,  # include redshift-space distortions
             linear=False,  # use the linear matter power spectrum
         ):
@@ -715,6 +715,7 @@ def build_fftlog(
                 ),
             ):
                 def attempt():
+                    """Pass invalid Limber spectrum inputs to the native boundary."""
                     self.ci.covariance_limber_spectra(
                         ell=ell,
                         a_edges=edges,
@@ -918,7 +919,7 @@ class HaloInputs:
         a,  # scale factors [na]
         k,  # wavenumbers in H0/c units [na, nk]
         edges,  # panel edges in ln(M/[Msun/h])
-        nquad,  # Gauss–Legendre nodes per mass panel
+        nquad,  # Gauss-Legendre nodes per mass panel
     ):
         """Return production I11 and pair moments, checking padded output rows.
 
@@ -978,7 +979,7 @@ class HaloInputs:
         a,  # scale factors [na]
         k,  # wavenumbers in H0/c units [na, nk]
         edges,  # panel edges in ln(M/[Msun/h])
-        nquad,  # Gauss–Legendre nodes per mass panel
+        nquad,  # Gauss-Legendre nodes per mass panel
     ):
         """Sample physical halo inputs on an independently generated NumPy rule.
 
@@ -1085,8 +1086,8 @@ class HaloInputs:
 # density-weighting (B_TA) terms, and reduces to NLA when both are zero.
 # In real space xi+ combines E + B power and xi- combines E - B, so B-mode
 # power enters the covariance with sign +1 in the (xi+, xi+) and (xi-, xi-)
-# blocks and -1 in the cross block. The survey fixture and the spectra
-# helper come from the same non-Limber fixture as the direct spectrum tests.
+# blocks and -1 in the cross block. The survey setup and the spectra
+# helper come from the same non-Limber setup as the direct spectrum tests.
 
 
 def build_ia(
@@ -1814,7 +1815,7 @@ def build_mask(
 #     T_l(k) = integral dchi W(chi) D(chi) j_l(k chi) (times the l factors
 #              of the lensing and magnification terms),
 #
-# minus its Limber value. The fixture survey builds the test survey once
+# minus its Limber value. The survey setup builds the test survey once
 # per module; spectra calls the covariance spectrum function;
 # direct_projection recomputes the correction with scipy's spherical
 # Bessel functions on an explicit k grid (no FFTLog).
@@ -1824,7 +1825,7 @@ def build_spectrum_inputs(
     ci,  # compiled survey interface
     survey_inputs,  # two-bin survey inputs
 ):
-    """Set up the common non-Limber spectrum fixture for the IA and projection tests.
+    """Share non-Limber spectra across the IA and projection tests.
 
     Arguments:
       ci = compiled survey interface.
@@ -1832,7 +1833,7 @@ def build_spectrum_inputs(
 
     Returns:
       tuple, in positional order:
-        1. survey: module-scoped fixture with panel edges and native library.
+        1. survey: module-scoped test setup with panel edges and native library.
         2. spectra: helper that evaluates all field-pair angular spectra.
     """
     # Share one initialized survey across spectrum tests so their inputs remain identical.
@@ -1840,7 +1841,7 @@ def build_spectrum_inputs(
     def survey(tmp_path_factory):
         """Prepare overlapping lenses, signed magnification and nonzero NLA.
 
-        A module-scoped pytest fixture: built once, handed to every test of
+        A module-scoped setup: built once, handed to every test of
         this module (and of test_covariance_ia.py, which imports it) that
         names survey as an argument; the lines after the yield restore the
         OpenMP thread count when the module's tests end.
@@ -1850,7 +1851,7 @@ def build_spectrum_inputs(
           the compiled library opened with ctypes, with the C signatures of
           growfac(a) and p_lin_at_a(a, k[], n, out[]) declared.
         """
-        # Keep the C library and input arrays alive for every test using this fixture.
+        # Keep the C library and input arrays alive for every test using this test setup.
         directory = tmp_path_factory.mktemp("nonlimber")/"inputs"
         survey_inputs.create_inputs(directory=directory)
         configuration = survey_inputs.initialize(ci=ci, directory=directory)
@@ -1877,7 +1878,7 @@ def build_spectrum_inputs(
         ell,  # multipoles of the requested spectra
         cutoff=0,  # upper non-Limber threshold; 0 uses only Limber
         nchi=4097,  # radial samples in the non-Limber transform
-        nquad=128,  # Gauss–Legendre nodes per radial panel
+        nquad=128,  # Gauss-Legendre nodes per radial panel
         backend=ci,  # notebook or production covariance bindings
     ):
         """Use the shared production/notebook API with RSD explicitly disabled.
@@ -2220,7 +2221,7 @@ def build_operators(
             self,
             edges,  # angular bin edges [radians]
             ell_max,  # largest multipole of the angular operators
-            nquad,  # Gauss–Legendre nodes per angular integration panel
+            nquad,  # Gauss-Legendre nodes per angular integration panel
         ):
             """Build four operators with sentinel columns after every output row.
 
@@ -2516,6 +2517,7 @@ def build_operators(
                 8193,
             ):
                 def attempt():
+                    """Pass an unsupported quadrature count to the native boundary."""
                     ci.covariance_integration_rule(nquad=count)
                 assert_aborts(attempt)
 
@@ -2650,7 +2652,7 @@ def build_operators(
 # chosen number of modes. These project-bound checks compare the compressed
 # result with direct Bessel sums, compare notebook and production bindings,
 # and run fatal native-input checks in child processes. Project test modules
-# call ``build_svd`` and publish its returned fixtures and tests to pytest.
+# call ``build_svd`` and publish its returned test setups and tests to pytest.
 
 
 def build_svd(
@@ -2667,7 +2669,7 @@ def build_svd(
 
     Returns:
       tuple, in positional order:
-        1. survey: module-scoped fixture with panel edges, library and inputs.
+        1. survey: module-scoped test setup with panel edges, library and inputs.
         2. spectra: helper that requests a selected SVD rank and multipoles.
         3. test_direct_nonlinear_gg
         4. test_signed_lens_window_cross
@@ -2680,10 +2682,10 @@ def build_svd(
     def survey(tmp_path_factory):
         """Install the overlapping two-lens survey with zero magnification.
 
-        The fixture writes one CAMB archive, initializes the compiled core,
+        The setup writes one CAMB archive, initializes the compiled core,
         and restores the caller's OpenMP thread count after this module.
         """
-        # Restore the process-wide OpenMP team after the SVD fixture finishes.
+        # Restore the process-wide OpenMP team after the SVD setup finishes.
         directory = tmp_path_factory.mktemp("svd")/"inputs"
         survey_inputs.create_inputs(directory=directory)
         configuration = survey_inputs.initialize(ci=ci, directory=directory)
@@ -3084,7 +3086,7 @@ def build_svd(
 
     @pytest.mark.parametrize(("case", "message"), rejection_messages.items())
     def test_rejected_combinations(
-        survey,  # initialized two-lens fixture
+        survey,  # initialized two-lens setup
         case,  # unsupported option selected for the child process
         message,  # expected native rejection text
     ):

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sourced inside the survey wrapper. Keep the caller’s shell unchanged.
+# Sourced inside the survey wrapper. Keep the caller's shell unchanged.
 #
 # Quick covariance checks that need no MPI and no long computation:
 # bash syntax of the end-to-end scripts, the settings check of
@@ -8,6 +8,7 @@
 # Inputs the caller provides:
 #   COVARIANCE_PROJECT = the project folder (Cocoa/projects/<name>).
 #   ROOTDIR            = the Cocoa folder (set by start_cocoa.sh).
+#   CORE               = the core repository's path for shared checks.
 # The Cocoa environment must be active, with Cocoa/ as the working
 # directory.
 #

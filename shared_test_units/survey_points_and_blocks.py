@@ -759,8 +759,8 @@ def variants(
       active        = names of retained probe blocks, using N for cluster
                       counts.
       gg_cap_source = "strict" or "lowrank" for the matched gg pair's cap.
-      extend_shear_quadrature = refine ss and ks through ×32. In a joint
-        CMB-lensing and shear vector, also refine ss through ×256.
+      extend_shear_quadrature = refine ss and ks through x32. In a joint
+        CMB-lensing and shear vector, also refine ss through x256.
 
     Returns:
       OrderedDict mapping descriptive setting labels to copied float64

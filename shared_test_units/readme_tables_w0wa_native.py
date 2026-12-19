@@ -110,7 +110,7 @@ def percent_text(fraction):
     """Return the size of a fractional change as a percentage.
 
     The number follows the delta chi2 notation (dchi2_text), so 8.7e-5
-    becomes "8.7×10⁻³%".
+    becomes "8.7x10-^3%".
 
     Arguments:
       fraction = a fractional change (0.01 = 1%).
@@ -386,7 +386,7 @@ def reference_label(
 
     Returns:
       the label, for example "Reference: integration (7, 2, 2, 2),
-      `accuracyboost` 3, ...; for 3×2pt also `lmax_nonlimber` 800 with
+      `accuracyboost` 3, ...; for 3x2pt also `lmax_nonlimber` 800 with
       both early exits off".
 
     Raises:
@@ -409,7 +409,7 @@ def reference_label(
         integrations[probe] = integration_text(integration)
         raised[probe] = raised_controls(scan=scan, name=name, path=path)
 
-    # the keys both probes raise to the same value, then the 3×2pt extras
+    # the keys both probes raise to the same value, then the 3x2pt extras
     shared = {}
     extra = {}
     for key, value in raised["3x2pt"].items():
@@ -745,7 +745,7 @@ def table_w0wa_scan_settings(records):
     reference), each with a likelihood and a camb block.
 
     Rows: the keys of SCAN_SETTING_ROWS under three section titles.
-    Columns: the ΛCDM setting, the four candidates and the reference. A
+    Columns: the LambdaCDM setting, the four candidates and the reference. A
     row of both probes shows one value when the probes agree and
     "shear / 3x2pt" when they differ (lmax).
 
@@ -929,7 +929,7 @@ def candidate_integration_text(likelihood):
       likelihood = likelihood block of a candidate setting.
 
     Returns:
-      text such as "10 (×2)" or "10 (1, 2, 2)".
+      text such as "10 (x2)" or "10 (1, 2, 2)".
     """
     level = setting_text(field(likelihood, "integration_accuracy",
                                "the candidate setting"))
@@ -1437,7 +1437,7 @@ def table_fom_ladder(
     accuracyboost, integration level, CAMB AccuracyBoost / k_per_logint,
     and per probe the largest absolute estimated FoM change from the
     previous setting over the three targets, in percent; the first
-    setting has no previous one ("–"). The bold row is the "# selected
+    setting has no previous one ("-"). The bold row is the "# selected
     Fisher setting" of the records. With power_column, a column after the
     CAMB one gives the largest wavenumber of the matter power of each
     rung (power_limit), read from the rung's numerical_settings.txt.
@@ -1624,7 +1624,7 @@ def table_stencil_exits(records):
 # Table 25: the controls of the LCDM examples and of the Fisher forecasts
 # ------------------------------------------------------------------------------
 
-# The 3×2pt column comes first when the probes have different controls.
+# The 3x2pt column comes first when the probes have different controls.
 FISHER_PROBES = ("3x2pt", "shear")
 
 
@@ -1662,7 +1662,7 @@ def probes_text(
       key      = the control.
 
     Returns:
-      the text, for example "1" or "3×2pt 1; shear 2".
+      the text, for example "1" or "3x2pt 1; shear 2".
     """
     texts = {}
     for probe in FISHER_PROBES:
@@ -3155,7 +3155,7 @@ def w0wa_post(
     Records: data_vector/w0wa_accuracy/<probe>/table1_postprocessing.txt
     (the likelihood keys that differ from the MCMC setting, the CAMB keys
     and the time ratios over the MCMC setting) and .../results.json (the
-    ΛCDM MCMC setting used for the differences and timing ratio,
+    LambdaCDM MCMC setting used for the differences and timing ratio,
     candidate_settings.base, which must equal the MCMC column in every key).
 
     Arguments:

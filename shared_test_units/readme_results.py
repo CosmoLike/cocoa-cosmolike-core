@@ -84,14 +84,14 @@ def rounded(value, decimals, maximum):
 
 
 def power_text(value, maximum=True):
-    """Return value as "a.b×10ⁿ" with two significant digits.
+    """Return value as "a.bx10^n" with two significant digits.
 
     Arguments:
       value   = a nonzero float.
       maximum = True rounds away from zero, False to nearest.
 
     Returns:
-      the text, for example "6.1×10⁻⁴".
+      the text, for example "6.1x10-^4".
     """
     exponent = Decimal(repr(abs(value))).adjusted()
     mantissa = rounded(float(Decimal(repr(value)).scaleb(-exponent)), 1, maximum)
@@ -135,7 +135,7 @@ def dchi2_text(value, maximum=True):
         return str(rounded(value, 2, maximum))
     if size < 0.01:
         text = power_text(value, maximum)
-        # 0.0099 rounds up to 1.0×10⁻², which the fixed notation prints
+        # 0.0099 rounds up to 1.0x10-^2, which the fixed notation prints
         if not text.endswith("×10⁻²"):
             return text
     # two significant digits in fixed notation: the leading digit of 0.29
@@ -768,12 +768,12 @@ def main(
 FIGURES = "data_vector/figures"
 
 # The folder of the grid-scan records, relative to the run folder: the
-# text record and the .npz of every Δχ² of each scan.
+# text record and the .npz of every Delta chi^2 of each scan.
 GRID_SCANS = "accuracy_grid_scan"
 
 # The probes of the grid checks, in the README's row order: the probe
 # name in the record file names, its name inside a setting-row label
-# ("`pk_z_refinement`, cosmic shear") and at the start of a Δχ²-row label
+# ("`pk_z_refinement`, cosmic shear") and at the start of a Delta chi^2-row label
 # ("Cosmic shear, NLA").
 GRID_PROBES = (
     ("shear", "cosmic shear", "Cosmic shear"),
@@ -886,9 +886,9 @@ def read_grid_record(
     The grid scan (accuracy_grid_scan.py) writes a text record: comment
     lines with the effect, the points and the reference settings, a
     markdown table with one row per setting ("max / median / >= 0.2"
-    of the Δχ² against the reference over the points), and a last
+    of the Delta chi^2 against the reference over the points), and a last
     line with the selected setting. This function reads those lines
-    back. The table keeps three significant digits of each largest Δχ²
+    back. The table keeps three significant digits of each largest Delta chi^2
     (read_grid_scan replaces them with the full values of the .npz).
 
     Arguments:
@@ -907,7 +907,7 @@ def read_grid_record(
         selected = the selected values (list of str), or None when no
                    candidate passed;
         rows     = the row names in the order of the table (list of str);
-        printed  = {row name: largest Δχ² as the table prints it (str)}.
+        printed  = {row name: largest Delta chi^2 as the table prints it (str)}.
 
     Raises:
       ValueError naming the record and the missing or malformed line.
@@ -993,13 +993,13 @@ def read_grid_scan(
     probe,  # "shear" or "3x2pt"
     bank,  # "focused" or "broad"
 ):
-    """Read one grid scan: its text record and the full Δχ² of its .npz.
+    """Read one grid scan: its text record and the full Delta chi^2 of its .npz.
 
     The scan writes <effect>_<probe>_<bank>.txt and, beside it, an .npz
     with the array deltas: one row per point, one column per setting in
     the order of the text table (the arrays vectors_<row name> follow the
     same order). The text gives the settings and the selection; the .npz
-    gives each largest Δχ² at full precision. Two checks tie the files
+    gives each largest Delta chi^2 at full precision. Two checks tie the files
     to one scan: the .npz names the same settings in the same order,
     and each of its maxima, printed with three significant digits,
     equals the text record's value.
@@ -1012,7 +1012,7 @@ def read_grid_scan(
 
     Returns:
       (record, path): the read_grid_record dict with one more field,
-      maximum = {row name: largest Δχ² over the points (float)}, and the
+      maximum = {row name: largest Delta chi^2 over the points (float)}, and the
       text record's path (for error messages).
 
     Raises:
@@ -1045,7 +1045,7 @@ def read_grid_scan(
     if expected_shape != deltas.shape:
         raise ValueError(f"{archive_path}: deltas has the shape {deltas.shape}; the "
                          f"record needs {expected_shape} (points, settings)")
-    # the largest Δχ² of each setting over the points (one column each)
+    # the largest Delta chi^2 of each setting over the points (one column each)
     largest = np.max(deltas, axis=0)
     record["maximum"] = {}
     for index, row in enumerate(names):
@@ -1063,7 +1063,7 @@ def grid_maximum(
     values,  # the setting values (list of str), or None for no selection
     path,  # the record, named in errors
 ):
-    """Return the largest Δχ² of one setting of a grid record as README text.
+    """Return the largest Delta chi^2 of one setting of a grid record as README text.
 
     Arguments:
       record = the read_grid_scan dict (with the field maximum).
@@ -1072,7 +1072,7 @@ def grid_maximum(
       path   = the record, named in errors.
 
     Returns:
-      the cell text, for example "1.7×10⁻⁵" (dchi2_text).
+      the cell text, for example "1.7x10-^5" (dchi2_text).
 
     Raises:
       ValueError when the record has no row of that setting.
@@ -1095,9 +1095,9 @@ def grid_table(
     The table has the columns MCMC, Postprocessing, Reference and Finer
     reference. Its first rows give the settings: one row per probe and
     per key (the FAST-PT check has two keys). Then, for the focused and
-    the broad points, one row per probe gives the largest Δχ² against
+    the broad points, one row per probe gives the largest Delta chi^2 against
     the reference of the MCMC setting, of the postprocessing setting
-    and of the finer reference. The Reference cell of a Δχ² row is
+    and of the finer reference. The Reference cell of a Delta chi^2 row is
     empty: the reference is the setting the distance is measured from.
 
     Arguments:
@@ -1155,7 +1155,7 @@ def grid_table(
                 focused["reference"][index],
                 focused["finer"][index],
             ])
-    # Step 4: the Δχ² rows, one block per bank; both probes must score the
+    # Step 4: the Delta chi^2 rows, one block per bank; both probes must score the
     # same number of points, since the block label states one number
     for bank in GRID_BANKS:
         counts = []
@@ -1204,7 +1204,7 @@ def table_pk_z_nodes(records):
     Records: RUN/accuracy_grid_scan/pk_z_{shear,3x2pt}_{focused,broad}
     .txt and .npz, written by accuracy_grid_scan.py --effect pk_z.
     Rows: the selected value of pk_z_refinement per probe, then the
-    largest Δχ² against the reference (pk_z_refinement 8) at the focused
+    largest Delta chi^2 against the reference (pk_z_refinement 8) at the focused
     and at the broad points, per probe (NLA likelihoods). Columns: the
     MCMC setting (focused selection), the postprocessing setting (broad
     selection), the reference and the finer reference. See grid_table.
@@ -1283,7 +1283,7 @@ def table_fastpt_grids(records):
     .txt and .npz, written by accuracy_grid_scan.py --effect fastpt.
     The check varies the pair (fastpt_refinement, internal_accuracyboost),
     so the setting rows give each key of the pair on its own row, per
-    probe. The Δχ² rows are those of Table 13, for the TATT likelihoods
+    probe. The Delta chi^2 rows are those of Table 13, for the TATT likelihoods
     (the only ones that read the FAST-PT tables). See grid_table.
 
     Arguments:
@@ -1304,15 +1304,15 @@ def table_fastpt_grids(records):
 
 
 def table_photoz_conventions(records):
-    """Write Table 31: the fit χ² of the default photo-z convention and the
-    Δχ² of each alternative from it.
+    """Write Table 31: the fit chi^2 of the default photo-z convention and the
+    Delta chi^2 of each alternative from it.
 
     Record: data_vector/figures/photoz_conventions_example1.json, written
     by test_photoz_conventions.py at the frozen cosmic-shear example (NLA)
     after all of its assertions passed. Rows: the default convention
-    (its measured fit χ², which the test requires to agree with the frozen
+    (its measured fit chi^2, which the test requires to agree with the frozen
     reference within 0.2), then the linear and Steffen interpolations and
-    the Z_MID reading, each with its Δχ² against the default prediction.
+    the Z_MID reading, each with its Delta chi^2 against the default prediction.
 
     Arguments:
       records = function(relative) -> absolute path of an existing file;
@@ -1330,7 +1330,7 @@ def table_photoz_conventions(records):
     for field in ("printed_default_chi2", "delta_chi2", "result"):
         if field not in record:
             raise ValueError(f"{path}: the record has no field '{field}'")
-    # the default row calls its χ² the frozen reference: true only when the
+    # the default row calls its chi^2 the frozen reference: true only when the
     # test passed, since the test compares the two
     if "passed" != record["result"]:
         raise ValueError(f"{path}: the test result is '{record['result']}', not "
@@ -1370,15 +1370,15 @@ def read_nonlinear_record(
 
     test_matter_power.py (TestHalofitVsEE2) writes one text file per
     probe: a line "# source=example1; mask=frozen; ...", a line naming
-    the columns, then one row per cosmology with Ω_m, n_s, 10⁹A_s and
-    the Δχ² of each HMCode2020 prediction from the EE2 prediction.
+    the columns, then one row per cosmology with Omega_m, n_s, 10^9A_s and
+    the Delta chi^2 of each HMCode2020 prediction from the EE2 prediction.
 
     Arguments:
       path   = the record file.
       source = the frozen example the record must hold ("example1").
 
     Returns:
-      {column name: (n_cosmologies,) array of Δχ²}, for the names of
+      {column name: (n_cosmologies,) array of Delta chi^2}, for the names of
       NONLINEAR_COLUMNS.
 
     Raises:
@@ -1427,9 +1427,9 @@ def table_hmcode2020_vs_ee2(records):
     """Write Table 33: the distance of each HMCode2020 prediction from EE2.
 
     Records: data_vector/figures/nonlinear_example1.txt (cosmic shear) and
-    nonlinear_example2.txt (3×2pt), written by test_matter_power.py
+    nonlinear_example2.txt (3x2pt), written by test_matter_power.py
     (TestHalofitVsEE2) with the frozen survey mask. Each cell is the
-    median of the Δχ² over the cosmologies of the record, followed by its
+    median of the Delta chi^2 over the cosmologies of the record, followed by its
     smallest and largest value: gravity-only HMCode2020 in the first
     column, HMCode2020 with feedback in the second.
 
@@ -1508,7 +1508,7 @@ def table_fastpt_grid_accuracy(records):
     Record: data_vector/figures/fastpt_grid_comparison.json, written by
     test_fastpt.py (the CFASTPT versus FASTPT sweep) with the frozen
     mask. The table reads its block default_camb_and_cosmolike (the MCMC
-    CAMB and CosmoLike settings): per probe, the largest Δχ² over the
+    CAMB and CosmoLike settings): per probe, the largest Delta chi^2 over the
     TATT points between CFASTPT and the Python FAST-PT on its default
     grids (first column) and on its refined grids (second column).
 
@@ -1650,7 +1650,7 @@ def signed_percent(fraction, maximum=False):
     """Return a signed fractional change as a percentage.
 
     The size follows dchi2_text with an explicit sign: 4.12e-5 is
-    "+4.1×10⁻³%". A change rounds to nearest; a change chosen as the
+    "+4.1x10-^3%". A change rounds to nearest; a change chosen as the
     largest in magnitude passes maximum=True and rounds away from zero.
 
     Arguments:

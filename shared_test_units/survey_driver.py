@@ -78,7 +78,7 @@ from .nonlimber_bias import quadratic_bias_center
 # analysis priors, with cosmology and nuisance parameters varied together;
 # evaluates each candidate numerical setting and a refined reference at
 # exactly those points; and scores each candidate by the prediction
-# distance Δχ² = δd^T C^-1 δd with the survey's retained covariance. The
+# distance Delta chi^2 = deltad^T C^-1 deltad with the survey's retained covariance. The
 # selection, reporting and plotting steps then read the saved score
 # records.
 #
@@ -410,9 +410,9 @@ def settings(
             from .fourier_scans import REFERENCE_CAP
 
             # Both references must project the same measured bands. Switching
-            # a band from Limber to FKEM between them can dominate Δχ² even
+            # a band from Limber to FKEM between them can dominate Delta chi^2 even
             # when CAMB and the radial integrals have converged. SVD uses its
-            # own clustering cutoff while FKEM still covers galaxy–shear.
+            # own clustering cutoff while FKEM still covers galaxy-shear.
             native["lmax_nonlimber"] = REFERENCE_CAP
             if native["nonlimber_lowrank_gg"]:
                 native["nonlimber_lowrank_lmax"] = REFERENCE_CAP
@@ -1945,7 +1945,7 @@ def distribute_with_references(
 
 
 def _subset_choices(label, ladder, scores, parent):
-    """Test both 3×2pt choices on their 2×2pt subset, without reselecting.
+    """Test both 3x2pt choices on their 2x2pt subset, without reselecting.
 
     The subset has no shear-shear rows. All other controls must match
     the parent. Keep the first focused pass for the cost comparison.
@@ -1972,7 +1972,7 @@ def _subset_choices(label, ladder, scores, parent):
 
 def _check_reference_stability(
     label,  # probe name in the run directory
-    stability,  # full-covariance Δχ² for each reference pair
+    stability,  # full-covariance Delta chi^2 for each reference pair
 ):
     """Require agreement at every focused and broad point before selection.
 

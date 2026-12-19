@@ -644,7 +644,7 @@ def build_cache_transition_test(script_path):
 # The survey likelihood reads a row mask, measured vector and covariance from
 # files. These checks rebuild the retained covariance and its quadratic form,
 # then compare them with the compiled likelihood. Project test wrappers supply
-# their own survey fixture and compiled interface.
+# their own survey setup and compiled interface.
 
 def _read_covariance(
     path,  # the covariance file the dataset names
@@ -1021,6 +1021,7 @@ def build_cluster_input_tests(
             bad = self.folder / "bad.npy"
 
             def load():
+                """Load the candidate cluster covariance and data files."""
                 ci.init_data_cluster(COV=str(bad), MASK=str(mask), DATA=str(data))
 
             # Loading the intact file first also identifies a required
@@ -1522,6 +1523,7 @@ def _check_cluster_batch_rejections(ci):
         for arguments in cases:
             with tempfile.TemporaryFile() as diagnostic:
                 def invalid_batch():
+                    """Send the malformed multipole batch to the native boundary."""
                     os.dup2(diagnostic.fileno(), 2)
                     batch(*arguments)
 
@@ -2067,7 +2069,7 @@ def test_dlnC_ss_dlnk(shear_state):
     """dlnC_ss/dlnk is finite, and its scalar and array overloads agree.
 
     Arguments:
-      shear_state = the compiled interface at the fiducial (fixture).
+      shear_state = the compiled interface at the fiducial (test setup).
     """
     ci = shear_state
     # array overload: EE, BB of shape (n_k, n_ell, n_source, n_source);
@@ -2111,7 +2113,7 @@ def test_rf_C_ss(shear_state):
     """rf_C_ss is a finite fraction in [0, 1] that grows with the cutoff.
 
     Arguments:
-      shear_state = the compiled interface at the fiducial (fixture).
+      shear_state = the compiled interface at the fiducial (test setup).
     """
     ci = shear_state
     (EE, tmp) = ci.rf_C_ss_tomo_limber(k=KK, l=ELL)
@@ -2153,7 +2155,7 @@ def test_dlnxi_dlnk(shear_state):
     """dlnxi_pm/dlnk is finite, and its two overloads agree.
 
     Arguments:
-      shear_state = the compiled interface at the fiducial (fixture).
+      shear_state = the compiled interface at the fiducial (test setup).
     """
     # A vectorized k call must agree with each scalar slice for both shear signs.
     ci = shear_state
@@ -2179,7 +2181,7 @@ def build_rf_xi_test(check_xm_bounds):
         """rf_xi (xi+ and xi-) is finite, within [0, 1], and its two overloads agree.
 
         Arguments:
-          shear_state = the compiled interface at the fiducial (fixture).
+          shear_state = the compiled interface at the fiducial (test setup).
         """
         ci = shear_state
         # XP, XM of shape (n_k, n_theta, n_source, n_source); [0, 5, 0, 1]
@@ -3077,7 +3079,7 @@ def build_emul2_tests(
 
 
     class TestHybridEmulator(unittest.TestCase):
-        """E5: cosmic shear and full 3×2pt, each with a separate saved Fisher.
+        """E5: cosmic shear and full 3x2pt, each with a separate saved Fisher.
 
         Unlike E1-E4, E5 reads no frozen reference chi2. Its inputs are the
         saved benchmark of each probe (tests/fisher_reference/ and its 3x2pt/

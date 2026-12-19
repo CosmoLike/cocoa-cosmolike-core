@@ -65,7 +65,7 @@ REFERENCE_CAP = 5000
 # The same resolved 3x2pt model and saved point bank supply every cap. CAMB is
 # evaluated once at each point; native projection controls change only after
 # that evaluation. Scores retain the full survey precision, including signed
-# cross terms between galaxy clustering and galaxy–shear.
+# cross terms between galaxy clustering and galaxy-shear.
 
 SCAN_CAPS = CAPS + (REFERENCE_CAP,)
 SCORE_NAMES = ("full", "gg", "gs", "cross")
@@ -97,8 +97,8 @@ def _replay_focused_archive(
     precision = bank["fisher_precision"]
     cutoff = chi2.ppf(float(bank["probability"]), len(names))
 
-    # If F = L Lᵀ, the offsets solving Lᵀ dx = z for standard Gaussian z
-    # have covariance F⁻¹. Draw all cosmology and nuisance parameters jointly.
+    # If F = L L^T, the offsets solving L^T dx = z for standard Gaussian z
+    # have covariance F-^1. Draw all cosmology and nuisance parameters jointly.
     lower = np.linalg.cholesky(precision)
     # A near-zero coordinate can have a large relative error even when its
     # replay differs by much less than its marginal Fisher uncertainty.
@@ -264,7 +264,7 @@ def apply_setting(
 def score_components(
     differences,  # shape (point, candidate, full vector), candidate minus reference
     precision,  # full masked inverse covariance
-    sizes,  # shear, galaxy–shear and clustering block lengths
+    sizes,  # shear, galaxy-shear and clustering block lengths
 ):
     """Return full, gg, gs and signed cross distances on one survey metric."""
 

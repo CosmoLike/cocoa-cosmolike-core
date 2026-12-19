@@ -260,8 +260,9 @@ def count_matter_cross(
             weight=measure,
         )
         # Split the rows back into [count,k,observable], then swap the last
-        # two axes to [count,observable,k]; transfer [observable,k]
-        # broadcasts over the count axis.
+        # two axes to [count,observable,k]. The transfer belongs to the
+        # measured observable and multipole, not to radial state or
+        # selected count, so it broadcasts over the count axis here.
         projected = projected.reshape(
             ncount,
             nk,
@@ -882,8 +883,8 @@ def all_pairs_spectra(
     """
     # --- 1. RADIAL GEOMETRY AND THE GALAXY/SOURCE WINDOWS ---
 
-    # Unpacking the [4,nnode] geometry assigns its rows a, chi, f_K and
-    # dchi; chi itself is not needed here.
+    # The four geometry rows are a, chi, f_K and dchi; this projection
+    # needs a, f_K and dchi.
     geometry = snapshot['geometry']
     (
         a,

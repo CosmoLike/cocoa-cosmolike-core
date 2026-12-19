@@ -109,8 +109,8 @@ def compare_templates(
     # block23 the xi-Map3 block.
     block22 = correlation[np.ix_(second, second)]
     block23 = correlation[np.ix_(second, ~second)]
-    # Schur complement of the xi block: with B = block23, solving with
-    # the xi factor gives L22^-1 B, so conditional becomes
+    # Partition correlation as [C22, B; B^T, C33], with xi first.
+    # Solving with the xi factor gives L22^-1 B, so conditional becomes
     # C33 - B^T C22^-1 B, the Map3 correlation after conditioning on xi,
     # without forming an explicit inverse.
     factor22 = np.linalg.cholesky(block22)

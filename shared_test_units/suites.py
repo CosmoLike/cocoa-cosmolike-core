@@ -144,6 +144,7 @@ def _chi2_method(
     ia_label = "TATT" if tatt else "NLA"
 
     def test(self):
+        """Compare this generated probe case with its frozen chi-square value."""
         chi2 = u.single_model_chi2(example, tatt=tatt)
         # reference_chi2.json names each entry <example>_<IA model>
         ref = self.reference[f"{example}_{ia_key}"]
@@ -218,6 +219,7 @@ def _race_method(
     def test(self):
         # with one thread no race can occur: a process that did not
         # get the 4 threads set at the top of the test file stops here
+        """Compare fresh and repeated evaluations for this probe case."""
         u.assert_omp_threads()
         # the function returns a (fresh, tenth) pair; the assignment
         # unpacks it into the two names
@@ -498,7 +500,9 @@ def accuracy_suite(
         tatt,  # activate the tidal-alignment and tidal-torquing model
         label,  # probe and configuration shown in the report
     ):
+        """Bind one named accuracy check to its probe and advisory."""
         def test(self):
+            """Run this generated accuracy check."""
             self._accuracy_check(
                 advisory,
                 example,
@@ -615,7 +619,7 @@ def accuracy_suite(
 
             A pinned project input table records each original or replacement
             seed. Generated samples use RANDOM_MODEL_SEED + m for model m
-            with the project’s prior or stress settings. The test verifies
+            with the project's prior or stress settings. The test verifies
             that the points and reference settings match the saved
             file. Current checks also compare the precision matrix
             before calculating their ordinary predictions.
@@ -1041,7 +1045,9 @@ def fastpt_reference_suite(
         example,  # configuration key in the project examples
         label,  # description of the FAST-PT reference comparison
     ):
+        """Bind one FAST-PT reference case to its report identifier."""
         def test(self):
+            """Run this generated FAST-PT reference comparison."""
             self._run_fastpt_case(
                 number,
                 example,
@@ -2452,7 +2458,7 @@ def cache_ladder_suite(
 # multipole (lmax_nonlimber = nonlimber_lowrank_lmax), the low-rank SVD
 # engine at rank 5, and both early exits are off, so the switch to Limber
 # cannot move between two evaluations. The suite adds the engine and, for
-# a likelihood with galaxy–galaxy lensing, NONLIMBER_ENDPOINT_GS_OVERRIDES.
+# a likelihood with galaxy-galaxy lensing, NONLIMBER_ENDPOINT_GS_OVERRIDES.
 NONLIMBER_ENDPOINT_OVERRIDES = {
     "nonlimber_zmax": 4.0,
     "adopt_limber_gg": 0,
@@ -2462,7 +2468,7 @@ NONLIMBER_ENDPOINT_OVERRIDES = {
     "nonlimber_tolerance_gg": 0.0,
     "nonlimber_tolerance_gs": 0.0,
 }
-# Galaxy–galaxy lensing stays non-Limber below the cap as well.
+# Galaxy-galaxy lensing stays non-Limber below the cap as well.
 NONLIMBER_ENDPOINT_GS_OVERRIDES = {
     "adopt_limber_gs": 0,
 }

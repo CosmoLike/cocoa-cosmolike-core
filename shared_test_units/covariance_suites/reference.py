@@ -336,6 +336,7 @@ def high_precision_bin(
         width = 2*mp.sin((upper+lower)/2)*mp.sin((upper-lower)/2)
 
         def integrand(theta):
+            """Integrate the spin-weighted Wigner factor at this angle."""
             return mp.sin(theta)*wigner_factorial(
                 ell=ell,
                 first=first,

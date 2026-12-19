@@ -2010,7 +2010,7 @@ def build_primitives(ci):
                 2,
             ], dtype=np.int32)
             # The coefficients count independent shear components and catalog
-            # pairings: xi± has two components, gamma_t one, and w no shear.
+            # pairings: xi+/- has two components, gamma_t one, and w no shear.
             direct_coefficients = (
                 2,
                 2,
@@ -2325,6 +2325,7 @@ def build_primitives(ci):
             arguments = dict(valid)
             arguments[name] = value
             def attempt():
+                """Pass invalid connected projection inputs to the native binding."""
                 ci.covariance_project_connected(**arguments)
             assert_aborts(attempt)
 
@@ -2339,6 +2340,7 @@ def build_primitives(ci):
             value.mask.flat[0] = True
             arguments[name] = value
             def attempt():
+                """Pass masked inputs to the nested production binding."""
                 ci.covariance.covariance_project_connected(**arguments)
             assert_aborts(attempt)
 
@@ -2348,6 +2350,7 @@ def build_primitives(ci):
             rows = np.zeros((len(probes), 3), dtype=dtype)
             rows[:, 0] = value
             def attempt():
+                """Pass an invalid probe identifier through the high-level helper."""
                 project_connected(
                     interface=ci,
                     rows=rows,

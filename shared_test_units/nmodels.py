@@ -422,12 +422,14 @@ def write_nmodels_sigma8_rows(
     )
 
     def rejected(point):
+        """Reject draws outside the amplitude cut or Cobaya prior."""
         if cut is not None and largest_amplitude_ratio(point, frozen_point) > cut:
             return True
         row = np.array([point[name] for name in prior.params], dtype=float)
         return not np.isfinite(prior.logps(x=row)).all()
 
     def draw(seed, slot):
+        """Reproduce one accepted row from its seed and slot."""
         rng = np.random.default_rng(seed)
         point = u.draw_uniform_point(frozen_info, example, rng, box_overrides=box)
         draws = 1
@@ -642,6 +644,7 @@ def _nmodels_focused_check_row(
 
     def check_row(row):
         # row[order] lists the values in the Cobaya prior order
+        """Report whether the row violates the prior or amplitude cut."""
         if not np.isfinite(prior.logps(x=row[order])).all():
             return "prior"
         if limit is not None:
@@ -942,6 +945,7 @@ def _focused_fisher_draw(
     )
 
     def check_row(row):
+        """Check box bounds before the focused prior and amplitude tests."""
         if np.any(row < lower_bounds) or np.any(row > upper_bounds):
             return "bounds"
         return prior_check(row)
@@ -1495,6 +1499,7 @@ def nmodels_focused_points(
         prior_check = check_row
 
         def check_row(row):
+            """Check box bounds before the selected prior test."""
             if np.any(row < lower_bounds) or np.any(row > upper_bounds):
                 return "bounds"
             return prior_check(row)

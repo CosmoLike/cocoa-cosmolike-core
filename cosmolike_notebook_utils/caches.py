@@ -929,7 +929,7 @@ def pair_coloring(
       list of int: the color of every bin, length nbins.
     """
     # partners[i] = the set of bins paired with bin i (both directions).
-    # "for a, b in pairs" unpacks each (i, j) tuple into a = i and b = j.
+    # The assignment a, b = pair unpacks the two bin indices in order.
     if (isinstance(nbins, bool) or not isinstance(nbins, (int, np.integer))
             or 0 > nbins):
         raise ValueError(

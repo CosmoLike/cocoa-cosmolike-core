@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sourced inside the survey wrapper. Keep the caller’s shell unchanged.
+# Sourced inside the survey wrapper. Keep the caller's shell unchanged.
 #
 # The staged covariance run of one project:
 #   Stage 0: worker preflight, settings check, covariance pytest.
@@ -21,9 +21,10 @@
 #
 # Each step appends one tab-separated line to the run folder's
 # summary.txt (stage, step, status, seconds) and one marker line to
-# progress.txt. On --resume, a step whose last progress marker is 1 is
-# skipped, so an interrupted run continues where it stopped. Full step
-# output goes to <run folder>/logs/<step>.log. The wrapper returns 1
+# progress.txt. On --resume, preflight always reruns. Completed steps
+# otherwise skip; with COVARIANCE_PROFILES set, only pytest skips and
+# the Python drivers check hashes before reusing saved calculations.
+# Full step output goes to <run folder>/logs/<step>.log. The wrapper returns 1
 # when any step of the requested stages failed.
 
 (

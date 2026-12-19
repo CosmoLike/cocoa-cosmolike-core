@@ -1344,7 +1344,7 @@ class W0waAccuracyCore:
         restored afterwards.
 
         Arguments:
-          tmp_path = pytest fixture: a fresh empty folder for this test.
+          tmp_path = pytest-provided setup: a fresh empty folder for this test.
         """
         original = os.environ.copy()
         original_cwd = Path.cwd()
@@ -2429,7 +2429,7 @@ class W0waAccuracyCore:
         refused.
 
         Arguments:
-          tmp_path = pytest fixture: a fresh empty folder for this test.
+          tmp_path = pytest-provided setup: a fresh empty folder for this test.
         """
         source = {
             'files': {},
@@ -2588,17 +2588,17 @@ class W0waAccuracyCore:
 
     def run_retime(
         self,
-        args,  # probe, optional ΛCDM example, work and output directories
+        args,  # probe, optional LambdaCDM example, work and output directories
         mpi_comm,  # MPI communicator or None
     ):
-        """Time paired ΛCDM and w0wa predictions for selection on this machine.
+        """Time paired LambdaCDM and w0wa predictions for selection on this machine.
 
         The first 11 focused points are used: point 0 warms each model up
-        (untimed), points 1-10 are timed. Their ΛCDM twins are the same points
-        with the dark-energy coordinates at their ΛCDM values
+        (untimed), points 1-10 are timed. Their LambdaCDM twins are the same points
+        with the dark-energy coordinates at their LambdaCDM values
         (lcdm_twin_values).
 
-        A point stays on one rank across the whole ladder, including its ΛCDM
+        A point stays on one rank across the whole ladder, including its LambdaCDM
         twin, so a cost difference between candidates is not a difference
         between ranks. Each model on that rank gets the original untimed
         point. Only the measured rows enter the two ordered ten-by-two time
@@ -2917,7 +2917,7 @@ class W0waAccuracyCore:
         --retime.
 
         Arguments:
-          tmp_path = pytest fixture: a fresh empty folder for this test.
+          tmp_path = pytest-provided setup: a fresh empty folder for this test.
         """
         from shared_test_units.common import TIMING_OMP_THREADS
 

@@ -136,7 +136,9 @@ def get_camb_cosmology(
       - a third of its excess over 1 goes to the CAMB side,
         CAMB boost = CAMBAccuracyBoost*(1 + (AccuracyBoost - 1)/3);
       - it multiplies CLAccuracyBoost for the cosmolike grids.
-    CAMBAccuracyBoost and CLAccuracyBoost move only their own side.
+    In scalar mode the resulting CAMBAccuracyBoost also sets the
+    CosmoLike table boost. With explicit_accuracy=True, AccuracyBoost
+    stays 1 and CLAccuracyBoost sets the tables independently.
 
     Arguments:
       omegam            = total matter density parameter Omega_m (cold dark
@@ -574,10 +576,10 @@ def get_camb_cosmology(
             'w'    : w,
             'wa'   : wa,
         }
-        # z_interp_2D[z_interp_2D < 10.0] keeps only the entries below
-        # z = 10 (a boolean mask used as an index): EE2 is trained on
-        # z < 10 and rejects anything above. The boost is requested on
-        # as many k nodes as the table, from 10^-2.0589 = 8.73e-3 to
+        # Use z_interp_2D < 10 as a boolean mask to select just the
+        # grid points in the redshift range where EE2 was trained.
+        # Retain those grid nodes and request the boost on as many k nodes
+        # as the table, from 10^-2.0589 = 8.73e-3 to
         # 10^0.973 = 9.40 h/Mpc
         kbt, tmp_bt = euclidemu2.get_boost(
             params,

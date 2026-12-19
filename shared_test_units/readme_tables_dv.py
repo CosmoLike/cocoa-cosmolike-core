@@ -649,7 +649,7 @@ def table_nonlimber_defaults(
     likelihoods,  # expected likelihood names keyed by probe
     heading,  # column title used by this survey
 ):
-    """Show the non-Limber controls of the working 3×2pt example.
+    """Show the non-Limber controls of the working 3x2pt example.
 
     The likelihood must match the declared probe. Every key is required
     so that an omitted switch cannot look like a measured choice.
@@ -1596,7 +1596,7 @@ def table_bias_engines(
     rank-16 SVD, largest delta chi2 at the focused points; the same at the
     broad points with the count at or above 0.2; rank 5 against rank 16,
     the larger of the focused and broad maxima; FKEM at this cap against
-    FKEM at the study cap, broad points ("–" for the study cap itself).
+    FKEM at the study cap, broad points ("-" for the study cap itself).
 
     Arguments:
       records = function(relative) -> absolute path of an existing file;
@@ -2029,7 +2029,7 @@ def table_radial_density(records):
       - Radial nodes: derived from the record's accuracyboost and the rule
         RADIAL_NODES_RULE, which the record must state;
       - the focused and the broad points: the "all: max" cell with the
-        points at or above 0.2 ("–" for the reference); the finer reference
+        points at or above 0.2 ("-" for the reference); the finer reference
         reads its "reference to finer" line instead (four digits);
       - Time [ms]: the mean time of one data-vector computation over the
         broad and held points, rounded to a millisecond.
