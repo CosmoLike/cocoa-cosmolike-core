@@ -14,9 +14,21 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <limits.h>
 #include <string.h>
 #include <time.h>
+// Use the installed LAPACK declarations, including the Fortran character
+// length convention. Builds without the C declarations retain GSL.
+#if defined(__has_include)
+#if __has_include(<lapack.h>)
+#include <lapack.h>
+#if __has_include(<openblas_config.h>)
+#include <openblas_config.h>
+// A negative array size stops a build mixing 32- and 64-bit indices.
+typedef char gg_matching_lapack_indices[
+    sizeof(lapack_int) == sizeof(blasint) ? 1 : -1];
+#endif
+#endif
+#endif
 #include "cosmolike/bias.h"
 #include "cosmolike/basics.h"
 #include "cfastpt/cfastpt.h"
@@ -97,11 +109,67 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 // the pair-correction hand-off to the Fourier cross entry.
 // ============================================================================
 
-// number of redshift nodes per lens bin in the low-rank decomposition
-// below: the SVD is O(NK*NZ^2) per bin, and 128 nodes resolve any n(z)
-// the photo-z machinery can produce while keeping every decomposition
-// far cheaper than one FFTLog block
+// Number of redshift nodes per lens bin. The cost of the decomposition
+// grows as NK*NZ^2, with NK wavenumbers and NZ redshifts.
 #define GG_LOWRANK_NZ 128
+
+#ifdef LAPACK_dgesdd
+// ---------------------------------------------------------------------------
+// Factor one lens bin without copying its weighted power table.
+//
+// GSL stores M[k][z] by row. LAPACK reads those same bytes by column as
+// M^T = V Sigma U^T. With more k than z nodes, job 'O' overwrites M
+// with U^T in column order, which is exactly U in our row order. The
+// square case overwrites the other factor, so exchange the two owners.
+// In both cases the redshift factor needs one in-place transpose.
+//
+// A workspace query (lwork = -1) writes the required size to work[0].
+// The integer scratch is private to this call, including under OpenMP.
+//
+// Parameters:
+//   matrix, vectors - contiguous GSL owners of M and V for one bin
+//   sigma           - descending singular values
+//   work, lwork     - real scratch and its length, or a size query
+//
+// Returns:
+//   zero on success or the solver status
+// ---------------------------------------------------------------------------
+static int gg_svd_lapack(
+    gsl_matrix** matrix,  // NK by NZ, overwritten with the k factor U
+    gsl_matrix** vectors, // NZ by NZ, receives the redshift factor V
+    gsl_vector* sigma,    // NZ singular values
+    double* work,         // scratch for this bin
+    const int lwork       // -1 requests the workspace size
+  )
+{
+  const lapack_int m = GG_LOWRANK_NZ;
+  const lapack_int n = (int)(*matrix)->size1;
+  const lapack_int length = lwork;
+  lapack_int iwork[8*GG_LOWRANK_NZ];
+  lapack_int info;
+  double unused;
+  double* left = m == n ? &unused : (*vectors)->data;
+  double* right = m == n ? (*vectors)->data : &unused;
+
+  // The outer team already distributes the lens bins. As in
+  // ScopedSerialAlgebra, keep OpenMP BLAS serial for this call and
+  // restore this worker's thread setting before any return.
+  const int team = omp_get_max_threads();
+  omp_set_num_threads(1);
+  LAPACK_dgesdd("O", &m, &n, (*matrix)->data, &m, sigma->data,
+                left, &m, right, &m, work, &length, iwork, &info);
+  omp_set_num_threads(team);
+  if (0 != info || -1 == lwork) {
+    return (int)info;
+  }
+  if (m == n) {
+    gsl_matrix* tmp = *matrix;
+    *matrix = *vectors;
+    *vectors = tmp;
+  }
+  return gsl_matrix_transpose(*vectors);
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // The per-lens-bin low-rank decomposition of sqrt(P_g(k, z)): the
@@ -157,7 +225,7 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 //
 //   M[ik][iz] = sqrt(nz_weight(z)) * sqrt(P_g(k, z)) / sqrtPg_zref(k)
 //
-// into M = U Sigma V^T (gsl_linalg_SV_decomp). Keeping the first
+// into M = U Sigma V^T. Keeping the first
 // nrank terms is the best rank-nrank fit to M in least squares
 // (Eckart-Young). In terms of S = sqrt(P_g), that means minimizing
 // the weighted grid sum
@@ -266,10 +334,7 @@ void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 //                    the setter)
 //   NK             - number of ln k grid points; NK >= GG_LOWRANK_NZ is
 //                    required because the k nodes are the matrix rows
-//                    and gsl_linalg_SV_decomp only accepts matrices
-//                    with at least as many rows as columns (a
-//                    wider-than-tall SVD exists mathematically; GSL
-//                    simply does not implement it)
+//                    and the common layout requires NK >= NZ
 //   lnk0           - ln of the first k grid point, k in units of H0/c
 //   dlnkT          - uniform ln k grid spacing
 //   sqrtPg_kfactor - out [nbins][nrank][NK]: T_r(k) =
@@ -297,7 +362,7 @@ static void C_gg_lowrank_decomp_work(
   const int NZ = GG_LOWRANK_NZ;
 
   if (NK < NZ) {
-    log_fatal("NK = %d < NZ = %d: gsl_linalg_SV_decomp needs rows >= columns",
+    log_fatal("NK = %d < NZ = %d: SVD needs rows >= columns",
               NK, NZ);
     exit(1);
   }
@@ -320,13 +385,13 @@ static void C_gg_lowrank_decomp_work(
   // Rank r contributes sigma_r * U(:,r) * V(:,r)^T: one k-function
   // times one z-function, exactly the separable form FFTLog needs.
   //
-  // gsl_linalg_SV_decomp overwrites its input with U, so
+  // Both solvers overwrite the input with U. Thus
   // svd_matrix[bin] holds M before the call and U after it.
   // -------------------------------------------------------------------------
   static uint64_t cache[MAX_SIZE_ARRAYS];
   // [2][nbins]: slot 0 holds M (U in place after the SVD), slot 1 holds V
   static gsl_matrix*** svd_mats = NULL;
-  // [2][nbins]: slot 0 the singular values, slot 1 the GSL scratch
+  // [2][nbins]: slot 0 the singular values, slot 1 the solver scratch
   static gsl_vector*** svd_vecs = NULL;
   static double** kgrid = NULL;          // [1][NK]: one ln k grid, every bin
   static double** zgrid = NULL;          // [nbins][NZ]
@@ -367,16 +432,34 @@ static void C_gg_lowrank_decomp_work(
     svd_mats[1] = svd_mats[0] + nbins;
     svd_vecs[0] = (gsl_vector**) (svd_vecs + 2);
     svd_vecs[1] = svd_vecs[0] + nbins;
+    int work_size = NZ;
     for (int bin=0; bin<nbins; bin++) {
       svd_mats[0][bin] = gsl_matrix_alloc(NK, NZ);
       svd_mats[1][bin] = gsl_matrix_alloc(NZ, NZ);
       svd_vecs[0][bin] = gsl_vector_alloc(NZ);
-      svd_vecs[1][bin] = gsl_vector_alloc(NZ);
-      if (NULL == svd_mats[0][bin] ||
-          NULL == svd_mats[1][bin] ||
-          NULL == svd_vecs[0][bin] ||
-          NULL == svd_vecs[1][bin]) {
-        log_fatal("GSL SVD workspace allocation failed");
+      if (NULL == svd_mats[0][bin] || NULL == svd_mats[1][bin] ||
+          NULL == svd_vecs[0][bin]) {
+        log_fatal("SVD matrix allocation failed");
+        exit(1);
+      }
+#ifdef LAPACK_dgesdd
+      // The bins share a shape. Query once per allocation, then reuse
+      // one workspace per bin across cosmologies and thread counts.
+      if (0 == bin) {
+        double query = 0.0;
+        const int info = gg_svd_lapack(&svd_mats[0][0], &svd_mats[1][0],
+                                        svd_vecs[0][0], &query, -1);
+        if (0 != info || !isfinite(query) || query < 1 || query > INT_MAX) {
+          log_fatal("invalid gg SVD workspace size %g (status %d)", query,
+                    info);
+          exit(1);
+        }
+        work_size = (int)ceil(query);
+      }
+#endif
+      svd_vecs[1][bin] = gsl_vector_alloc(work_size);
+      if (NULL == svd_vecs[1][bin]) {
+        log_fatal("SVD workspace allocation failed");
         exit(1);
       }
     }
@@ -395,7 +478,7 @@ static void C_gg_lowrank_decomp_work(
   gsl_matrix** const svd_matrix = svd_mats[0]; // M, then U in place
   gsl_matrix** const svd_V      = svd_mats[1]; // V (NZ x NZ)
   gsl_vector** const sigma_r    = svd_vecs[0]; // singular values
-  gsl_vector** const svd_work   = svd_vecs[1]; // GSL scratch
+  gsl_vector** const svd_work   = svd_vecs[1]; // solver scratch
 
   const int nonlinear_bias = has_b2_galaxies();
   // the selection term moves the linear-bias part of P_g to
@@ -627,30 +710,36 @@ static void C_gg_lowrank_decomp_work(
   // -------------------------------------------------------------------------
   // One SVD per bin, in a parallel-for over bins.
   //
-  // GSL's default error handler aborts on the spot - inside the
-  // region, before any status could be read. So it is turned off
-  // around the loop, failures come back as status codes, and the
-  // codes are checked after the region, where log_fatal is safe.
-  //
-  // The handler is process-global state: while it is off, no
-  // concurrent caller may rely on it - covered by the one-evaluation
-  // ownership rule (C_cl_tomo_lowrank_core).
+  // Both algorithms compute a thin SVD. Their rounding
+  // and paired signs can differ. Each retained term uses both factors,
+  // so flipping the sign of a column in both leaves its product intact.
+  // At a repeated singular value only the complete subspace is unique.
+  // Each worker owns its bin. Check all statuses after joining.
   // -------------------------------------------------------------------------
-  gsl_error_handler_t* gsl_handler_saved = gsl_set_error_handler_off();
   int status[MAX_SIZE_ARRAYS];
+#ifdef LAPACK_dgesdd
+  #pragma omp parallel for schedule(static)
+  for (int bin=0; bin<nbins; bin++) {
+    status[bin] = gg_svd_lapack(&svd_matrix[bin], &svd_V[bin], sigma_r[bin],
+                                svd_work[bin]->data, (int)svd_work[bin]->size);
+  }
+#else
+  // GSL's abort handler is process-global. Disable it outside the team.
+  gsl_error_handler_t* gsl_handler_saved = gsl_set_error_handler_off();
   #pragma omp parallel for schedule(static)
   for (int bin=0; bin<nbins; bin++) {
     status[bin] = gsl_linalg_SV_decomp(svd_matrix[bin], svd_V[bin],
                                        sigma_r[bin], svd_work[bin]);
   }
   gsl_set_error_handler(gsl_handler_saved);
+#endif
   for (int bin=0; bin<nbins; bin++) {
     if (0 != status[bin]) {
-      log_fatal("gsl_linalg_SV_decomp failed on lens bin %d (status %d)",
-                bin, status[bin]);
+      log_fatal("gg SVD failed on lens bin %d (status %d)", bin, status[bin]);
       exit(1);
     }
   }
+
   // -------------------------------------------------------------------------
   // Unpack the truncated factorization:
   //
@@ -940,7 +1029,7 @@ static double** C_cl_tomo_lowrank_core(
   //
   // Validation: a finite, positive boost, and GG_LOWRANK_NZ <= NK <=
   // INT_MAX. The lower bound is the SVD's: the k nodes are the rows of
-  // each per-bin matrix, and gsl_linalg_SV_decomp needs at least as many
+  // each per-bin matrix, and the factorization requires at least as many
   // rows as its GG_LOWRANK_NZ columns (C_gg_lowrank_decomp_work).
   if (!(Ntable.NL_Nchi_boost > 0.0) ||
       !isfinite(Ntable.NL_Nchi_boost)) {
