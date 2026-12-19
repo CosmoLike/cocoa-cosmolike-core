@@ -552,7 +552,13 @@ static cov_array covariance_tree_averages_logk(
 {
   matrix_cov(k, "k");
   matrix_cov(pk, "pk");
-  matrix_cov(log10s, "log10s");
+  // Validate the original storage before reading through a typed pointer.
+  // The scan below checks the entries and their shifted values together.
+  if (2 != log10s.ndim() || log10s.shape(0) < 1 || log10s.shape(1) < 1) {
+    critical("matrix_cov: log10s must be a nonempty 2D array");
+    exit(1);
+  }
+  storage_cov(log10s, "log10s");
   vector_cov(corner, "corner");
   vector_cov(weight, "weight");
   if (k.shape(0) != 2
@@ -607,7 +613,27 @@ static cov_array covariance_tree_averages_logk(
 
   // Two finite addends can still overflow: every shifted log
   // wavenumber log10s + shift must itself be finite.
-  require_finite_shift_cov(log10s.data(), log10s.size(), shift, "covariance_tree_averages_logk");
+  const double* const data = log10s.data();
+  const py::ssize_t size = log10s.size();
+  int invalid = 0;
+  #pragma omp parallel for if(size >= 65536) schedule(static) \
+    reduction(|:invalid)
+  for (py::ssize_t i=0; i<size; i++) {
+    if (!std::isfinite(data[i])) {
+      invalid |= 1;
+    } else if (!std::isfinite(data[i] + shift)) {
+      invalid |= 2;
+    }
+  }
+  if (invalid & 1) {
+    critical("finite_cov: log10s must be finite");
+    exit(1);
+  }
+  if (invalid & 2) {
+    critical("covariance_tree_averages_logk: shifted log wavenumbers "
+             "must be finite");
+    exit(1);
+  }
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);
@@ -776,8 +802,8 @@ void bind_production_nongaussian_cov(py::module_& module)
       py::arg("ps").noconvert());
 
   module.def("covariance_tree_averages_logk", &covariance_tree_averages_logk,
-      "Planar P/B/T averages [3,npair] with P(|K+Q|) evaluated block by "
-      "block from [npair,nangle] base-10 logs plus a scalar shift; "
+      "Planar P/B/T averages [3,npair] with P(|K+Q|) evaluated by "
+      "pair from [npair,nangle] base-10 logs plus a scalar shift; "
       "bit-for-bit covariance_power_logk + covariance_tree_averages.",
       py::arg("k").noconvert(), py::arg("pk").noconvert(),
       py::arg("corner").noconvert(), py::arg("weight").noconvert(),

@@ -55,6 +55,30 @@ void halo_moments_cov(
 // 4: I04(K,K,Q,Q). Their units are L^3,L^3,L^6,L^6,L^9, L=c/H0.
 // I11 is dimensionless. Only I11 receives the unresolved-low-mass term.
 
+// Both public paths check this geometry before sharing the SIMD kernel.
+void validate_tree_rule_cov(
+    const int npair,             // external wavenumber pairs
+    const int nangle,            // shared angular nodes
+    const double* const* k,      // [2][npair], positive K and Q
+    const double* corner,        // 1 + cos(theta)
+    const double* weight,        // normalized dtheta/pi weights
+    const char* caller           // function reporting an invalid rule
+  );
+
+// Prevalidated internal kernel. If only one pair remains, only lane 0
+// contributes to the output.
+void tree_averages_pair_cov(
+    const int npair,             // number of available pairs
+    const int nangle,            // shared angular nodes
+    const double* const* k,      // K and Q
+    const double* const* pk,     // linear power at K and Q
+    const double* corner,        // 1 + cos(theta)
+    const double* weight,        // normalized angular rule
+    const double* const* ps,     // P(|K+Q|) at each angle
+    double* const* average,      // three output averages
+    const int pair               // first pair of this SIMD group
+  );
+
 // Planar tree-level averages for supplied (K,Q) pairs and linear power.
 // Inputs per pair and angular node theta:
 //   k, pk  - two rows each: K/Q and P(K)/P(Q)

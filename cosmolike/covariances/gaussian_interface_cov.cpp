@@ -1,4 +1,5 @@
 #include "dimensions_cov.hpp"
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -231,7 +232,9 @@ static cov_array covariance_project(
     exit(1);
   }
 
-  cov_array scratch({left.shape(0), weight.size()});
+  const auto width = std::min<py::ssize_t>(
+      weight.size(), GAUSSIAN_PROJECT_ELL_TILE_COV);
+  cov_array scratch({left.shape(0), width});
   cov_array output({left.shape(0), right.shape(0)});
   std::vector<const double*> left_rows = input_rows_cov(left);
   std::vector<const double*> right_rows = input_rows_cov(right);

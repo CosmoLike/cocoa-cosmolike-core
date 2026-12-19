@@ -95,14 +95,10 @@ void linear_power_logk_rows_cov(
     double* const* power            // caller-owned output rows
   );
 
-// tree_averages_cov fed by linear_power_logk_rows_cov one even block of
-// pairs at a time, so the npair x nangle power table never exists in
-// full: its 127 MB write and re-read per shell become one cache-resident
-// 2 MB buffer, and only the log-wavenumber table streams from memory.
-//
-// Results are bit-for-bit those of the two separate stages (the .c
-// header gives the argument). Shapes follow the two stages; log10s is
-// [npair][nangle] and shift is -log10(f_K). Call serially.
+// Compute linear power and tree averages in one OpenMP team per shell.
+// Each worker holds two angle rows; no npair-by-nangle table is allocated.
+// Shapes match the two separate stages. log10s is [npair][nangle], shift
+// is -log10(f_K), and the caller invokes this function outside a team.
 void tree_averages_logk_cov(
     const int npair,                 // number of K,Q pairs
     const int nangle,                // number of angular nodes

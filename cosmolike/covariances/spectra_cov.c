@@ -1,6 +1,7 @@
 #include <complex.h>
 #include <fftw3.h>
 #include <math.h>
+#include <limits.h>
 #include <stdlib.h>
 #include "spectra_cov.h"
 #include "nongaussian_cov.h"
@@ -212,6 +213,98 @@ void power_rows_cov(
 
 
 // ---------------------------------------------------------------------------
+// Both readers use one immutable slice of linear power at a. The
+// caller owns the interleaved log10(k), ln(P) pairs until the team joins.
+static double* build_logk_slice_cov(
+    const double a,           // scale factor of this shell
+    const double shift,       // shift in log10 k
+    double* total_shift,      // includes the conversion to h/Mpc
+    const char* caller        // function reporting a bad input
+  )
+{
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("%s requires serial entry", caller);
+    exit(1);
+  }
+#endif
+  if (NULL == cosmology.lnPL || cosmology.lnPL_nk < 2 ||
+      cosmology.lnPL_nk > INT_MAX/2 || cosmology.lnPL_nz < 2 ||
+      cosmology.lnPL_z_nseg < 1 ||
+      !isfinite(cosmology.lnPL_log10k_min) ||
+      !isfinite(cosmology.lnPL_log10k_inv_dx) ||
+      !(cosmology.lnPL_log10k_inv_dx > 0.0) ||
+      !isfinite(cosmology.coverH0) || !(cosmology.coverH0 > 0.0) ||
+      !(a > 0.0 && a >= limits.a_min && a < 1.0) || !isfinite(shift)) {
+    log_fatal("%s needs initialized linear power, a_min <= a < 1 "
+              "and a finite log shift", caller);
+    exit(1);
+  }
+
+  // One scalar completes the shift: the standard reader's logarithm is
+  // log10(k/coverH0) = log10k + shift - log10(coverH0).
+  *total_shift = shift - log10(cosmology.coverH0);
+
+  // The z half of the bilinear read depends only on a: one bracket and
+  // one weight serve every sample, exactly as in p_lin_at_a.
+  const double z = 1.0 / a - 1.0;
+  const int j = piecewise_index(z, cosmology.lnPL_z_nseg,
+                                cosmology.lnPL_z_seg_start,
+                                cosmology.lnPL_z_seg_len,
+                                cosmology.lnPL_z_seg_xmin,
+                                cosmology.lnPL_z_seg_inv_dx,
+                                cosmology.lnPL_nz);
+  const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
+  const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
+  const double dy = (z - zj) / (zj1 - zj);
+
+  double* slice = (double*) malloc1d(2*cosmology.lnPL_nk);
+  for (int i=0; i<cosmology.lnPL_nk; i++) {
+    slice[2*i]   = cosmology.lnPL[i][cosmology.lnPL_nz];
+    slice[2*i+1] = (1.0-dy) * cosmology.lnPL[i][j]
+                 +      dy  * cosmology.lnPL[i][j+1];
+  }
+  return slice;
+}
+
+// A nonfinite input must not reach the integer cell conversion. Report
+// the failure to the caller so only the serial thread logs the error.
+static inline int eval_logk_slice_row_cov(
+    const double* slice,       // interleaved log10 k and ln P
+    const double total_shift,  // one shift for all wavenumbers
+    const double* log10k,      // input row
+    const int ncol,            // samples in this row
+    double* power              // output in (c/H0)^3
+  )
+{
+  for (int m=0; m<ncol; m++) {
+    // The cell index is clamped while it is still a double: it gives
+    // p_lin_at_a's index, and a sample far outside the table cannot
+    // overflow the conversion to int.
+    const double lg = log10k[m] + total_shift;
+    if (!isfinite(lg)) {
+      return 0;
+    }
+    const double index = (lg - cosmology.lnPL_log10k_min)
+                         * cosmology.lnPL_log10k_inv_dx;
+    const int i = index <= 0.0 ? 0
+                : index >= cosmology.lnPL_nk - 2 ? cosmology.lnPL_nk - 2
+                : (int) index;
+    // node[0], node[2]: the bracketing axis values; node[1], node[3]:
+    // their z-interpolated lnP. The 1D form of the bilinear read.
+    const double* node = slice + 2*i;
+    const double dx = (lg - node[0]) / (node[2] - node[0]);
+    const double out_lnP = (1.0-dx) * node[1]
+                         +      dx  * node[3];
+    power[m] = exp(out_lnP)
+                    / (cosmology.coverH0
+                       * cosmology.coverH0
+                       * cosmology.coverH0);
+  }
+  return 1;
+}
+
+// ---------------------------------------------------------------------------
 // Read linear matter power for rows of base-10 log wavenumbers plus a shift.
 //
 // The connected-covariance angle integrals read P_lin at the internal
@@ -299,210 +392,88 @@ void linear_power_logk_rows_cov(
     exit(1);
   }
 
-  // One scalar completes the shift: the standard reader's logarithm is
-  // log10(k/coverH0) = log10k + shift - log10(coverH0).
-  const double total_shift = shift - log10(cosmology.coverH0);
-
-  // The z half of the bilinear read depends only on a: one bracket and
-  // one weight serve every sample, exactly as in p_lin_at_a.
-  const double z = 1.0 / a - 1.0;
-  const int j = piecewise_index(z, cosmology.lnPL_z_nseg,
-                                cosmology.lnPL_z_seg_start,
-                                cosmology.lnPL_z_seg_len,
-                                cosmology.lnPL_z_seg_xmin,
-                                cosmology.lnPL_z_seg_inv_dx,
-                                cosmology.lnPL_nz);
-  const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
-  const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
-  const double dy = (z - zj) / (zj1 - zj);
-
-  // Collapse the z half once per call (the header explains the layout):
-  // slice[2i] is column i's stored log10 k axis value and slice[2i+1] its
-  // z-interpolated lnP, so one sample's bracket occupies one cache line.
-  // The slice is built serially before the team starts and freed after
-  // it ends; the workers only read it.
-  double* slice = malloc(sizeof(double) * 2 * (size_t) cosmology.lnPL_nk);
-  if (slice == NULL) {
-    log_fatal("linear_power_logk_rows_cov: cannot allocate the z slice");
-    exit(1);
-  }
-  for (int i=0; i<cosmology.lnPL_nk; i++) {
-    slice[2*i]   = cosmology.lnPL[i][cosmology.lnPL_nz];
-    slice[2*i+1] = (1.0-dy) * cosmology.lnPL[i][j]
-                 +      dy  * cosmology.lnPL[i][j+1];
-  }
-
-  // One iteration fills one complete output row. A row depends on no
-  // other row and the slice is read-only here, so no value depends on the
-  // number of workers; the static schedule gives each worker a contiguous
-  // block of rows.
-  #pragma omp parallel for schedule(static)
+  double total_shift;
+  double* slice = build_logk_slice_cov(a, shift, &total_shift, __func__);
+  int invalid = 0;
+  #pragma omp parallel for schedule(static) reduction(|:invalid)
   for (int row=0; row<nrow; row++) {
-    for (int m=0; m<ncol; m++) {
-      // The cell index is clamped while it is still a double: it gives
-      // p_lin_at_a's index, and a sample far outside the table cannot
-      // overflow the conversion to int.
-      const double lg = log10k[row][m] + total_shift;
-      const double index = (lg - cosmology.lnPL_log10k_min)
-                           * cosmology.lnPL_log10k_inv_dx;
-      const int i = index <= 0.0 ? 0
-                  : index >= cosmology.lnPL_nk - 2 ? cosmology.lnPL_nk - 2
-                  : (int) index;
-      // node[0], node[2]: the bracketing axis values; node[1], node[3]:
-      // their z-interpolated lnP. The 1D form of the bilinear read.
-      const double* node = slice + 2*i;
-      const double dx = (lg - node[0]) / (node[2] - node[0]);
-      const double out_lnP = (1.0-dx) * node[1]
-                           +      dx  * node[3];
-      power[row][m] = exp(out_lnP)
-                      / (cosmology.coverH0
-                         * cosmology.coverH0
-                         * cosmology.coverH0);
-    }
+    invalid |= !eval_logk_slice_row_cov(slice, total_shift, log10k[row],
+                                       ncol, power[row]);
   }
   free(slice);
+  if (invalid) {
+    log_fatal("%s: nonfinite shifted log wavenumber", __func__);
+    exit(1);
+  }
 }
 
 
 // ---------------------------------------------------------------------------
-// Tree-level averages fed by the log-domain reader, one block at a time.
-//
-// WHY THIS FUNCTION EXISTS - THE MEMORY-TRAFFIC ARGUMENT
-//
-// The cNG angle integrals need P_lin(|K+Q|) at every (pair, angle)
-// sample: npair*nangle values, about 127 MB per radial shell at the
-// production grids (8256 pairs x 1920 angles x 8 bytes).
-//
-// Computed as two separate stages, that table is written once by the
-// power reader and read once by tree_averages_cov, and the reader also
-// reads the equally large log-wavenumber table. That is three full passes
-// over main memory per shell, roughly 380 MB, for more than a thousand
-// shells.
-//
-// tree_averages_cov itself is limited by that stream, not by arithmetic:
-// adding workers speeds it little, because every worker waits on the
-// same memory bus.
-//
-// The two stages do not need the whole table at once: each pair's angle
-// integral uses only its own row. So this driver walks the pairs in
-// blocks. It evaluates the power for one block of rows into a small
-// buffer, hands that block straight to the kernel, and reuses the buffer
-// for the next block.
-//
-// A block of 128 pairs is 128 x nangle doubles, about 2 MB at the
-// production angle rule: small enough to still sit in the processor's
-// cache when the kernel reads back what the reader just wrote. The
-// buffer's second pass therefore costs almost nothing.
-//
-// The only full pass over main memory that remains is the one unavoidable
-// read of the log-wavenumber table. Three passes become one, and the
-// 127 MB intermediate never exists.
-//
-// WHY THE RESULTS ARE BIT-FOR-BIT UNCHANGED
-//
-// Nothing here computes: both stages run unmodified.
-//
-// 1. The power values come from the same linear_power_logk_rows_cov
-//    call, for count rows at a time instead of npair. That function
-//    treats every row independently, so splitting the rows into calls
-//    cannot change any value. Its small z slice is rebuilt per block
-//    (about 12,000 multiply-adds against ten million per block) and is
-//    identical every time, because it depends only on a.
-//
-// 2. tree_averages_cov gives each SIMD lane one complete (K,Q) pair, so
-//    any split of the pair list returns the same doubles. At every angle
-//    node it broadcasts the shared node values to both lanes (set1_pd),
-//    packs the two pairs' own values side by side (set_pd), and updates
-//    two separate running sums with one fused multiply-add:
-//
-//        lane 0:  sum_A = fma(P_A(node) * weight(node), G_A, sum_A)
-//        lane 1:  sum_B = fma(P_B(node) * weight(node), G_B, sum_B)
-//
-//    No instruction ever adds lane 0 to lane 1, so a pair's angle sum
-//    depends only on its own row, never on the pair in the other lane.
-//    Worked example with six pairs, 0..5:
-//
-//        one whole call:        registers carry (0,1) (2,3) (4,5)
-//        blocks of four:        call A carries (0,1) (2,3)
-//                               call B carries (4,5)
-//        blocks of three (odd): call A carries (0,1) (2,2*)
-//                               call B carries (3,4) (5,5*)
-//
-//    The starred lane duplicates the block's last pair so the register
-//    reads stay valid; the kernel computes it and throws it away. In all
-//    three layouts pair 2's sum adds the same numbers in the same order.
-//
-//    The even block size below is therefore an efficiency choice, not a
-//    correctness requirement. With an odd size every block would pay one
-//    wasted duplicate lane; with an even size only an odd npair's final
-//    block can.
-//
-// The kernel also keeps its charter: tree_averages_cov still reads no
-// core table and allocates nothing; every table read stays in this file.
-//
-// Parameters (shapes as in the two functions this driver calls):
-//   npair   - number of (K,Q) pairs, at least 1
-//   nangle  - number of angular nodes, at least 1
-//   k, pk   - [2][npair] magnitudes and their linear power
-//   corner, weight - [nangle] stable 1+cos(theta) and dtheta/pi weights
-//   a       - scale factor of the shell
-//   log10s  - [npair][nangle] base-10 logs of the internal momenta
-//             before the shift (the run-constant magnitude table)
-//   shift   - common addend, -log10(f_K) for this shell
-//   average - [3][npair] caller-owned output rows: AvgP, AvgB, AvgT
-//
-// The block buffer is allocated once per call, outside both stages'
-// OpenMP regions, and freed before returning. Call serially; the two
-// stages parallelize themselves inside each block.
+// Power lookup and tree averages for one radial shell. The same z slice
+// serves every pair. Each worker owns two angle rows, fills them with the
+// linear-power reader's arithmetic, then runs the shared two-pair SIMD body.
+// Validation matches tree_averages_cov and runs once before the team.
 // ---------------------------------------------------------------------------
 void tree_averages_logk_cov(
-    const int npair,                 // number of K,Q pairs
-    const int nangle,                // number of angular nodes
-    const double* const* k,         // [2][npair] positive K and Q
-    const double* const* pk,        // [2][npair] matching linear power
-    const double* corner,           // stable 1+cos(theta)
-    const double* weight,           // normalized dtheta/pi weights
-    const double a,                  // scale factor of the shell
-    const double* const* log10s,    // base-10 logs before the shift
-    const double shift,              // common addend to every sample
-    double* const* average           // three output averages
+    const int npair,
+    const int nangle,
+    const double* const* k,
+    const double* const* pk,
+    const double* corner,
+    const double* weight,
+    const double a,
+    const double* const* log10s,
+    const double shift,
+    double* const* average
   )
 {
-  if (npair < 1
-      || nangle < 1) {
-    log_fatal("tree_averages_logk_cov needs positive pair and angle counts");
+  validate_tree_rule_cov(npair, nangle, k, corner, weight, __func__);
+  int threads = 1;
+#ifdef _OPENMP
+  threads = omp_get_max_threads();
+#endif
+  if (threads > INT_MAX/2) {
+    log_fatal("tree_averages_logk_cov: too many worker rows");
     exit(1);
   }
+  double total_shift;
+  double* slice = build_logk_slice_cov(a, shift, &total_shift, __func__);
 
-  // 128 pairs x nangle doubles is about 2 MB at the production angle
-  // rule: large enough to occupy the OpenMP team in both stages, small
-  // enough to stay cache resident between them. Even, so only an odd
-  // npair's final block pays the kernel's duplicated tail lane (the
-  // header's worked example shows the lanes; results are identical for
-  // any block size).
-  const int pair_block = 128;
-  double** ps_block = (double**) malloc2d(pair_block, nangle);
-
-  for (int start=0; start<npair; start+=pair_block) {
-    const int count = npair-start < pair_block ? npair-start : pair_block;
-
-    // Stage 1: the log-domain reader fills this block's power rows.
-    // log10s+start passes the block's row pointers; values and rounding
-    // are those of a whole-table call, row for row.
-    linear_power_logk_rows_cov(a, count, nangle, log10s+start, shift,
-                               ps_block);
-
-    // Stage 2: the unmodified kernel consumes the block while it is
-    // still cache resident. Column views select the block's pairs; the
-    // angle rule is the full one, revalidated by the kernel per block.
-    const double* k_block[2] = {k[0]+start, k[1]+start};
-    const double* pk_block[2] = {pk[0]+start, pk[1]+start};
-    double* average_block[3] = {average[0]+start, average[1]+start,
-                                average[2]+start};
-    tree_averages_cov(count, nangle, k_block, pk_block, corner, weight,
-                      (const double* const*) ps_block, average_block);
+  // One worker owns two angle rows. On the odd tail the second lane
+  // reads the first row again and never stores an extra result.
+  double** ps = (double**) malloc2d(2*threads, nangle);
+  int invalid = 0;
+  #pragma omp parallel for schedule(static) reduction(|:invalid)
+  for (int group=0; group<npair/2+npair%2; group++) {
+    const int pair = 2*group;
+    const int count = pair+1 < npair ? 2 : 1;
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double** power_rows = ps+2*worker;
+    for (int row=0; row<count; row++) {
+      invalid |= !eval_logk_slice_row_cov(slice, total_shift,
+                                         log10s[pair+row], nangle,
+                                         power_rows[row]);
+    }
+    if (invalid) {
+      continue;
+    }
+    const double* k_rows[2] = {k[0]+pair, k[1]+pair};
+    const double* pk_rows[2] = {pk[0]+pair, pk[1]+pair};
+    const double* ps_rows[2] = {power_rows[0], power_rows[count-1]};
+    double* average_rows[3] = {average[0]+pair, average[1]+pair,
+                               average[2]+pair};
+    tree_averages_pair_cov(count, nangle, k_rows, pk_rows, corner, weight,
+                           ps_rows, average_rows, 0);
   }
-  free(ps_block);
+  free(ps);
+  free(slice);
+  if (invalid) {
+    log_fatal("%s: nonfinite shifted log wavenumber", __func__);
+    exit(1);
+  }
 }
 
 

@@ -352,7 +352,8 @@ def _matter_covariance_tables(
     geometry,  # float [4,nstate], rows a, chi, f_K, dchi; lengths in c/H0
     coarse_ell,  # positive float [nk] samples of the angular modes
     transform,  # float [ntransform,nk] compressed measurement operators
-    mask_nell,  # number of integer mask multipoles, starting at zero
+    mask,  # mask power from L = 0 through mask_ell_max
+    keep_long_power=False,  # a distinct count footprint needs a second projection
     progress=None,  # optional callable receiving completed and total shells
 ):
     """Project shared matter trispectra and responses before catalog weights.
@@ -372,13 +373,15 @@ def _matter_covariance_tables(
         coarse_ell = positive float [nk] samples of the angular modes.
         transform  = float [ntransform,nk] compressed measurement operators,
                      including the intended source-leg transfer factors.
-        mask_nell  = number of integer mask multipoles, starting at zero.
+        mask       = raw mask power starting at multipole zero.
+        keep_long_power = retain all long modes for a second footprint.
         progress   = optional callable receiving completed and total shells.
 
     Returns:
         Dict with projected [ntransform,ntransform,nstate] trispectra in
         (c/H0)^9; response [ntransform,nstate] in (c/H0)^3; and
-        long_power [nstate,mask_nell] in (c/H0)^3. Arrays are owned. No
+        variance [nstate] of the background in c/H0. long_power is
+        [nstate,len(mask)] in (c/H0)^3 if requested and None otherwise. No
         file, catalog normalization or matrix-positivity repair is applied.
     """
     if 0.0 != settings["mnu"]:
@@ -394,7 +397,9 @@ def _matter_covariance_tables(
         nnode,
     ))
     response = np.empty((len(transform), nnode))
-    long_power = np.empty((nnode, mask_nell))
+    mask_nell = len(mask)
+    variance = np.empty(nnode)
+    long_power = np.empty((nnode, mask_nell)) if keep_long_power else None
 
     # The tree terms depend on the angle only through 1+cos(theta), which
     # angular_rule returns as corner; the angles themselves go unused.
@@ -415,10 +420,11 @@ def _matter_covariance_tables(
     # |K+Q|^2 = (K-Q)^2+2KQ(1+cos theta) keeps precision when K and Q are
     # nearly opposite; corner holds 1+cos theta from angular_rule.
     modes = coarse_ell+0.5
-    magnitude = np.sqrt(
-        (modes[first, None]-modes[second, None])**2
-                        +2*modes[first, None]*modes[second, None]*corner,
-    )
+    # Reuse the pair-by-angle buffer for each operation. Expanding
+    # both sides of the sum would keep several full copies alive.
+    log_magnitude = 2*modes[first, None]*modes[second, None]*corner
+    log_magnitude += (modes[first, None]-modes[second, None])**2
+    np.sqrt(log_magnitude, out=log_magnitude)
     # Every shell reads P_lin at k = magnitude/f_K, so log10(k) is this
     # shared table plus the per-shell scalar -log10(f_K). Taking the
     # logarithms once here lets the shell loop call the shifted-log
@@ -428,7 +434,7 @@ def _matter_covariance_tables(
     # The sum log10(magnitude)-log10(f_K) differs from log10(magnitude/f_K)
     # in the last bits; the reader's documentation (spectra_cov.h) records
     # this rounding difference.
-    log_magnitude = np.log10(magnitude)
+    np.log10(log_magnitude, out=log_magnitude)
     # covariance_project(left, right, weight) returns left*diag(weight)*right^T;
     # unit weights reduce it to the plain contraction left*right^T.
     unit_weight = np.ones(len(coarse_ell))
@@ -458,6 +464,13 @@ def _matter_covariance_tables(
     ):
         end = min(begin+batch_size, nnode)
         scale_factor = geometry[0, begin:end].copy()
+        # Only the variance survives the batch for a common footprint.
+        # Each power row uses its own scale factor, including in the
+        # partial last batch.
+        if keep_long_power:
+            power = long_power[begin:end]
+        else:
+            power = np.empty((end-begin, mask_nell))
         # wave[row, i] = (ell_i+1/2)/f_K for shell begin+row: the None axes
         # broadcast the [nk] modes against the batch's distances, [nbatch,nk].
         with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
@@ -506,7 +519,7 @@ def _matter_covariance_tables(
             )
             # pk is [2,npair]: P(K) and P(Q) for every upper-triangle pair.
             pk = np.array([linear[first], linear[second]])
-            # The fused call evaluates P(|K+Q|) block by block inside C,
+            # Each worker evaluates P(|K+Q|) for two pairs at a time,
             # so the npair-by-nangle power table never exists in full;
             # its values and the three averages are bit-for-bit those of
             # covariance_power_logk followed by covariance_tree_averages.
@@ -591,7 +604,7 @@ def _matter_covariance_tables(
 
             # The footprint weights much longer wavelengths than the measured
             # angular bins. Its background variance uses linear matter power.
-            long_power[node] = interface.covariance_power(
+            power[row] = interface.covariance_power(
                 a=a,
                 k=mask_modes/distance,
                 linear=True,
@@ -599,7 +612,14 @@ def _matter_covariance_tables(
             # Report every 32nd shell, which keeps the progress output short.
             if progress is not None and 0 == node % 32:
                 progress(node+1, nnode)
+        variance[begin:end] = interface.covariance_ssc_mask_variance(
+            mask_cl=mask,
+            area_sr=settings["area_sr"],
+            distance=np.ascontiguousarray(geometry[2, begin:end]),
+            power=power,
+        )
     return {
+        "variance": variance,
         "projected": projected,
         "response": response,
         "long_power": long_power,
@@ -948,6 +968,9 @@ def _survey_covariance(
         signal = np.ascontiguousarray(snapshot["spectra"])
         ssc_signal = np.ascontiguousarray(lensing_spectra)
         source_factor = np.sqrt((ell-1)*ell*(ell+1)*(ell+2))/(ell+0.5)**2
+    # The projected means below use signal and ssc_signal. Drop the raw
+    # spectra now, before building the angular operators.
+    del snapshot, lensing_spectra
     checkpoint("all_pairs_gaussian_spectra", started)
 
     # --- 2. Measurement operators and the common survey footprint ---
@@ -995,6 +1018,7 @@ def _survey_covariance(
                 area_sr=settings["area_sr"],
                 scalar_kernel=np.ascontiguousarray(mask_operator[3]),
             )
+            del mask_operator
         else:
             # From the measured mask correlation w_W per bin (one number
             # per angular bin, measured from pair counts), used directly.
@@ -1009,6 +1033,7 @@ def _survey_covariance(
 
         # Dropping columns ell=0 and 1 aligns the kernels with ell = 2..ell_max.
         kernels = np.ascontiguousarray(operators[:, :, 2:])
+        del operators
     else:
         bands = interface.covariance_bandpower_operator(
             first=np.ascontiguousarray(first_band, dtype=np.int32),
@@ -1100,6 +1125,8 @@ def _survey_covariance(
             weight=np.ones(len(ell)),
         )
 
+        del spectra, gaussian_power
+    del signal, ssc_signal, b_signal
     checkpoint("observable_signal", tick)
 
     # --- 4. Shared matter trispectrum and response at each radial shell ---
@@ -1117,6 +1144,7 @@ def _survey_covariance(
     )
     # Rows are probe-major with angular bins inside: the 4*nbin axis order
     # that project_connected expects.
+    del kernels
     transform = compressed.reshape(4*nbin, -1)
 
     # A closure over progress and started: each completed shell count is
@@ -1135,12 +1163,11 @@ def _survey_covariance(
         geometry=geometry,
         coarse_ell=coarse_ell,
         transform=transform,
-        mask_nell=len(mask),
+        mask=mask,
         progress=report_matter,
     )
     projected = matter["projected"]
     response = matter["response"]
-    long_power = matter["long_power"]
     nnode = geometry.shape[1]
     checkpoint("shared_halo_response_and_trispectrum", tick)
 
@@ -1178,12 +1205,7 @@ def _survey_covariance(
     # sigma_b^2 at each node: the footprint's long-mode background variance
     # from linear power. Its unit is length, because it multiplies a radial
     # delta.
-    variance = interface.covariance_ssc_mask_variance(
-        mask_cl=mask,
-        area_sr=settings["area_sr"],
-        distance=np.ascontiguousarray(geometry[2]),
-        power=long_power,
-    )
+    variance = matter["variance"]
 
     # Shared responses on both sides with positive radial weights
     # dchi*sigma_b^2 form a weighted outer product. Keeping every cross-bin
@@ -1205,7 +1227,8 @@ def _survey_covariance(
         measure=geometry[3]/(geometry[2]**6*settings["area_sr"]),
     )
     checkpoint("ssc_and_connected_projection", tick)
-    total = gaussian+ssc+cng
+    total = gaussian+ssc
+    total += cng
     checkpoint("total", started)
     return {
         "gaussian": gaussian,

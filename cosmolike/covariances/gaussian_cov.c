@@ -237,7 +237,7 @@ void gaussian_wick_cov(
 //   kernel_left, kernel_right - row pointers; physical rows have nell values
 //   gaussian - harmonic covariance [nell], including whichever noise terms
 //              the caller requested from gaussian_wick_cov
-//   weighted_left - scratch [nleft][nell], owned and reused by the caller
+//   weighted_left - scratch [nleft][min(nell,2048)], reused by the caller
 //   covariance - output [nleft][nright], overwritten, in the units of G
 //                times those of both operators (the real-space and band
 //                operators are dimensionless)
@@ -258,10 +258,9 @@ void gaussian_wick_cov(
 // instead handles all tiles of its own block with private scratch, and no
 // nested team is started.
 //
-// In the standalone case the first loop ends with the implicit barrier of
-// its parallel region, so every weighted row is complete before any tile
-// reads it. The increasing-ell sum never crosses workers in either
-// arrangement.
+// In a standalone call, each tile's weighting team ends before its
+// projection team reads the scratch. Nested calls run both stages on the
+// caller's worker. Each output resumes in increasing ell order.
 // ---------------------------------------------------------------------------
 void gaussian_project_cov(
     const int nleft,                    // left bin count
@@ -281,179 +280,188 @@ void gaussian_project_cov(
     exit(1);
   }
 
-  // --- 1. WEIGHT EACH LEFT OPERATOR ONCE ---
+  // A tile bounds the caller's weighted scratch independently of nell.
+  enum { ell_tile = GAUSSIAN_PROJECT_ELL_TILE_COV };
+  for (int ell_start=0; ell_start<nell;) {
+    const int ell_end = nell-ell_start < ell_tile ? nell : ell_start+ell_tile;
+    const int ell_count = ell_end-ell_start;
 
-  // Each covariance entry sums K_left*G*K_right over ell. The product
-  // K_left*G is identical for all right bins, so compute it once per left
-  // row and reuse it. Workers write separate scratch rows; G is shared.
-  // One iteration fills the complete row weighted_left[left][0..nell-1]
-  // with independent products; nothing is summed in this stage.
-  #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
-  for (int left=0; left<nleft; left++) {
-    const double* restrict kernel = kernel_left[left];
-    double* restrict weighted = weighted_left[left];
+    // --- 1. WEIGHT EACH LEFT OPERATOR ONCE ---
 
-    for (int node=0; node<nell; node++) {
-      weighted[node] = kernel[node]*gaussian[node];
-    }
-  }
+    // Each covariance entry sums K_left*G*K_right over ell. The product
+    // K_left*G is identical for all right bins, so compute it once per left
+    // row and reuse it. Workers write separate scratch rows; G is shared.
+    // One iteration fills this tile of a weighted row with independent
+    // products; nothing is summed in this stage.
+    #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
+    for (int left=0; left<nleft; left++) {
+      const double* restrict kernel = kernel_left[left];
+      double* restrict weighted = weighted_left[left];
 
-  // --- 2. PROJECT GROUPS OF FOUR LEFT AND FOUR RIGHT BINS ---
-
-  // A four-by-four group shares kernel reads among sixteen outputs. Each
-  // vector holds two right-bin results, not pieces of a single ell sum.
-  // Thus every result still adds its terms in increasing node order,
-  // node = 0, 1, 2, ..., starting at the grid's first multipole, exactly
-  // as the scalar loop does. There is no sum across vector lanes and no
-  // reduction across OpenMP workers.
-  enum { tile_rows = 4 }; // rows per group; columns are two pairs of lanes
-
-  // Transforming both observables requires every left/right bin pairing.
-  // Group four bins on each side so a loaded kernel value can contribute to
-  // several entries before moving to the next ell. One worker owns all
-  // sixteen sums in that group.
-  //
-  // Each SIMD vector accumulates two distinct covariance entries, one per
-  // lane; adding lanes would mix different measured angular bins.
-  // collapse(2) merges the left-group and right-group loops into one list
-  // of (left group, right group) tiles; schedule(static) hands each worker
-  // a contiguous share of that list.
-  #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
-  for (int left=0; left<nleft; left+=tile_rows) {
-    // Pair this group of left bins with every group of right bins. The
-    // SIMD lanes produce distinct covariance columns, never a combined sum.
-    for (int right=0; right<nright; right+=4) {
-      // The last group can have fewer than four columns. Repeating its
-      // final valid kernel keeps every read in bounds; unused results are
-      // discarded below. The same rule covers a partial group of rows.
-      const int right1 = right+1 < nright ? right+1 : nright-1;
-      const int right2 = right+2 < nright ? right+2 : nright-1;
-      const int right3 = right+3 < nright ? right+3 : nright-1;
-      const double* restrict kernel0 = kernel_right[right];
-      const double* restrict kernel1 = kernel_right[right1];
-      const double* restrict kernel2 = kernel_right[right2];
-      const double* restrict kernel3 = kernel_right[right3];
-
-      // One left weight multiplies all four right kernels at this ell.
-      // Each row therefore needs two independent two-column accumulators.
-      const double* weighted_rows[tile_rows]; // weighted left rows of group
-      v2d vtotals_low[tile_rows];  // per row: sums of columns 0 and 1
-      v2d vtotals_high[tile_rows]; // per row: sums of columns 2 and 3
-
-      // Scalar equivalent for one valid output entry (i,j) in this block,
-      // with i = left+row and j = right+column (row, column = 0..3):
-      //   total = 0;
-      //   for (int node=0; node<nell; node++) {
-      //     total = fma(weighted_left[i][node], kernel_right[j][node],
-      //                 total);
-      //   }
-      //   covariance[i][j] = total;
-      // The left weight already contains the harmonic covariance, so this
-      // sum also transforms the other measurement into its bin.
-      //
-      // The SIMD block evaluates sixteen such entries together, one sum per
-      // lane, in the same multipole order: vtotals_low[row] holds columns 0
-      // and 1 in lanes 0 and 1, and vtotals_high[row] columns 2 and 3.
-
-      // scalar: total[row][column] = 0.0 for every row and column, and
-      // record the weighted_left row that feeds each tile row.
-      for (int row=0; row<tile_rows; row++) {
-        // Row left+row, or the last valid row when the group is partial;
-        // a repeated row is computed but never stored.
-        const int index = left+row < nleft ? left+row : nleft-1;
-        weighted_rows[row] = weighted_left[index];
-
-        // setzero_pd returns a v2d with 0.0 in both lanes. Lane 0 starts
-        // the ell sum of entry (left+row, right), lane 1 that of entry
-        // (left+row, right+1): independent sums for this left-bin row.
-        vtotals_low[row] = simde_mm_setzero_pd();
-
-        // setzero_pd again: lanes 0 and 1 start the separate sums of
-        // entries (left+row, right+2) and (left+row, right+3).
-        vtotals_high[row] = simde_mm_setzero_pd();
+      for (int node=0; node<ell_count; node++) {
+        weighted[node] = kernel[ell_start+node]*gaussian[ell_start+node];
       }
+    }
 
-      // Walk the multipoles once for this block. Read its four right
-      // kernels, then update all left rows; each SIMD lane accumulates
-      // weighted_left*kernel_right for its own covariance column.
-      // scalar: at each node, for row = 0..3 and column = 0..3,
-      //   total[row][column] = fma(weighted_left[left+row][node],
-      //                            kernel_right[right+column][node],
-      //                            total[row][column]);
-      for (int node=0; node<nell; node++) {
-        // scalar: k[column] = kernel_right[right+column][node], column 0..3
-        // (an edge group repeats its last valid row).
-        // set_pd(high, low), lane 1 first: lane 0 = kernel0[node] and lane
-        // 1 = kernel1[node], the right-bin operators of columns 0 and 1 at
-        // this multipole. Two 128-bit vectors (columns 0/1 and 2/3) avoid
-        // splitting a 256-bit value on machines with 128-bit registers.
-        const v2d vkernels_low = simde_mm_set_pd(
-          kernel1[node], kernel0[node]);
+    // --- 2. PROJECT GROUPS OF FOUR LEFT AND FOUR RIGHT BINS ---
 
-        // set_pd again, lane 1 first: lane 0 = kernel2[node] and lane 1 =
-        // kernel3[node], the right-bin operators of columns 2 and 3.
-        const v2d vkernels_high = simde_mm_set_pd(
-          kernel3[node], kernel2[node]);
+    // A four-by-four group shares kernel reads among sixteen outputs. Each
+    // vector holds two right-bin results, not pieces of a single ell sum.
+    // Thus every result still adds its terms in increasing node order,
+    // node = 0, 1, 2, ..., starting at the grid's first multipole, exactly
+    // as the scalar loop does. There is no sum across vector lanes and no
+    // reduction across OpenMP workers.
+    enum { tile_rows = 4 }; // rows per group; columns are two pairs of lanes
 
-        // At this ell, one left-bin weight updates four covariance entries.
-        // Two SIMD vectors hold columns 0/1 and 2/3, with independent sums.
+    // Transforming both observables requires every left/right bin pairing.
+    // Group four bins on each side so a loaded kernel value can contribute to
+    // several entries before moving to the next ell. One worker owns all
+    // sixteen sums in that group.
+    //
+    // Each SIMD vector accumulates two distinct covariance entries, one per
+    // lane; adding lanes would mix different measured angular bins.
+    // collapse(2) merges the left-group and right-group loops into one list
+    // of (left group, right group) tiles; schedule(static) hands each worker
+    // a contiguous share of that list.
+    #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
+    for (int left=0; left<nleft; left+=tile_rows) {
+      // Pair this group of left bins with every group of right bins. The
+      // SIMD lanes produce distinct covariance columns, never a combined sum.
+      for (int right=0; right<nright; right+=4) {
+        // The last group can have fewer than four columns. Repeating its
+        // final valid kernel keeps every read in bounds; unused results are
+        // discarded below. The same rule covers a partial group of rows.
+        const int right1 = right+1 < nright ? right+1 : nright-1;
+        const int right2 = right+2 < nright ? right+2 : nright-1;
+        const int right3 = right+3 < nright ? right+3 : nright-1;
+        const double* restrict kernel0 = kernel_right[right];
+        const double* restrict kernel1 = kernel_right[right1];
+        const double* restrict kernel2 = kernel_right[right2];
+        const double* restrict kernel3 = kernel_right[right3];
+
+        // One left weight multiplies all four right kernels at this ell.
+        // Each row therefore needs two independent two-column accumulators.
+        const double* weighted_rows[tile_rows]; // weighted left rows of group
+        v2d vtotals_low[tile_rows];  // per row: sums of columns 0 and 1
+        v2d vtotals_high[tile_rows]; // per row: sums of columns 2 and 3
+
+        // Scalar equivalent for one valid output entry (i,j) in this block,
+        // with i = left+row and j = right+column (row, column = 0..3):
+        //   total = 0 == ell_start ? 0.0 : covariance[i][j];
+        //   for (int node=ell_start; node<ell_end; node++) {
+        //     total = fma(weighted_left[i][node-ell_start],
+        //                 kernel_right[j][node], total);
+        //   }
+        //   covariance[i][j] = total;
+        // The left weight already contains the harmonic covariance, so this
+        // sum also transforms the other measurement into its bin.
+        //
+        // The SIMD block evaluates sixteen such entries together, one sum per
+        // lane, in the same multipole order: vtotals_low[row] holds columns 0
+        // and 1 in lanes 0 and 1, and vtotals_high[row] columns 2 and 3.
+
+        // Start each sum at zero. Later tiles resume the previous sum
+        // after the implicit barrier, including at partial edge groups.
         for (int row=0; row<tile_rows; row++) {
-          const double* restrict weighted = weighted_rows[row];
+          // Row left+row, or the last valid row when the group is partial;
+          // a repeated row is computed but never stored.
+          const int index = left+row < nleft ? left+row : nleft-1;
+          weighted_rows[row] = weighted_left[index];
 
-          // scalar: w = weighted[node] = K_left[left+row][node] G[node],
-          // the left operator already multiplied by the harmonic
-          // covariance. set1_pd copies this one number into both lanes,
-          // because both columns of a vector share the same left row.
-          const v2d vweight = simde_mm_set1_pd(weighted[node]);
-
-          // scalar, for columns 0 and 1 (lanes 0 and 1):
-          //   total[row][column] = fma(w, kernel_right[right+column][node],
-          //                            total[row][column]);
-          // fmadd_pd(x, y, z) = x*y + z lane by lane, one rounding as the
-          // scalar fma (rounding rules in the SIMD note at the top of this
-          // file). No lane is added to a different lane.
-          vtotals_low[row] = simde_mm_fmadd_pd(
-            vweight, vkernels_low, vtotals_low[row]);
-
-          // fmadd_pd again, for columns 2 and 3 (lanes 0 and 1 of the
-          // second vector), the same scalar update as above; the two column
-          // sums stay apart.
-          vtotals_high[row] = simde_mm_fmadd_pd(
-            vweight, vkernels_high, vtotals_high[row]);
+          if (0 == ell_start) {
+            vtotals_low[row] = simde_mm_setzero_pd();
+            vtotals_high[row] = simde_mm_setzero_pd();
+          } else {
+            vtotals_low[row] = simde_mm_set_pd(
+              covariance[index][right1], covariance[index][right]);
+            vtotals_high[row] = simde_mm_set_pd(
+              covariance[index][right3], covariance[index][right2]);
+          }
         }
-      }
 
-      // Copy the completed SIMD sums into the valid output rows and
-      // columns. Repeated edge inputs contributed only discarded lanes.
-      // scalar: covariance[left+row][right+column] = total[row][column]
-      // for every tile offset (row, column) with left + row < nleft and
-      // right + column < nright; the loop bounds below drop the
-      // repeated edge rows and columns.
-      for (int row=0;
-           row<tile_rows
-           && left+row<nleft;
-           row++) {
-        double results[4]; // the four column totals of this left row
+        // Walk the multipoles once for this block. Read its four right
+        // kernels, then update all left rows; each SIMD lane accumulates
+        // weighted_left*kernel_right for its own covariance column.
+        // scalar: at each node, for row = 0..3 and column = 0..3,
+        //   total[row][column] = fma(weighted_rows[row][node-ell_start],
+        //                            kernel_right[right+column][node],
+        //                            total[row][column]);
+        for (int node=ell_start; node<ell_end; node++) {
+          // scalar: k[column] = kernel_right[right+column][node], column 0..3
+          // (an edge group repeats its last valid row).
+          // set_pd(high, low), lane 1 first: lane 0 = kernel0[node] and lane
+          // 1 = kernel1[node], the right-bin operators of columns 0 and 1 at
+          // this multipole. Two 128-bit vectors (columns 0/1 and 2/3) avoid
+          // splitting a 256-bit value on machines with 128-bit registers.
+          const v2d vkernels_low = simde_mm_set_pd(
+            kernel1[node], kernel0[node]);
 
-        // storeu_pd writes lane 0 to results[0] and lane 1 to results[1]:
-        // the entries (left+row, right) and (left+row, right+1). The
-        // unaligned form needs two valid doubles but no 16-byte alignment.
-        simde_mm_storeu_pd(results, vtotals_low[row]);
+          // set_pd again, lane 1 first: lane 0 = kernel2[node] and lane 1 =
+          // kernel3[node], the right-bin operators of columns 2 and 3.
+          const v2d vkernels_high = simde_mm_set_pd(
+            kernel3[node], kernel2[node]);
 
-        // storeu_pd writes the second vector to results[2] and results[3]:
-        // the entries (left+row, right+2) and (left+row, right+3). The
-        // offset address results+2 needs no vector alignment either.
-        simde_mm_storeu_pd(results+2, vtotals_high[row]);
+          // At this ell, one left-bin weight updates four covariance entries.
+          // Two SIMD vectors hold columns 0/1 and 2/3, with independent sums.
+          for (int row=0; row<tile_rows; row++) {
+            const double* restrict weighted = weighted_rows[row];
 
-        // Keep only the columns that exist in the output matrix.
-        for (int column=0;
-             column<4
-             && right+column<nright;
-             column++) {
-          covariance[left+row][right+column] = results[column];
+            // scalar: w = weighted[node-ell_start],
+            // the left operator already multiplied by the harmonic
+            // covariance. set1_pd copies this one number into both lanes,
+            // because both columns of a vector share the same left row.
+            const v2d vweight = simde_mm_set1_pd(weighted[node-ell_start]);
+
+            // scalar, for columns 0 and 1 (lanes 0 and 1):
+            //   total[row][column] = fma(w, kernel_right[right+column][node],
+            //                            total[row][column]);
+            // fmadd_pd(x, y, z) = x*y + z lane by lane, one rounding as the
+            // scalar fma (rounding rules in the SIMD note at the top of this
+            // file). No lane is added to a different lane.
+            vtotals_low[row] = simde_mm_fmadd_pd(
+              vweight, vkernels_low, vtotals_low[row]);
+
+            // fmadd_pd again, for columns 2 and 3 (lanes 0 and 1 of the
+            // second vector), the same scalar update as above; the two column
+            // sums stay apart.
+            vtotals_high[row] = simde_mm_fmadd_pd(
+              vweight, vkernels_high, vtotals_high[row]);
+          }
+        }
+
+        // Copy the completed SIMD sums into the valid output rows and
+        // columns. Repeated edge inputs contributed only discarded lanes.
+        // scalar: covariance[left+row][right+column] = total[row][column]
+        // for every tile offset (row, column) with left + row < nleft and
+        // right + column < nright; the loop bounds below drop the
+        // repeated edge rows and columns.
+        for (int row=0;
+             row<tile_rows
+             && left+row<nleft;
+             row++) {
+          double results[4]; // the four column totals of this left row
+
+          // storeu_pd writes lane 0 to results[0] and lane 1 to results[1]:
+          // the entries (left+row, right) and (left+row, right+1). The
+          // unaligned form needs two valid doubles but no 16-byte alignment.
+          simde_mm_storeu_pd(results, vtotals_low[row]);
+
+          // storeu_pd writes the second vector to results[2] and results[3]:
+          // the entries (left+row, right+2) and (left+row, right+3). The
+          // offset address results+2 needs no vector alignment either.
+          simde_mm_storeu_pd(results+2, vtotals_high[row]);
+
+          // Keep only the columns that exist in the output matrix.
+          for (int column=0;
+               column<4
+               && right+column<nright;
+               column++) {
+            covariance[left+row][right+column] = results[column];
+          }
         }
       }
     }
+    ell_start = ell_end;
   }
 }
 
@@ -785,7 +793,9 @@ void gaussian_matrix_cov(
   {
     double** harmonics = (double**) malloc2d(2, nell); // E and B Wick power
     double* harmonic = harmonics[0]; // combined angular covariance
-    double** weighted = (double**) malloc2d(nbin, nell); // left times power
+    const int tile = GAUSSIAN_PROJECT_ELL_TILE_COV;
+    double** weighted = (double**) malloc2d(nbin,
+                                             nell < tile ? nell : tile);
     double** block = (double**) malloc2d(nbin, nbin); // one projected block
 
     #pragma omp for schedule(static)
@@ -1068,7 +1078,9 @@ void connected_matrix_cov(
       log_fatal("Connected covariance: cannot allocate radial weights");
       exit(1);
     }
-    double** weighted = (double**) malloc2d(largest, nnode); // weighted W
+    const int tile = GAUSSIAN_PROJECT_ELL_TILE_COV;
+    double** weighted = (double**) malloc2d(largest,
+                                             nnode < tile ? nnode : tile);
     double** block = (double**) malloc2d(largest, largest); // catalog block
 
     #pragma omp for schedule(static, 1)

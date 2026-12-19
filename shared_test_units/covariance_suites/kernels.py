@@ -340,6 +340,53 @@ def build_halo(
                     y=expected.view(np.uint64),
                 )
 
+        def test_log_power_tree_uses_the_same_pairs(self):
+            """An odd last pair must give the same three angular averages."""
+            # One grid for both paths isolates the row lookup and the
+            # two-pair contraction from the choice of angular quadrature.
+            api = self.ci.covariance
+            k = np.array([[1., 2., 3.], [1., 4., 8.]])
+            corner = np.linspace(0.05, 1.95, 17)
+            weight = np.full(corner.size, 1.0 / corner.size)
+            logk = np.log10(np.sqrt(
+                (k[0] - k[1])[:, None]**2 + (2*k[0]*k[1])[:, None]*corner
+            ))
+            for a, shift in ((0.4, -0.5), (0.9, 0.2)):
+                pairs = dict(
+                    k=k, pk=api.covariance_power(a=a, k=k, linear=True),
+                    corner=corner, weight=weight,
+                )
+                power = api.covariance_power_logk(a=a, log10k=logk, shift=shift)
+                expected = api.covariance_tree_averages(**pairs, ps=power)
+                for threads in (1, 4):
+                    self.ci.set_omp_threads(threads)
+                    actual = api.covariance_tree_averages_logk(
+                        **pairs, a=a, log10s=logk, shift=shift,
+                    )
+                    np.testing.assert_array_equal(
+                        expected.view(np.uint64), actual.view(np.uint64)
+                    )
+
+        def test_native_log_power_rejects_invalid_scale(self):
+            """Direct C callers must stop before looking up an invalid shell."""
+            power_rows = self.inputs.core.linear_power_logk_rows_cov
+            row_pointer = ctypes.POINTER(ctypes.POINTER(ctypes.c_double))
+            power_rows.argtypes = [
+                ctypes.c_double, ctypes.c_int, ctypes.c_int,
+                row_pointer, ctypes.c_double, row_pointer,
+            ]
+            power_rows.restype = None
+            logk = np.zeros((1, 1))
+            output = np.empty_like(logk)
+            self.ci.set_omp_threads(1)
+            power_rows(0.7, 1, 1, rows(logk), 0., rows(output))
+            self.assertTrue(np.isfinite(output[0, 0]))
+            for a, shift in ((1., 0.), (np.nan, 0.), (0.7, np.inf)):
+                with self.subTest(a=a, shift=shift):
+                    assert_aborts(lambda: power_rows(
+                        a, 1, 1, rows(logk), shift, rows(output),
+                    ))
+
         def test_power_row_batch(self):
             """Batched reads preserve serial interpolation bits at every thread count."""
 
@@ -1886,6 +1933,10 @@ def build_primitives(ci):
                     7,
                     103,
                 ),
+                # The first partial second tile must resume every
+                # accumulation, even in the last, incomplete SIMD group.
+                (3, 5, 2048),
+                (3, 5, 2049),
                 (
                     20,
                     20,

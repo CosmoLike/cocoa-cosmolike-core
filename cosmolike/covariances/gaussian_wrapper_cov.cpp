@@ -1,4 +1,5 @@
 #include "dimensions_cov.hpp"
+#include <algorithm>
 #include <climits>
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
@@ -185,7 +186,9 @@ arma::Mat<double> covariance_project_cpp(
   arma::Mat<double> output(left.n_rows, right.n_rows);
   double** left_c = (double**) malloc2d(left.n_rows, weight.n_elem);
   double** right_c = (double**) malloc2d(right.n_rows, weight.n_elem);
-  double** scratch = (double**) malloc2d(left.n_rows, weight.n_elem);
+  const auto width = std::min<arma::uword>(
+      weight.n_elem, GAUSSIAN_PROJECT_ELL_TILE_COV);
+  double** scratch = (double**) malloc2d(left.n_rows, width);
   double** result = (double**) malloc2d(left.n_rows, right.n_rows);
 
   // C sums along contiguous node rows. Copy by physical indices because

@@ -33,6 +33,8 @@ void gaussian_wick_cov(
     double* gaussian                    // output [nell], covariance at each ell
   );
 
+enum { GAUSSIAN_PROJECT_ELL_TILE_COV = 2048 };
+
 // Bin both measurements: covariance[i][j] =
 // sum_ell kernel_left[i][ell] gaussian[ell] kernel_right[j][ell].
 void gaussian_project_cov(
@@ -42,7 +44,7 @@ void gaussian_project_cov(
     const double* const* kernel_left,   // [nleft][nell], includes normalization
     const double* const* kernel_right,  // [nright][nell], normalized operator
     const double* gaussian,             // [nell], harmonic covariance
-    double* const* weighted_left,       // scratch [nleft][nell], caller owned
+    double* const* weighted_left,       // scratch [nleft][min(nell,tile)]
     double* const* covariance           // out: binned Gaussian covariance
                                         // [nleft][nright], overwritten
   );

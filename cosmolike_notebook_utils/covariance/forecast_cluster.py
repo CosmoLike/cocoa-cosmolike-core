@@ -1768,6 +1768,8 @@ def compute_forecast(
         coarse_ell=coarse_ell,
     )
 
+    del kernels
+
     def report_matter(
         completed,  # number of covariance terms already evaluated
         total,  # total number of covariance terms requested
@@ -1784,7 +1786,8 @@ def compute_forecast(
         geometry=geometry,
         coarse_ell=coarse_ell,
         transform=compressed.reshape(4*nbin, -1),
-        mask_nell=len(mask),
+        mask=mask,
+        keep_long_power=resolved.get('cluster_area_table') is not None,
         progress=report_matter,
     )
     # Only cluster-lensing rows carry the own-profile term, so it needs the
@@ -1867,12 +1870,7 @@ def compute_forecast(
     # sigma_b^2(chi) in c/H0. The joint projection uses this variance for
     # count/two-point crosses; count-count SSC is replaced below if its
     # area differs. The area table alone cannot give a mask cross-spectrum.
-    variance = interface.covariance_ssc_mask_variance(
-        mask_cl=mask,
-        area_sr=resolved['area_sr'],
-        distance=np.ascontiguousarray(distance),
-        power=matter['long_power'],
-    )
+    variance = matter['variance']
     counts, count_area = _count_quadrature(
         interface=interface, resolved=resolved, geometry=geometry,
         catalogs=catalogs, variance=variance,
@@ -1944,6 +1942,7 @@ def compute_forecast(
     joint_gaussian[np.ix_(count_positions, count_positions)] = gaussian_counts['poisson']
     joint_cng = np.zeros((ndata, ndata))
     joint_cng[np.ix_(two_point, two_point)] = connected
+    del gaussian, connected
     components = {
         'gaussian': joint_gaussian,
         'ssc': ssc,
@@ -1993,7 +1992,8 @@ def compute_forecast(
         # from valid_indices.
         means = joint_signal[two_point].reshape(len(rows), nbin)
         valid = np.delete(arr=valid, obj=positions[:, -1])
-    components['total'] = components['gaussian']+components['ssc']+components['cng']
+    components['total'] = components['gaussian']+components['ssc']
+    components['total'] += components['cng']
     checkpoint('localization', tick)
     checkpoint('total', started)
 
