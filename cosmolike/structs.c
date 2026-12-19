@@ -58,8 +58,7 @@ void reset_like_struct(void)
   like.Ndata = 0;
   like.lrange[RANGE_MIN] = 0;
   like.lrange[RANGE_MAX] = 0;
-  if((like.ell != NULL) == 1)
-  {
+  if (NULL != like.ell) {
     free(like.ell);
     like.ell = NULL;
   }
@@ -169,12 +168,12 @@ void reset_survey_struct(void)
     1.0 / ARCMIN_TO_RAD / ARCMIN_TO_RAD;
   survey.n_lens = 0.0;
   survey.m_lim = 0.0;
-  sprintf(survey.name, "%s", "");
+  survey.name[0] = '\0';
 }
 
 void reset_pdeltaparams_struct(void)
 {
-  sprintf(pdeltaparams.runmode, "%s", "Halofit");
+  snprintf(pdeltaparams.runmode, sizeof pdeltaparams.runmode, "%s", "Halofit");
 }
 
 void reset_nuisance_struct(void)

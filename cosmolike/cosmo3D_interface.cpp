@@ -184,12 +184,12 @@ void set_distances(vector io_z, vector io_chi)
     }
   }
   if (debug_fail) [[unlikely]] {
-    critical("{}: {} = {:d} and chi.size = {:d}", fname, erriiwz,
+    critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
              io_z.n_elem, io_chi.n_elem);
     exit(1);
   }
   if(io_z.n_elem < 5) [[unlikely]] {
-    critical("{}: {} = {:d} and chi.size = {:d}", fname, erriiwz,
+    critical("{}: {} = {:d} and chi.size = {:d}", fname, incompatible_size,
              io_z.n_elem, io_chi.n_elem);
     exit(1);
   }
@@ -237,7 +237,7 @@ void set_distances(vector io_z, vector io_chi)
       cosmology.chi[1][i] = io_chi(i);
     }
     if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
       exit(1);
     }
 
@@ -276,7 +276,7 @@ void set_growth(vector io_z, vector io_G)
   static constexpr int stencil_width = 5;
   debug("{}: {}", fname, errbegins);
   if (io_z.n_elem != io_G.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, io_z.n_elem, io_G.n_elem);
+    critical(size_mismatch, fname, incompatible_size, io_z.n_elem, io_G.n_elem);
     exit(1);
   }
   // the stencil needs stencil_width (= 5) nodes even at the two ends of
@@ -341,7 +341,7 @@ void set_growth(vector io_z, vector io_G)
     }
 
     if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
       exit(1);
     }
     // -----------------------------------------------------------------
@@ -612,7 +612,7 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     }
 
     if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
       exit(1);
     }
     // the P_cb table of the replaced spectrum (structs.h: installed as a
@@ -750,7 +750,7 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
     }
 
     if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
       exit(1);
     }
     cosmology.random = RandomNumber::get_instance().get();
@@ -905,7 +905,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     }
 
     if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
       exit(1);
     }
     cosmology.random = RandomNumber::get_instance().get();

@@ -102,7 +102,7 @@ void init_IA_fastpt(
     nuisance.IA_MODEL = IA_MODEL;
   }
   else [[unlikely]] {
-    critical(errorns2, fname, "nuisance.IA_MODEL", IA_MODEL);
+    critical(unsupported_option, fname, "nuisance.IA_MODEL", IA_MODEL);
     exit(1);
   }
 
@@ -114,7 +114,7 @@ void init_IA_fastpt(
     nuisance.IA = IA_REDSHIFT_EVOL;
   }
   else [[unlikely]] {
-    critical(errorns2, fname, "nuisance.IA", IA_REDSHIFT_EVOL);
+    critical(unsupported_option, fname, "nuisance.IA", IA_REDSHIFT_EVOL);
     exit(1);
   }
 
@@ -122,7 +122,7 @@ void init_IA_fastpt(
     nuisance.IA_code = IA_code;
   }
   else [[unlikely]] {
-    critical(errorns2, fname, "nuisance.IA_code", IA_code);
+    critical(unsupported_option, fname, "nuisance.IA_code", IA_code);
     exit(1);
   }
   debug("{}: {}", fname, errends);
@@ -169,22 +169,22 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
 
   // validation: the source bins are set and every input covers them
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errorns2, fname, "shear_Nbin", 0);
+    critical(unsupported_option, fname, "shear_Nbin", 0);
     exit(1);
   }
   // A power law uses two coefficients per amplitude and one b_TA.
   // Binned amplitudes instead need one value for each source bin.
   if (IA_REDSHIFT_EVOLUTION != nuisance.IA) {
     if (redshift.shear_nbin > static_cast<int>(A1.n_elem)) [[unlikely]] {
-      critical(errorsz1d, fname, erriiwz, A1.n_elem, redshift.shear_nbin);
+      critical(size_mismatch, fname, incompatible_size, A1.n_elem, redshift.shear_nbin);
       exit(1);
     }
     if (redshift.shear_nbin > static_cast<int>(A2.n_elem)) [[unlikely]] {
-      critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.shear_nbin);
+      critical(size_mismatch, fname, incompatible_size, A2.n_elem, redshift.shear_nbin);
       exit(1);
     }
     if (redshift.shear_nbin > static_cast<int>(BTA.n_elem)) [[unlikely]] {
-      critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin);
+      critical(size_mismatch, fname, incompatible_size, BTA.n_elem, redshift.shear_nbin);
       exit(1);
     }
   }
@@ -212,7 +212,7 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
     for (int i=0; i<redshift.shear_nbin; i++) {
       if (!std::isfinite(A1(i)) || !std::isfinite(A2(i)) ||
           !std::isfinite(BTA(i))) [[unlikely]] {
-        critical(errnance2, fname, i, errnance);
+        critical(nonfinite_element, fname, i, missing_parameter_hint);
         exit(1);
       }
 
@@ -242,7 +242,7 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
         !std::isfinite(A2(0)) ||
         !std::isfinite(A2(1)) ||
         !std::isfinite(BTA(0))) [[unlikely]] {
-      critical(errnance2, fname, 0, errnance);
+      critical(nonfinite_element, fname, 0, missing_parameter_hint);
       exit(1);
     }
 

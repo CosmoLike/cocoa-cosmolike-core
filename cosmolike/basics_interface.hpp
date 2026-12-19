@@ -21,19 +21,19 @@ int checked_grid_nodes(const double requested, const int minimum);
 
 inline constexpr std::string_view errbegins = "Begins Execution";
 inline constexpr std::string_view errends = "Ends Execution";
-inline constexpr std::string_view erriiwz =
+inline constexpr std::string_view incompatible_size =
     "incompatible input vector with size = ";
-inline constexpr std::string_view errnanit = "NaN found on interpolation table";
-inline constexpr std::string_view errnance =
+inline constexpr std::string_view interpolation_nonfinite = "NaN found on interpolation table";
+inline constexpr std::string_view missing_parameter_hint =
     "common error if `params_values.get(p, None)` return None";
-inline constexpr std::string_view errnance2 = "{}: NaN found on index {} ({}).";
-inline constexpr std::string_view errorns = "{}: {}={} not supported (max={})";
-inline constexpr std::string_view errorns2 = "{}: {} = {} not supported";
+inline constexpr std::string_view nonfinite_element = "{}: Nonfinite value at index {} ({}).";
+inline constexpr std::string_view unsupported_count = "{}: {}={} not supported (max={})";
+inline constexpr std::string_view unsupported_option = "{}: {} = {} not supported";
 inline constexpr std::string_view debugsel = "{}: {} = {} selected.";
-inline constexpr std::string_view errornset =
+inline constexpr std::string_view missing_initialization =
     "{}: {} not set (?ill-defined) prior to this function call";
-inline constexpr std::string_view errorsz1d = "{}: {} {} (!= {})";
-inline constexpr std::string_view erroric0 = "{}: {} incompatible input";
+inline constexpr std::string_view size_mismatch = "{}: {} {} (!= {})";
+inline constexpr std::string_view incompatible_input = "{}: {} incompatible input";
 
 // Test switch, 0 in every build that ships. The setters skip their
 // update branch when the inputs are unchanged unless this constant is 1:
@@ -145,7 +145,7 @@ void set_blas_single_threaded();
 // line; lines that start with "#" are skipped. Stops the program when the
 // file cannot be read or its rows differ in length; an unparsable or
 // overflowing entry throws std::runtime_error.
-arma::Mat<double> read_table(const std::string file_name);
+arma::Mat<double> read_table(const std::string& file_name);
 
 // true when x and y agree to about ulp units in the last place:
 // |x - y| <= DBL_EPSILON |x + y| ulp, or |x - y| < DBL_MIN (a subnormal

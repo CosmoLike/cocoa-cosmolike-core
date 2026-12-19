@@ -6,15 +6,12 @@
 #include <gsl/gsl_interp.h>
 #include <gsl/gsl_spline.h>
 #include <gsl/gsl_integration.h>
-#include <gsl/gsl_matrix.h>
 #include "structs.h"
 #ifndef __COSMOLIKE_BASICS_H
 #define __COSMOLIKE_BASICS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define NR_END 1
-#define FREE_ARG char *
 
 // ---------------------------------------------------------------------------
 // Linear interpolation between two adjacent elements of an array.

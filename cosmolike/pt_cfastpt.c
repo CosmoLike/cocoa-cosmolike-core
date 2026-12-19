@@ -18,7 +18,12 @@
 // Exact angular kernel on either side of the analytic r = 1 limit.
 static inline double ta_de2_kernel(const double r)
 {
-  double r2 = r*r, r3 = r2*r, r4 = r2*r2, r5 = r4*r, r6 = r4*r2, r7 = r6*r;
+  const double r2 = r*r;
+  const double r3 = r2*r;
+  const double r4 = r2*r2;
+  const double r5 = r4*r;
+  const double r6 = r4*r2;
+  const double r7 = r6*r;
   return r * (30. + 146*r2 - 110*r4 + 30*r6
           + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
 }
@@ -26,9 +31,14 @@ static inline double ta_de2_kernel(const double r)
 // Exact angular kernel on either side of the analytic r = 1 limit.
 static inline double mix_b_kernel(const double r)
 {
-  double r2 = r*r, r3 = r2*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4;
+  const double r2 = r*r;
+  const double r3 = r2*r;
+  const double r4 = r2*r2;
+  const double r6 = r4*r2;
+  const double r8 = r4*r4;
   double rm1 = r2 - 1.;
-  double rm1_2 = rm1*rm1, rm1_4 = rm1_2*rm1_2;
+  const double rm1_2 = rm1*rm1;
+  const double rm1_4 = rm1_2*rm1_2;
   return r * ((2. * r * (225. - 600.*r2 + 1198.*r4 - 600.*r6 + 225.*r8)
           + 225. * rm1_4 * (r2 + 1.) * log(fabs(r-1.)/(r+1.))) / (20160.*r3)
           - 29./315.*r2) / 2.;
@@ -286,7 +296,9 @@ static void fpt_regrid(
       const double* restrict c = coeff[m];
       double* restrict out = dst[rows[m]];
       double r = j * ddst / dsrc;
-      if (r > Nsrc - 1) r = Nsrc - 1;             // top clamp (see above)
+      if (r > Nsrc - 1) {
+        r = Nsrc - 1;
+      }             // top clamp (see above)
       const long i = (r < Nsrc - 2) ? (long) r : Nsrc - 2;
       const double delx = (r - i) * dsrc;
       const double dy = y[i+1] - y[i];
@@ -459,7 +471,8 @@ void get_FPT_bias(void)
     2.*(2./3.),
     2.*(4./45.), 2.*(8./63.), 2.*(8./35.)
   };
-  static uint64_t cache[MAX_SIZE_ARRAYS];
+  static uint64_t cache_cosmo;
+  static uint64_t cache_ntable;
   // owned_tab is the table this function allocated last. A pointer
   // comparison alone cannot always see the Python table: set_bias_PS
   // frees FPTbias.tab and allocates its own, and the allocator may return
@@ -470,7 +483,7 @@ void get_FPT_bias(void)
   // change.
   static double** owned_tab = NULL;
   const int new_tables = (FPTbias_tab_from_python ||
-                          fdiff2(cache[1], Ntable.random) ||
+                          fdiff2(cache_ntable, Ntable.random) ||
                           FPTbias.tab != owned_tab);
  
   if (new_tables)
@@ -516,8 +529,8 @@ void get_FPT_bias(void)
   }
  
   if (new_tables ||
-      fdiff2(cache[0], cosmology.random) ||
-      fdiff2(cache[1], Ntable.random))
+      fdiff2(cache_cosmo, cosmology.random) ||
+      fdiff2(cache_ntable, Ntable.random))
   {
     // Internal (convolution) grid: FPT_internal_accuracy_boost = 1 keeps
     // it equal to the output grid, and tab_int aliases the output tables
@@ -543,8 +556,8 @@ void get_FPT_bias(void)
     // single J_abl call with all 13 bias terms; the work array and the
     // FFTLog configuration depend only on the grids, so they persist
     // across cosmologies and rebuild only when Ntable changes (the
-    // cache[1] stamp below still holds the pre-rebuild value here)
-    if (NULL == Fy || fdiff2(cache[1], Ntable.random)) {
+    // cache_ntable stamp below still holds the pre-rebuild value here)
+    if (NULL == Fy || fdiff2(cache_ntable, Ntable.random)) {
       if (Fy != NULL) {
         free(Fy);
       }
@@ -651,8 +664,8 @@ void get_FPT_bias(void)
                    tab_d1d3_lnkmax, tab_d1d3_dlnk, lnk);
     }
  
-    cache[0] = cosmology.random;
-    cache[1] = Ntable.random;
+    cache_cosmo = cosmology.random;
+    cache_ntable = Ntable.random;
   }
 }
 
@@ -955,13 +968,14 @@ void get_FPT_kaiser(void)
   const int NX = 32;      // Gauss-Legendre nodes of the P22 x integral
   const int NPD = 680;    // internal nodes over the 6.8 decades: 100/decade
   const int UPSAMPLE = 4; // output nodes per internal node
-  static uint64_t cache[MAX_SIZE_ARRAYS];
+  static uint64_t cache_cosmo;
+  static uint64_t cache_ntable;
   static double** regrid_coeff = NULL; // fpt_regrid scratch [4][N_int]
   static double* xg = NULL;            // Gauss-Legendre nodes on [-1, 1]
   static double* wg = NULL;            // and their weights
 
   const int new_tables = (NULL == FPTkaiser.tab ||
-                          fdiff2(cache[1], Ntable.random));
+                          fdiff2(cache_ntable, Ntable.random));
   if (new_tables) {
     // the grid: k range in H0/c units and the node counts of the header
     FPTkaiser.krange[RANGE_MIN] = 0.05;   // H0/c: 1.7e-5 h/Mpc
@@ -1000,8 +1014,8 @@ void get_FPT_kaiser(void)
   }
 
   if (new_tables ||
-      fdiff2(cache[0], cosmology.random) ||
-      fdiff2(cache[1], Ntable.random))
+      fdiff2(cache_cosmo, cosmology.random) ||
+      fdiff2(cache_ntable, Ntable.random))
   {
     const long Nk   = FPTkaiser.N_int;
     const long Nout = FPTkaiser.N;
@@ -1032,8 +1046,8 @@ void get_FPT_kaiser(void)
     fpt_regrid(tab_int, Nk, FPTkaiser.tab, Nout, rows, NTEMPL, regrid_coeff,
                lnspan);
 
-    cache[0] = cosmology.random;
-    cache[1] = Ntable.random;
+    cache_cosmo = cosmology.random;
+    cache_ntable = Ntable.random;
   }
 }
 
@@ -1153,14 +1167,15 @@ void get_FPT_IA(void)
   static double **Fy_ptrs = NULL;       // row pointers into Fy_flat
   static double** regrid_coeff = NULL;  // fpt_regrid spline scratch [10][N_int]
   static fastpt_config fpt_config;      // FFTLog padding/window setup
-  static uint64_t cache[MAX_SIZE_ARRAYS];
+  static uint64_t cache_cosmo;
+  static uint64_t cache_ntable;
   // owned_tab is the table this function allocated last. set_IA_PS can
   // place the Python table at the freed native address, so the producer
   // flag FPTIA_tab_from_python also requests a rebuild (as in
   // get_FPT_bias).
   static double** owned_tab = NULL;
   const int new_tables = (FPTIA_tab_from_python ||
-                          fdiff2(cache[1], Ntable.random) ||
+                          fdiff2(cache_ntable, Ntable.random) ||
                           FPTIA.tab != owned_tab);
   if (new_tables)
   {
@@ -1198,8 +1213,8 @@ void get_FPT_IA(void)
 
   // the spectra: rebuilt for fresh tables or on any key change
   if (new_tables || 
-      fdiff2(cache[0], cosmology.random) || 
-      fdiff2(cache[1], Ntable.random))
+      fdiff2(cache_cosmo, cosmology.random) ||
+      fdiff2(cache_ntable, Ntable.random))
   {
     // Internal (convolution) grid - same scheme as get_FPT_bias: boost = 1
     // aliases the output tables (the exact single-grid path).
@@ -1560,8 +1575,8 @@ void get_FPT_IA(void)
     // the work arrays and the FFTLog configuration depend only on the
     // grids (Ntotal is fixed by the hardcoded term tables), so they
     // persist across cosmologies and rebuild only when Ntable changes
-    // (the cache[1] stamp below still holds the pre-rebuild value here)
-    if (NULL == Fy_flat || fdiff2(cache[1], Ntable.random)) {
+    // (the cache_ntable stamp below still holds the pre-rebuild value here)
+    if (NULL == Fy_flat || fdiff2(cache_ntable, Ntable.random)) {
       if (Fy_flat != NULL) {
         free(Fy_ptrs);
         free(Fy_flat);
@@ -1643,13 +1658,13 @@ void get_FPT_IA(void)
     // dL, the index Ncut that switches between the exact and the
     // asymptotic kernels, and exps[i] = r = k'/k = exp(-dL (i - Nk + 1))
     // for each of the 2 Nk - 1 kernel offsets i.
-    const double dL = log(k[1] / k[0]);  // log-spacing of k grid
-    const long Ncut = floor(3. / dL);     // exact/asymptotic switch index
+    const double dlnk = log(k[1] / k[0]);  // log-spacing of k grid
+    const long Ncut = floor(3. / dlnk);     // exact/asymptotic switch index
   
-    double* exps = (double*) malloc1d(2*Nk - 1);
+    double* k_ratio = (double*) malloc1d(2*Nk - 1);
     for (int i = 0; i < 2*Nk-1; i++) {
       // Precompute r = k'/k ratios for all convolution offsets
-      exps[i] = exp(-dL * (i - Nk + 1));
+      k_ratio[i] = exp(-dlnk * (i - Nk + 1));
     }
 
     // -----------------------------------------------------------------------
@@ -1658,9 +1673,9 @@ void get_FPT_IA(void)
     //
     // Computes
     //
-    //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
+    //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
     //
-    // with [Pin \ast f] the discrete convolution of Pin with the kernel f
+    // with [Pin \ast kernel] the discrete convolution of Pin with the kernel kernel
     // over the ln k grid (see the slice below).
     //
     // This is C_{0|0E} of Blazek et al. 2019 (arXiv:1708.09247), the
@@ -1671,9 +1686,9 @@ void get_FPT_IA(void)
     // The leading 2 is its prefactor, which FAST-PT's IA_ta also applies;
     // the 1/(896 pi^2) comes from the angular integration of the kernel.
     //
-    // Array index i of f stands for s = dL*(i - Nk + 1) and for the ratio
+    // Array index i of kernel stands for s = dlnk*(i - Nk + 1) and for the ratio
     // r = exp(-s) = k'/k, so low indices hold r >> 1 and high indices
-    // r << 1. The convolution kernel f(r) has three regimes:
+    // r << 1. The convolution kernel kernel(r) has three regimes:
     //   r >> 1 (index far below the midpoint): asymptotic expansion in
     //          negative powers of r
     //   r ~ 1  (near the midpoint): exact closed form with the
@@ -1681,7 +1696,7 @@ void get_FPT_IA(void)
     //   r << 1 (index far above the midpoint): asymptotic expansion in
     //          positive powers of r
     //
-    // The cutoff Ncut = floor(3/dL) switches between the exact formula and
+    // The cutoff Ncut = floor(3/dlnk) switches between the exact formula and
     // the asymptotic expansions near |s| = 3, as FAST-PT does.
     //
     // At r = 1 the closed form is an indeterminate product: the logarithm
@@ -1689,70 +1704,80 @@ void get_FPT_IA(void)
     // kernel has a finite limit there.
     //
     // Direct evaluation cannot produce that limit, so the midpoint
-    // f[Nk-1] is assigned its analytic value (96, below); no physical
+    // kernel[Nk-1] is assigned its analytic value (96, below); no physical
     // divergence is being regulated.
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     {
-      double* f = (double*) malloc1d(2*Nk - 1);
+      double* kernel = (double*) malloc1d(2*Nk - 1);
 
       int i;
 
       // Region 1: r >> 1 (asymptotic expansion for large r)
       for (i = 0; i < Nk-1-Ncut; i++) {
-        double r = exps[i];
-        double r2 = r*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4, r10 = r8*r2;
-        f[i] = r * (768./7 - 256/(7293.*r10) - 256/(3003.*r8)
+        double r = k_ratio[i];
+        const double r2 = r*r;
+        const double r4 = r2*r2;
+        const double r6 = r4*r2;
+        const double r8 = r4*r4;
+        const double r10 = r8*r2;
+        kernel[i] = r * (768./7 - 256/(7293.*r10) - 256/(3003.*r8)
                 - 256/(1001.*r6) - 256/(231.*r4) - 256/(21.*r2));
       }
 
       // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
       for ( ; i < Nk-1; i++) {
-        f[i] = ta_de2_kernel(exps[i]);
+        kernel[i] = ta_de2_kernel(k_ratio[i]);
       }
 
       // Region 3: r ~ 1, above midpoint (the same exact formula,
       // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
-        f[i] = ta_de2_kernel(exps[i]);
+        kernel[i] = ta_de2_kernel(k_ratio[i]);
       }
 
       // Region 4: r << 1 (asymptotic expansion for small r)
       for ( ; i < 2*Nk-1; i++) {
-        double r = exps[i];
-        double r2 = r*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4, r10 = r8*r2, r12 = r6*r6, r14 = r8*r6;
-        f[i] = r * (256*r2 - 256*r4 + (768*r6)/7.
+        double r = k_ratio[i];
+        const double r2 = r*r;
+        const double r4 = r2*r2;
+        const double r6 = r4*r2;
+        const double r8 = r4*r4;
+        const double r10 = r8*r2;
+        const double r12 = r6*r6;
+        const double r14 = r8*r6;
+        kernel[i] = r * (256*r2 - 256*r4 + (768*r6)/7.
                 - (256*r8)/21. - (256*r10)/231.
                 - (256*r12)/1001. - (256*r14)/3003.);
       }
 
       // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
-      f[Nk-1] = 96.;
+      kernel[Nk-1] = 96.;
 
-      // Convolve Pin with the kernel f, then extract and normalize.
+      // Convolve Pin with the kernel kernel, then extract and normalize.
       //
-      // The linear convolution of Pin (Nk entries) with f (2 Nk - 1
-      // entries) has 3 Nk - 2 entries, g[m] = sum_j Pin[j] f[m - j].
+      // The linear convolution of Pin (Nk entries) with kernel (2 Nk - 1
+      // entries) has 3 Nk - 2 entries, convolution[m] = sum_j Pin[j] kernel[m - j].
       //
-      // Output node i reads m = Nk - 1 + i: there f's index stands for
-      // r = exp(dL (j - i)) = k_j/k_i, so g[Nk - 1 + i] is the ln-k sum
-      // over j of Pin(k_j) f(k_j/k_i), the kernel integral up to dL.
+      // Output node i reads m = Nk - 1 + i: there kernel's index stands for
+      // r = exp(dlnk (j - i)) = k_j/k_i, so convolution[Nk - 1 + i] is the ln-k sum
+      // over j of Pin(k_j) kernel(k_j/k_i), the kernel integral up to dlnk.
       //
       // fftconvolve_real keeps static FFTW plans and buffers, so it is not
       // thread-safe: get_FPT_IA must not run inside a parallel region.
-      double* g = (double*) malloc1d(3*Nk - 2);
+      double* convolution = (double*) malloc1d(3*Nk - 2);
 
-      fftconvolve_real(Pin, f, Nk, 2*Nk-1, g);
+      fftconvolve_real(Pin, kernel, Nk, 2*Nk-1, convolution);
       
-      // P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
+      // P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
       for (i = 0; i < Nk; i++) {
-        double ki3 = k[i] * k[i] * k[i];
+        double k_cubed = k[i] * k[i] * k[i];
         tab_int[FPTIA_TA_DE2][i] =
-          2. * ki3 / (896.*M_PI*M_PI) * Pin[i] * g[Nk-1+i] * dL;
+          2. * k_cubed / (896.*M_PI*M_PI) * Pin[i] * convolution[Nk-1+i] * dlnk;
       }
 
-      free(g);
-      free(f);
+      free(convolution);
+      free(kernel);
     }
 
     // -----------------------------------------------------------------------
@@ -1761,7 +1786,7 @@ void get_FPT_IA(void)
     //
     // Computes
     //
-    //   P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
+    //   P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
     //
     // This is B_{0|E2} of Blazek et al. 2019 (arXiv:1708.09247), the
     // tidal-torquing part of the density-shape (GI) correlator. "B" names
@@ -1772,7 +1797,7 @@ void get_FPT_IA(void)
     // FAST-PT's IA_mix also applies to this output (P_Btype2).
     //
     // Same structure as the deltaE2 kernel but with a different convolution
-    // kernel f(r), the same index-to-r map (low indices hold r >> 1, high
+    // kernel kernel(r), the same index-to-r map (low indices hold r >> 1, high
     // indices r << 1) and three regimes:
     //   r >> 1 (index far below the midpoint): asymptotic expansion in
     //          negative powers of r
@@ -1784,19 +1809,24 @@ void get_FPT_IA(void)
     //
     // The overall /2 factor in each region is part of the kernel normalization.
     //
-    // r = exp(-dL*(i - Nk + 1)) maps array index i to the ratio k'/k.
-    // Ncut = floor(3/dL) switches between the exact and asymptotic forms.
+    // r = exp(-dlnk*(i - Nk + 1)) maps array index i to the ratio k'/k.
+    // Ncut = floor(3/dlnk) switches between the exact and asymptotic forms.
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     {
-      double* f = (double*) malloc1d(2*Nk - 1);
+      double* kernel = (double*) malloc1d(2*Nk - 1);
       int i;
 
       // Region 1: r >> 1 (asymptotic expansion for large r)
       for (i = 0; i < Nk-1-Ncut; i++) {
-        double r = exps[i];
-        double r2 = r*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4, r10 = r8*r2, r12 = r6*r6;
-        f[i] = r * (-16./147 - 16/(415701.*r12) - 32/(357357.*r10) - 16/(63063.*r8)
+        double r = k_ratio[i];
+        const double r2 = r*r;
+        const double r4 = r2*r2;
+        const double r6 = r4*r2;
+        const double r8 = r4*r4;
+        const double r10 = r8*r2;
+        const double r12 = r6*r6;
+        kernel[i] = r * (-16./147 - 16/(415701.*r12) - 32/(357357.*r10) - 16/(63063.*r8)
                 - 64/(63063.*r6) - 16/(1617.*r4) + 32/(441.*r2)) / 2.;
       }
 
@@ -1804,46 +1834,53 @@ void get_FPT_IA(void)
       // The (r^2-1)^4 factor arises from the angular integration of the
       // IA_mix kernel; rm1_4 = (r^2 - 1)^4 is precomputed to avoid pow().
       for ( ; i < Nk-1; i++) {
-        f[i] = mix_b_kernel(exps[i]);
+        kernel[i] = mix_b_kernel(k_ratio[i]);
       }
 
       // Region 3: r ~ 1, above midpoint (the same exact formula,
       // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
-        f[i] = mix_b_kernel(exps[i]);
+        kernel[i] = mix_b_kernel(k_ratio[i]);
       }
 
       // Region 4: r << 1 (asymptotic expansion for small r)
       for ( ; i < 2*Nk-1; i++) {
-        double r = exps[i];
-        double r2 = r*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4, r10 = r8*r2, r12 = r6*r6, r14 = r8*r6, r16 = r8*r8;
-        f[i] = r * ((-16*r4)/147. + (32*r6)/441. - (16*r8)/1617.
+        double r = k_ratio[i];
+        const double r2 = r*r;
+        const double r4 = r2*r2;
+        const double r6 = r4*r2;
+        const double r8 = r4*r4;
+        const double r10 = r8*r2;
+        const double r12 = r6*r6;
+        const double r14 = r8*r6;
+        const double r16 = r8*r8;
+        kernel[i] = r * ((-16*r4)/147. + (32*r6)/441. - (16*r8)/1617.
                 - (64*r10)/63063. - (16*r12)/63063. - (32*r14)/357357.
                 - (16*r16)/415701.) / 2.;
       }
 
       // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
-      f[Nk-1] = -1./42.;
+      kernel[Nk-1] = -1./42.;
 
-      // Convolve Pin with the kernel f, then extract and normalize (the
-      // same linear convolution and slice g[Nk - 1 + i] as for deltaE2)
-      double* g = (double*) malloc1d(3*Nk - 2);
+      // Convolve Pin with the kernel kernel, then extract and normalize (the
+      // same linear convolution and slice convolution[Nk - 1 + i] as for deltaE2)
+      double* convolution = (double*) malloc1d(3*Nk - 2);
       
-      fftconvolve_real(Pin, f, Nk, 2*Nk-1, g);
+      fftconvolve_real(Pin, kernel, Nk, 2*Nk-1, convolution);
       
-      // P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
+      // P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast kernel](k) * dlnk
       // The 4 is the prefactor of B_{0|E2} (see the block header above).
       for (i = 0; i < Nk; i++) {
-        double ki3 = k[i] * k[i] * k[i];
+        double k_cubed = k[i] * k[i] * k[i];
         tab_int[FPTIA_MIX_B][i] =
-          4. * ki3 / (2.*M_PI*M_PI) * Pin[i] * g[Nk-1+i] * dL;
+          4. * k_cubed / (2.*M_PI*M_PI) * Pin[i] * convolution[Nk-1+i] * dlnk;
       }
 
-      free(g);
-      free(f);
+      free(convolution);
+      free(kernel);
     }
 
-    free(exps);
+    free(k_ratio);
 
     // separate internal grid: fill k and P_lin on the output grid, then
     // move the ten spectra there
@@ -1863,8 +1900,8 @@ void get_FPT_IA(void)
                  lim[1] - lim[0]);
     }
 
-    cache[0] = cosmology.random;
-    cache[1] = Ntable.random;
+    cache_cosmo = cosmology.random;
+    cache_ntable = Ntable.random;
   }
 }
 

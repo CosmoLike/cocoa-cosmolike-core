@@ -49,41 +49,41 @@ double gb1(const double z, const int ni)
     exit(1);
   }
 
-  double ans;
+  double b1;
 
   switch(like.galaxy_bias_model[GB_B1])
   {
     case B1_PER_BIN:
     {
-      ans = nuisance.gb[GB_B1][ni];
+      b1 = nuisance.gb[GB_B1][ni];
       break;
     }
 
     case B1_PER_BIN_EVOLV:
     {
-      ans = nuisance.gb[GB_B1][ni] * pow((1.0 + z) / (1. + zmean(ni)), 1.0);
+      b1 = nuisance.gb[GB_B1][ni] * ((1.0 + z) / (1. + zmean(ni)));
       break;
     }
 
     case B1_PER_BIN_PASS_EVOLV:
     {
-      const double z_evolv_passiv = growfac(1. / (z + 1.)) /
+      const double growth_ratio = growfac(1. / (z + 1.)) /
                 growfac(1. / (1. + 0.5 * (redshift.clustering_zdist_z[RANGE_MIN][ni] +
                                           redshift.clustering_zdist_z[RANGE_MAX][ni])));
       
-      ans = (nuisance.gb[GB_B1][ni] - 1.) / z_evolv_passiv + 1.;
+      b1 = (nuisance.gb[GB_B1][ni] - 1.) / growth_ratio + 1.;
       break;
     }
 
     case B1_GROWTH_SCALING:
     {
-      ans = nuisance.gb[GB_B1][0] / growfac(1. / (z + 1.));
+      b1 = nuisance.gb[GB_B1][0] / growfac(1. / (z + 1.));
       break;
     }
 
     case B1_POWER_LAW:
     {
-      ans = nuisance.gb[GB_B1][0] * pow(1 + z, nuisance.gb[GB_B1][1]);
+      b1 = nuisance.gb[GB_B1][0] * pow(1 + z, nuisance.gb[GB_B1][1]);
       break;
     }
 
@@ -94,7 +94,7 @@ double gb1(const double z, const int ni)
       exit(1);  
     }
   }
-  return ans;
+  return b1;
 }
 
 // ---------------------------------------------------------------------------
@@ -124,13 +124,13 @@ double gb2(const double z, const int ni)
     exit(1);
   }
 
-  double ans;
+  double b2;
 
   switch(like.galaxy_bias_model[GB_B2])
   {
     case B2_PER_BIN:
     {
-      ans = nuisance.gb[GB_B2][ni];
+      b2 = nuisance.gb[GB_B2][ni];
       break;
     }
 
@@ -138,7 +138,7 @@ double gb2(const double z, const int ni)
     {
       // fitting formula from Lazeyras et al. 2016 (Eq. 5.2) - 1511.01096
       const double b1 = gb1(z, ni);
-      ans = 0.412 - 2.143 * b1 + 0.929 * b1 * b1 + 0.008 * b1 * b1 * b1;
+      b2 = 0.412 - 2.143 * b1 + 0.929 * b1 * b1 + 0.008 * b1 * b1 * b1;
       break;
     }
 
@@ -149,7 +149,7 @@ double gb2(const double z, const int ni)
       exit(1);  
     }
   }
-  return ans;
+  return b2;
 }
 
 // ---------------------------------------------------------------------------
@@ -178,19 +178,19 @@ double gbs2(const double z, const int ni)
     exit(1);
   }
 
-  double ans;
+  double bs2;
 
   switch(like.galaxy_bias_model[GB_BS2])
   {
     case BS2_PER_BIN:
     {
-      ans = nuisance.gb[GB_BS2][ni];
+      bs2 = nuisance.gb[GB_BS2][ni];
       break;
     }
 
     case BS2_FROM_B1:
     {
-      ans = -4. / 7. * (gb1(z, ni) - 1.0); // arXiv:1405.1447
+      bs2 = -4. / 7. * (gb1(z, ni) - 1.0); // arXiv:1405.1447
       break;
     }
 
@@ -201,7 +201,7 @@ double gbs2(const double z, const int ni)
       exit(1);  
     }
   }
-  return ans;
+  return bs2;
 }
 
 // ---------------------------------------------------------------------------
@@ -235,19 +235,19 @@ double gb3(const double z, const int ni)
     exit(1);
   }
 
-  double ans;
+  double b3;
 
   switch(like.galaxy_bias_model[GB_B3NL])
   {
     case B3_PER_BIN:
     {
-      ans = nuisance.gb[GB_B3NL][ni];
+      b3 = nuisance.gb[GB_B3NL][ni];
       break;
     }
 
     case B3_FROM_B1:
     {
-      ans = (gb1(z, ni) - 1.0);
+      b3 = (gb1(z, ni) - 1.0);
       break;
     }
 
@@ -258,7 +258,7 @@ double gb3(const double z, const int ni)
       exit(1);  
     }
   }
-  return ans;
+  return b3;
 }
 
 // ---------------------------------------------------------------------------
@@ -273,18 +273,19 @@ double gb3(const double z, const int ni)
 // Returns:
 //   the magnification-bias coefficient
 // ---------------------------------------------------------------------------
-double gbmag(const double z, const int ni)
+double gbmag(const double z __attribute__((unused)), const int ni)
 {
   if (ni < 0 || ni >= redshift.clustering_nbin) {
-    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+    log_fatal("error in selecting bin number ni = %d", ni);
+    exit(1);
   }
 
-  double ans;
+  double bmag;
   switch(like.galaxy_bias_model[GB_BMAG])
   {
     case BMAG_PER_BIN:
     {
-      ans = nuisance.gb[GB_BMAG][ni];
+      bmag = nuisance.gb[GB_BMAG][ni];
       break;
     }
 
@@ -295,7 +296,7 @@ double gbmag(const double z, const int ni)
       exit(1);  
     }
   }
-  return ans;
+  return bmag;
 }
 
 // ---------------------------------------------------------------------------
@@ -312,18 +313,19 @@ double gbmag(const double z, const int ni)
 // Returns:
 //   bK in (c/H0)^2
 // ---------------------------------------------------------------------------
-double gbK(const double z, const int ni)
+double gbK(const double z __attribute__((unused)), const int ni)
 {
   if (ni < 0 || ni >= redshift.clustering_nbin) {
-    log_fatal("error in selecting bin number ni = %d", ni); exit(1);
+    log_fatal("error in selecting bin number ni = %d", ni);
+    exit(1);
   }
 
-  double ans;
+  double bK;
   switch(like.galaxy_bias_model[GB_BK])
   {
     case BK_PER_BIN:
     {
-      ans = nuisance.gb[GB_BK][ni];
+      bK = nuisance.gb[GB_BK][ni];
       break;
     }
 
@@ -334,7 +336,7 @@ double gbK(const double z, const int ni)
       exit(1);
     }
   }
-  return ans;
+  return bK;
 }
 
 // ---------------------------------------------------------------------------

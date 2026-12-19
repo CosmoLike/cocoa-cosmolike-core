@@ -128,7 +128,7 @@ void init_fastpt_refinement(const int refinement)
 // ---------------------------------------------------------------------------
 int get_fastpt_nodes()
 {
-  return fpt_output_nodes();
+  return (1100 + 200*Ntable.FPTboost)*Ntable.FPT_refinement;
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ void set_IA_PS(
   static constexpr std::string_view fname = "set_IA_PS"sv;
   // The Python table contains ten IA spectra, k and P_lin. Only
   // FPTIA_K is converted as a wavenumber.
-  constexpr int NIAPS = FPTIA_NROWS;
+  constexpr int NIAPS = 12;
   const double coverH0 = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
 
@@ -261,7 +261,7 @@ void set_IA_PS(
     for (int i=0; i<NIAPS; i++) {
       for (int j=0; j<FPTIA.N; j++) {
         if (std::isnan(PS[i*FPTIA.N+j])) [[unlikely]] {
-          critical("{}: {}", fname, errnanit);
+          critical("{}: {}", fname, interpolation_nonfinite);
           exit(1);
         }
         if (i != FPTIA_K) {
@@ -334,7 +334,7 @@ void set_bias_PS(
   //
   // Galaxy-shear uses FPTBIAS_D1D2, FPTBIAS_D1S2 and FPTBIAS_D1P3
   // (GS_BIAS_SRC in cosmo2D.c). Galaxy clustering uses all six spectra.
-  constexpr int NBIAS = FPTBIAS_NROWS;
+  constexpr int NBIAS = 8;
   const double coverH0  = cosmology.coverH0;
   const double coverH0cube = coverH0*coverH0*coverH0;
 
@@ -418,7 +418,7 @@ void set_bias_PS(
     for (int i=0; i<NBIAS; i++)  {
       for (int j=0; j<FPTbias.N; j++) {
         if (std::isnan(PS[i*FPTbias.N + j])) [[unlikely]] {
-          critical("{}: {}", fname, errnanit);
+          critical("{}: {}", fname, interpolation_nonfinite);
           exit(1);
         }
         if (i != FPTBIAS_K) {

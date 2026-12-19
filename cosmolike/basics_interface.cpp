@@ -172,7 +172,7 @@ static double parse_double_or_throw(const std::string& tok) {
 // Returns:
 //   (nrows x ncols) matrix of the parsed values
 // ---------------------------------------------------------------------------
-arma::Mat<double> read_table(const std::string file_name)
+arma::Mat<double> read_table(const std::string& file_name)
 {
   std::ifstream input_file(file_name);
   if (!input_file.is_open()) {
@@ -218,7 +218,7 @@ arma::Mat<double> read_table(const std::string file_name)
 
   boost::trim_if(tmp, boost::is_any_of("\n"));
 
-  boost::split(lines, tmp,boost::is_any_of("\n"), boost::token_compress_on);
+  boost::split(lines, tmp, boost::is_any_of("\n"), boost::token_compress_on);
 
   // Erase comment lines (the token-compressed split above already
   // dropped blank lines)

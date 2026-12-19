@@ -104,7 +104,7 @@ void init_bias(vector bias_z_evol_model)
   static constexpr std::string_view fname = "init_bias"sv;
   debug("{}: {}", fname, errbegins);
   if (bias_z_evol_model.n_elem > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical("{}: {} = {} (>{})", fname, erriiwz, bias_z_evol_model.n_elem,
+    critical("{}: {} = {} (>{})", fname, incompatible_size, bias_z_evol_model.n_elem,
              MAX_SIZE_ARRAYS);
     exit(1);
   }
@@ -163,11 +163,11 @@ static void set_nuisance_linear_bias(vector B1)
   static constexpr std::string_view fname = "set_nuisance_linear_bias"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B1.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, B1.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, B1.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -175,7 +175,7 @@ static void set_nuisance_linear_bias(vector B1)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B1(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if(fdiff(nuisance.gb[GB_B1][i], B1(i))) {
@@ -214,16 +214,16 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
   static constexpr std::string_view fname = "set_nuisance_nonlinear_bias"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]]{
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B1.n_elem)) [[unlikely]] {
-    critical("{}: {} {}(!= {})", fname, erriiwz, B1.n_elem,
+    critical("{}: {} {}(!= {})", fname, incompatible_size, B1.n_elem,
              redshift.clustering_nbin);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B2.n_elem)) [[unlikely]] {
-    critical(errorsz1d,fname, erriiwz, B2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch,fname, incompatible_size, B2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -231,7 +231,7 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B1(i)) || !std::isfinite(B2(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     // bs2 = -(4/7)(b_1 - 1) depends on B1 alone: recompute the
@@ -275,11 +275,11 @@ void set_nuisance_magnification_bias(vector B_MAG)
   static constexpr std::string_view fname = "set_nuisance_magnification_bias"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B_MAG.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, B_MAG.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, B_MAG.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -287,7 +287,7 @@ void set_nuisance_magnification_bias(vector B_MAG)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B_MAG(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if(fdiff(nuisance.gb[GB_BMAG][i], B_MAG(i))) {
@@ -324,15 +324,15 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
   static constexpr std::string_view fname = "set_nuisance_nonlocal_bias"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B3nl.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, B3nl.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, B3nl.n_elem, redshift.clustering_nbin);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(BK.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, BK.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, BK.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -340,7 +340,7 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B3nl(i)) || !std::isfinite(BK(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if(fdiff(nuisance.gb[GB_B3NL][i], B3nl(i))) {
@@ -419,15 +419,15 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
 
   // validation: the bins are set and both inputs cover them
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(B2.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, B2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, B2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(BS2.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, BS2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, BS2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -437,7 +437,7 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
   int any_bs2 = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B2(i)) || !std::isfinite(BS2(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if (!almost_equal(B2(i), 0.)) {
@@ -527,11 +527,11 @@ void set_nuisance_bias_alpha2(vector A2)
   static constexpr std::string_view fname = "set_nuisance_bias_alpha2"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(A2.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, A2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -541,7 +541,7 @@ void set_nuisance_bias_alpha2(vector A2)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(A2(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     const double alpha2 = A2(i)/coverH0_squared;
@@ -584,11 +584,11 @@ void set_nuisance_bias_selection(vector ASEL)
   static constexpr std::string_view fname = "set_nuisance_bias_selection"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin != static_cast<int>(ASEL.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, ASEL.n_elem, redshift.clustering_nbin);
+    critical(size_mismatch, fname, incompatible_size, ASEL.n_elem, redshift.clustering_nbin);
     exit(1);
   }
 
@@ -596,7 +596,7 @@ void set_nuisance_bias_selection(vector ASEL)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(ASEL(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if (fdiff(nuisance.gb[GB_ASEL][i], ASEL(i))) {

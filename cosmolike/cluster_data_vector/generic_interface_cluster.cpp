@@ -147,11 +147,11 @@ void check_cluster_state(std::string_view fname)
 
   // The bins that size every cluster block.
   if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) [[unlikely]] {
-    critical(errornset, fname, "cluster selection kernels (set_cluster_zdist)");
+    critical(missing_initialization, fname, "cluster selection kernels (set_cluster_zdist)");
     exit(1);
   }
   if (!(cluster.richness_nbin > 0)) [[unlikely]] {
-    critical(errornset, fname, "richness bins (init_cluster_richness_bins)");
+    critical(missing_initialization, fname, "richness bins (init_cluster_richness_bins)");
     exit(1);
   }
 
@@ -296,7 +296,7 @@ void init_probes_cluster(std::string possible_probes)
     boost::algorithm::to_lower_copy(possible_probes);
   const auto it = probe_map.find(probe_key);
   if (it == probe_map.end()) [[unlikely]] {
-    critical(errorns2, fname, "possible_probes", possible_probes);
+    critical(unsupported_option, fname, "possible_probes", possible_probes);
     exit(1);
   }
   const flags_t& flags = it->second;
@@ -332,7 +332,7 @@ void init_cluster_probes(
   const char* names[4] = {"N", "cs", "cc", "cg"};
   for (int i=0; i<4; i++) {
     if (!(0 == flags[i] || 1 == flags[i])) [[unlikely]] {
-      critical(errorns2, fname, names[i], flags[i]);
+      critical(unsupported_option, fname, names[i], flags[i]);
       exit(1);
     }
   }
@@ -369,32 +369,32 @@ void init_cluster_model(
 
   // Validation: the three model enumerations, then the switches.
   if (mor_model != CLUSTER_MOR_LOGNORMAL) [[unlikely]] {
-    critical(errorns2, fname, "mor_model", mor_model);
+    critical(unsupported_option, fname, "mor_model", mor_model);
     exit(1);
   }
   if (kernel_mode != CLUSTER_KERNEL_VOLUME &&
       kernel_mode != CLUSTER_KERNEL_ABUNDANCE) [[unlikely]] {
-    critical(errorns2, fname, "kernel_mode", kernel_mode);
+    critical(unsupported_option, fname, "kernel_mode", kernel_mode);
     exit(1);
   }
   if (selection_model != CLUSTER_SELECTION_NONE &&
       selection_model != CLUSTER_SELECTION_Y1 &&
       selection_model != CLUSTER_SELECTION_Y6) [[unlikely]] {
-    critical(errorns2, fname, "selection_model", selection_model);
+    critical(unsupported_option, fname, "selection_model", selection_model);
     exit(1);
   }
 
   if (!(0 == ytransform || 1 == ytransform)) [[unlikely]] {
-    critical(errorns2, fname, "ytransform", ytransform);
+    critical(unsupported_option, fname, "ytransform", ytransform);
     exit(1);
   }
   if (CLUSTER_IA_NONE != include_ia && CLUSTER_IA_MATCH != include_ia &&
       CLUSTER_IA_A1_ONLY != include_ia) [[unlikely]] {
-    critical(errorns2, fname, "include_ia", include_ia);
+    critical(unsupported_option, fname, "include_ia", include_ia);
     exit(1);
   }
   if (!std::isfinite(magnification)) [[unlikely]] {
-    critical(errorns2, fname, "magnification", magnification);
+    critical(unsupported_option, fname, "magnification", magnification);
     exit(1);
   }
 
@@ -447,7 +447,7 @@ void init_cluster_hmf_alpha_mode(const int hmf_alpha_mode)
 
   if (hmf_alpha_mode != CLUSTER_HMF_ALPHA_FIXED &&
       hmf_alpha_mode != CLUSTER_HMF_ALPHA_NORMALIZED) [[unlikely]] {
-    critical(errorns2, fname, "hmf_alpha_mode", hmf_alpha_mode);
+    critical(unsupported_option, fname, "hmf_alpha_mode", hmf_alpha_mode);
     exit(1);
   }
 
@@ -471,11 +471,11 @@ void init_cluster_adopt_limber(
 {
   static constexpr std::string_view fname = "init_cluster_adopt_limber"sv;
   if (!(0 == adopt_limber_cc || 1 == adopt_limber_cc)) [[unlikely]] {
-    critical(errorns2, fname, "adopt_limber_cc", adopt_limber_cc);
+    critical(unsupported_option, fname, "adopt_limber_cc", adopt_limber_cc);
     exit(1);
   }
   if (!(0 == adopt_limber_cg || 1 == adopt_limber_cg)) [[unlikely]] {
-    critical(errorns2, fname, "adopt_limber_cg", adopt_limber_cg);
+    critical(unsupported_option, fname, "adopt_limber_cg", adopt_limber_cg);
     exit(1);
   }
   cluster_adopt_limber_cc = adopt_limber_cc;
@@ -503,11 +503,11 @@ void init_cluster_richness_bins(
 
   const int nbin = static_cast<int>(lambda_min.n_elem);
   if (!(nbin > 0) || nbin > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "richness nbin", nbin, MAX_SIZE_ARRAYS);
+    critical(unsupported_count, fname, "richness nbin", nbin, MAX_SIZE_ARRAYS);
     exit(1);
   }
   if (nbin != static_cast<int>(lambda_max.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, lambda_max.n_elem, nbin);
+    critical(size_mismatch, fname, incompatible_size, lambda_max.n_elem, nbin);
     exit(1);
   }
 
@@ -515,7 +515,7 @@ void init_cluster_richness_bins(
   for (int nl=0; nl<nbin; nl++) {
     if (!std::isfinite(lambda_min(nl)) ||
         !std::isfinite(lambda_max(nl))) [[unlikely]] {
-      critical(errnance2_cluster, fname, nl, errnance);
+      critical(errnance2_cluster, fname, nl, missing_parameter_hint);
       exit(1);
     }
     if (!(lambda_min(nl) > 0.0) ||
@@ -623,19 +623,19 @@ void set_cluster_zdist(
   const int nbin = static_cast<int>(input_table.n_cols) - 1;
   const int nz = static_cast<int>(input_table.n_rows);
   if (!(nbin > 0) || nbin > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "cluster nbin", nbin, MAX_SIZE_ARRAYS);
+    critical(unsupported_count, fname, "cluster nbin", nbin, MAX_SIZE_ARRAYS);
     exit(1);
   }
   if (nz < 2) [[unlikely]] {
-    critical(errorns2, fname, "number of z rows", nz);
+    critical(unsupported_option, fname, "number of z rows", nz);
     exit(1);
   }
   if (nbin != static_cast<int>(zbin_min.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, zbin_min.n_elem, nbin);
+    critical(size_mismatch, fname, incompatible_size, zbin_min.n_elem, nbin);
     exit(1);
   }
   if (nbin != static_cast<int>(zbin_max.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, zbin_max.n_elem, nbin);
+    critical(size_mismatch, fname, incompatible_size, zbin_max.n_elem, nbin);
     exit(1);
   }
 
@@ -678,7 +678,7 @@ void set_cluster_zdist(
   }
   if (zmid_convention != CLUSTER_ZDIST_ZLOW &&
       zmid_convention != CLUSTER_ZDIST_ZMID) [[unlikely]] {
-    critical(errorns2, fname, "zmid_convention", zmid_convention);
+    critical(unsupported_option, fname, "zmid_convention", zmid_convention);
     exit(1);
   }
 
@@ -861,7 +861,7 @@ void set_cluster_area(matrix input_table)
     exit(1);
   }
   if (nz < 2) [[unlikely]] {
-    critical(errorns2, fname, "number of z rows", nz);
+    critical(unsupported_option, fname, "number of z rows", nz);
     exit(1);
   }
 
@@ -954,15 +954,15 @@ void init_cluster_pairs(arma::Col<int> cg_lens_bin)
   debug("{}: {}", fname, errbegins);
 
   if (!(cluster.zdist_nbin > 0)) [[unlikely]] {
-    critical(errornset, fname, "cluster bins (set_cluster_zdist)");
+    critical(missing_initialization, fname, "cluster bins (set_cluster_zdist)");
     exit(1);
   }
   if (!(cluster.richness_nbin > 0)) [[unlikely]] {
-    critical(errornset, fname, "richness bins (init_cluster_richness_bins)");
+    critical(missing_initialization, fname, "richness bins (init_cluster_richness_bins)");
     exit(1);
   }
   if (cluster.zdist_nbin != static_cast<int>(cg_lens_bin.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, cg_lens_bin.n_elem, cluster.zdist_nbin);
+    critical(size_mismatch, fname, incompatible_size, cg_lens_bin.n_elem, cluster.zdist_nbin);
     exit(1);
   }
 
@@ -1008,13 +1008,13 @@ void set_nuisance_cluster_mor(vector MOR)
 
   const int nmor = cluster_nmor_lognormal;  // CLUSTER_MOR_LOGNORMAL only
   if (nmor != static_cast<int>(MOR.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, MOR.n_elem, nmor);
+    critical(size_mismatch, fname, incompatible_size, MOR.n_elem, nmor);
     exit(1);
   }
   int cache_update = 0;
   for (int i=0; i<nmor; i++) {
     if (!std::isfinite(MOR(i))) [[unlikely]] {
-      critical(errnance2_cluster, fname, i, errnance);
+      critical(errnance2_cluster, fname, i, missing_parameter_hint);
       exit(1);
     }
   }
@@ -1064,12 +1064,12 @@ void set_nuisance_cluster_selection(vector SEL)
   debug("{}: {}", fname, errbegins);
 
   if (cluster_nselection != static_cast<int>(SEL.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, SEL.n_elem, cluster_nselection);
+    critical(size_mismatch, fname, incompatible_size, SEL.n_elem, cluster_nselection);
     exit(1);
   }
   for (int i=0; i<cluster_nselection; i++) {
     if (!std::isfinite(SEL(i))) [[unlikely]] {
-      critical(errnance2_cluster, fname, i, errnance);
+      critical(errnance2_cluster, fname, i, missing_parameter_hint);
       exit(1);
     }
   }
@@ -1246,7 +1246,7 @@ matrix compute_cluster_ytransform_matrix()
   }
   if (!(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
       !(Ntable.vt[RANGE_MIN] > 0.0)) [[unlikely]] {
-    critical(errornset, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
+    critical(missing_initialization, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
     exit(1);
   }
   const double Delta = std::log(Ntable.vt[RANGE_MAX]/Ntable.vt[RANGE_MIN])/N;

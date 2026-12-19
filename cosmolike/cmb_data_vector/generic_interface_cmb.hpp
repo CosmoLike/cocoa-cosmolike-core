@@ -45,7 +45,7 @@ namespace cosmolike_interface
 class IPCMB
 {
 private:
-  static constexpr std::string_view errornset =
+  static constexpr std::string_view missing_initialization =
     "{}: {} not set (?ill-defined) prior to this function call";
   static constexpr std::string_view errornv =
     "{}: idx i={} not supported (min={},max={})";

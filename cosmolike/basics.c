@@ -4,23 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdlib.h>
 
-#include <gsl/gsl_const_mksa.h>
-#include <gsl/gsl_deriv.h>
-#include <gsl/gsl_eigen.h>
 #include <gsl/gsl_errno.h>
-#include <gsl/gsl_linalg.h>
-#include <gsl/gsl_matrix.h>
-#include <gsl/gsl_sf.h>
-#include <gsl/gsl_sf_bessel.h>
-#include <gsl/gsl_sf_erf.h>
-#include <gsl/gsl_sf_gamma.h>
 #include <gsl/gsl_sf_legendre.h>
-#include <gsl/gsl_sf_trig.h>
 #include <gsl/gsl_interp.h>
 #include <gsl/gsl_spline.h>
-#include <gsl/gsl_math.h>
 
 #include "structs.h"
 #include "basics.h"
@@ -252,7 +240,8 @@ gsl_interp* malloc_gsl_interp(const int n)
     result = gsl_interp_alloc(gsl_interp_steffen, n);
   }
   if (NULL == result) {
-    log_fatal("array allocation failed"); exit(1);
+    log_fatal("array allocation failed");
+    exit(1);
   }
   return result;
 }
@@ -285,7 +274,8 @@ gsl_spline* malloc_gsl_spline(const int n)
     result = gsl_spline_alloc(gsl_interp_steffen, n);
   }
   if (NULL == result) {
-    log_fatal("array allocation failed"); exit(1);
+    log_fatal("array allocation failed");
+    exit(1);
   }
   return result;
 }
@@ -447,7 +437,9 @@ void**** malloc4d(
                  nxyp * sizeof(double**) +
                  nxyzp * sizeof(double*) +
                  (size_t)nx * (size_t)ny * nz * nwp * sizeof(double);
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
     log_fatal("posix_memalign failed in malloc4d");
@@ -477,8 +469,9 @@ void**** malloc4d(
     tab[i] = lvl3 + (size_t)i * ny;
     for (int j = 0; j < ny; ++j) {
       tab[i][j] = lvl2 + ((size_t)ny * i + j) * nz;
-      for (int k = 0; k < nz; ++k)
+      for (int k = 0; k < nz; ++k) {
         tab[i][j][k] = data + (((size_t)ny * i + j) * nz + k) * nwp;
+      }
     }
   }
   return (void****) tab;
@@ -521,10 +514,13 @@ void*** malloc3d(
   size_t nbytes = nxp * sizeof(double**) +
                  nxyp * sizeof(double*) +
                  (size_t)nx * (size_t)ny * nzp * sizeof(double);
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
-    log_fatal("posix_memalign failed in malloc3d"); exit(EXIT_FAILURE);
+    log_fatal("posix_memalign failed in malloc3d");
+    exit(EXIT_FAILURE);
   }
 
   double*** tab = (double***) raw_block;
@@ -566,10 +562,13 @@ void** malloc2d_int(
   nyp = pad_to_64(nyp);
   nyp = nyp / sizeof(int);
   size_t nbytes = sizeof(int*)*nxp + sizeof(int)*(size_t)nx*nyp;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
-    log_fatal("array allocation failed (malloc2d_int)"); exit(EXIT_FAILURE);
+    log_fatal("array allocation failed (malloc2d_int)");
+    exit(EXIT_FAILURE);
   }
   int** tab = (int**) raw_block;
   #pragma omp parallel for
@@ -609,10 +608,13 @@ void** malloc2d(
   nyp = nyp/sizeof(double);
 
   size_t nbytes = sizeof(double*)*nxp+sizeof(double)*(size_t)nx*nyp;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
-    log_fatal("posix_memalign failed for malloc2d"); exit(EXIT_FAILURE);
+    log_fatal("posix_memalign failed for malloc2d");
+    exit(EXIT_FAILURE);
   }
 
   double** tab = (double**) raw_block;
@@ -641,11 +643,14 @@ void* malloc1d_int(
   const size_t align = 64;
   check_allocator_extents("malloc1d_int", nx, 1, 1, 1);
   size_t nxp = (size_t)nx * sizeof(int);
-  if (0 == nxp) nxp = align;
+  if (0 == nxp) {
+    nxp = align;
+  }
   nxp = pad_to_64(nxp);
   void* vec = NULL;
   if (posix_memalign(&vec, align, nxp) != 0) {
-    log_fatal("array allocation failed (malloc1d_int)"); exit(EXIT_FAILURE);
+    log_fatal("array allocation failed (malloc1d_int)");
+    exit(EXIT_FAILURE);
   }
   return vec;
 }
@@ -666,11 +671,14 @@ void* malloc1d(
   const size_t align = 64;
   check_allocator_extents("malloc1d", nx, 1, 1, 1);
   size_t nxp = (size_t)nx * sizeof(double);
-  if (0 == nxp) nxp = align;
+  if (0 == nxp) {
+    nxp = align;
+  }
   nxp = pad_to_64(nxp);
   void* vec = NULL;
   if (posix_memalign(&vec, align, nxp) != 0) {
-    log_fatal("array allocation failed (malloc1d)"); exit(EXIT_FAILURE);
+    log_fatal("array allocation failed (malloc1d)");
+    exit(EXIT_FAILURE);
   }
   return vec;
 }
@@ -692,10 +700,13 @@ void* calloc1d(
 {
   check_allocator_extents("calloc1d", nx, 1, 1, 1);
   size_t nbytes = sizeof(double) * nx;
-  if (0 == nbytes) nbytes = 64;
+  if (0 == nbytes) {
+    nbytes = 64;
+  }
   void* vec = NULL;
   if (posix_memalign(&vec, 64, nbytes) != 0) {
-    log_fatal("array allocation failed (calloc1d)"); exit(EXIT_FAILURE);
+    log_fatal("array allocation failed (calloc1d)");
+    exit(EXIT_FAILURE);
   }
   memset(vec, 0, nbytes);
   return vec;
@@ -718,7 +729,8 @@ void* malloc1d_generic(
 {
   const size_t align = 64;
   if (size > 0 && nx > (SIZE_MAX - align)/size) {
-    log_fatal("array size overflow (malloc1d_generic)"); exit(EXIT_FAILURE);
+    log_fatal("array size overflow (malloc1d_generic)");
+    exit(EXIT_FAILURE);
   }
   size_t nxp = nx * size;
   // posix_memalign may answer a zero-byte request with NULL and still
@@ -754,7 +766,8 @@ void* calloc1d_generic(
   )
 {
   if (size > 0 && nx > SIZE_MAX/size) {
-    log_fatal("array size overflow (calloc1d_generic)"); exit(EXIT_FAILURE);
+    log_fatal("array size overflow (calloc1d_generic)");
+    exit(EXIT_FAILURE);
   }
   size_t total = nx * size;
   // posix_memalign may answer a zero-byte request with NULL and still
@@ -806,7 +819,9 @@ void** malloc2d_fftwc(
 
   size_t nbytes = sizeof(fftw_complex*) * nxp +
                  sizeof(fftw_complex)  * (size_t)nx * nyp;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
     log_fatal("array allocation failed (malloc2d_fftwc)");
@@ -851,7 +866,9 @@ void** malloc2d_fftwp(
 
   size_t nbytes = sizeof(fftw_plan*) * nxp +
                  sizeof(fftw_plan)  * (size_t)nx * ny;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
     log_fatal("array allocation failed (malloc2d_fftwp)");
@@ -896,7 +913,9 @@ void*** malloc2d_ptr(
 
   size_t nbytes = sizeof(double**) * nxp +
                  sizeof(double*)  * (size_t)nx * ny;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
     log_fatal("array allocation failed (malloc2d_ptr)");
@@ -943,7 +962,9 @@ void**** malloc3d_ptr(
   size_t nbytes = sizeof(double***) * nxp +
                  sizeof(double**)  * nxyp +
                  sizeof(double*)   * (size_t)nx * (size_t)ny * nz;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
     log_fatal("array allocation failed (malloc3d_ptr)");
@@ -993,18 +1014,20 @@ void*** malloc3d_complex(
   nxp = pad_to_64(nxp);
   nxp = nxp / sizeof(double complex**);
 
-  size_t s2p = (size_t)nx * (size_t)ny * sizeof(double complex*);
-  s2p = pad_to_64(s2p);
-  s2p = s2p / sizeof(double complex*);
+  size_t nxyp = (size_t)nx * (size_t)ny * sizeof(double complex*);
+  nxyp = pad_to_64(nxyp);
+  nxyp = nxyp / sizeof(double complex*);
 
   size_t nzp = (size_t)nz * sizeof(double complex);
   nzp = pad_to_64(nzp);
   nzp = nzp / sizeof(double complex);
 
   size_t nbytes = sizeof(double complex**) * nxp +
-                 sizeof(double complex*)  * s2p +
+                 sizeof(double complex*)  * nxyp +
                  sizeof(double complex)   * (size_t)nx * (size_t)ny * nzp;
-  if (0 == nbytes) nbytes = align;
+  if (0 == nbytes) {
+    nbytes = align;
+  }
   void* raw_block = NULL;
   if (posix_memalign(&raw_block, align, nbytes) != 0) {
     log_fatal("array allocation failed (malloc3d_complex)");
@@ -1016,7 +1039,7 @@ void*** malloc3d_complex(
     ((char*) raw_block + sizeof(double complex**) * nxp);
   double complex*   data = (double complex*)
     ((char*) raw_block + sizeof(double complex**) * nxp +
-                         sizeof(double complex*)  * s2p);
+                         sizeof(double complex*)  * nxyp);
 
   for (int i = 0; i < nx; i++) {
     tab[i] = lvl2 + (size_t)i * ny;
@@ -1061,7 +1084,8 @@ bin_avg set_bin_average(
     exit(EXIT_FAILURE);
   }
   if (Ntable.Ntheta == 0) {
-    log_fatal("Ntable.Ntheta not initialized"); exit(EXIT_FAILURE);
+    log_fatal("Ntable.Ntheta not initialized");
+    exit(EXIT_FAILURE);
   }
   if (NULL == P || (ntheta != Ntable.Ntheta) || (lmax != Ntable.LMAX) ||
       fdiff2(cache[0], Ntable.random))
@@ -1075,8 +1099,10 @@ bin_avg set_bin_average(
 
     // Legendre computes l=0,...,lmax (inclusive)
     P  = (double***) malloc3d(4, Ntable.Ntheta, Ntable.LMAX+1);
-    double** Pmin  = P[0]; double** Pmax  = P[1];
-    double** dPmin = P[2]; double** dPmax = P[3];
+    double** Pmin = P[0];
+    double** Pmax = P[1];
+    double** dPmin = P[2];
+    double** dPmax = P[3];
 
     xminmax = (double**) malloc2d(2, Ntable.Ntheta);
 
@@ -1814,8 +1840,8 @@ int line_count(
     const char* filename  // path to the text file
   )
 {  
-  FILE* ein = fopen(filename, "r");
-  if (NULL == ein)
+  FILE* fp = fopen(filename, "r");
+  if (NULL == fp)
   {
     log_fatal("File not open (%s)", filename);
     exit(1);
@@ -1824,13 +1850,13 @@ int line_count(
   int ch = 0;
   int last = EOF;
   int nlines = 0;
-  while ((ch = fgetc(ein)) != EOF) {
+  while ((ch = fgetc(fp)) != EOF) {
     if (ch == '\n') {
       nlines++;
     }
     last = ch;
   }
-  fclose(ein);
+  fclose(fp);
   if (last != EOF && last != '\n') {
     nlines++;
   }
@@ -1866,8 +1892,12 @@ double interpol2d(
     double y      // y query point
   )
 {
-  double t, dt, s, ds;
-  int i, j;
+  double t;
+  double dt;
+  double s;
+  double ds;
+  int i;
+  int j;
   
   if (!isfinite(x) || !isfinite(y)) {
     log_fatal("interpol2d: nonfinite query");
@@ -1890,13 +1920,17 @@ double interpol2d(
   
   if (y < ay) 
   {
-    return (i + 1 == nx ? f[i][0] :
-      (1. - dt) * f[i][0] + dt * f[i + 1][0]) + (y - ay);
+    if (i + 1 == nx) {
+      return f[i][0] + (y - ay);
+    }
+    return ((1. - dt) * f[i][0] + dt * f[i + 1][0]) + (y - ay);
   } 
   else if (y > by) 
   {
-    return (i + 1 == nx ? f[i][ny - 1] :
-      (1. - dt) * f[i][ny - 1] + dt * f[i + 1][ny - 1]) + (y - by);
+    if (i + 1 == nx) {
+      return f[i][ny - 1] + (y - by);
+    }
+    return ((1. - dt) * f[i][ny - 1] + dt * f[i + 1][ny - 1]) + (y - by);
   }
   s = (y - ay) / dy;
   if (!isfinite(s)) {
@@ -2122,14 +2156,14 @@ void cdgamma(
   //    sinh(pi b)]; then v = 2 conj(sin(pi z) Gamma(1 - z)), and
   //    2 pi v / |v|^2 is the result
   if (xr < 0) {
-    wr = xr * 3.14159265358979324;
-    wi = exp(xi * 3.14159265358979324);
+    wr = xr * M_PI;
+    wi = exp(xi * M_PI);
     vi = 1 / wi;
     ur = (vi + wi) * sin(wr);
     ui = (vi - wi) * cos(wr);
     vr = ur * yr + ui * yi;
     vi = ui * yr - ur * yi;
-    ur = 6.2831853071795862 / (vr * vr + vi * vi);
+    ur = 2.0 * M_PI / (vr * vr + vi * vi);
     yr = ur * vr;
     yi = ur * vi;
   }
@@ -2198,11 +2232,19 @@ static long next_fft_size_scan(const long start, const long step,
 {
   for (long candidate = start; candidate < bound; candidate += step) {
     long remainder = candidate;
-    while (remainder % 2 == 0) remainder /= 2;
-    while (remainder % 3 == 0) remainder /= 3;
-    while (remainder % 5 == 0) remainder /= 5;
+    while (remainder % 2 == 0) {
+      remainder /= 2;
+    }
+    while (remainder % 3 == 0) {
+      remainder /= 3;
+    }
+    while (remainder % 5 == 0) {
+      remainder /= 5;
+    }
     if (radix7) {
-      while (remainder % 7 == 0) remainder /= 7;
+      while (remainder % 7 == 0) {
+        remainder /= 7;
+      }
     }
     if (remainder == 1) {
       return candidate;

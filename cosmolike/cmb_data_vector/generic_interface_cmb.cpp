@@ -117,7 +117,7 @@ void IPCMB::update_cache(const uint64_t random)
 void IPCMB::set_wxk_beam_size(const double fwhm)
 {
   if (!(fwhm >= 0.0) || !std::isfinite(fwhm)) {
-    critical(erroric0, "IPCMB::set_wxk_beam_size", "beam size");
+    critical(incompatible_input, "IPCMB::set_wxk_beam_size", "beam size");
     exit(1);
   }
   this->params_->fwhm = fwhm;
@@ -135,7 +135,7 @@ void IPCMB::set_wxk_beam_size(const double fwhm)
 void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
 {
   if (lmin < 0 || lmax < lmin) {
-    critical(erroric0, "IPCMB::set_wxk_lminmax", "multipole range");
+    critical(incompatible_input, "IPCMB::set_wxk_lminmax", "multipole range");
     exit(1);
   }
   this->params_->lk_wxk[RANGE_MIN] = lmin;
@@ -149,7 +149,7 @@ void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
 void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
 {
   if (!(alpha > 0.0) || !std::isfinite(alpha)) {
-    critical(erroric0, "IPCMB::set_alpha_Hartlap_cov_kkkk", "Hartlap factor");
+    critical(incompatible_input, "IPCMB::set_alpha_Hartlap_cov_kkkk", "Hartlap factor");
     exit(1);
   }
   this->params_->alpha_Hartlap_cov_kkkk = alpha;
@@ -166,7 +166,7 @@ double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_binning_matrix"sv;
   if (!this->is_kk_binning_matrix_set_) [[unlikely]] {
-    spdlog::critical(IPCMB::errornset, fn, "is_kk_binning_matrix_set_");
+    spdlog::critical(IPCMB::missing_initialization, fn, "is_kk_binning_matrix_set_");
     exit(1);
   }
   const int nbp  = this->get_nbins_kk_bandpower();
@@ -190,7 +190,7 @@ double IPCMB::get_kk_theory_offset(const int ci) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_theory_offset"sv;
   if (!this->is_kk_offset_set_) [[unlikely]] {
-    spdlog::critical(IPCMB::errornset, fn, "is_kk_offset_set_");
+    spdlog::critical(IPCMB::missing_initialization, fn, "is_kk_offset_set_");
     exit(1);
   }
   const int nbp = this->get_nbins_kk_bandpower();
@@ -207,7 +207,7 @@ double IPCMB::get_alpha_Hartlap_cov_kkkk() const
 {
   static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
   if (!this->is_alpha_Hartlap_cov_kkkk_set_) [[unlikely]] {
-    spdlog::critical(IPCMB::errornset , fn,"is_alpha_Hartlap_cov_kkkk_set_");
+    spdlog::critical(IPCMB::missing_initialization , fn,"is_alpha_Hartlap_cov_kkkk_set_");
     exit(1);
   }
   return this->params_->alpha_Hartlap_cov_kkkk;
@@ -340,7 +340,7 @@ void init_cmb_auto_bandpower (
   debug("{}: Begins", fname);
   IPCMB& cmb_iface = IPCMB::get_instance();
   if (!(alpha > 0.) || !std::isfinite(alpha)) {
-    critical(erroric0, fname, "Hartlap factor");
+    critical(incompatible_input, fname, "Hartlap factor");
     exit(1);
   }
   // A file error must not leave a previous matrix in use with the
@@ -603,7 +603,7 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
   matrix table = read_table(healpixwin_filename);
   if (table.n_cols < 2 || table.n_rows == 0 ||
       table.n_rows > INT_MAX || !table.col(1).is_finite()) {
-    critical(erroric0, fname, "Healpix window");
+    critical(incompatible_input, fname, "Healpix window");
     exit(1);
   }
   this->params_->healpixwin_ncls = static_cast<int>(table.n_rows);
@@ -639,7 +639,7 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
   static constexpr std::string_view fname = "IPCMB::set_kk_binning_mat"sv;
   debug("{}: {}", fname, errbegins);
   if(!this->is_kk_bandpower_) [[unlikely]] {
-    critical(erroric0, fname, "is_kk_bandpower");
+    critical(incompatible_input, fname, "is_kk_bandpower");
     exit(1);
   }
   matrix table = read_table(binned_matrix_filename);
@@ -651,7 +651,7 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
 
   if (table.n_rows < static_cast<arma::uword>(nbp) ||
       table.n_cols < static_cast<arma::uword>(ncl) || !table.is_finite()) {
-    critical(erroric0, fname, "bandpower binning matrix");
+    critical(incompatible_input, fname, "bandpower binning matrix");
     exit(1);
   }
   if (this->params_->binning_matrix_kk != NULL) {
@@ -689,7 +689,7 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
   static constexpr std::string_view fname = "IPCMB::set_kk_theory_offset"sv;
   debug("{}: {}", fname, errbegins);
   if(!this->is_kk_bandpower_) [[unlikely]] {
-    critical(erroric0, fname, "is_kk_bandpower");
+    critical(incompatible_input, fname, "is_kk_bandpower");
     exit(1);
   }
   const int nbp = this->get_nbins_kk_bandpower();
@@ -698,7 +698,7 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
     table = read_table(theory_offset_filename);
     if (table.n_cols < 1 || table.n_rows < static_cast<arma::uword>(nbp) ||
         !table.col(0).is_finite()) {
-      critical(erroric0, fname, "bandpower offsets");
+      critical(incompatible_input, fname, "bandpower offsets");
       exit(1);
     }
   }

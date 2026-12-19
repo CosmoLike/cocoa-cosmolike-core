@@ -9955,45 +9955,60 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   reset_bary_struct();
   
   fid = H5Fopen(allsims, H5F_ACC_RDONLY, H5P_DEFAULT);
-  if (fid < 0) {log_fatal("Failed to open HDF5 file %s", allsims); exit(1);}
+  if (fid < 0) {log_fatal("Failed to open HDF5 file %s", allsims);
+      exit(1);}
 
   { // read the snapshot redshifts zBins
     // open /<sim>/zBins and read its length from the attribute Na_bins
     if ((size_t) snprintf(ch, sizeof(ch), "/%s/zBins", sim) >= sizeof(ch)) {
-      log_fatal("array allocation failed"); exit(1);
+      log_fatal("array allocation failed");
+      exit(1);
     }
     dtset = H5Dopen2(fid, ch, H5P_DEFAULT);
     if (H5I_INVALID_HID == dtset) {
       log_fatal("Failed to open dataset (file %s, dataset %s)", allsims, ch);
-      H5Fclose(fid); exit(1);
+      H5Fclose(fid);
+      exit(1);
     }
     att = H5Aopen(dtset, "Na_bins", H5P_DEFAULT);
     if (H5I_INVALID_HID == att) {
       log_fatal("Failed to open attribute (file %s, dataset %s)", allsims, ch);
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     status = H5Aread(att, H5T_NATIVE_INT32, &bary.Na_bins);
     if (status < 0) {
       log_fatal("Failed to read metadata (file %s, dataset %s)", allsims, ch);
-      H5Aclose(att); H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Aclose(att);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     H5Aclose(att);
 
     // the Na_bins redshifts, read as float
     if (bary.Na_bins < 2 || (size_t) bary.Na_bins > SIZE_MAX / sizeof(float)) {
       log_fatal("invalid Na_bins in dataset %s", ch);
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     tmp = (float*) calloc((size_t) bary.Na_bins, sizeof(float));
     if (NULL == tmp) {
-      log_fatal("array allocation failed"); 
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      log_fatal("array allocation failed");
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL,H5S_ALL, H5P_DEFAULT,
                      tmp);
     if (status < 0) {
       log_fatal("Failed to read data (file %s, dataset %s)", allsims, ch);
-      free(tmp); H5Dclose(dtset); H5Fclose(fid); exit(1);
+      free(tmp);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     H5Dclose(dtset);
     
@@ -10002,7 +10017,9 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     bary.a_bins = (double*) calloc(bary.Na_bins, sizeof(double));
     if (NULL == bary.a_bins) {
       log_fatal("array allocation failed");
-       free(tmp); H5Fclose(fid); exit(1);
+      free(tmp);
+      H5Fclose(fid);
+      exit(1);
     }
     for (int i=0; i<bary.Na_bins; i++) {
       bary.a_bins[i] = 1.0/(1.0 + (double) tmp[i]);
@@ -10012,46 +10029,63 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   { // read logkBins: log10(k / (h/Mpc)), the wavenumber grid
     // open /<sim>/logkBins and read its length from the attribute Nk_bins
     if ((size_t) snprintf(ch, sizeof(ch), "/%s/logkBins", sim) >= sizeof(ch)) {
-      log_fatal("array allocation failed"); exit(1);
+      log_fatal("array allocation failed");
+      exit(1);
     }
     dtset = H5Dopen2(fid, ch, H5P_DEFAULT);
     if (dtset == H5I_INVALID_HID) {
       log_fatal("Failed to open dataset (file %s, dataset %s)", allsims, ch);
-      H5Fclose(fid); exit(1);
+      H5Fclose(fid);
+      exit(1);
     }
     att = H5Aopen(dtset, "Nk_bins", H5P_DEFAULT);
     if (H5I_INVALID_HID == att) {
       log_fatal("Failed to open attribute (file %s, dataset %s)", allsims, ch);
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     status = H5Aread(att, H5T_NATIVE_INT32,  &bary.Nk_bins);
     if (status < 0) {
       log_fatal("Failed to read metadata (file %s, dataset %s)", allsims, ch);
-      H5Aclose(att); H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Aclose(att);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     H5Aclose(att);
 
     // the Nk_bins values of log10(k / (h/Mpc)), read as float
     if (bary.Nk_bins < 2 || (size_t) bary.Nk_bins > SIZE_MAX / sizeof(float)) {
       log_fatal("invalid Nk_bins in dataset %s", ch);
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     tmp = (float*) calloc((size_t) bary.Nk_bins, sizeof(float));
     if (NULL == tmp) {
-      log_fatal("array allocation failed"); 
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      log_fatal("array allocation failed");
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                      tmp);
     if (status < 0) {
       log_fatal("Failed to read data (file %s, dataset %s)", allsims, ch);
-      free(tmp);H5Dclose(dtset); H5Fclose(fid); exit(1);
+      free(tmp);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     H5Dclose(dtset);
  
     bary.logk_bins = (double*) calloc(bary.Nk_bins, sizeof(double));
     if (NULL == bary.logk_bins) {
-      log_fatal("array allocation failed"); free(tmp); H5Fclose(fid); exit(1);
+      log_fatal("array allocation failed");
+      free(tmp);
+      H5Fclose(fid);
+      exit(1);
     }
     for (int i=0; i<bary.Nk_bins; i++) {
       bary.logk_bins[i] = (double) tmp[i];
@@ -10061,12 +10095,14 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   { // read logPkR/sim<tag>: log10 of the ratio
     // S = P_hydro(k, z) / P_DMO(k, z), not the power spectrum itself
     if ((size_t) snprintf(ch, sizeof(ch), "/%s/logPkR/sim%d", sim, tag) >= sizeof(ch))  {
-      log_fatal("array allocation failed"); exit(1);
+      log_fatal("array allocation failed");
+      exit(1);
     }
     dtset = H5Dopen2(fid, ch, H5P_DEFAULT);
     if (H5I_INVALID_HID == dtset) {
       log_fatal("Failed to open dataset (file %s, dataset %s)", allsims, ch);
-      H5Fclose(fid); exit(1);
+      H5Fclose(fid);
+      exit(1);
     }
 
     // the [Nk_bins][Na_bins] table, row-major: tmp[j*Na_bins + i] is
@@ -10076,21 +10112,29 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
         (size_t) bary.Nk_bins > SIZE_MAX / (size_t) bary.Na_bins ||
         (size_t) bary.Nk_bins * (size_t) bary.Na_bins > SIZE_MAX / sizeof(double)) {
       log_fatal("invalid grid size in dataset %s", ch);
-      H5Dclose(dtset); H5Fclose(fid); exit(1);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     const size_t grid_size = (size_t) bary.Nk_bins * (size_t) bary.Na_bins;
     tmp = (float*) calloc(grid_size, sizeof(float));
     if (NULL == tmp) {
-      log_fatal("array allocation failed"); H5Dclose(dtset); H5Fclose(fid); exit(1);
+      log_fatal("array allocation failed");
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
                      tmp);
     if (status < 0) {
       log_fatal("Failed to read data (file %s, dataset %s)", allsims, ch);
-      free(tmp); H5Dclose(dtset); H5Fclose(fid); exit(1);
+      free(tmp);
+      H5Dclose(dtset);
+      H5Fclose(fid);
+      exit(1);
     }
     H5Dclose(dtset);
-    H5Fclose(fid);
+      H5Fclose(fid);
 
     // the bilinear interpolator on the (log10 k, a) grid, as in
     // set_baryon_arrays_generic
@@ -10098,11 +10142,15 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     bary.interp2d = gsl_interp2d_alloc((const gsl_interp2d_type*) bary.T, 
                                         bary.Nk_bins, bary.Na_bins);
     if (NULL == bary.interp2d) {
-      log_fatal("Failed Allocation GSL struct"); free(tmp); exit(1);
+      log_fatal("Failed Allocation GSL struct");
+      free(tmp);
+      exit(1);
     }
     bary.log_PkR = (double*) calloc(grid_size, sizeof(double));
     if (NULL == bary.log_PkR) {
-      log_fatal("array allocation failed"); free(tmp); exit(1);
+      log_fatal("array allocation failed");
+      free(tmp);
+      exit(1);
     }
 
     // Transpose while converting to double. The file row j holds one
@@ -10115,7 +10163,9 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
         int status2 = gsl_interp2d_set(bary.interp2d, bary.log_PkR, j, i,
                                       (double) tmp[j*bary.Na_bins+i]);
         if (status2) {
-          log_fatal("gsl error %s", gsl_strerror(status2)); free(tmp); exit(1);
+          log_fatal("gsl error %s", gsl_strerror(status2));
+      free(tmp);
+      exit(1);
         }
       }
     }
@@ -10125,7 +10175,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   int status2 = gsl_interp2d_init(bary.interp2d, bary.logk_bins, bary.a_bins,
                                   bary.log_PkR, bary.Nk_bins, bary.Na_bins);
   if (status2) {
-    log_fatal(gsl_strerror(status2)); exit(1);
+    log_fatal(gsl_strerror(status2));
+      exit(1);
   }
   bary.is_Pk_bary = 1;
 }

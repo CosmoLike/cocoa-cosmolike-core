@@ -312,7 +312,7 @@ static arma::Mat<double> read_nz_sample(
     exit(1);
   }
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
+    critical(unsupported_count, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
     exit(1);
   }
   debug(debugsel, fname, "redshift file:", multihisto_file);
@@ -395,11 +395,11 @@ void init_ntomo_powerspectra()
   static constexpr std::string_view fname = "init_ntomo_powerspectra"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errornset, fname, "redshift.shear_nbin");
+    critical(missing_initialization, fname, "redshift.shear_nbin");
     exit(1);
   }
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errornset, fname, "redshift.clustering_nbin");
+    critical(missing_initialization, fname, "redshift.clustering_nbin");
     exit(1);
   }
   tomo.shear_Npowerspectra =
@@ -628,7 +628,7 @@ void set_lens_sample_size(const int Ntomo)
 {
   static constexpr std::string_view fname = "set_lens_sample_size"sv;
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns,fname,"Ntomo",Ntomo,MAX_SIZE_ARRAYS);
+    critical(unsupported_count,fname,"Ntomo",Ntomo,MAX_SIZE_ARRAYS);
     exit(1);
   }
   // photo-z mode flag; no code in cosmolike_core reads it
@@ -677,7 +677,7 @@ void set_lens_sample(arma::Mat<double> input_table)
 
   const int Ntomo = redshift.clustering_nbin;
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
+    critical(unsupported_count, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
     exit(1);
   }
   validate_redshift_table(input_table, Ntomo, fname);
@@ -845,7 +845,7 @@ void set_source_sample_size(const int Ntomo)
 {
   static constexpr std::string_view fname = "set_source_sample_size"sv;
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "Ntomo", Ntomo,  MAX_SIZE_ARRAYS);
+    critical(unsupported_count, fname, "Ntomo", Ntomo,  MAX_SIZE_ARRAYS);
     exit(1);
   }
   // photo-z mode flag; no code in cosmolike_core reads it
@@ -893,7 +893,7 @@ void set_source_sample(arma::Mat<double> input_table)
 
   const int Ntomo = redshift.shear_nbin;
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
+    critical(unsupported_count, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
     exit(1);
   }
   validate_redshift_table(input_table, Ntomo, fname);
@@ -1057,12 +1057,12 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
 
   // Validation: one shift per declared source bin.
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errorns2, fname, "shear_Nbin", 0);
+    critical(unsupported_option, fname, "shear_Nbin", 0);
     exit(1);
   }
   if (redshift.shear_nbin !=
       static_cast<int>(photoz_shift_s.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, photoz_shift_s.n_elem,
+    critical(size_mismatch, fname, incompatible_size, photoz_shift_s.n_elem,
              redshift.shear_nbin);
     exit(1);
   }
@@ -1071,7 +1071,7 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
   int cache_update = 0;
   for (int i=0; i<redshift.shear_nbin; i++) {
     if (!std::isfinite(photoz_shift_s(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if (fdiff(nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i], photoz_shift_s(i))) {
@@ -1110,12 +1110,12 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
   static constexpr std::string_view fname = "set_nuisance_clustering_photoz"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin !=
       static_cast<int>(photoz_shift_l.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, photoz_shift_l.n_elem,
+    critical(size_mismatch, fname, incompatible_size, photoz_shift_l.n_elem,
              redshift.clustering_nbin);
     exit(1);
   }
@@ -1123,7 +1123,7 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(photoz_shift_l(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     if (fdiff(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i], photoz_shift_l(i))) {
@@ -1170,12 +1170,12 @@ void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
   debug("{}: {}", fname, errbegins);
 
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errorns2, fname, "clustering_Nbin", 0);
+    critical(unsupported_option, fname, "clustering_Nbin", 0);
     exit(1);
   }
   if (redshift.clustering_nbin !=
       static_cast<int>(photoz_stretch_l.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, photoz_stretch_l.n_elem,
+    critical(size_mismatch, fname, incompatible_size, photoz_stretch_l.n_elem,
              redshift.clustering_nbin);
     exit(1);
   }

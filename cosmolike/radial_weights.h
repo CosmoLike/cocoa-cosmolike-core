@@ -43,8 +43,6 @@ double W_RSD_unit(double l, double a0, double a1, int nz);
 
 double W_y(double a); // efficiency weight function for Compton-y
 
-//double W_mag_cluster(double a, double fK, int nz, int nl);
-//double W_cluster(int nz, double a, double chi, double hoverh0);
 
 #ifdef __cplusplus
 }

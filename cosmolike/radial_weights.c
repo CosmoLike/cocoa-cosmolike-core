@@ -43,41 +43,6 @@ double W_kappa(const double a, const double fK, const int nz)
 }
 
 // ---------------------------------------------------------------------------
-// Squared-efficiency convergence kernel for source tomographic bin nz.
-//
-//   W2_kappa(a, nz) = (1.5 * Omega_m * fK(chi(a))/a)^2 * g2_tomo(a, nz)
-//
-// g2_tomo is the integral of the squared lensing efficiency over the
-// source n(z), not the square of the integral, so W2_kappa differs from
-// W_kappa^2: both of its lensing factors belong to the same source
-// galaxy (see g2_tomo in redshift_spline.c).
-//
-// Nothing in this library calls W2_kappa, and radial_weights.h does not
-// declare it. Distances in c/H0 units.
-//
-// Parameters:
-//   a  - scale factor, 0 < a < 1
-//   fK - comoving angular diameter distance f_K(chi(a)) in c/H0 units
-//   nz - source tomographic bin index (0 .. shear_nbin-1)
-//
-// Returns:
-//   squared-kernel weight at (a, nz).
-// ---------------------------------------------------------------------------
-double W2_kappa(double a, double fK, int nz) 
-{
-  if (!(a>0) || !(a<1)) {
-    log_fatal("a>0 and a<1 not true");
-    exit(1);
-  }
-  if (nz < 0 || nz > redshift.shear_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", nz);
-    exit(1);
-  }
-  const double tmp = (1.5*cosmology.Omega_m*fK/a);
-  return tmp*tmp*g2_tomo(a, nz);
-}
-
-// ---------------------------------------------------------------------------
 // Magnification convergence kernel for lens tomographic bin nz.
 //
 //   W_mag(a, nz) = 1.5 * Omega_m * fK(chi(a))/a * g_lens(a, nz)
@@ -127,10 +92,12 @@ double W_mag(double a, double fK, int nz)
 // ---------------------------------------------------------------------------
 double W_gal(double a, int ni, double hoverh0) {
   if (!(a>0) || !(a<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", ni); exit(1);
+    log_fatal("invalid bin input ni = %d", ni);
+    exit(1);
   }
   const double z = 1. / a - 1;
   return nz_lens_photoz(z, ni) * hoverh0;
@@ -156,10 +123,12 @@ double W_gal(double a, int ni, double hoverh0) {
 double W_source(double a, int ni, double hoverh0)
 {
   if (!(a>0) || !(a<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", ni); exit(1);
+    log_fatal("invalid bin input ni = %d", ni);
+    exit(1);
   }
   const double z = 1.0 / a - 1.0;
   return nz_source_photoz(z, ni) * hoverh0;
@@ -181,7 +150,8 @@ double W_source(double a, int ni, double hoverh0)
 double f_rsd(double a) 
 {
   if (!(a>0) || !(a<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   const double z = 1.0 / a - 1.0;
   return f_growth(z);
@@ -234,13 +204,16 @@ double f_rsd(double a)
 double W_RSD(double l, double a0, double a1, int ni) 
 {
   if (!(a0>0) || !(a0<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   if (!(a1>0) || !(a1<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", ni); exit(1);
+    log_fatal("invalid bin input ni = %d", ni);
+    exit(1);
   }
   double w = (1 + 8. * l) / ((2. * l + 1.) * (2. * l + 1.)) *
     nz_lens_photoz(1. / a0 - 1., ni) * hoverh0(a0) * f_rsd(a0);
@@ -265,13 +238,16 @@ double W_RSD(double l, double a0, double a1, int ni)
 double W_RSD_unit(double l, double a0, double a1, int ni)
 {
   if (!(a0>0) || !(a0<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   if (!(a1>0) || !(a1<1)) {
-    log_fatal("a>0 and a<1 not true"); exit(1);
+    log_fatal("a>0 and a<1 not true");
+    exit(1);
   }
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
-    log_fatal("invalid bin input ni = %d", ni); exit(1);
+    log_fatal("invalid bin input ni = %d", ni);
+    exit(1);
   }
   double w = (1 + 8. * l) / ((2. * l + 1.) * (2. * l + 1.)) *
     nz_lens_photoz(1. / a0 - 1., ni) * hoverh0(a0);

@@ -2652,8 +2652,8 @@ double g_tomo(double ainput, const int ni) {
 //
 //   g2(a) averages the squared weight of a single source galaxy: the form
 //   a term takes when both lensing factors belong to the same galaxy. In
-//   this library only W2_kappa (radial_weights.c) calls g2_tomo, and
-//   nothing calls W2_kappa.
+//   The source-pair projections use g_tomo; g2_tomo exposes the
+//   single-source squared efficiency for diagnostics.
 //
 //   Expanding the squared kernel:
 //

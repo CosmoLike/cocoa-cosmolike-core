@@ -307,7 +307,7 @@ void init_binning_fourier(
   static constexpr std::string_view fname = "init_binning_fourier"sv;
   debug("{}: {}", fname, errbegins);
   if (!(nells > 0)) [[unlikely]] {
-    critical(errorns2, fname, "Number of l modes (nells)", nells);
+    critical(unsupported_option, fname, "Number of l modes (nells)", nells);
     exit(1);
   }
   // A real-space project can load Fourier bins for kk alone. Its
@@ -397,7 +397,7 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
   }
   const int nells = static_cast<int>(ells.n_elem);
   if (!(nells > 0)) [[unlikely]] {
-    critical(errorns2, fname, "Number of l modes (nells)", nells);
+    critical(unsupported_option, fname, "Number of l modes (nells)", nells);
     exit(1);
   }
   for (int i=0; i<nells; i++) {
@@ -487,7 +487,7 @@ void init_binning_real_space(
   static constexpr std::string_view fname = "init_binning_real_space"sv;
   debug("{}: {}", fname, errbegins);
   if (!(Ntheta > 0)) [[unlikely]] {
-    critical(errorns2, fname, "Ntheta", Ntheta);
+    critical(unsupported_option, fname, "Ntheta", Ntheta);
     exit(1);
   }
   debug(debugsel, fname, "Ntheta", Ntheta);
@@ -596,7 +596,7 @@ void init_probes(std::string possible_probes)
       boost::algorithm::to_lower_copy(possible_probes);
   auto it = probe_map.find(probe_key);
   if (it == probe_map.end()) {
-    critical(errorns2, fname, "possible_probes", possible_probes);
+    critical(unsupported_option, fname, "possible_probes", possible_probes);
     std::exit(1);
   }
   const auto& flags = it->second;
@@ -644,7 +644,7 @@ void init_survey(
     exit(1);
   }
   if (!(surveyname.size()>0)) {
-    critical(erroric0, fname, "surveyname.size()");
+    critical(incompatible_input, fname, "surveyname.size()");
     exit(1);
   }
   memcpy(survey.name, surveyname.c_str(), surveyname.size() + 1);
@@ -677,16 +677,16 @@ void set_nuisance_shear_calib(vector shear_m)
   static constexpr std::string_view fname = "set_nuisance_shear_calib"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errorns2, fname, "shear_Nbin", 0);
+    critical(unsupported_option, fname, "shear_Nbin", 0);
     exit(1);
   }
   if (redshift.shear_nbin != static_cast<int>(shear_m.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, shear_m.n_elem, redshift.shear_nbin);
+    critical(size_mismatch, fname, incompatible_size, shear_m.n_elem, redshift.shear_nbin);
     exit(1);
   }
   for (int i=0; i<redshift.shear_nbin; i++) {
     if (!std::isfinite(shear_m(i))) [[unlikely]] {
-      critical(errnance2, fname, i, errnance);
+      critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
     nuisance.shear_calibration_m[i] = shear_m(i);
@@ -718,13 +718,13 @@ vector compute_binning_real_space()
   static constexpr std::string_view fname = "compute_binning_real_space"sv;
   debug("{}: {}", fname, errbegins);
   if (Ntable.Ntheta <= 0) [[unlikely]] {
-    critical(errornset, fname, "Ntable.Ntheta");
+    critical(missing_initialization, fname, "Ntable.Ntheta");
     exit(1);
   }
   if (!(Ntable.vt[RANGE_MIN] > 0.0) ||
       !(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN]) ||
       !std::isfinite(Ntable.vt[RANGE_MAX])) [[unlikely]] {
-    critical(errornset, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
+    critical(missing_initialization, fname, "Ntable.vt[RANGE_MAX] and Ntable.vt[RANGE_MIN]");
     exit(1);
   }
   const double ln_theta_min = std::log(Ntable.vt[RANGE_MIN]);
@@ -775,7 +775,7 @@ vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
   // Validation: the PCs must be set before they are added.
   BaryonScenario& bs = BaryonScenario::get_instance();
   if (!bs.is_pcs_set()) [[unlikely]] {
-    critical(errornset, fname, "baryon PCs");
+    critical(missing_initialization, fname, "baryon PCs");
     exit(1);
   }
   const matrix pcs = bs.get_pcs();
@@ -793,7 +793,7 @@ vector compute_add_baryons_pcs(const vector& Q, const vector& dv)
     exit(1);
   }
   if (pcs.n_rows != dv.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, pcs.n_rows, dv.n_elem);
+    critical(size_mismatch, fname, incompatible_size, pcs.n_rows, dv.n_elem);
     exit(1);
   }
 
