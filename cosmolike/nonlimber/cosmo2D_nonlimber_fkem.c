@@ -10,7 +10,9 @@
 #include <gsl/gsl_sf.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -126,7 +128,7 @@ static void halo_IA_unsupported(const char* where)
 // Only auto-correlations (ni = nj) are supported.
 //
 // Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx, y,
-// Fy, vres, CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when
+// Fy, CLnl, CLlin, lx) and the FFTLog configuration cfg rebuild when
 // x, y, Fy or fx is NULL, when Ntable.random changes, or when the number
 // of lens bins (nbins) or of radial rows (SIZE1) changes. Kernels and transforms are
 // recomputed at every call (the caller caches the output instead).
@@ -177,7 +179,6 @@ static double** C_cl_tomo_core(
   static double*** fx= NULL;
   static double*** y = NULL;
   static double**** Fy = NULL;
-  static double*** vres = NULL;
   static double** CLnl = NULL;
   static double** CLlin = NULL;
   static double* lx = NULL;
@@ -215,8 +216,6 @@ static double** C_cl_tomo_core(
     Fy = (double****) malloc4d(SIZE1, 3, limits.LMAX_NOLIMBER, nchi);
     if (fx != NULL) free((void*) fx);
     fx = (double***) malloc3d(SIZE1,3,nchi);
-    if (vres != NULL) free((void*) vres);
-    vres = (double***) malloc3d(nbins, limits.LMAX_NOLIMBER, nchi);
     if (CLnl != NULL) free((void*) CLnl);
     CLnl = (double**) malloc2d(nbins, limits.LMAX_NOLIMBER);
     if (CLlin != NULL) free((void*) CLlin);
@@ -472,6 +471,13 @@ static double** C_cl_tomo_core(
   }
   int all_done = 0;
   int row_done[SIZE1]; // per radial row: the loop rows follow their bin
+  // Reuse one radial row per worker across the multipole blocks.
+#ifdef _OPENMP
+  const int nthreads = omp_get_max_threads();
+#else
+  const int nthreads = 1;
+#endif
+  double** rowbuf = (double**) malloc2d(nthreads, nchi);
 
   for (int r=0; r<nruns && !all_done; r++)
   {
@@ -516,12 +522,17 @@ static double** C_cl_tomo_core(
       }
     }
 
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<nbins; i++) {
-      if (converged[i] || ks >= LMAX[i]) continue;
-      const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
-
-      #pragma omp parallel for collapse(2) schedule(static)
-      for (int k=ks; k<kk; k++) {
+      for (int k=ks; k<ke; k++) {
+        if (converged[i] || k >= LMAX[i]) {
+          continue;
+        }
+#ifdef _OPENMP
+        double* const row = rowbuf[omp_get_thread_num()];
+#else
+        double* const row = rowbuf[0];
+#endif
         for (int q=0; q<nchi; q++) {
           const double ell_prefactor = k * (k + 1.);
           const double ty    = y[i][k][q];
@@ -532,7 +543,7 @@ static double** C_cl_tomo_core(
           const double F = Fy[i][0][k][q] + Fy[i][1][k][q] +
                            bmag*ell_prefactor*Fy[i][2][k][q]/(ty*ty);
           const double plin = p_lin(k1cH0, apiv[i]);
-          vres[i][k][q] = F*F*(k1cH0*k1cH0*k1cH0)*plin*invgf2piv[i];
+          row[q] = F*F*(k1cH0*k1cH0*k1cH0)*plin*invgf2piv[i];
           if (1 == alpha2) {
             // the counterterm (has_alpha2_galaxies): alpha_2 k^2 Delta1 R,
             // with the linear transfer Delta1 = density + RSD rows and R the
@@ -540,7 +551,7 @@ static double** C_cl_tomo_core(
             const double R = Fy[i][1][k][q];
             const double delta1 = Fy[i][0][k][q] + R;
             const double ct = alpha2_bin[i]*k1cH0*k1cH0*delta1*R;
-            vres[i][k][q] += ct*(k1cH0*k1cH0*k1cH0)*plin*invgf2piv[i];
+            row[q] += ct*(k1cH0*k1cH0*k1cH0)*plin*invgf2piv[i];
           }
           if (1 == nlk) {
             // the one-loop velocity spectra (nl_kaiser_loop)
@@ -551,20 +562,22 @@ static double** C_cl_tomo_core(
                                  Fy[2*nbins + i][1][k][q]};
             const double t[4] = {tmpl[0][k - ks][q], tmpl[1][k - ks][q],
                                  tmpl[2][k - ks][q], tmpl[3][k - ks][q]};
-            vres[i][k][q] += nl_kaiser_loop(v, v, t)*(k1cH0*k1cH0*k1cH0);
+            row[q] += nl_kaiser_loop(v, v, t)*(k1cH0*k1cH0*k1cH0);
           }
           if (1 == gg_kwin.active) { // the bin's step (see gg_kwin)
-            vres[i][k][q] *= gg_kwin_pass(k1cH0, gg_kwin.Kbin[i]);
+            row[q] *= gg_kwin_pass(k1cH0, gg_kwin.Kbin[i]);
           }
         }
-      }
-      #pragma omp parallel for
-      for (int k=ks; k<kk; k++) {
-        const double tcl = simd_array_sum(vres[i][k], nchi);
+        const double tcl = simd_array_sum(row, nchi);
         Cl[i][k] = tcl * dlnk * 2. / M_PI + CLnl[i][k] - CLlin[i][k];
       }
+    }
+    for (int i=0; i<nbins; i++) {
+      if (converged[i] || ks >= LMAX[i]) {
+        continue;
+      }
+      const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
       const int L = kk - 1; // check convergence
-
       const double denom = CLnl[i][L];
       if (fabs(denom) > 1e-300) {
         const double dev = Cl[i][L] / denom - 1.0;
@@ -574,13 +587,13 @@ static double** C_cl_tomo_core(
         }
       }
     }
-
     all_done = 1;
     for (int i=0; i <nbins; i++) {
       if (!converged[i]) all_done = 0;
     }
   }
 
+  free(rowbuf);
   free((void*) toutfwd);
   free((void*) eta_m);
   if (NULL != active) {

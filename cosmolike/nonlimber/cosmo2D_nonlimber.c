@@ -10,7 +10,9 @@
 #include <gsl/gsl_sf.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -67,6 +69,42 @@
 // The FFTLog configuration of one radial component (cosmo2D.h,
 // cfftlog_config); config is this file's short name for it.
 typedef cfftlog_config config;
+
+// Check the row layout before either transform creates an FFTW plan.
+// Each component contains Nx samples after its left guard, followed by
+// zero padding up to the component's transform length.
+static void validate_fftlog_shape(
+    const int nx,
+    const config* cfg,
+    const int lengths[][3],
+    const int maximum,
+    const int rows,
+    const int components,
+    const char* caller
+  )
+{
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("%s requires serial entry", caller);
+    exit(1);
+  }
+#endif
+  if (NULL == lengths || NULL == cfg || nx < 2 || rows < 1 ||
+      components < 1 || components > MAX_SIZE_ARRAYS ||
+      rows > INT_MAX/components) {
+    log_fatal("%s: invalid FFTLog dimensions", caller);
+    exit(1);
+  }
+  for (int j=0; j<components; j++) {
+    const int pad = lengths[j][0];
+    const int nfft = lengths[j][2];
+    if (pad < 0 || lengths[j][1] != nx || nfft < nx ||
+        nfft > maximum || pad > nfft-nx) {
+      log_fatal("%s: invalid length or padding in component %d", caller, j);
+      exit(1);
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Non-Limber projection via FFTLog: Phase 1 (ell-independent forward
@@ -155,20 +193,7 @@ void cfftlog_ells_p1(
     int const SIZE2                         // number of radial components (2 without magnification, 3 with)
   )
 {
-  if (omp_in_parallel() || NULL == N || NULL == cfg || Nx < 2 || SIZE1 < 1 ||
-      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS || SIZE1 > INT_MAX/SIZE2) {
-    log_fatal("cfftlog_ells_p1: invalid FFTLog dimensions or parallel entry");
-    exit(1);
-  }
-  // The biased samples must fit after the left guard, with space for
-  // the right guard up to the component FFT length.
-  for (int j=0; j<SIZE2; j++) {
-    if (N[j][0] < 0 || N[j][1] != Nx || N[j][2] < Nx ||
-        N[j][2] > Nmax || N[j][0] > N[j][2] - Nx) {
-      log_fatal("cfftlog_ells_p1: invalid padding or length in component %d", j);
-      exit(1);
-    }
-  }
+  validate_fftlog_shape(Nx, cfg, N, Nmax, SIZE1, SIZE2, __func__);
   static int cache[MAX_SIZE_ARRAYS];
   static int cached_N2[MAX_SIZE_ARRAYS];
   static double cached_window[MAX_SIZE_ARRAYS];
@@ -299,6 +324,77 @@ void cfftlog_ells_p1(
 }
 
 // ---------------------------------------------------------------------------
+// A stored block is valid only for its original frequency grid,
+// transform order and recurrence origin. end[ks] records its exclusive
+// upper limit. Disjoint blocks can coexist in one slot.
+typedef struct {
+  int nf;                  // Fourier frequencies per multipole
+  int lmax;                // allocated multipole cap
+  int derivative;          // FFTLog radial derivative
+  double nu;               // FFTLog bias
+  double* eta;             // frequency grid [nf]
+  int* end;                // cached interval end for each origin [lmax]
+  double complex* values;  // Gamma rows [lmax][nf]
+} gamma_history;
+
+// A survey can alternate optical and cluster grids. Keep two histories
+// per component. The caller runs serially and copies any matching Gamma
+// rows before the inverse transforms start. No cosmology enters the key.
+static gamma_history* gamma_slot(
+    const int component,
+    const int nf,
+    const int lmax,
+    const config* cfg,
+    const double* eta
+  )
+{
+  static gamma_history history[3][2];
+  static int victim[3];
+
+  // Divide 32 MiB among the six slots. Each of the three buffers can
+  // need up to 63 bytes of padding. Divide before multiplying so even
+  // a much larger grid simply bypasses this cache.
+  const size_t budget = (32u << 20)/6 - 3*63;
+  if (component >= 3 || nf <= 0 || (size_t)nf > budget/sizeof(double) ||
+      (size_t)lmax > (budget - (size_t)nf*sizeof(double)) /
+                     (sizeof(int) + (size_t)nf*sizeof(double complex))) {
+    return NULL;
+  }
+  const size_t eta_bytes = (size_t)nf*sizeof(double);
+  for (int slot=0; slot<2; slot++) {
+    gamma_history* h = &history[component][slot];
+    if (h->nf == nf && h->lmax == lmax && h->nu == cfg->nu &&
+        h->derivative == cfg->derivative &&
+        0 == memcmp(h->eta, eta, eta_bytes)) {
+      victim[component] = 1-slot;
+      return h;
+    }
+  }
+
+  // Replace the least recently used grid. A change of frequency values
+  // alone invalidates the block boundaries but can reuse the storage.
+  const int slot = victim[component];
+  victim[component] = 1-slot;
+  gamma_history* h = &history[component][slot];
+  if (h->nf != nf || h->lmax != lmax) {
+    free(h->eta);
+    free(h->end);
+    free(h->values);
+    h->eta = (double*) malloc1d(nf);
+    h->end = (int*) malloc1d_int(lmax);
+    h->values = (double complex*) malloc1d_generic(
+        (size_t)nf*lmax, sizeof(double complex));
+    h->nf = nf;
+    h->lmax = lmax;
+  }
+  h->nu = cfg->nu;
+  h->derivative = cfg->derivative;
+  memcpy(h->eta, eta, eta_bytes);
+  memset(h->end, 0, sizeof(int)*(size_t)lmax);
+  return h;
+}
+
+// ---------------------------------------------------------------------------
 // Non-Limber projection via FFTLog: Phase 2 (ell-dependent inverse
 // transform). Shared by C_cl_tomo (gg) and C_gs_tomo (gs).
 //
@@ -409,9 +505,9 @@ void cfftlog_ells_p2(
     int const SIZE2                         // number of radial components (2 or 3)
   )
 {
-  if (omp_in_parallel() || Nx < 2 || SIZE1 < 1 ||
-      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS) {
-    log_fatal("cfftlog_ells_p2: invalid FFTLog dimensions or parallel entry");
+  validate_fftlog_shape(Nx, cfg, N, Nmax, SIZE1, SIZE2, __func__);
+  if (LMAX < 1 || ks < 0 || ks >= ke) {
+    log_fatal("%s: invalid multipole range", __func__);
     exit(1);
   }
   static int cache[MAX_SIZE_ARRAYS];
@@ -552,7 +648,21 @@ void cfftlog_ells_p2(
   //     Gamma((5+k-z)/2) = Gamma((3+k-z)/2 + 1) = (3+k-z)/2 * Gamma((3+k-z)/2)
   //   So:
   //     gl[k+2] / gl[k] = ((k+z)/2) / ((3+k-z)/2) = (k+z) / (k+3-z)
-  for(int j=0; j<SIZE2; j++) {
+  // Two exact grid histories per component. Bound all six data slots
+  // together to 32 MiB of aligned allocations, bypassing larger grids.
+  for (int j=0; j<SIZE2; j++) {
+    const int nf = N[j][2]/2+1;
+    gamma_history* h = NULL;
+    if (ke <= LMAX) {
+      h = gamma_slot(j, nf, LMAX, &cfg[j], eta_m[j]);
+    }
+    if (NULL != h && h->end[ks] == ke) {
+      for (int m=ks; m<ke; m++) {
+        memcpy(gl[j][m-ks], h->values+(size_t)m*nf,
+               (size_t)nf*sizeof(double complex));
+      }
+      continue;
+    }
     const double nu = cfg[j].nu;
     switch(cfg[j].derivative)
     {
@@ -737,6 +847,19 @@ void cfftlog_ells_p2(
         exit(1);
       }
     }
+    if (NULL != h) {
+      // Different recurrence origins are not interchangeable.
+      for (int m=0; m<ke; m++) {
+        if (h->end[m] > ks) {
+          h->end[m] = 0;
+        }
+      }
+      for (int m=ks; m<ke; m++) {
+        memcpy(h->values+(size_t)m*nf, gl[j][m-ks],
+               (size_t)nf*sizeof(double complex));
+      }
+      h->end[ks] = ke;
+    }
   }
   // Per-component table of x^nu on the reversed grid, precomputed so
   // the SIMD normalization below multiplies instead of calling pow()
@@ -750,113 +873,125 @@ void cfftlog_ells_p2(
     }
   }
 
-  for(int i=0; i<SIZE1; i++) {
-    if (converged[i]) continue;
-    #pragma omp parallel for collapse(2) schedule(static)
-    for(int j=0; j<SIZE2; j++) {
-      for (int k=ks; k<kmax; k++) {
-        if (active != NULL && !active[i][j]) { // zero kernel: no inverse FFT
-          for (int q=0; q<Nx; q++) {
-            Fy[i][j][k][q] = 0.0;
-          }
-          continue;
-        }
-#ifdef _OPENMP
-        const int id = omp_get_thread_num();
-#else
-        const int id = 0;
-#endif
-        const double lnbase = log(base_j[j] * y[i][k][0]);
-        // Exploit the fact that the phase eta_m[j][q] is linear in q
-        const double delta_phase = -eta_m[j][1] * lnbase;
-        double step_re, step_im;
-        cosmo_sincos(delta_phase, &step_im, &step_re);
-        double phasor_re = 1.0; // Phasor starts at exp(i * 0) = 1 + 0i.
-        double phasor_im = 0.0; // Phasor starts at exp(i * 0) = 1 + 0i.
-        for(int q=0; q<(N[j][2]/2+1); q++) {
-          fftw_complex val = toutfwd[i*SIZE2+j][q];
-          if (q > 0 && (q % 1024) == 0) {
-            // recompute the phasor exactly every 1024 steps, bounding the
-            // rounding drift of the repeated complex multiply; at the
-            // default grid sizes N/2 + 1 < 1024, so only boosted grids
-            // reach this branch
-            const double exact_phase = -eta_m[j][q] * lnbase;
-            cosmo_sincos(exact_phase, &phasor_im, &phasor_re);
-          }
-          val *= phasor_re + I * phasor_im;
-          // Rotate phasor by one step: phasor *= step.
-          const double new_re = phasor_re*step_re - phasor_im*step_im;
-          const double new_im = phasor_re*step_im + phasor_im*step_re;
-          phasor_re = new_re;
-          phasor_im = new_im;
-          val *= gl[j][k-ks][q];
-          outfwd[id][q] = conj(val);
-        }
-
-        // FFTW's new-array execute interface: The plan was created with
-        // outfwd[0]/outbcw[0], but each OpenMP thread executes it on its
-        // own buffers outfwd[id]/outbcw[id]. Do not replace this with
-        // fftw_execute(planb[j]), which would use the plan's original arrays.
-        fftw_execute_dft_c2r(planb[j], outfwd[id], outbcw[id]);
-
-        // Normalization sqrt(pi)/4: the Mellin transform of the
-        // spherical Bessel kernel is
-        //
-        //   integral_0^inf t^(z-1) j_l(t) dt
-        //     = (sqrt(pi)/4) * 2^z * Gamma((l+z)/2) / Gamma((l+3-z)/2)
-        //
-        // (check l = 0, z = 1: integral j_0 = pi/2 = (sqrt(pi)/4)*2*
-        // Gamma(1/2)). The 2^z * Gamma/Gamma part is carried by gl
-        // above; the constant sqrt(pi)/4 is applied here. The
-        // 1/N[j][2] normalizes FFTW's unnormalized c2r, and y^-nu
-        // undoes the x^nu bias applied in p1. The output is read at
-        // offset N[j][0], past the front guard band (see base_j).
-        const double prefactor =
-                    sqrtpi / (4.0 * N[j][2] * pow((double)(k + 1), cfg[j].nu));
-
-        double* restrict Fy_ijk = Fy[i][j][k];
-        const double* restrict ob = outbcw[id] + N[j][0];
-        const double* restrict xnu = x_pow_nu[j];
-
-        // scalar:
-        //   for (int q = 0; q < Nx; q++) {
-        //     Fy_ijk[q] = ob[q] * prefactor * xnu[q];
-        //   }
-        // ob[q] is the unnormalized inverse transform at chi node q (past
-        // the front guard band) and xnu[q] = x[Nx-1-q]^nu, so
-        // prefactor*xnu[q] = sqrt(pi)/(4 N[j][2]) y^-nu. The vector loop
-        // takes nodes q..q+3 per pass (lane m holds node q + m) and
-        // multiplies in the scalar order, (ob*prefactor)*xnu, so every
-        // lane equals the scalar result bitwise; the scalar tail finishes
-        // the last Nx % 4 nodes.
-        //
-        // prefactor in all four lanes (set1 copies one scalar into every
-        // lane)
-        v4d vpre = simde_mm256_set1_pd(prefactor); // [pf | pf | pf | pf]
-
-        int q = 0;
-        for (; q <= Nx - 4; q += 4) {
-          // ob[q..q+3]: the transform at chi nodes q..q+3 (loadu reads
-          // four consecutive doubles; no vector-aligned address needed)
-          v4d vob  = simde_mm256_loadu_pd(ob + q);  // ob[q..q+3]
-          // xnu[q..q+3]: x^nu at the same four chi nodes
-          v4d vxnu = simde_mm256_loadu_pd(xnu + q); // xnu[q..q+3]
-          // first multiply, lane m = ob[q+m]*prefactor:
-          //   vtmp = [ ob[q]*pf | ob[q+1]*pf | ob[q+2]*pf | ob[q+3]*pf ]
-          v4d vtmp = simde_mm256_mul_pd(vob, vpre);
-          // second multiply, lane m = (ob[q+m]*prefactor)*xnu[q+m]:
-          //   vres = [ vtmp[0]*xnu[q] | ... | vtmp[3]*xnu[q+3] ]
-          v4d vres = simde_mm256_mul_pd(vtmp, vxnu);
-          // Store 4 results back to Fy_ijk[q..q+3]
-          simde_mm256_storeu_pd(Fy_ijk + q, vres);
-        }
-        for (; q < Nx; q++) { // Scalar tail
-          Fy_ijk[q] = ob[q] * prefactor * xnu[q];
+  // Pack the active bin/component pairs once. A single team handles
+  // all of their multipoles. Inactive rows still have to be zeroed.
+  int* work = (int*) malloc1d_int(SIZE1*SIZE2);
+  int nwork = 0;
+  for (int i=0; i<SIZE1; i++) {
+    if (converged[i]) {
+      continue;
+    }
+    for (int j=0; j<SIZE2; j++) {
+      if (NULL == active || active[i][j]) {
+        work[nwork++] = i*SIZE2+j;
+      } else {
+        for (int k=ks; k<kmax; k++) {
+          memset(Fy[i][j][k], 0, sizeof(double)*Nx);
         }
       }
     }
   }
-  free((void*) x_pow_nu);
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int r=0; r<nwork; r++) {
+    for (int k=ks; k<kmax; k++) {
+      const int i = work[r]/SIZE2;
+      const int j = work[r]%SIZE2;
+#ifdef _OPENMP
+      const int id = omp_get_thread_num();
+#else
+      const int id = 0;
+#endif
+      const double lnbase = log(base_j[j] * y[i][k][0]);
+      // Exploit the fact that the phase eta_m[j][q] is linear in q
+      const double delta_phase = -eta_m[j][1] * lnbase;
+      double step_re, step_im;
+      cosmo_sincos(delta_phase, &step_im, &step_re);
+      double phasor_re = 1.0; // Phasor starts at exp(i * 0) = 1 + 0i.
+      double phasor_im = 0.0; // Phasor starts at exp(i * 0) = 1 + 0i.
+      for(int q=0; q<(N[j][2]/2+1); q++) {
+        fftw_complex val = toutfwd[i*SIZE2+j][q];
+        if (q > 0 && (q % 1024) == 0) {
+          // recompute the phasor exactly every 1024 steps, bounding the
+          // rounding drift of the repeated complex multiply; at the
+          // default grid sizes N/2 + 1 < 1024, so only boosted grids
+          // reach this branch
+          const double exact_phase = -eta_m[j][q] * lnbase;
+          cosmo_sincos(exact_phase, &phasor_im, &phasor_re);
+        }
+        val *= phasor_re + I * phasor_im;
+        // Rotate phasor by one step: phasor *= step.
+        const double new_re = phasor_re*step_re - phasor_im*step_im;
+        const double new_im = phasor_re*step_im + phasor_im*step_re;
+        phasor_re = new_re;
+        phasor_im = new_im;
+        val *= gl[j][k-ks][q];
+        outfwd[id][q] = conj(val);
+      }
+
+      // FFTW's new-array execute interface: The plan was created with
+      // outfwd[0]/outbcw[0], but each OpenMP thread executes it on its
+      // own buffers outfwd[id]/outbcw[id]. Do not replace this with
+      // fftw_execute(planb[j]), which would use the plan's original arrays.
+      fftw_execute_dft_c2r(planb[j], outfwd[id], outbcw[id]);
+
+      // Normalization sqrt(pi)/4: the Mellin transform of the
+      // spherical Bessel kernel is
+      //
+      //   integral_0^inf t^(z-1) j_l(t) dt
+      //     = (sqrt(pi)/4) * 2^z * Gamma((l+z)/2) / Gamma((l+3-z)/2)
+      //
+      // (check l = 0, z = 1: integral j_0 = pi/2 = (sqrt(pi)/4)*2*
+      // Gamma(1/2)). The 2^z * Gamma/Gamma part is carried by gl
+      // above; the constant sqrt(pi)/4 is applied here. The
+      // 1/N[j][2] normalizes FFTW's unnormalized c2r, and y^-nu
+      // undoes the x^nu bias applied in p1. The output is read at
+      // offset N[j][0], past the front guard band (see base_j).
+      const double prefactor =
+                  sqrtpi / (4.0 * N[j][2] * pow((double)(k + 1), cfg[j].nu));
+
+      double* restrict Fy_ijk = Fy[i][j][k];
+      const double* restrict ob = outbcw[id] + N[j][0];
+      const double* restrict xnu = x_pow_nu[j];
+
+      // scalar:
+      //   for (int q = 0; q < Nx; q++) {
+      //     Fy_ijk[q] = ob[q] * prefactor * xnu[q];
+      //   }
+      // ob[q] is the unnormalized inverse transform at chi node q (past
+      // the front guard band) and xnu[q] = x[Nx-1-q]^nu, so
+      // prefactor*xnu[q] = sqrt(pi)/(4 N[j][2]) y^-nu. The vector loop
+      // takes nodes q..q+3 per pass (lane m holds node q + m) and
+      // multiplies in the scalar order, (ob*prefactor)*xnu, so every
+      // lane equals the scalar result bitwise; the scalar tail finishes
+      // the last Nx % 4 nodes.
+      //
+      // prefactor in all four lanes (set1 copies one scalar into every
+      // lane)
+      v4d vpre = simde_mm256_set1_pd(prefactor); // [pf | pf | pf | pf]
+
+      int q = 0;
+      for (; q <= Nx - 4; q += 4) {
+        // ob[q..q+3]: the transform at chi nodes q..q+3 (loadu reads
+        // four consecutive doubles; no vector-aligned address needed)
+        v4d vob  = simde_mm256_loadu_pd(ob + q);  // ob[q..q+3]
+        // xnu[q..q+3]: x^nu at the same four chi nodes
+        v4d vxnu = simde_mm256_loadu_pd(xnu + q); // xnu[q..q+3]
+        // first multiply, lane m = ob[q+m]*prefactor:
+        //   vtmp = [ ob[q]*pf | ob[q+1]*pf | ob[q+2]*pf | ob[q+3]*pf ]
+        v4d vtmp = simde_mm256_mul_pd(vob, vpre);
+        // second multiply, lane m = (ob[q+m]*prefactor)*xnu[q+m]:
+        //   vres = [ vtmp[0]*xnu[q] | ... | vtmp[3]*xnu[q+3] ]
+        v4d vres = simde_mm256_mul_pd(vtmp, vxnu);
+        // Store 4 results back to Fy_ijk[q..q+3]
+        simde_mm256_storeu_pd(Fy_ijk + q, vres);
+      }
+      for (; q < Nx; q++) { // Scalar tail
+        Fy_ijk[q] = ob[q] * prefactor * xnu[q];
+      }
+    }
+  }
+  free(work);
+  free(x_pow_nu);
   return;
 }
 
@@ -990,9 +1125,9 @@ void cfftlog_ells_p2_lowrank(
     int const SIZE2                         // radial components (2 or 3)
   )
 {
-  if (omp_in_parallel() || Nx < 2 || SIZE1 < 1 ||
-      SIZE2 < 1 || SIZE2 > MAX_SIZE_ARRAYS) {
-    log_fatal("cfftlog_ells_p2_lowrank: invalid FFTLog dimensions or parallel entry");
+  validate_fftlog_shape(Nx, cfg, N, Nmax, SIZE1, SIZE2, __func__);
+  if (LMAX < 1 || ks < 0 || ks >= ke) {
+    log_fatal("%s: invalid multipole range", __func__);
     exit(1);
   }
   static int cache[MAX_SIZE_ARRAYS];
