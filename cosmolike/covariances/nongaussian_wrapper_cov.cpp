@@ -424,12 +424,7 @@ arma::Mat<double> covariance_power_logk_cpp(
     exit(1);
   }
 
-  for (arma::uword entry=0; entry<log10k.n_elem; entry++) {
-    if (!std::isfinite(log10k(entry) + shift)) {
-      critical("{}: shifted log10k must be finite", "covariance_power_logk");
-      exit(1);
-    }
-  }
+  require_finite_shift_cov(log10k.memptr(), log10k.n_elem, shift, "covariance_power_logk_cpp");
   // Workspace role 0 holds the log wavenumbers and role 1 receives the
   // power; each row is contiguous, as the C reader requires.
   arma::Mat<double> output(log10k.n_rows, log10k.n_cols);
@@ -531,12 +526,7 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
     exit(1);
   }
 
-  for (arma::uword entry=0; entry<log10s.n_elem; entry++) {
-    if (!std::isfinite(log10s(entry) + shift)) {
-      critical("{}: shifted log10s must be finite", "covariance_tree_averages_logk");
-      exit(1);
-    }
-  }
+  require_finite_shift_cov(log10s.memptr(), log10s.n_elem, shift, "covariance_tree_averages_logk_cpp");
   // Contiguous copies for the C driver: pair inputs, the log table and
   // the three output rows. The copies are the notebook wrapper's known
   // exploration overhead; the production binding borrows instead.

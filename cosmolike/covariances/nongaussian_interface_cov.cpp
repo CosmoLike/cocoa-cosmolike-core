@@ -416,12 +416,7 @@ static cov_array covariance_power_logk(
       "covariance_power_logk");
     exit(1);
   }
-  for (py::ssize_t entry=0; entry<log10k.size(); entry++) {
-    if (!std::isfinite(log10k.data()[entry] + shift)) {
-      critical("{}: shifted log10k must be finite", "covariance_power_logk");
-      exit(1);
-    }
-  }
+  require_finite_shift_cov(log10k.data(), log10k.size(), shift, "covariance_power_logk");
   cov_array output(log10k.request().shape);
   std::vector<const double*> logk_rows = input_rows_cov(log10k);
   std::vector<double*> rows = output_rows_cov(output);
@@ -602,12 +597,7 @@ static cov_array covariance_tree_averages_logk(
     exit(1);
   }
 
-  for (py::ssize_t entry=0; entry<log10s.size(); entry++) {
-    if (!std::isfinite(log10s.data()[entry] + shift)) {
-      critical("{}: shifted log10s must be finite", "covariance_tree_averages_logk");
-      exit(1);
-    }
-  }
+  require_finite_shift_cov(log10s.data(), log10s.size(), shift, "covariance_tree_averages_logk");
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);

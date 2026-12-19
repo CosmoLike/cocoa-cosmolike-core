@@ -174,18 +174,7 @@ py::dict covariance_limber_spectra_cpp(
   // Each consecutive pair of edges is one Gauss-Legendre panel in scale
   // factor. Strictly increasing edges inside (0,1) give panels of positive
   // width between the far boundary and the observer at a=1.
-  for (arma::uword edge=0; edge<a_edges.n_elem; edge++) {
-    if (!std::isfinite(a_edges(edge))
-        || (edge == 0 && a_edges(edge) < limits.a_min)
-        || a_edges(edge) <= 0.0
-        || a_edges(edge) >= 1.0
-        || (edge > 0
-            && a_edges(edge) <= a_edges(edge-1))) {
-      critical("{}: a_edges must increase strictly inside (0,1)",
-        "covariance_limber_spectra_cpp");
-      exit(1);
-    }
-  }
+  require_scale_edges_cov(a_edges.memptr(), a_edges.n_elem, limits.a_min, "covariance_limber_spectra_cpp");
 
   // Only the supported Gauss-Legendre sizes are accepted (GSL stores
   // the rules through 1024 nodes and generates 2048-8192 when the
@@ -194,19 +183,7 @@ py::dict covariance_limber_spectra_cpp(
     critical("{}: radial node count exceeds int range", "radial_inputs_cov");
     exit(1);
   }
-  if (nquad != 64
-      && nquad != 96
-      && nquad != 128
-      && nquad != 256
-      && nquad != 512
-      && nquad != 1024
-      && nquad != 2048
-      && nquad != 4096
-      && nquad != 8192) {
-    critical("{}: unsupported quadrature rule",
-      "covariance_limber_spectra_cpp");
-    exit(1);
-  }
+  require_quadrature_cov(nquad, "covariance_limber_spectra_cpp");
 
   // The hybrid non-Limber correction starts at ell=2, so lmax is either 0
   // (disabled) or at least 2.

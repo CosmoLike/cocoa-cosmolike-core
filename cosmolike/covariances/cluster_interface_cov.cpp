@@ -1088,16 +1088,7 @@ Model:
             "covariance_cluster_nonlimber");
           exit(1);
         }
-        for (py::ssize_t edge=0; edge<a_edges.size(); edge++) {
-          if (!std::isfinite(a_edges.data()[edge])
-              || a_edges.data()[edge] < limits.a_min
-              || a_edges.data()[edge] >= 1.0
-              || (edge > 0 && a_edges.data()[edge] <= a_edges.data()[edge-1])) {
-            critical("{}: a_edges must increase inside [a_min,1)",
-              "covariance_cluster_nonlimber");
-            exit(1);
-          }
-        }
+        require_scale_edges_cov(a_edges.data(), a_edges.size(), limits.a_min, "covariance_cluster_nonlimber");
 
         // The correction starts at ell = 2, and FFTLog needs a power-of-two
         // number of log-distance intervals, nchi-1 = 2^n >= 64.

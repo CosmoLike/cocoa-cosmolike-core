@@ -131,18 +131,7 @@ std::vector<double*> output_rows_cov(cov_array& values)
 // is allocated), so reject the rest before calling them.
 void quadrature_cov(const int nquad)
 {
-  if (nquad != 64
-      && nquad != 96
-      && nquad != 128
-      && nquad != 256
-      && nquad != 512
-      && nquad != 1024
-      && nquad != 2048
-      && nquad != 4096
-      && nquad != 8192) {
-    critical("{}: unsupported quadrature rule", "quadrature_cov");
-    exit(1);
-  }
+  require_quadrature_cov(nquad, "quadrature_cov");
 }
 
 // Angular-bin edges in radians: at least two finite values, inside
@@ -150,18 +139,7 @@ void quadrature_cov(const int nquad)
 static void angles_cov(const cov_array& edges)
 {
   vector_cov(edges, "edges_rad");
-  if (edges.size() < 2
-      || edges.data()[0] < 0.0
-      || edges.data()[edges.size()-1] > M_PI) {
-    critical("{}: need at least two angle edges inside [0,pi]", "angles_cov");
-    exit(1);
-  }
-  for (py::ssize_t edge=1; edge<edges.size(); edge++) {
-    if (edges.data()[edge] <= edges.data()[edge-1]) {
-      critical("{}: angle edges must increase strictly", "angles_cov");
-      exit(1);
-    }
-  }
+  require_angle_edges_cov(edges.data(), edges.size());
 }
 
 // Supply the same GSL Gauss-Legendre rule to Python-prepared integrals as to
@@ -284,6 +262,13 @@ static cov_array covariance_gaussian_wick(
     const bool include_noise_noise  // retain the pure noise product
   )
 {
+  vector_cov(cross_noise, "cross_noise");
+  for (size_t index=0; index<4 && index<cross_noise.size(); index++) {
+    if (cross_noise.data()[index] < 0.0) {
+      critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick");
+      exit(1);
+    }
+  }
   matrix_cov(cross_spectra, "cross_spectra");
   vector_cov(cross_noise, "cross_noise");
   if (cross_spectra.shape(0) != 4
@@ -295,13 +280,6 @@ static cov_array covariance_gaussian_wick(
     critical("{}: need four pairings, ell_min>=0 and 0<fsky<=1",
       "covariance_gaussian_wick");
     exit(1);
-  }
-
-  for (int index=0; index<4; index++) {
-    if (cross_noise.data()[index] < 0.0) {
-      critical("{}: cross_noise must be nonnegative", "covariance_gaussian_wick");
-      exit(1);
-    }
   }
 
   std::vector<const double*> rows = input_rows_cov(cross_spectra);
@@ -479,26 +457,7 @@ static double covariance_noise_pair(
 void raw_mask_cov(const cov_array& mask, const double area)
 {
   vector_cov(mask, "mask_cl");
-  if (!std::isfinite(area)
-      || area <= 0.0
-      || area > 4.0*M_PI) {
-    critical("{}: area_sr must lie in (0,4*pi]", "raw_mask_cov");
-    exit(1);
-  }
-  for (py::ssize_t ell=0; ell<mask.size(); ell++) {
-    if (mask.data()[ell] < 0.0) {
-      critical("{}: mask_cl must be nonnegative", "raw_mask_cov");
-      exit(1);
-    }
-  }
-
-  // Relative tolerance 1e-8 on the raw monopole C0.
-  const double monopole = area*area/(4.0*M_PI);
-  if (!(monopole > 0.0 && std::fabs(mask.data()[0]/monopole-1.0) <= 1.e-8)) {
-    critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
-      "raw_mask_cov");
-    exit(1);
-  }
+  require_raw_mask_cov(mask.data(), mask.size(), area);
 }
 
 // ---------------------------------------------------------------------------

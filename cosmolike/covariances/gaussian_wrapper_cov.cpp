@@ -99,19 +99,7 @@ void matrix_cov(const arma::Mat<double>& values, const char* name)
 // of the public accuracy ladder.
 void notebook_quadrature_cov(const int nquad)
 {
-  if (nquad != 64
-      && nquad != 96
-      && nquad != 128
-      && nquad != 256
-      && nquad != 512
-      && nquad != 1024
-      && nquad != 2048
-      && nquad != 4096
-      && nquad != 8192) {
-    critical("{}: unsupported quadrature rule",
-      "notebook_quadrature_cov");
-    exit(1);
-  }
+  require_quadrature_cov(nquad, "quadrature_cov");
 }
 
 // Angular-bin edges in radians: at least one bin, strictly increasing,
@@ -119,20 +107,7 @@ void notebook_quadrature_cov(const int nquad)
 static void angles_cov(const arma::Col<double>& edges)
 {
   vector_cov(edges, "edges_rad");
-  if (edges.n_elem < 2
-      || edges(0) < 0.0
-      || edges(edges.n_elem-1) > M_PI) {
-    critical("{}: need at least two angle edges inside [0,pi]",
-      "angles_cov");
-    exit(1);
-  }
-  for (arma::uword edge=1; edge<edges.n_elem; edge++) {
-    if (edges(edge) <= edges(edge-1)) {
-      critical("{}: angle edges must increase strictly",
-        "angles_cov");
-      exit(1);
-    }
-  }
+  require_angle_edges_cov(edges.memptr(), edges.n_elem);
 }
 
 // Supply the same GSL Gauss-Legendre rule to Python-prepared integrals as
@@ -481,25 +456,7 @@ double covariance_noise_pair_cpp(
 void raw_mask_cov(const arma::Col<double>& mask, const double area)
 {
   vector_cov(mask, "mask_cl");
-  if (!std::isfinite(area)
-      || area <= 0.0
-      || area > 4.0*M_PI) {
-    critical("{}: area_sr must lie in (0,4*pi]", "raw_mask_cov");
-    exit(1);
-  }
-  for (arma::uword ell=0; ell<mask.n_elem; ell++) {
-    if (mask(ell) < 0.0) {
-      critical("{}: mask_cl must be nonnegative", "raw_mask_cov");
-      exit(1);
-    }
-  }
-
-  const double monopole = area*area/(4.0*M_PI);
-  if (!(monopole > 0.0 && std::fabs(mask(0)/monopole-1.0) <= 1.e-8)) {
-    critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
-      "raw_mask_cov");
-    exit(1);
-  }
+  require_raw_mask_cov(mask.memptr(), mask.n_elem, area);
 }
 
 // ---------------------------------------------------------------------------

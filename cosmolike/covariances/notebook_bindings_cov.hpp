@@ -100,6 +100,13 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
       }
     }
   }
+  else {
+    const std::string kind = py::cast<std::string>(input.attr("dtype").attr("kind"));
+    if (kind != "f" && kind != "i" && kind != "u") {
+      spdlog::critical("notebook_input_cov: values require real numeric dtype");
+      std::exit(1);
+    }
+  }
   const pybind11::object owned = input.attr("astype")(
       pybind11::dtype::of<typename Array::elem_type>(),
       pybind11::arg("order") = "F", pybind11::arg("copy") = true);
