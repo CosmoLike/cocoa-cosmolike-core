@@ -1313,8 +1313,8 @@ static bool is_npy_file(const std::string& file_name)
 // upper triangle (diagonal included) of the n x n matrix, row by row: row i
 // holds columns j = i ... n-1 (numpy: C[np.triu_indices(n)]).
 //
-// Returns the (i, j, cov) table that read_table returns for the 3-column
-// text format, so both formats share every later stage of set_inv_cov.
+// Return only the stored values. The upper triangle determines both
+// indices, so set_inv_cov can apply the mask without an index table.
 //
 // Covariance files are usually plain-text tables. set_inv_cov calls this
 // function only when is_npy_file finds the .npy magic bytes; every other
@@ -1364,8 +1364,8 @@ static bool is_npy_file(const std::string& file_name)
 //     the header;
 //   - a major version other than 1, 2 or 3; a header length of 0 or above
 //     1 MiB;
-//   - n <= 0, or an n whose n(n+1)/2 doubles or (n(n+1)/2 x 3) table
-//     would not fit in a stream size, size_t bytes or arma::uword;
+//   - n <= 0, or a count outside the reader's original stream and
+//     three-column size bounds, retained for format compatibility;
 //   - a header that is not exactly {'descr': '<f8', 'fortran_order':
 //     False, 'shape': (n(n+1)/2,)}: the three keys once each, in any
 //     order, with an optional trailing comma and no other key;
@@ -1379,9 +1379,9 @@ static bool is_npy_file(const std::string& file_name)
 //   n         - size of the joint vector (the covariance is n x n)
 //
 // Returns:
-//   (n(n+1)/2 x 3) matrix of (i, j, cov) rows, i <= j
+//   n(n+1)/2 doubles in upper-triangle row order, i <= j
 // ---------------------------------------------------------------------------
-static matrix read_npy_packed_upper_cov(
+static std::vector<double> read_npy_packed_upper_cov(
     const std::string& file_name,
     const int n
   )
@@ -1482,8 +1482,7 @@ static matrix read_npy_packed_upper_cov(
   }
 
   // n must be positive. Widen it to 64 bits before n (n + 1)/2, then
-  // check that the packed bytes fit a stream size and that the
-  // (npacked x 3) table fits size_t bytes and arma::uword elements.
+  // retain the file and allocation bounds of the covariance reader.
   if (n <= 0) {
     critical("{}: invalid covariance dimension {}", fname, n);
     exit(1);
@@ -1564,20 +1563,7 @@ static matrix read_npy_packed_upper_cov(
     exit(1);
   }
 
-  // Unpack in file order: row i, columns j = i ... n-1, the order of
-  // C[np.triu_indices(n)]. The rows form the (i, j, cov) table of
-  // read_table, so set_inv_cov treats both formats alike.
-  matrix table(npacked, 3);
-  size_t packed_index = 0;
-  for (int i=0; i<n; i++) {
-    for (int j=i; j<n; j++) {
-      table(packed_index,0) = i;
-      table(packed_index,1) = j;
-      table(packed_index,2) = packed[packed_index];
-      packed_index++;
-    }
-  }
-  return table;
+  return packed;
 }
 
 // ---------------------------------------------------------------------------
@@ -1611,18 +1597,53 @@ void IP::set_inv_cov(const std::string& cov_filename)
   static constexpr std::string_view fname = "IP::set_inv_cov"sv;
   const int ndata = this->get_ndata();
   const int retained = this->get_ndata_sqzd();
-  matrix table = is_npy_file(cov_filename) ?
-    read_npy_packed_upper_cov(cov_filename, ndata) :
-    read_table(cov_filename);
+  const bool packed_file = is_npy_file(cov_filename);
 
-  // --- 1. COLUMNS OF THE FILE FORMAT ---
+  // --- 1. FULL MASKED MATRIX ---
 
-  const int ncols = static_cast<int>(table.n_cols);
-  // covariance = table(cov_row, col_a) [+ table(cov_row, col_b)]
-  int col_a = -1;
-  int col_b = -1;
-  switch (ncols)
-  {
+  this->cov_masked_.zeros(ndata, ndata);
+
+  // Keep each variance, even on a masked row. Off-diagonal entries
+  // have the same mask and symmetry rule in both input formats.
+  const auto store = [this](const int j, const int k, const double value) {
+    if (j == k) {
+      this->cov_masked_(j,k) = value;
+    }
+    else {
+      const double masked = value*this->mask_(j)*this->mask_(k);
+      this->cov_masked_(j,k) = masked;
+      this->cov_masked_(k,j) = masked;
+    }
+  };
+
+  if (packed_file) {
+    // Read the upper triangle directly into the masked matrix.
+    // Its scope ends before the inverse allocates any matrix temporaries.
+    const std::vector<double> packed = read_npy_packed_upper_cov(
+      cov_filename, ndata);
+    size_t packed_index = 0;
+    for (int j=0; j<ndata; j++) {
+      for (int k=j; k<ndata; k++) {
+        const double value = packed[packed_index];
+        if (!std::isfinite(value)) [[unlikely]] {
+          critical("{}: cov file {} row {} has non-finite entry",
+            fname, cov_filename, packed_index);
+          exit(1);
+        }
+        store(j, k, value);
+        packed_index++;
+      }
+    }
+  }
+  else {
+    // Text tables use the selected columns to reconstruct each covariance.
+    const matrix table = read_table(cov_filename);
+    const int ncols = static_cast<int>(table.n_cols);
+    // covariance = table(cov_row, col_a) [+ table(cov_row, col_b)]
+    int col_a = -1;
+    int col_b = -1;
+    switch (ncols)
+    {
     // (i, j, cov)
     case 3:
     {
@@ -1649,64 +1670,51 @@ void IP::set_inv_cov(const std::string& cov_filename)
       critical("{}: invalid format for cov file = {}", fname, cov_filename);
       exit(1);
     }
-  }
-
-  // --- 2. FULL MASKED MATRIX ---
-
-  this->cov_masked_.zeros(ndata, ndata);
-  for (arma::uword cov_row=0; cov_row<table.n_rows; cov_row++) {
-    // The index pair: integers in [0, ndata), checked as doubles before
-    // the conversion to int.
-    const double raw_j = table(cov_row,0);
-    const double raw_k = table(cov_row,1);
-    if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
-        raw_j < 0.0 || raw_k < 0.0 ||
-        raw_j >= ndata || raw_k >= ndata ||
-        std::trunc(raw_j) != raw_j || std::trunc(raw_k) != raw_k) [[unlikely]] {
-      critical("{}: cov file {} row {}: index ({}, {}) outside [0, {})",
-        fname, cov_filename, cov_row, raw_j, raw_k, ndata);
-      exit(1);
-    }
-    const int j = static_cast<int>(raw_j);
-    const int k = static_cast<int>(raw_k);
-
-    // The value: one column, or the sum of two columns; each part and the
-    // sum must be finite.
-    double value = table(cov_row, col_a);
-    if (!std::isfinite(value) ||
-        (col_b >= 0 && !std::isfinite(table(cov_row, col_b)))) [[unlikely]] {
-      critical("{}: cov file {} row {} has non-finite entry",
-        fname, cov_filename, cov_row);
-      exit(1);
-    }
-    if (col_b >= 0) {
-      value += table(cov_row, col_b);
-    }
-    if (!std::isfinite(value)) [[unlikely]] {
-      critical("{}: cov file {} row {} has non-finite sum",
-        fname, cov_filename, cov_row);
-      exit(1);
     }
 
-    // Store: the diagonal as read; an off-diagonal value is zeroed when
-    // either row is masked and written to both triangles, so a file that
-    // holds one triangle gives a symmetric matrix.
-    if (j == k) {
-      this->cov_masked_(j,k) = value;
-    }
-    else {
-      const double masked = value*this->mask_(j)*this->mask_(k);
-      this->cov_masked_(j,k) = masked;
-      this->cov_masked_(k,j) = masked;
+    for (arma::uword cov_row=0; cov_row<table.n_rows; cov_row++) {
+      // The index pair: integers in [0, ndata), checked as doubles before
+      // the conversion to int.
+      const double raw_j = table(cov_row,0);
+      const double raw_k = table(cov_row,1);
+      if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
+          raw_j < 0.0 || raw_k < 0.0 ||
+          raw_j >= ndata || raw_k >= ndata ||
+          std::trunc(raw_j) != raw_j ||
+          std::trunc(raw_k) != raw_k) [[unlikely]] {
+        critical("{}: cov file {} row {}: index ({}, {}) outside [0, {})",
+          fname, cov_filename, cov_row, raw_j, raw_k, ndata);
+        exit(1);
+      }
+      const int j = static_cast<int>(raw_j);
+      const int k = static_cast<int>(raw_k);
+
+      // The value: one column, or the sum of two columns; each part and the
+      // sum must be finite.
+      double value = table(cov_row, col_a);
+      if (!std::isfinite(value) ||
+          (col_b >= 0 && !std::isfinite(table(cov_row, col_b)))) [[unlikely]] {
+        critical("{}: cov file {} row {} has non-finite entry",
+          fname, cov_filename, cov_row);
+        exit(1);
+      }
+      if (col_b >= 0) {
+        value += table(cov_row, col_b);
+      }
+      if (!std::isfinite(value)) [[unlikely]] {
+        critical("{}: cov file {} row {} has non-finite sum",
+          fname, cov_filename, cov_row);
+        exit(1);
+      }
+
+      store(j, k, value);
     }
   }
 
-  // --- 3. BLOCK DIVISORS AND VARIANCE CHECK ---
+  // --- 2. BLOCK DIVISORS AND VARIANCE CHECK ---
 
-  // The file table is no longer needed. Each block divides its own
-  // covariance by cov_divisor, then every row must have a positive,
-  // finite variance; only a forced zero may have exactly 0.
-  table.reset();
+  // Each block divides its own covariance by cov_divisor, then every row
+  // must have a positive, finite variance; only a forced zero may have 0.
   for (const auto& block : this->layout_.blocks) {
     const int end = block.offset + block.size;
     if (block.cov_divisor != 1.0) {
@@ -1737,7 +1745,7 @@ void IP::set_inv_cov(const std::string& cov_filename)
     }
   }
 
-  // --- 4. INVERSE OF THE RETAINED BLOCK ---
+  // --- 3. INVERSE OF THE RETAINED BLOCK ---
 
   // Equilibrate in dimensionless correlation units:
   //   R_ab = C_ab / (sigma_a sigma_b),  sigma_a = sqrt(C_aa),

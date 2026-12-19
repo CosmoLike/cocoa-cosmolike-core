@@ -940,6 +940,54 @@ def build_cluster_input_tests(
                 self.assertEqual(0, np.asarray(ci.get_inv_cov_masked_cluster()).size)
 
         @own_process(test_file)
+        def test_invalid_packed_covariance(self):
+            """Check the file structure and data before accepting a triangle."""
+            ci.set_omp_threads(n=1)
+            self.prepare()
+            packed, mask, data = self.write(npy_version=1)
+            content = packed.read_bytes()
+            bad = self.folder / "bad.npy"
+
+            def load():
+                ci.init_data_cluster(COV=str(bad), MASK=str(mask), DATA=str(data))
+
+            # Loading the intact file first also identifies a required
+            # variance, since Y localization may force other rows to zero.
+            bad.write_bytes(content)
+            load()
+            retained = int(np.flatnonzero(ci.get_mask_cluster())[0])
+            upper = np.triu_indices(self.n)
+            values = self.covariance[upper]
+            diagonal = np.flatnonzero(upper[0] == upper[1])[retained]
+
+            malformed = content.replace(b"'descr':", b"'descr';", 1)
+            self.assertNotEqual(malformed, content)
+            for label, invalid in (
+                ("malformed dictionary", malformed),
+                ("truncated data", content[:-1]),
+                ("trailing byte", content + b"\x00"),
+            ):
+                with self.subTest(case=label):
+                    bad.write_bytes(invalid)
+                    assert_aborts(load)
+
+            # A rank-two table with the correct number of doubles is
+            # still invalid. The header must describe one packed vector.
+            nonfinite = values.copy()
+            nonfinite[1] = np.nan
+            negative = values.copy()
+            negative[diagonal] = -1.0
+            for label, invalid in (
+                ("rank two", values.reshape(1, -1)),
+                ("short triangle", values[:-1]),
+                ("nonfinite value", nonfinite),
+                ("negative required variance", negative),
+            ):
+                with self.subTest(case=label):
+                    np.save(bad, invalid)
+                    assert_aborts(load)
+
+        @own_process(test_file)
         def test_malformed_inputs_are_refused(self):
             """Invalid measurements must be refused even in masked rows."""
             # This process forks to check rejection. read_table must not
