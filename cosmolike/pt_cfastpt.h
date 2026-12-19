@@ -81,9 +81,10 @@ void set_FPT_IA_from_python(void);
 
 void set_FPT_bias_from_python(void);
 
-// initial_setup (generic_interface.cpp) clears both flags, so a model
-// never reads the Python tables a previous model installed: its first
-// IA_code = 1 read before set_IA_PS / set_bias_PS stops instead
+// initial_setup clears both Python read-permission flags, so a model
+// never reads tables installed by an earlier model. Native ownership
+// markers survive the reset to force a rebuild of Python-sized storage
+// before the next C-FAST-PT calculation.
 void reset_FPT_from_python(void);
 
 // The FAST-PT tables a data vector reads: with IA_code = 0 the C-FAST-PT

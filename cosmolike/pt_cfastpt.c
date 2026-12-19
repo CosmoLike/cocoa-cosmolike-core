@@ -395,19 +395,25 @@ static void fpt_regrid(
 // flag and name the setter to call again.
 static int FPTIA_tab_from_python = 0;
 static int FPTbias_tab_from_python = 0;
+// Ownership survives initial_setup. Clearing the Python read permission
+// must not make a Python-sized table look like the native workspace.
+static int FPTIA_tab_is_native = 0;
+static int FPTbias_tab_is_native = 0;
 
 void set_FPT_IA_from_python(void)
 {
   FPTIA_tab_from_python = 1;
+  FPTIA_tab_is_native = 0;
 }
 
 void set_FPT_bias_from_python(void)
 {
   FPTbias_tab_from_python = 1;
+  FPTbias_tab_is_native = 0;
 }
 
-// initial_setup (generic_interface.cpp) clears both flags: an installed
-// Python table outlives the reset structs.
+// initial_setup clears read permission for the prior model's Python
+// tables, but does not change which producer owns their allocations.
 //
 // A second model with nuisance.IA_code = 1 that never called set_IA_PS /
 // set_bias_PS would otherwise read the first model's tables as its own.
@@ -550,13 +556,13 @@ void get_FPT_bias(void)
   // frees FPTbias.tab and allocates its own, and the allocator may return
   // the freed address.
   //
-  // The producer flag FPTbias_tab_from_python therefore requests a rebuild
-  // too, even when the address and the cosmology and grid keys did not
-  // change.
+  // The producer and ownership flags request a rebuild even when the
+  // address and the cosmology and grid keys did not change.
   static double** owned_tab = NULL;
   // A first call can precede any grid setter. At that point both the
   // saved tag and Ntable.random are zero, and both pointers are null.
   const int new_tables = (NULL == FPTbias.tab || FPTbias_tab_from_python ||
+                          !FPTbias_tab_is_native ||
                           fdiff2(cache_ntable, Ntable.random) ||
                           FPTbias.tab != owned_tab);
  
@@ -594,6 +600,7 @@ void get_FPT_bias(void)
     FPTbias.tab_int = (FPTbias.N_int == FPTbias.N) ? FPTbias.tab
         : (double**) malloc2d(NTAB, FPTbias.N_int);
     owned_tab = FPTbias.tab;
+    FPTbias_tab_is_native = 1;
     if (NULL != regrid_coeff)
     {
       free(regrid_coeff);
@@ -1450,12 +1457,12 @@ void get_FPT_IA(void)
   static uint64_t cache_ntable;
   // owned_tab is the table this function allocated last. set_IA_PS can
   // place the Python table at the freed native address, so the producer
-  // flag FPTIA_tab_from_python also requests a rebuild (as in
-  // get_FPT_bias).
+  // flags also request a rebuild (as in get_FPT_bias).
   static double** owned_tab = NULL;
   // A first call can precede any grid setter. At that point both the
   // saved tag and Ntable.random are zero, and both pointers are null.
   const int new_tables = (NULL == FPTIA.tab || FPTIA_tab_from_python ||
+                          !FPTIA_tab_is_native ||
                           fdiff2(cache_ntable, Ntable.random) ||
                           FPTIA.tab != owned_tab);
   if (new_tables)
@@ -1485,6 +1492,7 @@ void get_FPT_IA(void)
     FPTIA.tab_int = (FPTIA.N_int == FPTIA.N) ? FPTIA.tab
         : (double**) malloc2d(NTAB, FPTIA.N_int);
     owned_tab = FPTIA.tab;
+    FPTIA_tab_is_native = 1;
     if (NULL != regrid_coeff) {
       free(regrid_coeff);
     }

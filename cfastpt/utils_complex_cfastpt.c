@@ -62,13 +62,21 @@ static const double LANCZOS_P[] = {
 
 static inline double complex log_sin_pi(double complex z) {
   const double y = cimag(z);
+  // Reduce the real part before multiplying by rounded M_PI: an
+  // integer pole must not acquire a spurious real sine component.
+  const double nearest = round(creal(z));
+  const double remainder = creal(z) - nearest;
+  const int odd = (1.0 == fmod(fabs(nearest), 2.0));
   if (fabs(y) > 100.) {
     // The omitted correction is below exp(-200*pi); csin would overflow.
     const double phase = copysign(1., y) *
-      (M_PI/2. - M_PI*creal(z));
+      (M_PI/2. - M_PI*remainder) + (odd ? M_PI : 0.0);
     return M_PI*fabs(y) - M_LN2 + I*phase;
   }
-  return clog(csin(M_PI*z));
+  // The odd-integer sign is a pi phase. The Gamma ratio exponentiates
+  // its logarithm, so equivalent phases differing by 2*pi are equal.
+  return clog(csin(M_PI*(remainder + I*y))) +
+    (odd ? I*M_PI : 0.0);
 }
 
 static inline double complex lngamma_lanczos(double complex z) {
@@ -137,7 +145,9 @@ static void check_gamma_inputs(const char *name, double a_real,
     exit(1);
   }
   for (long i = 0; i < N; i++) {
-    if (!isfinite(imag[i]) || gamma_pole(a_real, imag[i])) {
+    // The Gamma argument uses imag/2 below. A subnormal frequency can
+    // underflow to zero in that division and expose a real-axis pole.
+    if (!isfinite(imag[i]) || gamma_pole(a_real, imag[i] * 0.5)) {
       log_fatal("%s: nonfinite frequency or numerator Gamma pole", name);
       exit(1);
     }
@@ -300,7 +310,7 @@ void f_z(double z_real, const double *z_imag, double complex *fz, long N) {
   #endif
   for (long i = 0; i < N; i++) {
     // A denominator pole is exactly zero, even if the power of two overflows.
-    if (denominator_pole && 0. == z_imag[i]) {
+    if (denominator_pole && 0. == z_imag[i] * 0.5) {
       continue;
     }
     double complex z = z_real + I*z_imag[i];

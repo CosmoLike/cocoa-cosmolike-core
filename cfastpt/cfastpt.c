@@ -491,7 +491,8 @@ void J_abJ1J2Jk(
     // input of an out-of-place complex DFT), so the tails stay zero.
     // -------------------------------------------------------------------------
     for (int i = 0; i < Nterms; i++) {
-      fftwc *base = s_fft_block3 + i * 5 * s_complex_slot;
+      fftwc *base = s_fft_block3 +
+        (size_t)i * 5 * (size_t)s_complex_slot;
       memset(base + (N+1), 0, sizeof(fftwc) * (s_Ntotal - (N+1)));          // a tail
       memset(base + s_complex_slot + (N+1), 0,
              sizeof(fftwc) * (s_Ntotal - (N+1)));
@@ -640,7 +641,13 @@ void J_abJ1J2Jk(
   for (size_t u = 0; u < n_unique_exp; u++) {
     const double nu = -2. - unique_exp[u];
     for (long i = 0; i < N; i++) {
-      fb_tmp[i] = f_unbias[i] / pow(s_x_full[i], nu);
+      // The zero pad stays zero even if its inverse-power denominator
+      // underflows. Physical nonzero samples keep the original division.
+      if (0.0 == f_unbias[i]) {
+        fb_tmp[i] = 0.0;
+      } else {
+        fb_tmp[i] = f_unbias[i] / pow(s_x_full[i], nu);
+      }
     }
     fftw_execute_dft_r2c(s_plan_r2c, fb_tmp, fft_tmp);
     for (long i = 0; s_Ncut > 0 && i <= s_Ncut; i++) {
@@ -683,7 +690,8 @@ void J_abJ1J2Jk(
   for (int i = 0; i < Nterms; i++) {
     out_ifft[i] = s_dbl_block + i * s_ifft_stride;
     out_vary[i] = s_fft_block2 + i * s_vary_stride;
-    fftwc *base = s_fft_block3 + i * 5 * s_complex_slot;
+    fftwc *base = s_fft_block3 +
+      (size_t)i * 5 * (size_t)s_complex_slot;
     a[i]  = base;
     b[i]  = base + s_complex_slot;
     a1[i] = base + 2*s_complex_slot;
@@ -1467,6 +1475,18 @@ void J_abl(
     }
     const double p = -5. - 2.*config->nu -
       alpha[i_term] - beta[i_term];
+    // An uncached p uses f_z inside the term team. Check the same
+    // numerator argument as g_m_vals before any worker can enter it.
+    const double z_real = p + 1.0;
+    const double q_real = z_real - 0.5;
+    const double a_real = (0.5 + 1.0 + q_real) / 2.0;
+    const double b_real = (0.5 + 1.0 - q_real) / 2.0;
+    if (!isfinite(p) || !isfinite(z_real) ||
+        !isfinite(a_real) || !isfinite(b_real) ||
+        (a_real <= 0.0 && a_real == floor(a_real))) {
+      log_fatal("J_abl: invalid f_z Gamma argument");
+      exit(1);
+    }
     for (int slot = 0; slot < s_abl_fz_count; slot++) {
       if (s_abl_fz_p[slot] == p) {
         factor_index[i_term] = slot;
