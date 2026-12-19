@@ -2560,6 +2560,13 @@ def w_gg_scale_cut_suite(
             u.verify_frozen()
 
         @classmethod
+        def tearDownClass(cls):
+            """Close the retained Cobaya model after the scale-cut checks."""
+            if cls._model is not None:
+                cls._model.close()
+                cls._model = None
+
+        @classmethod
         def _ensure(cls, engine):
             """Leave the interface at the frozen fiducial with this engine.
 
@@ -3214,19 +3221,32 @@ def fourier_ss_gs_scale_cut_suite(
                     info["likelihood"][lk_name][key] = value
 
             # Evaluate once before keeping the model and masked vector together.
+            if cls._model is not None:
+                cls._model.close()
+                cls._model = None
+                cls._engine = None
+                cls._point = None
+                cls._like = None
+                cls._dv = None
             model = u.make_model(info)
-            point = u.build_point(
-                model,
-                example,
-                tatt=False,
-            )
-            u.evaluate_chi2(model, point)
-            ci = _interface(u)
+            try:
+                point = u.build_point(
+                    model,
+                    example,
+                    tatt=False,
+                )
+                u.evaluate_chi2(model, point)
+                ci = _interface(u)
+                like = model.likelihood[lk_name]
+                vector = np.array(_masked_vector_fn(u, ci)())
+            except Exception:
+                model.close()
+                raise
             cls._engine = engine
             cls._model = model
             cls._point = point
-            cls._like = model.likelihood[lk_name]
-            cls._dv = np.array(_masked_vector_fn(u, ci)())
+            cls._like = like
+            cls._dv = vector
             return cls._like
 
         def _point_values(self):
@@ -3544,65 +3564,68 @@ def fourier_ss_gs_scale_cut_suite(
                 "the Limber reference has no baryon suppression",
             )
 
-            # the intrinsic alignment off: pure lensing (the next
-            # evaluation of the model restores it)
+            # Turn off intrinsic alignment only for this reference.
             nbin = int(like.source_ntomo)
             zeros = np.zeros(nbin)
-            ci.set_nuisance_ia(
-                A1=zeros,
-                A2=zeros,
-                B_TA=zeros,
-            )
+            try:
+                ci.set_nuisance_ia(
+                    A1=zeros,
+                    A2=zeros,
+                    B_TA=zeros,
+                )
 
-            kmax = SS_GS_SCALE_CUT_LIMBER_KMAX
-            c_ir = np.array(ci.C_ss_kwindow_tomo(kmax=kmax, keep_ir=1))
-            cuts = ci.ss_scale_cuts_tomo(
-                kmax=np.array([kmax]),
-                alpha=SS_GS_SCALE_CUT_ALPHA,
-            )
-            kept = 0.5 < np.array(cuts["mask"])[:, :, 0]
-            pairs = np.array(cuts["pairs"])
-            ells = np.ravel(cuts["ell"])
+                kmax = SS_GS_SCALE_CUT_LIMBER_KMAX
+                c_ir = np.array(ci.C_ss_kwindow_tomo(kmax=kmax, keep_ir=1))
+                cuts = ci.ss_scale_cuts_tomo(
+                    kmax=np.array([kmax]),
+                    alpha=SS_GS_SCALE_CUT_ALPHA,
+                )
+                kept = 0.5 < np.array(cuts["mask"])[:, :, 0]
+                pairs = np.array(cuts["pairs"])
+                ells = np.ravel(cuts["ell"])
 
-            start = time.perf_counter()
-            reference = _ss_limber_reference(
-                ci=ci,
-                like=like,
-                values=self._point_values(),
-                kmax=kmax,
-                ells=ells,
-                pairs=pairs,
-                nz_nodes=SS_GS_SCALE_CUT_REFERENCE_NZ,
-            )
-            elapsed = time.perf_counter() - start
-            print(
-                f"    reference: numpy Limber integral on "
-                f"{SS_GS_SCALE_CUT_REFERENCE_NZ} nodes, {elapsed:.1f} s",
-                flush=True,
-            )
+                start = time.perf_counter()
+                reference = _ss_limber_reference(
+                    ci=ci,
+                    like=like,
+                    values=self._point_values(),
+                    kmax=kmax,
+                    ells=ells,
+                    pairs=pairs,
+                    nz_nodes=SS_GS_SCALE_CUT_REFERENCE_NZ,
+                )
+                elapsed = time.perf_counter() - start
+                print(
+                    f"    reference: numpy Limber integral on "
+                    f"{SS_GS_SCALE_CUT_REFERENCE_NZ} nodes, {elapsed:.1f} s",
+                    flush=True,
+                )
 
-            relative = np.abs(c_ir - reference)/np.abs(reference)
-            worst_kept = float(np.max(relative[kept]))
-            worst_all = float(np.max(relative))
-            print(
-                f"    k_max = {kmax}: max |C_IR - reference|/|reference| "
-                f"= {worst_kept:.3e} on the {int(kept.sum())} kept bands "
-                f"({worst_all:.3e} on all bands)",
-                flush=True,
-            )
-            self.assertGreater(
-                int(kept.sum()),
-                0,
-                f"k_max = {kmax}: the cut keeps no band, so the "
-                "cross-check compares nothing",
-            )
-            self.assertLess(
-                worst_kept,
-                SS_GS_SCALE_CUT_LIMBER_RTOL,
-                f"k_max = {kmax}: the driver's C_IR differs from the "
-                f"numpy Limber integral by {worst_kept:.3e} on a kept "
-                f"band (limit {SS_GS_SCALE_CUT_LIMBER_RTOL:.0e})",
-            )
+                relative = np.abs(c_ir - reference)/np.abs(reference)
+                worst_kept = float(np.max(relative[kept]))
+                worst_all = float(np.max(relative))
+                print(
+                    f"    k_max = {kmax}: max |C_IR - reference|/|reference| "
+                    f"= {worst_kept:.3e} on the {int(kept.sum())} kept bands "
+                    f"({worst_all:.3e} on all bands)",
+                    flush=True,
+                )
+                self.assertGreater(
+                    int(kept.sum()),
+                    0,
+                    f"k_max = {kmax}: the cut keeps no band, so the "
+                    "cross-check compares nothing",
+                )
+                self.assertLess(
+                    worst_kept,
+                    SS_GS_SCALE_CUT_LIMBER_RTOL,
+                    f"k_max = {kmax}: the driver's C_IR differs from the "
+                    f"numpy Limber integral by {worst_kept:.3e} on a kept "
+                    f"band (limit {SS_GS_SCALE_CUT_LIMBER_RTOL:.0e})",
+                )
+
+            finally:
+                u.evaluate_chi2(self._model, self._point)
 
             self._model_untouched("ss reference")
 

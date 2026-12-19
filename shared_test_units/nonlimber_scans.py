@@ -1984,7 +1984,7 @@ class ReferenceConvergence:
         unused_results, transfer = model.theory["camb.transfers"].get_CAMB_transfers()
         neff = float(transfer.Params.N_eff)
         required = self.scan.REQUIRED_CAMB_PHYSICS["nnu"]
-        if 1e-6 < abs(neff - required):
+        if not abs(neff - required) <= 1e-6:
             raise AssertionError(f"CAMB ran with N_eff = {neff}, the run requires {required}")
         camb_physics["N_eff applied"] = round(neff, 6)
 
@@ -3739,7 +3739,7 @@ class BoostScan:
                         )
                         neff = float(transfer.Params.N_eff)
                         required = self.scan.REQUIRED_CAMB_PHYSICS["nnu"]
-                        if 1e-6 < abs(neff - required):
+                        if not abs(neff - required) <= 1e-6:
                             raise AssertionError(
                                 f"CAMB ran with N_eff = {neff}, the run requires {required}"
                             )

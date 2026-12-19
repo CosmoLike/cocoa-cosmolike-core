@@ -1015,8 +1015,9 @@ def show_w0wa_accuracy_line(
     if reused:
         print(f"      {reused[1]} rows reused; new broad rows: {reused[2]}.")
         return True
+    if re.match(r"^# \w+ w0wa ", line):
+        return True
     if line.startswith((
-        "# lsst_y1 w0wa ",
         "# producer: ",
         "# CosmoLike keys: ",
         "# setting, ",

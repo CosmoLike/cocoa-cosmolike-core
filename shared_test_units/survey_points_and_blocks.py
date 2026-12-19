@@ -2415,50 +2415,64 @@ def confirm_post(
                 break
         if scores is None:
             info = accuracy.configuration(project=project, case=case)
-            rows, identity, precision = accuracy.distribute(
+            rows, identity, precision = accuracy.checked_score_distribution(
                 comm=comm,
                 project=project,
                 case=case,
                 info=info,
                 trials={"combined": combined},
                 points=points,
-                mode="scores",
             )
+            problem = None
             if not rank:
-                with np.load(folder / "reference.npz", allow_pickle=False) as saved:
-                    if (identity != result["survey"] or str(saved["survey"]) != identity
-                            or str(saved["inputs"]) != result["inputs"]):
-                        raise ValueError(f"{label} needs a new complete reference")
-                    scores = []
-                    finer = saved["finer"]
-                    for row, target in zip(rows["combined"], finer, strict=True):
-                        scores.append(accuracy.distance(
-                            left=row["vector"], right=target, precision=precision,
-                        ))
-                    if "block_layout" in rows["combined"][0]:
+                try:
+                    with np.load(folder / "reference.npz", allow_pickle=False) as saved:
+                        if (identity != result["survey"]
+                                or str(saved["survey"]) != identity
+                                or str(saved["inputs"]) != result["inputs"]):
+                            raise ValueError(f"{label} needs a new complete reference")
+                        scores = []
+                        finer = saved["finer"]
+                        for row, target in zip(rows["combined"], finer, strict=True):
+                            scores.append(accuracy.distance(
+                                left=row["vector"], right=target, precision=precision,
+                            ))
+                        if "block_layout" in rows["combined"][0]:
 
-                        rows["finer"] = [{"vector": vector} for vector in finer]
-                        diagnostics["blocks"] = breakdown(
-                            rows=rows,
-                            target="finer",
-                            precision=precision,
-                            totals={"combined": scores},
-                            focused_count=COUNT,
+                            rows["finer"] = [{"vector": vector} for vector in finer]
+                            diagnostics["blocks"] = breakdown(
+                                rows=rows,
+                                target="finer",
+                                precision=precision,
+                                totals={"combined": scores},
+                                focused_count=COUNT,
+                            )
+                except Exception as error:
+                    problem = f"{type(error).__name__}: {error}"
+            accuracy.check_root_phase(comm=comm, problem=problem)
+        problem = None
+        if not rank:
+            try:
+                if max(scores[:COUNT]) >= LIMIT:
+                    raise ValueError(
+                        f"{label} combined postprocessing fails the focused check"
+                    )
+                accuracy.save(folder / "combined_postprocessing.json", {
+                    "inputs": result["inputs"], "settings": combined, "scores": scores,
+                    "selection": _post_source(result=result),
+                    **diagnostics,
+                })
+                print(f"      {label} combined postprocessing    largest focused Δχ² "
+                      f"{max(scores[:COUNT]):.3g}    broad {max(scores[COUNT:]):.3g}")
+                for index, score in enumerate(scores[COUNT:], 1):
+                    if score >= LIMIT:
+                        print(
+                            f"      Warning   {label} broad point {index} "
+                            f"has Δχ² = {score:.3g}"
                         )
-        if rank:
-            continue
-        if max(scores[:COUNT]) >= LIMIT:
-            raise ValueError(f"{label} combined postprocessing fails the focused check")
-        accuracy.save(folder / "combined_postprocessing.json", {
-            "inputs": result["inputs"], "settings": combined, "scores": scores,
-            "selection": _post_source(result=result),
-            **diagnostics,
-        })
-        print(f"      {label} combined postprocessing    largest focused Δχ² "
-              f"{max(scores[:COUNT]):.3g}    broad {max(scores[COUNT:]):.3g}")
-        for index, score in enumerate(scores[COUNT:], 1):
-            if score >= LIMIT:
-                print(f"      Warning   {label} broad point {index} has Δχ² = {score:.3g}")
+            except Exception as error:
+                problem = f"{type(error).__name__}: {error}"
+        accuracy.check_root_phase(comm=comm, problem=problem)
 
 
 def _post_source(result):

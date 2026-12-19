@@ -308,7 +308,7 @@
 
     covariance_stage 0 'configuration and covariance tests'
     covariance_step worker_preflight mpi "${RANKS}" "${THREADS}" \
-      "${SHARED}/worker_process.py" --preflight "${PROJECT_DIR}" \
+      --preflight "${PROJECT_DIR}" \
       --ranks "${RANKS}" --threads "${THREADS}" --directory "${RUN_DIR}" \
       || { covariance_finish 1; return 1; }
     covariance_step settings direct 1 "${PYTEST_THREADS}" \
@@ -336,7 +336,7 @@
     covariance_stage 2 'production covariance ladder'
     if [ -n "${COVARIANCE_PROFILES:-}" ]; then
       covariance_step matrix_preflight mpi "${MATRIX_RANKS}" "${MATRIX_THREADS}" \
-        "${SHARED}/worker_process.py" --preflight "${PROJECT_DIR}" \
+        --preflight "${PROJECT_DIR}" \
         --ranks "${MATRIX_RANKS}" --threads "${MATRIX_THREADS}" --directory "${RUN_DIR}" \
         || { covariance_finish 1; return 1; }
     fi

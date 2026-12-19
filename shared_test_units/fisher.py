@@ -2635,10 +2635,11 @@ def _fom_accuracy_table(
             # the first higher setting's estimate turns the exact ratio
             # into MCMC (as run) over that setting
             step = next((row for row in stage_rows if row[2] is not None), None)
-            estimate = (
-                1. + step[2]["targets"][label][1] if label
-                    in step[2]["targets"] else np.nan
-            )
+            if step is None or label not in step[2]["targets"]:
+                raise ValueError(f"No refined FoM for {label}")
+            estimate = 1. + step[2]["targets"][label][1]
+            if not (np.isfinite(estimate) and estimate > 0):
+                raise ValueError(f"Invalid first refined FoM ratio for {label}")
             print(
                 f"MCMC (as run), target {label} ({pair}): exact FoM_full(MCMC as run)/"
                 f"FoM_full(Default) = {exact:.6g}; over "
@@ -2709,8 +2710,14 @@ def _fom_accuracy_table(
         later = []
         for row in ratios[index + 1:]:
             for target, ratio in enumerate(row):
-                # numpy division: a zero ratio gives inf, not an exception
-                later.append(np.float64(ratio) / ratios[index][target] - 1.)
+                baseline = ratios[index][target]
+                # A ratio of two negative estimates could appear stable.
+                # Both estimates must describe a positive finite FoM.
+                if (not np.isfinite(baseline) or baseline <= 0.
+                        or not np.isfinite(ratio) or ratio <= 0.):
+                    later.append(np.nan)
+                else:
+                    later.append(np.float64(ratio) / baseline - 1.)
         if all(np.isfinite(change) and abs(change) < tolerance for change in later):
             stage = stage_rows[index][0]
             selected = f"{stage_labels.get(stage, stage)} ({stage})"
@@ -3211,6 +3218,8 @@ def sample_matter_emulator_fisher(
         width = upper[uniform] - lower[uniform]
         scaled = 0.5*(schur+schur.T) * width[:, None] * width[None, :]
         eigenvalues = np.linalg.eigvalsh(scaled)
+        if not np.isfinite(eigenvalues).all():
+            raise ValueError("Fisher Schur complement has nonfinite eigenvalues.")
         if eigenvalues[0] < -1.e-10 * max(1.0, eigenvalues[-1]):
             raise ValueError("Fisher Schur complement has negative curvature.")
 
@@ -3227,13 +3236,21 @@ def sample_matter_emulator_fisher(
             # curvature exactly in the importance weights below.
             weak = finite & (np.sqrt(np.diag(covariance)) > upper-lower)
             if np.any(weak):
-                proposal_curvature[weak] = (2.0/(upper[weak]-lower[weak]))**2
-                proposal_fisher = fisher + np.diag(proposal_curvature)
-                gaussian_factor = np.linalg.cholesky(
+                candidate_curvature = np.zeros(len(names))
+                candidate_curvature[weak] = (
+                    2.0/(upper[weak]-lower[weak])
+                )**2
+                proposal_fisher = fisher + np.diag(candidate_curvature)
+                candidate_factor = np.linalg.cholesky(
                     cf.parameter_covariance(fisher=proposal_fisher, names=names),
                 )
-                log_normalization = 0.5*(np.linalg.slogdet(fisher)[1]
-                                         - np.linalg.slogdet(proposal_fisher)[1])
+                candidate_log_norm = 0.5*(
+                    np.linalg.slogdet(fisher)[1]
+                    - np.linalg.slogdet(proposal_fisher)[1]
+                )
+                proposal_curvature = candidate_curvature
+                gaussian_factor = candidate_factor
+                log_normalization = candidate_log_norm
         except (ValueError, np.linalg.LinAlgError):
             # The bounded integral can remain proper even when the full
             # unbounded Gaussian has an unresolved direction. The existing

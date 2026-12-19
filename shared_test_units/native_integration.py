@@ -1671,6 +1671,11 @@ def _native_postprocessing_choice(
                 f"{family}: distances have shape {family_distances.shape}, "
                 f"expected ({n_candidates}, {len(seeds)}) = "
                 "(candidates, eligible points).")
+        if (not np.all(np.isfinite(family_distances))
+                or np.any(family_distances < 0)):
+            raise ValueError(
+                f"{family}: distances must be finite and nonnegative; "
+                "repair the saved native trial results.")
     if finer_passes.shape != (n_candidates,):
         raise ValueError(
             f"finer_passes has shape {finer_passes.shape}, expected "
@@ -1707,7 +1712,7 @@ def _native_postprocessing_choice(
             continue
         row_passes = True
         for family_distances in distances:
-            if np.any(family_distances[row] >= tolerance):
+            if not np.all(family_distances[row] < tolerance):
                 row_passes = False
         passes[row] = row_passes
 

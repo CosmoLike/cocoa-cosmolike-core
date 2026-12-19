@@ -804,7 +804,7 @@ def timing_record_problem(
 
 
 def assert_aborts(attempt):
-    """Run attempt() in a forked child; require a nonzero exit status.
+    """Run attempt() in a forked child; require the expected refusal status.
 
     The compiled layers validate their inputs by printing one line
     through the shared logger ([critical] with the function name and
@@ -816,17 +816,15 @@ def assert_aborts(attempt):
     test process. os.fork() duplicates the process at the call site,
     so the child inherits the already-initialized interface, tables
     and test inputs at no cost; only the one malformed call runs
-    there. The child must die with a nonzero exit status:
+    there. The child must exit with status 1:
 
       - compiled layer: the validation prints [critical] and calls
         exit(1);
-      - a Python-level check that raises instead: the uncaught
-        exception also ends the child with status 1.
+      - an explicit Python ValueError: the child maps it to status 1.
 
-    Either way the parent's waitpid sees a nonzero status, so this
-    check does not depend on which layer catches the bad input. A
-    child that reaches os._exit(0) means the malformed input was
-    ACCEPTED, and the test fails.
+    SystemExit keeps its exit code; a successful SystemExit(0) fails
+    the test. Unexpected Python errors, including TypeError from a
+    broken call signature, exit 2 and fail the parent assertion.
 
     Forking a process that already started OpenMP threads is safe
     here because a refused call ends before any parallel region
@@ -838,9 +836,8 @@ def assert_aborts(attempt):
                 input. It runs only in the child process.
 
     Returns:
-      nothing; an AssertionError in the parent fails the test when
-      the child accepted the input (exit status 0) or died by a
-      signal.
+      nothing; an AssertionError in the parent fails the test unless
+      the child exits normally with status 1.
     """
     child = os.fork()
     if 0 == child:
@@ -852,20 +849,30 @@ def assert_aborts(attempt):
         # The child must never return into the test runner it
         # inherited from the fork: every outcome of attempt() ends in
         # os._exit, which leaves immediately without unwinding into
-        # pytest. BaseException also catches SystemExit, so a
-        # Python-level refusal (raise) and an accepted call both take
-        # a defined exit.
+        # pytest. Only an explicit ValueError represents a Python
+        # validation refusal; programming errors get a different status.
         try:
             attempt()
-        except BaseException:
+        except SystemExit as error:
+            if error.code is None:
+                os._exit(0)
+            if type(error.code) is int and 0 <= error.code <= 255:
+                os._exit(error.code)
+            os._exit(2)
+        except ValueError:
             os._exit(1)
+        except BaseException:
+            os._exit(2)
         os._exit(0)
     status = os.waitpid(child, 0)[1]
     # WIFEXITED is False when a signal killed the child (for example
     # a crash inside the call): that is a bug, not a refusal.
     assert os.WIFEXITED(status), \
         "malformed-input child died by a signal"
-    assert 0 != os.WEXITSTATUS(status), "malformed input was accepted"
+    assert 1 == os.WEXITSTATUS(status), (
+        f"malformed input exited {os.WEXITSTATUS(status)}; expected "
+        "a native stop or ValueError"
+    )
 
 
 # The cosmolike C layer keeps the data-vector dimensions in C globals

@@ -34,7 +34,10 @@ import numpy as np
 import pytest
 from cobaya.yaml import yaml_dump
 
+from shared_test_units.common import assert_aborts
 from shared_test_units.figures import plot_accuracy
+from shared_test_units.native_integration import _native_postprocessing_choice
+from shared_test_units.terminal_output import show_w0wa_accuracy_line
 from shared_test_units.survey_driver import (
     Case,
     baseline_for_case,
@@ -42,6 +45,7 @@ from shared_test_units.survey_driver import (
     checked_score_distribution,
     choose_reference,
     digest,
+    distribute,
     grid_choice,
     ordered,
     plan_rows,
@@ -582,6 +586,7 @@ def test_installed_fourier_surveys_use_full_band_references(pytestconfig):
     from shared_test_units.tests.test_workers_and_distribution import launch_projects
 
     root = Path(__file__).resolve().parents[5]
+    checked = 0
     for project in launch_projects(root=root, pytestconfig=pytestconfig):
         if not (project / "tests/data_vector/accuracy_run.py").is_file():
             continue
@@ -599,6 +604,9 @@ def test_installed_fourier_surveys_use_full_band_references(pytestconfig):
             for name in ("reference", "finer"):
                 native = ladder[name]["native"]
                 assert REFERENCE_CAP == native["lmax_nonlimber"], (project, label)
+            checked += 1
+    if checked == 0:
+        pytest.skip("No installed Fourier galaxy survey was selected")
 
 
 def test_reference_failure_names_every_row_and_keeps_the_strict_limit():
@@ -2445,10 +2453,6 @@ def test_figure_style_restores_callers_defaults():
             assert matplotlib.rcParams["axes.grid"]
             assert matplotlib.rcParams["savefig.format"] == "pdf"
         assert matplotlib.rcParams.copy() == before
-
-
-if "__main__" == __name__:
-    unittest.main()
 
 
 # Test survey block responses, joint draws, and their displayed results.
@@ -4818,6 +4822,122 @@ def test_survey_replay_mismatch_deduplicates_mpi_frames(capsys):
     output = capsys.readouterr().out
     assert output.count(cause) == 1
     assert "Traceback" not in output and "check_root_phase" not in output
+
+
+# Invalid data, exceptions on workers and progress output
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -0.1])
+def test_native_postprocessing_refuses_invalid_distances(invalid):
+    """An invalid distance cannot pass or win the broad-point fallback."""
+    with pytest.raises(ValueError, match="finite and nonnegative"):
+        _native_postprocessing_choice(
+            distances=[np.array([[invalid]])],
+            finer_passes=np.array([True]),
+            reference_stable=True,
+            floor=(0, 1, 1, 1),
+            tolerance=0.2,
+            candidates=[(0, 1, 1, 1)],
+            families=("toy",),
+            seeds=(1,),
+        )
+
+
+def test_assert_aborts_distinguishes_programming_errors():
+    """Only native status one or an explicit ValueError counts as refusal."""
+    if not hasattr(os, "fork"):
+        pytest.skip("assert_aborts requires fork")
+
+    def value_refusal():
+        raise ValueError("invalid numerical input")
+
+    def wrong_signature():
+        raise TypeError("unexpected argument")
+
+    def successful_exit():
+        raise SystemExit(0)
+
+    assert_aborts(value_refusal)
+    with pytest.raises(AssertionError, match="exited 2"):
+        assert_aborts(wrong_signature)
+    with pytest.raises(AssertionError, match="exited 0"):
+        assert_aborts(successful_exit)
+
+
+class _OneRankComm:
+    """Exercise collective order without launching MPI."""
+
+    def __init__(self):
+        self.gathered = False
+        self.broadcast = False
+
+    def Get_rank(self):
+        return 0
+
+    def Get_size(self):
+        return 1
+
+    def gather(self, value, root):
+        assert root == 0
+        self.gathered = True
+        return [value]
+
+    def bcast(self, value, root):
+        assert root == 0
+        self.broadcast = True
+        return value
+
+
+def test_distribution_gathers_worker_failure_before_broadcast():
+    """An evaluation error reaches the collective rather than escaping it."""
+    def fail_evaluation(**unused):
+        raise ValueError("bad trial")
+
+    comm = _OneRankComm()
+    with pytest.raises(ValueError, match="rank 0: ValueError: bad trial"):
+        distribute(
+            comm=comm,
+            project=None,
+            case=None,
+            info=None,
+            trials={"trial": {}},
+            points=[{"x": 1.0}],
+            mode="scores",
+            evaluator=fail_evaluation,
+        )
+    assert comm.gathered
+    assert comm.broadcast
+
+
+def test_distribution_keeps_normal_result_packet():
+    """An error field does not change row ordering or survey identity."""
+    def evaluate_one(**unused):
+        return [{"vector": [1.0]}], "same-survey", [[1.0]]
+
+    comm = _OneRankComm()
+    rows, identity, precision = distribute(
+        comm=comm,
+        project=None,
+        case=None,
+        info=None,
+        trials={"trial": {}},
+        points=[{"x": 1.0}],
+        mode="scores",
+        evaluator=evaluate_one,
+    )
+    assert rows == {"trial": [{"vector": [1.0]}]}
+    assert identity == "same-survey"
+    assert precision == [[1.0]]
+    assert comm.gathered and comm.broadcast
+
+
+@pytest.mark.parametrize("project", ["roman_real", "des_y3", "lsst_y1"])
+def test_w0wa_terminal_hides_project_headers(project, capsys):
+    """A project-specific w0wa record header stays in the step log."""
+    assert show_w0wa_accuracy_line(
+        name="w0wa_table1_postprocessing",
+        line=f"# {project} w0wa choices",
+    )
+    assert capsys.readouterr().out == ""
 
 
 if "__main__" == __name__:

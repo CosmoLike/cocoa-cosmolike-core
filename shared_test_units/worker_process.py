@@ -282,8 +282,11 @@ def run_worker(
     # during a test run, refuse a thread request larger than the
     # recorded set, because those threads would share cores and the
     # race checks would lose their real concurrency.
-    requested = os.environ.get("OMP_NUM_THREADS", "")
-    if (os.environ.get("COCOA_TEST_RUN") and requested.isdecimal()
+    child_env = options.get("env")
+    if child_env is None:
+        child_env = os.environ
+    requested = child_env.get("OMP_NUM_THREADS", "")
+    if (child_env.get("COCOA_TEST_RUN") and requested.isdecimal()
             and int(requested) > len(RANK_CPUS)):
         raise RuntimeError(
             f"Requested {requested} OpenMP threads but the test rank started "
@@ -579,6 +582,8 @@ def run_rank_command():
     # Remove the wrapper name so the target sees the same argument list as a direct
     # Python launch.
     sys.argv.pop(0)
+    if not sys.argv or sys.argv == ["-m"]:
+        raise SystemExit("Give a Python script or -m followed by a module name")
     if "-m" == sys.argv[0]:
         sys.argv.pop(0)
         sys.path.insert(0, str(Path.cwd()))

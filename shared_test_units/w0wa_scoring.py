@@ -898,7 +898,10 @@ class W0waAccuracyDriver(W0waAccuracyCore):
                     result = self.evaluate_all_rows(jobs=[job], mpi_comm=mpi_comm)[0]
                 broad_scores[name] = self.distances(result, broad_reference)
                 broad_costs[name] = result['costs']
-            if np.all(broad_scores[name] < self.LIMIT):
+            values = broad_scores[name]
+            if not np.size(values) or not np.isfinite(values).all() or np.any(values < 0):
+                raise ValueError(f"{name} has missing or invalid broad distances")
+            if np.all(values < self.LIMIT):
                 return name, ''
         # No candidate passes: the smallest largest broad distance. The pair
         # (largest, median) is compared as a whole, so the median only breaks a
@@ -1412,6 +1415,10 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             at_floor = bool(suites._native_at_least_floor(setting=integrations[row],
                                                           floor=floor))
             eligible.append(at_floor and bool(strict[row]))
+            if eligible[row]:
+                values = np.asarray(scores[row])
+                if not values.size or not np.isfinite(values).all() or np.any(values < 0):
+                    raise ValueError(f"Invalid postprocessing distances for {labels[row]}")
             passes.append(eligible[row] and bool(np.all(scores[row] < self.LIMIT)))
         if not any(eligible):
             raise ValueError(f'No row reaches the MCMC floor {floor} and the LCDM '

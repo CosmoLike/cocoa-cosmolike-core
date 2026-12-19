@@ -1117,10 +1117,13 @@ def distribute(
     points,  # original row order
     mode,  # measurement type
     offset=0,  # rotate the first paired position across probes
+    evaluator=None,  # optional local evaluator for a focused check
 ):
     """Return ordered vectors on rank zero, keeping timing pairs on one rank."""
 
     # Each point-trial job has one owner so MPI work is deterministic.
+    if evaluator is None:
+        evaluator = evaluate
     rank = 0 if comm is None else comm.Get_rank()
     size = 1 if comm is None else comm.Get_size()
     n = len(points)
@@ -1144,33 +1147,51 @@ def distribute(
     identity = None
     precision = None
     count = 0
-    for job, (name, setting) in enumerate(trials.items()):
-        parts = owners[job]
-        if mode == "timing":
-            parts = [(offset + i) % size for i in range(n)]
-        indices = [i for i, owner in enumerate(parts) if rank == owner]
-        if not indices:
-            continue
-        rows, check, precision = evaluate(
-            project=project,
-            case=case,
-            info=info,
-            setting=setting,
-            points=[points[i] for i in indices],
-            warmup=points[-1],
-            mode=mode,
-        )
-        if identity is not None and identity != check:
-            raise ValueError("The covariance, mask or data changed across settings")
-        identity = check
-        for i, row in zip(indices, rows, strict=True):
-            local.append((job * n + i, row))
-        count += len(indices)
+    local_error = None
+    try:
+        for job, (name, setting) in enumerate(trials.items()):
+            parts = owners[job]
+            if mode == "timing":
+                parts = [(offset + i) % size for i in range(n)]
+            indices = [i for i, owner in enumerate(parts) if rank == owner]
+            if not indices:
+                continue
+            rows, check, precision = evaluator(
+                project=project,
+                case=case,
+                info=info,
+                setting=setting,
+                points=[points[i] for i in indices],
+                warmup=points[-1],
+                mode=mode,
+            )
+            if identity is not None and identity != check:
+                raise ValueError(
+                    "The covariance, mask or data changed across settings"
+                )
+            identity = check
+            for i, row in zip(indices, rows, strict=True):
+                local.append((job * n + i, row))
+            count += len(indices)
+    except Exception as error:
+        if comm is None:
+            raise
+        local_error = f"rank {rank}: {type(error).__name__}: {error}"
 
     # Gather timings and rows only after every local trial has completed.
     work = perf_counter() - start
-    group = (local, identity, count, work)
+    group = (local, identity, count, work, local_error)
     groups = [group] if comm is None else comm.gather(group, root=0)
+    if comm is not None:
+        problem = None
+        if 0 == rank:
+            for group in groups:
+                if group[4] is not None:
+                    problem = group[4]
+                    break
+        problem = comm.bcast(problem, root=0)
+        if problem is not None:
+            raise ValueError(f"Survey score distribution failed: {problem}")
     if rank:
         return None, None, None
 
@@ -1178,7 +1199,7 @@ def distribute(
     identities = {g[1] for g in groups if g[1] is not None}
     if len(identities) != 1:
         raise ValueError("MPI ranks used different covariance, mask or data")
-    for index, (_, _, num, secs) in enumerate(groups):
+    for index, (_, _, num, secs, _) in enumerate(groups):
         print(f"MPI work for {mode} rank {index}: {num} rows in {secs:.3f} s")
     merged = ordered(groups=[g[0] for g in groups], count=len(trials) * n)
     output = {}
@@ -1663,11 +1684,9 @@ def checked_score_distribution(
             mode="scores",
         )
     except Exception as error:
-        if rank:
-            raise
         problem = str(error)
     if comm is not None:
-        problem = comm.bcast(problem, root=0)
+        problem = comm.bcast(problem if 0 == rank else None, root=0)
     if problem is not None:
         raise ValueError(problem)
     return rows, identity, precision

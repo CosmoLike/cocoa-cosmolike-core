@@ -315,7 +315,7 @@ def scan_local_points(
                 model.theory["camb.transfers"].get_CAMB_transfers()
             )
             neff = float(transfer.Params.N_eff)
-            if 1e-6 < abs(neff - REQUIRED_CAMB_PHYSICS["nnu"]):
+            if not abs(neff - REQUIRED_CAMB_PHYSICS["nnu"]) <= 1e-6:
                 raise AssertionError(
                     f"CAMB ran with N_eff = {neff}, the run requires "
                     f"{REQUIRED_CAMB_PHYSICS['nnu']}",
@@ -706,6 +706,10 @@ def choose_setting(
         raise ValueError(
             f"sample bank {bank!r} is unsupported; use 'focused' or 'broad'"
         )
+    if (deltas.ndim != 2 or not deltas.shape[0]
+            or deltas.shape[1] != len(settings)
+            or not np.isfinite(deltas).all() or np.any(deltas < 0)):
+        raise ValueError("Need finite nonnegative distances for every point and setting")
     n_points = deltas.shape[0]
     eligible = eligible_positions(
         settings=settings,
@@ -1047,7 +1051,7 @@ def scan_local_points_joint(
                 model.theory["camb.transfers"].get_CAMB_transfers()
             )
             neff = float(transfer.Params.N_eff)
-            if 1e-6 < abs(neff - REQUIRED_CAMB_PHYSICS["nnu"]):
+            if not abs(neff - REQUIRED_CAMB_PHYSICS["nnu"]) <= 1e-6:
                 raise AssertionError(
                     f"CAMB ran with N_eff = {neff}, the run requires "
                     f"{REQUIRED_CAMB_PHYSICS['nnu']}",

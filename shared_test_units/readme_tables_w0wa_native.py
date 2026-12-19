@@ -1291,6 +1291,10 @@ def read_fom_ladder(
         if len(cells) <= max(at.values()):
             raise ValueError(f"{path}: incomplete row {cells}")
         setting = cells[at["setting"]]
+        if "MCMC (as run)" == setting:
+            # An extra comparison with the MCMC run is outside the
+            # refinement ladder and has no change from a previous row.
+            continue
         if read_radial and setting == selected:
             value = float(cells[at[radial_key]])
             if not math.isfinite(value) or value <= 0:
@@ -1303,6 +1307,8 @@ def read_fom_ladder(
                   float(cells[at["CAMB_AccuracyBoost"]]),
                   float(cells[at["k_per_logint"]]))
         change = abs(float(cells[at["estimated_fractional_change_from_previous"]]))
+        if not math.isfinite(change) or not all(map(math.isfinite, values)):
+            raise ValueError(f"{path} has a nonfinite value for {setting}")
         if setting not in columns:
             settings.append(setting)
             columns[setting] = values

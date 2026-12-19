@@ -2839,7 +2839,7 @@ class BiasStudy:
                 output.mkdir(parents=True, exist_ok=True)
             except Exception as exc:
                 setup_exception = exc
-        if comm is not None and args.bias_study in ("steps", "radial"):
+        if comm is not None:
             setup_error = None
             if setup_exception is not None:
                 setup_error = f"{type(setup_exception).__name__}: {setup_exception}"
@@ -2914,7 +2914,7 @@ class BiasStudy:
                     path.write_text(digest)
         except Exception as exc:
             preflight_exception = exc
-        if comm is not None and args.bias_study in ("steps", "radial"):
+        if comm is not None:
             failure = None
             if preflight_exception is not None:
                 failure = f"rank {rank}: {type(preflight_exception).__name__}: {preflight_exception}"
@@ -2940,7 +2940,7 @@ class BiasStudy:
             configure_nmodels_threads(u=u)
         except Exception as exc:
             thread_exception = exc
-        if comm is not None and args.bias_study in ("steps", "radial"):
+        if comm is not None:
             failure = None
             if thread_exception is not None:
                 failure = f"rank {rank}: {type(thread_exception).__name__}: {thread_exception}"
