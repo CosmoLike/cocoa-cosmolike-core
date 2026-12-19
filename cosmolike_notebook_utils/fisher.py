@@ -357,6 +357,13 @@ def get_ddv_dkit(
     """
     if CV is None:
         raise ValueError("get_ddv_dkit needs a fiducial parameter vector CV.")
+    fiducial = np.asarray(CV, dtype=np.float64)
+    if 1 != fiducial.ndim or not np.all(np.isfinite(fiducial)):
+        raise ValueError("get_ddv_dkit CV must be a finite 1D parameter vector.")
+    if (isinstance(index, (bool, np.bool_))
+            or not isinstance(index, (int, np.integer))
+            or not 0 <= index < len(fiducial)):
+        raise ValueError("get_ddv_dkit index must be an integer in 0..len(CV)-1.")
     # imported here, not at module top: derivkit is optional and only
     # this function and get_Fisher2 need it
     from derivkit import adaptive_fit
@@ -3345,8 +3352,6 @@ def fisher_bias(
     if len(names) != len(set(names)):
         raise ValueError("Fisher parameter names must be unique.")
     # The row of each name in F.
-    if len(names) != len(set(names)):
-        raise ValueError("Fisher parameter names must be unique")
     matrix = np.asarray(F, dtype=float)
     if matrix.shape != (len(names), len(names)):
         raise ValueError("Fisher matrix must match parameter names")

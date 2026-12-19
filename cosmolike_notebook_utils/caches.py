@@ -735,23 +735,40 @@ def read_fisher_cache(
     if settings is not None:
         current = cache_record(name, settings)
 
-        # The entries that comparable drops are ignored on both sides.
-        ignored = set()
-        if comparable is not None:
-            kept = cache_record(name, comparable(settings))
-            ignored = (
-                set(current["settings"]) | set(record["settings"])
-            ) - set(kept["settings"])
-
         # Older empty settings were written as a single unnamed dictionary.
         stored = record["settings"]
         if stored == {"": {}}:
             stored = {}
-        lines = _differences(
-            stored,
-            current["settings"],
-            ignored,
-        )
+
+        # Apply the same selector to each side. A stored key absent from the
+        # current settings must still be compared if the selector retains it.
+        compared_stored = stored
+        compared_current = current["settings"]
+        if comparable is not None:
+            try:
+                kept = cache_record(name, comparable(settings))
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                raise ValueError(
+                    f"{path} cannot select current cache settings ({error!r}); "
+                    "supply the required current settings"
+                ) from error
+            nested_stored = {}
+            for flat_path, value in stored.items():
+                parts = flat_path.split("/")
+                parent = nested_stored
+                for part in parts[:-1]:
+                    parent = parent.setdefault(part, {})
+                parent[parts[-1]] = value
+            try:
+                kept_stored = cache_record(name, comparable(nested_stored))
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                raise ValueError(
+                    f"{path} cannot select stored cache settings ({error!r}); "
+                    "rebuild the cache with the current settings"
+                ) from error
+            compared_stored = kept_stored["settings"]
+            compared_current = kept["settings"]
+        lines = _differences(compared_stored, compared_current)
         lines += _file_differences(record["data_files"], current["data_files"])
 
         if lines:

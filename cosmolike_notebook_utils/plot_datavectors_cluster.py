@@ -1673,7 +1673,11 @@ def plot_sigma_cluster_tomo(
             and len(thetashow) == 2 and trimmed):
         first_theta = np.asarray(trimmed[0][0])
         if 1 == first_theta.ndim and first_theta.size:
-            thetashow = [thetashow[0], min(thetashow[1], first_theta[-1])]
+            upper = min(thetashow[1], first_theta[-1])
+            if thetashow[0] >= upper:
+                print("Bad Input (thetashow has no retained angular range)")
+                return 0
+            thetashow = [thetashow[0], upper]
     return _lensing_panels(
         trimmed,
         reference,

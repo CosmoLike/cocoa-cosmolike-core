@@ -2662,6 +2662,39 @@ def test_bool_fisher_prior_is_rejected():
                              precision=np.eye(1), priors={"om": True})
 
 
+def test_dkit_validates_vector_before_derivkit_import():
+    """Direct derivative calls reject malformed fiducials and coordinates."""
+    calls = []
+
+    def vector(param, AccuracyBoost):
+        calls.append(param)
+        return np.array([param[0]])
+
+    for value in (np.array([[0.3, 0.4]]), np.array([float("nan")]),
+                  np.array([float("inf")])):
+        with pytest.raises(ValueError, match="finite 1D"):
+            fisher.get_ddv_dkit(vector, CV=value)
+    for index in (True, 1.5, -1, 2):
+        with pytest.raises(ValueError, match="index"):
+            fisher.get_ddv_dkit(vector, CV=np.array([0.3, 0.4]), index=index)
+    assert not calls
+
+
+def test_sigma_plot_rejects_empty_retained_angle_range(capsys):
+    """Clamping a requested range must not invert the plotted x-axis."""
+    from cosmolike_notebook_utils.plot_datavectors_cluster import (
+        plot_sigma_cluster_tomo,
+    )
+
+    theta = np.array([1.0, 2.0, 3.0])
+    values = np.ones((3, 1, 1, 1))
+    result = plot_sigma_cluster_tomo(
+        [(theta, values)], thetashow=[2.0, 3.0], show=None,
+    )
+    assert result == 0
+    assert "no retained angular range" in capsys.readouterr().out
+
+
 def test_sigma_plot_omits_constructed_zero_bin():
     """The Y-transform's last angular bin never enters plotted curves."""
     pytest.importorskip("matplotlib")

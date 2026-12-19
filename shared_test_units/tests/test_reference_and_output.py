@@ -4850,6 +4850,36 @@ def test_redshift_plot_rejects_swapped_or_missing_bars(tmp_path):
             )
 
 
+def test_notebook_cache_comparable_checks_stored_extra_key(tmp_path):
+    """A selector retaining a stored-only physics key must reject the cache."""
+    from cosmolike_notebook_utils import caches
+
+    caches.write_fisher_cache(
+        result={"value": 1.0},
+        name="extra_cosmology",
+        settings={"cosmology": {"om": 0.3, "w0": -0.8}, "yaml": "old"},
+        folder=tmp_path,
+    )
+    request = {
+        "name": "extra_cosmology",
+        "settings": {"cosmology": {"om": 0.3}, "yaml": "new"},
+        "folder": tmp_path,
+    }
+    with pytest.raises(ValueError, match="cosmology/w0"):
+        caches.read_fisher_cache(comparable=lambda settings: settings, **request)
+
+    def without_yaml(settings):
+        return {"cosmology": settings["cosmology"]}
+
+    with pytest.raises(ValueError, match="cosmology/w0"):
+        caches.read_fisher_cache(comparable=without_yaml, **request)
+
+    caches.read_fisher_cache(
+        comparable=lambda settings: {"cosmology": {"om": settings["cosmology"]["om"]}},
+        **request,
+    )
+
+
 def test_notebook_cache_types_and_exclusive_publication(tmp_path):
     """An empty mapping, a Boolean and a measured one have different meanings."""
     from cosmolike_notebook_utils import caches
