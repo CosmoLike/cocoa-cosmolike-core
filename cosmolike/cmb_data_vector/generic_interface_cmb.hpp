@@ -136,6 +136,12 @@ void calibrate_cmb_blocks(
   );
 
 void reset_cmb();
+// Combined project calls update these factors before the shared
+// cache refresh. A standalone call also refreshes the cache itself.
+void apply_cmb_accuracy_boost(double integration_accuracy_gk,
+                             double integration_accuracy_ks,
+                             double integration_accuracy_kk);
+
 void init_accuracy_boost_cmb(double integration_accuracy_gk = 1.0,
                              double integration_accuracy_ks = 1.0,
                              double integration_accuracy_kk = 1.0);

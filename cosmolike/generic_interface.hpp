@@ -316,28 +316,13 @@ class PointMass
 // ---------------------------------------------------------------------------
 
 
-// accuracy_boost scales the shared table sizes. integration_accuracy
-// picks a Gauss-Legendre order (nodes per panel) from each probe's
-// fixed ladder; only its absolute value is read (the emulator passes
-// -1, which is read as 1).
-//
-// Each integration_accuracy_<probe> factor multiplies that order for one
-// probe, as ceil(order * factor) and never below one node. Probes: ss
-// shear x shear, gs lens x shear, gg lens x lens.
-//
-// The gg factor also divides the chi step of the one-loop white-noise
-// correction of the k window (C_gg_kwindow_white_noise_ells,
-// nonlimber/cosmo2D_nonlimber_svd.c).
-//
-// The lensing-efficiency, halo and FFTLog grids follow only the global
-// controls. Default factor 1 = the rules of the ladder.
-void init_accuracy_boost(
+// The project binding checks the global controls, applies the selected
+// domains, then changes Ntable.random once to invalidate cached tables.
+void validate_accuracy_boost(
     const double accuracy_boost,
-    const int integration_accuracy,
-    const double integration_accuracy_ss = 1.0,
-    const double integration_accuracy_gs = 1.0,
-    const double integration_accuracy_gg = 1.0
+    const int integration_accuracy
   );
+void finalize_accuracy_boost();
 
 // Ncl log-spaced band centers between lmin and lmax (like.ell);
 // lmax_shear caps the shear-shear bands

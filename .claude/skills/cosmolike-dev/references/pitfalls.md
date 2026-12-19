@@ -178,10 +178,10 @@ Triage when chi2 wobbles:
   Validate by building a model with the feature, then one without it,
   in one process.
 - **Second instance (2026-11-14):** the accuracy-boost baselines of
-  `init_accuracy_boost` (generic_interface.cpp) were captured once per
-  process, so a second likelihood kept the first one's internal FAST-PT
-  boost. They are now forgotten in `initial_setup`
-  (`reset_boost_baselines`) and re-captured per setup.
+  `init_accuracy_boost` were captured once per process, so a second
+  likelihood kept the first one's internal FAST-PT boost. The project's
+  `initial_setup` binding resets each baseline it uses, including
+  `reset_pt_cfastpt_accuracy_baseline` for projects using FAST-PT.
 - **The rule, extended (the 2026-11-14 notebook-safety review):** every
   file-scope static outside the reset structs - model flags, switches,
   latches, loaded scenarios, and C++ singletons (`IP`, `IPCMB`,

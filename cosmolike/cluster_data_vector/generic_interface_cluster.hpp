@@ -100,6 +100,15 @@ constexpr int cluster_nselection = 4;      // see structs_cluster.h
 // initial_setup also clears the cluster measurement and Limber switches
 // through this entry point.
 void reset_cluster();
+// Combined project calls update these factors before the shared
+// cache refresh. A standalone call also refreshes the cache itself.
+void apply_cluster_accuracy_boost(
+    const double integration_accuracy_cg,
+    const double integration_accuracy_cc,
+    const double integration_accuracy_cs,
+    const double integration_accuracy_n
+  );
+
 void init_accuracy_boost_cluster(
     const double integration_accuracy_cg = 1.0,
     const double integration_accuracy_cc = 1.0,

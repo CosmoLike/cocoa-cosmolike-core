@@ -760,7 +760,7 @@ void reset_cmb()
 //   integration_accuracy_ks - factor of the ks rule (default 1)
 //   integration_accuracy_kk - factor of the kk rule (default 1)
 // ---------------------------------------------------------------------------
-void init_accuracy_boost_cmb(double integration_accuracy_gk,
+void apply_cmb_accuracy_boost(double integration_accuracy_gk,
                              double integration_accuracy_ks,
                              double integration_accuracy_kk)
 {
@@ -780,6 +780,15 @@ void init_accuracy_boost_cmb(double integration_accuracy_gk,
   cmb.integration_accuracy_gk = integration_accuracy_gk;
   cmb.integration_accuracy_ks = integration_accuracy_ks;
   cmb.integration_accuracy_kk = integration_accuracy_kk;
+}
+
+void init_accuracy_boost_cmb(double integration_accuracy_gk,
+                             double integration_accuracy_ks,
+                             double integration_accuracy_kk)
+{
+  apply_cmb_accuracy_boost(
+      integration_accuracy_gk, integration_accuracy_ks,
+      integration_accuracy_kk);
   Ntable.random = RandomNumber::get_instance().get();
 }
 

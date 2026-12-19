@@ -51,12 +51,17 @@ physics", "Physical scale cuts", "Galaxy clustering with thin lens bins").
   and `reset_cosmo2D_switches`;
 - from other files: `reset_variance_tables` and `reset_pdelta_dispatch`
   (cosmology), `reset_bary_struct` (baryons), `reset_FPT_from_python`
-  (FAST-PT), `reset_redshift_sample_selection_caches` and the file-static `reset_boost_baselines`;
+  (FAST-PT) and `reset_redshift_sample_selection_caches` (photo-z choices);
 - the `reset` of the singletons `IP` and `BaryonScenario`, and an empty
   point-mass vector for `PointMass`.
 
 It sets `pdeltaparams.runmode` itself. It calls neither
 `reset_survey_struct` nor `reset_pdeltaparams_struct`.
+
+The project binding for `initial_setup` resets the baselines it uses.
+Its `init_accuracy_boost` checks the shared controls, applies the domain
+updates and refreshes `Ntable.random` once. The standalone CMB and
+cluster setters refresh the key themselves.
 
 The CMB and cluster modules keep their own structs (`cmb`, `cluster`) in
 `structs_cmb` and `structs_cluster` (Sections 6.3 and 6.4).
@@ -69,7 +74,7 @@ registers these functions with pybind11. Physics and setter lists:
 
 | File | Sets up | Main names |
 |---|---|---|
-| `cosmolike/generic_interface.cpp`, `.hpp` | Model setup, data-vector layout, mask, data, covariance, chi2, baryon PCs, shear calibration | `initial_setup`, `init_accuracy_boost`, `init_probes`, `init_survey`, `init_binning_fourier`, `init_binning_real_space`, `compute_3x2pt`, `DataVectorLayout`, `IP`, `PointMass`, `get_chi2`, `compute_baryon_pcas`, `set_nuisance_shear_calib` |
+| `cosmolike/generic_interface.cpp`, `.hpp` | Model setup, data-vector layout, mask, data, covariance, chi2, baryon PCs, shear calibration | `initial_setup`, `validate_accuracy_boost`, `finalize_accuracy_boost`, `init_probes`, `init_survey`, `init_binning_fourier`, `init_binning_real_space`, `compute_3x2pt`, `DataVectorLayout`, `IP`, `PointMass`, `get_chi2`, `compute_baryon_pcas`, `set_nuisance_shear_calib` |
 | `cosmolike/basics_interface.cpp`, `.hpp` | Helpers shared by every interface | `read_table`, `RandomNumber`, `ScopedSerialAlgebra`, `set_blas_single_threaded`, `almost_equal`, `check_wavenumbers` |
 | `cosmolike/cosmo3D_interface.cpp`, `.hpp` | Cosmology, distances, growth, power tables and Gaussian variance grids | `set_cosmological_parameters`, `set_distances`, `set_growth`, `set_linear_power_spectrum`, `set_linear_power_spectrum_cb`, `set_non_linear_power_spectrum`, `init_cosmo_runmode`, `apply_cosmo3D_accuracy_boost`, `reset_cosmo3D_accuracy_baseline` |
 | `cosmolike/cosmo2D_interface.cpp`, `.hpp` | Limber choices, multipole grids and probe quadrature | `init_adopt_limber_gg`, `init_adopt_limber_gs`, `init_ntable_lmax`, `apply_cosmo2D_accuracy_boost`, `reset_cosmo2D_accuracy_baseline` |
@@ -152,7 +157,7 @@ Physics: `cosmolike/cmb_data_vector/README.md`.
 | `cosmolike/cmb_data_vector/radial_weights_cmb.c`, `.h` | CMB convergence kernel | `W_k` |
 | `cosmolike/cmb_data_vector/cosmo2D_cmb.c`, `.h` | gk, ks, kk spectra, beam and pixel filters, real-space gk and ks | `C_gk_tomo_limber`, `C_ks_tomo_limber`, `C_kk_limber`, `C_gk_tomo_limber_work`, `dC_ks_dlnk_tomo_limber_work`, `beam_cmb`, `w_pixel`, `w_gk_tomo`, `w_ks_tomo` |
 | `cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.c`, `.h` | Wavenumber responses of ks | `RF_C_ks_tomo_limber_work`, `RF_w_ks_tomo_limber_work`, `dlnC_ks_dlnk_tomo_limber` |
-| `cosmolike/cmb_data_vector/generic_interface_cmb.cpp`, `.hpp` | CMB production interface | `IPCMB`, `init_probes_cmb`, `init_accuracy_boost_cmb`, `set_kk_binning_bandpower`, `set_wxk_beam_size`, `fill_cmb_blocks`, `reset_cmb` |
+| `cosmolike/cmb_data_vector/generic_interface_cmb.cpp`, `.hpp` | CMB production interface | `IPCMB`, `init_probes_cmb`, `init_accuracy_boost_cmb`, `set_kk_binning_bandpower`, `set_wxk_beam_size`, `fill_cmb_blocks`, `reset_cmb`, `apply_cmb_accuracy_boost` |
 | `cosmolike/cmb_data_vector/cosmo2D_wrapper_cmb.cpp`, `.hpp` | Notebook CMB spectra | `C_gk_tomo_limber_cpp`, `C_ks_tomo_limber_cpp`, `C_kk_limber_cpp`, `w_ks_tomo_cpp` |
 | `cosmolike/cmb_data_vector/cosmo2D_scuts_wrapper_cmb.cpp`, `.hpp` | Notebook ks responses | `RF_C_ks_tomo_limber_cpp`, `RF_w_ks_tomo_cpp` |
 
@@ -167,7 +172,7 @@ Physics: `cosmolike/cluster_data_vector/README.md`.
 | `cosmolike/cluster_data_vector/redshift_spline_cluster.c`, `.h` | Selection kernel, cluster n(z), lensing efficiency, pair maps | `phi_cluster`, `nz_cluster`, `g_cluster`, `amin_cluster`, `amax_cluster`, `N_cc_richness`, `N_cg`, `N_cs` |
 | `cosmolike/cluster_data_vector/radial_weights_cluster.c`, `.h` | Cluster density and magnification kernels | `W_cluster`, `W_mag_cluster` |
 | `cosmolike/cluster_data_vector/cosmo2D_cluster.c`, `.h` | Counts, cs/cc/cg spectra, non-Limber w_cc and w_cg | `N_cluster_tomo`, `C_cs_tomo_limber`, `C_cc_tomo_limber`, `C_cg_tomo_limber`, `w_cc_tomo`, `w_cg_tomo`, `w_gammat_cluster_tomo` |
-| `cosmolike/cluster_data_vector/generic_interface_cluster.cpp`, `.hpp` | Cluster production interface | `init_cluster_model`, `init_probes_cluster`, `init_cluster_richness_bins`, `set_nuisance_cluster_mor`, `fill_cluster_blocks`, `reset_cluster` |
+| `cosmolike/cluster_data_vector/generic_interface_cluster.cpp`, `.hpp` | Cluster production interface | `init_cluster_model`, `init_probes_cluster`, `init_cluster_richness_bins`, `set_nuisance_cluster_mor`, `fill_cluster_blocks`, `reset_cluster`, `init_accuracy_boost_cluster`, `apply_cluster_accuracy_boost` |
 | `cosmolike/cluster_data_vector/cosmo2D_wrapper_cluster.cpp`, `.hpp` | Notebook counts and spectra | `N_cluster_tomo_cpp`, `C_cs_tomo_limber_cpp`, `C_cc_tomo_limber_cpp`, `C_cg_tomo_limber_cpp` |
 | `cosmolike/cluster_data_vector/halo_wrapper_cluster.cpp`, `.hpp` | Notebook cluster halo quantities | `prob_richness_bin_given_m_cpp`, `ncl_richness_cpp`, `bcl_richness_cpp`, `pcm_1h_richness_cpp` |
 

@@ -95,10 +95,6 @@ namespace cosmolike_interface
 //                          (cosmo2D.c)
 // ---------------------------------------------------------------------------
 
-// Clears the accuracy-boost baselines (defined next to them, below);
-// declared here because initial_setup calls it before they appear.
-static void reset_boost_baselines(void);
-
 // ---------------------------------------------------------------------------
 // Reset every Cosmolike global struct to a defined startup state.
 //
@@ -120,7 +116,7 @@ static void reset_boost_baselines(void);
 // Module state outside the structs:
 //   - the two variance workspaces of cosmo3D.c and their FFTW plans
 //     (reset_variance_tables);
-//   - the accuracy-boost baselines (reset_boost_baselines);
+//   - each project resets its own grid baselines after this call;
 //   - the baryon scenario (reset_bary_struct, baryons.c);
 //   - the gg cross-pair list, the k window and the projection switches
 //     (reset_gg_cross_pairs, reset_gg_kwin_struct, reset_cosmo2D_switches,
@@ -163,11 +159,6 @@ void initial_setup()
   reset_tomo_struct();
   reset_Ntable_struct();
   reset_variance_tables();
-  // Forget the accuracy-boost baselines of any previous setup: the next
-  // boost call re-captures them from the defaults just restored (or from
-  // a dedicated setter that runs before it), so this build's boost never
-  // scales another build's values.
-  reset_boost_baselines();
   reset_like_struct();
   // the baryon scenario multiplies P(k) and lives outside the structs
   reset_bary_struct();
@@ -204,26 +195,11 @@ void initial_setup()
   return;
 }
 
-static void reset_boost_baselines(void)
-{
-  reset_cosmo2D_accuracy_baseline();
-  reset_redshift_spline_accuracy_baseline();
-  reset_nonlimber_accuracy_baseline();
-  reset_cosmo3D_accuracy_baseline();
-  reset_pt_cfastpt_accuracy_baseline();
-  reset_halo_accuracy_baseline();
-}
-
-// The project calls this entry point once for all domains. Validate the
-// shared controls and optical factors before changing any table size.
-// Each interface scales the first values it saw in this setup. One
-// change of Ntable.random invalidates all tables after the last update.
-void init_accuracy_boost(
+// Every project checks the same global settings before applying the
+// controls of its own probes. The last call refreshes the cache once.
+void validate_accuracy_boost(
     const double accuracy_boost,
-    const int integration_accuracy,
-    const double integration_accuracy_ss,
-    const double integration_accuracy_gs,
-    const double integration_accuracy_gg
+    const int integration_accuracy
   )
 {
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
@@ -245,15 +221,11 @@ void init_accuracy_boost(
       fname, integration_accuracy);
     exit(1);
   }
+}
 
-  apply_cosmo2D_accuracy_boost(accuracy_boost, integration_accuracy,
-      integration_accuracy_ss, integration_accuracy_gs, integration_accuracy_gg);
-  apply_redshift_spline_accuracy_boost(accuracy_boost);
-  apply_nonlimber_accuracy_boost(accuracy_boost);
-  apply_cosmo3D_accuracy_boost(accuracy_boost);
-  apply_pt_cfastpt_accuracy_boost(accuracy_boost);
-  apply_halo_accuracy_boost(accuracy_boost);
-
+void finalize_accuracy_boost()
+{
+  static constexpr std::string_view fname = "init_accuracy_boost"sv;
   Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;
