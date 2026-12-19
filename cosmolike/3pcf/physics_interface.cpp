@@ -2561,10 +2561,8 @@ void bind_threepcf_physics(
     const int batch_count = static_cast<int>(bins.shape(0));
     const int* bin_values = bins.data();
     physics_grid_3pcf** prepared_values = prepared.data();
-    {
-      physics_grid_create_many_3pcf(owner.get(), &ia,
-        batch_count, bin_values, &configuration, prepared_values);
-    }
+    physics_grid_create_many_3pcf(owner.get(), &ia,
+      batch_count, bin_values, &configuration, prepared_values);
     for (size_t index=0; index<prepared.size(); index++) {
       owned[index].reset(prepared[index]);
     }

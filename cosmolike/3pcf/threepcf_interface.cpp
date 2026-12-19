@@ -2466,7 +2466,9 @@ void bind_threepcf(
     "data.");
   module.def("compute_joint_loglike", [](const array_3pcf& prediction) {
     const auto& ip = IP3PCF::get_instance();
-    return ip.get_loglike(ip.get_chi2(ip.select(prediction)));
+    const auto selected = ip.select(prediction);
+    const double chi2 = ip.get_chi2(selected);
+    return ip.get_loglike(chi2);
   }, py::arg("prediction"),
     "Return the normalized log likelihood of a full prediction.");
 

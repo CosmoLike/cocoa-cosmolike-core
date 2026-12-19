@@ -143,7 +143,7 @@ static double parse_double_or_throw(const std::string& tok) {
   char* end = nullptr;
   const double v = std::strtod(tok.c_str(), &end);
 
-  if (end == tok.c_str() || *end != '\0') {
+  if (end == tok.c_str() || '\0' != *end) {
     throw std::runtime_error(
       fmt::format("read_table: cannot parse '{}' as double", tok));
   }

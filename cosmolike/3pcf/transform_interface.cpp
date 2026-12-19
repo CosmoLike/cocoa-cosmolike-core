@@ -230,7 +230,7 @@ static Array notebook_transform_input(
   py::module_ numpy = py::module_::import("numpy");
   py::array raw = numpy.attr("asarray")(values).cast<py::array>();
   const char kind = raw.dtype().kind();
-  if (kind == 'c' || kind == 'O' || kind == 'S' || kind == 'U') {
+  if ('c' == kind || 'O' == kind || 'S' == kind || 'U' == kind) {
     throw py::value_error("Notebook transform input must be real numeric.");
   }
   py::object converted = raw.attr("astype")(

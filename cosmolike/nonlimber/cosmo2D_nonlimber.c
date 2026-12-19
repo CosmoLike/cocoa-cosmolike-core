@@ -797,11 +797,6 @@ void cfftlog_ells_p2(
   static fftw_plan* planb = NULL;
   static double* base_j = NULL;
 
-  if (SIZE1 < 1 || SIZE2 < 1) {
-    log_fatal("SIZE1 and SIZE2 must be >= 1");
-    exit(1);
-  }
-
   const int kmax = (ke < LMAX) ? ke : LMAX;
   const int BLOCK = ke - ks;
   #ifdef _OPENMP
@@ -1191,11 +1186,6 @@ void cfftlog_ells_p2_lowrank(
   static double complex*** gl = NULL;
   static fftw_plan* planb = NULL;
   static double* base_j = NULL;
-
-  if (SIZE1 < 1 || SIZE2 < 1) {
-    log_fatal("SIZE1 and SIZE2 must be >= 1");
-    exit(1);
-  }
 
   const int kmax = (ke < LMAX) ? ke : LMAX;
   const int BLOCK = ke - ks;

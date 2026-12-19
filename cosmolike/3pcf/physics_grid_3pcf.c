@@ -2630,6 +2630,7 @@ void physics_grid_query_evaluate_3pcf(
           if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
             continue;
           }
+          const int zero_residual = 1 == part && !grid->has_residual;
           const size_t plane0 = 0 == part ? 0 : 1 + charts[point];
           const size_t plane1 = 0 == part ? 0 : 1 + charts[point + 1];
           const size_t base0 = (plane0*(lmax + 1) + order)*plane
@@ -2645,9 +2646,9 @@ void physics_grid_query_evaluate_3pcf(
             // cell's value tables[base1 + ...] and the low lane the
             // ell2[second] cell's value tables[base0 + ...].
             const v2d values = simde_mm_set_pd(
-              (1 == part && !grid->has_residual) ? 0.0
+              zero_residual ? 0.0
                 : tables[base1 + offsets[corner]],
-              (1 == part && !grid->has_residual) ? 0.0
+              zero_residual ? 0.0
                 : tables[base0 + offsets[corner]]);
             // The matching corner weights in the same lane order: the
             // high lane takes fractions[(point+1)*4 + corner] and the
@@ -2676,6 +2677,7 @@ void physics_grid_query_evaluate_3pcf(
           if ((1 == component && 1 == part) || (2 == component && 0 == part)) {
             continue;
           }
+          const int zero_residual = 1 == part && !grid->has_residual;
           const size_t stored_plane = 0 == part ? 0 : 1 + charts[point];
           const size_t base = (stored_plane*(lmax + 1) + order)*plane
             + cells[point];
@@ -2687,7 +2689,7 @@ void physics_grid_query_evaluate_3pcf(
             // earlier outputs when a scalar tail becomes a vector lane.
             volatile double term =
               fractions[point*4 + corner]
-                *((1 == part && !grid->has_residual) ? 0.0
+                *(zero_residual ? 0.0
                   : tables[base + offsets[corner]]);
             sum += term;
           }

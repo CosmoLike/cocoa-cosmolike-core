@@ -1476,7 +1476,7 @@ static std::vector<double> read_npy_packed_upper_cov(
   std::string compact;
   bool quoted = false;
   for (char ch : header) {
-    if (ch == '\'') {
+    if ('\'' == ch) {
       quoted = !quoted;
     }
     if (quoted || !std::isspace(static_cast<unsigned char>(ch))) {
@@ -1653,32 +1653,32 @@ void IP::set_inv_cov(const std::string& cov_filename)
     int col_b = -1;
     switch (ncols)
     {
-    // (i, j, cov)
-    case 3:
-    {
-      col_a = 2;
-      break;
-    }
-    // (i, j, gauss, non-gauss): the two parts are summed
-    case 4:
-    {
-      col_a = 2;
-      col_b = 3;
-      break;
-    }
-    // the legacy CosmoCov layout: cov = col 8 + col 9
-    case 10:
-    {
-      col_a = 8;
-      col_b = 9;
-      break;
-    }
-    // any other column count is not a known format
-    default:
-    {
-      critical("{}: invalid format for cov file = {}", fname, cov_filename);
-      exit(1);
-    }
+      // (i, j, cov)
+      case 3:
+      {
+        col_a = 2;
+        break;
+      }
+      // (i, j, gauss, non-gauss): the two parts are summed
+      case 4:
+      {
+        col_a = 2;
+        col_b = 3;
+        break;
+      }
+      // the legacy CosmoCov layout: cov = col 8 + col 9
+      case 10:
+      {
+        col_a = 8;
+        col_b = 9;
+        break;
+      }
+      // any other column count is not a known format
+      default:
+      {
+        critical("{}: invalid format for cov file = {}", fname, cov_filename);
+        exit(1);
+      }
     }
 
     for (arma::uword cov_row=0; cov_row<table.n_rows; cov_row++) {

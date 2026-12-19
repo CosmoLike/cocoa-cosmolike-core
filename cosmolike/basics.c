@@ -1855,13 +1855,13 @@ int line_count(
   int last = EOF;
   int nlines = 0;
   while ((ch = fgetc(fp)) != EOF) {
-    if (ch == '\n') {
+    if ('\n' == ch) {
       nlines++;
     }
     last = ch;
   }
   fclose(fp);
-  if (last != EOF && last != '\n') {
+  if (EOF != last && '\n' != last) {
     nlines++;
   }
   return nlines;

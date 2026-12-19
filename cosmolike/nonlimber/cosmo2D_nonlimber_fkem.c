@@ -517,6 +517,7 @@ static double** C_cl_tomo_core(
 #else
   const int nthreads = 1;
 #endif
+
   double** rowbuf = (double**) malloc2d(nthreads, nchi);
 
   for (int r=0; r<nruns && !all_done; r++)
@@ -633,7 +634,8 @@ static double** C_cl_tomo_core(
       }
     }
     all_done = 1;
-    for (int i=0; i <nbins; i++) {
+
+    for (int i=0; i<nbins; i++) {
       if (!converged[i]) {
         all_done = 0;
       }
