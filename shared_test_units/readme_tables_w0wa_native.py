@@ -69,6 +69,28 @@ def field(
     return mapping[key]
 
 
+def _finite_max(values, where):
+    """Return the largest finite value in a nonempty record field.
+
+    A NaN can disappear from Python's max comparison when a finite value
+    precedes it, so validate every recorded value before formatting a table.
+
+    Arguments:
+      values = iterable of recorded numbers.
+      where  = record field named in an error.
+
+    Returns:
+      the largest number.
+
+    Raises:
+      ValueError when the field is empty or contains a nonfinite number.
+    """
+    numbers = list(values)
+    if not numbers or not all(math.isfinite(value) for value in numbers):
+        raise ValueError(f"{where} needs nonempty finite values")
+    return max(numbers)
+
+
 # ------------------------------------------------------------------------------
 # Cell texts
 # ------------------------------------------------------------------------------
@@ -644,7 +666,8 @@ def table_native_w0wa(
             for distance in stability:
                 if threshold <= distance:
                     failures += 1
-            cells.append(with_count(max(stability), failures))
+            largest = _finite_max(stability, f"{path} reference_stability")
+            cells.append(with_count(largest, failures))
         rows.append(cells)
 
     header = ["Settings (CAMB at the MCMC settings)", "Cosmic shear, NLA",
@@ -890,8 +913,10 @@ def table_w0wa_selected(
         broad_counts.add(len(scores))
         thresholds.add(threshold)
 
-        rows.append([PROBE_TITLES[probe], setting, dchi2_text(max(focused)),
-                     with_count(max(scores), failures)])
+        rows.append([PROBE_TITLES[probe], setting,
+                     dchi2_text(_finite_max(focused, f"{path} focused_delta_chi2.{name}")),
+                     with_count(_finite_max(scores, f"{path} broad.selected.delta_chi2"),
+                                failures)])
 
     # one header for both probes: the point counts and limits must agree
     if 1 != len(focused_counts) or 1 != len(broad_counts) or 1 != len(thresholds):
@@ -1045,7 +1070,7 @@ def table_cosmolike_postprocessing(records):
             scores.append(with_count(field(row, "max_delta_chi2", where),
                                      field(row, "failures", where)))
         rows.append([PROBE_TITLES[probe], scores[0], description, scores[1],
-                     dchi2_text(max(stability))])
+                     dchi2_text(_finite_max(stability, f"{path} reference_stability"))])
     header = ["Likelihood", "MCMC setting:<br>largest $`\\Delta\\chi^2`$",
               "Selected setting", "Selected setting:<br>largest $`\\Delta\\chi^2`$",
               "Reference vs finer:<br>largest $`\\Delta\\chi^2`$"]
@@ -2477,14 +2502,18 @@ def table_native_settings(records):
         raise ValueError(f"the focused records hold different numbers of points: {counts}")
     post_text = "–"
     if len(post_focused) == len(mcmc_focused):
-        post_text = dchi2_text(max(post_focused))
+        post_text = dchi2_text(_finite_max(post_focused, "focused postprocessing distances"))
     rows.append([f"Largest Δχ², {counts.pop()} focused points",
-                 dchi2_text(max(mcmc_focused)), post_text, "–",
-                 dchi2_text(max(finer_focused))])
+                 dchi2_text(_finite_max(mcmc_focused, "focused MCMC distances")),
+                 post_text, "–",
+                 dchi2_text(_finite_max(finer_focused, "focused finer distances"))])
     rows.append([f"Largest Δχ², {broad['points']} broad points",
-                 dchi2_text(max(data["mcmc_row"]["scores"].values())),
-                 dchi2_text(max(post["scores"].values())), "–",
-                 dchi2_text(max(broad["finer_distance"].values()))])
+                 dchi2_text(_finite_max(data["mcmc_row"]["scores"].values(),
+                                        "broad MCMC distances")),
+                 dchi2_text(_finite_max(post["scores"].values(),
+                                        "broad postprocessing distances")), "–",
+                 dchi2_text(_finite_max(broad["finer_distance"].values(),
+                                        "broad finer distances"))])
     return markdown_table(
         header=["", "MCMC", "Postprocessing", "Reference", "Finer reference"],
         align=["left", "center", "center", "center", "center"], rows=rows)

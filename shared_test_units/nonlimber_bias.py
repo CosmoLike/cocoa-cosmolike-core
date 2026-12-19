@@ -2180,11 +2180,12 @@ class BiasStudy:
                     if base == boost:
                         # Replaying with a different OpenMP team may change rounding.
                         difference = prediction - old[mode][indices]
-                        if 1.e-12 < np.max(np.einsum(
+                        distances = np.einsum(
                             "ij,ij->i",
                             difference @ metric,
                             difference,
-                        )):
+                        )
+                        if not np.isfinite(distances).all() or 1.e-12 < np.max(distances):
                             raise ValueError(f"{label} does not reproduce the saved predictions.")
                     local[label] = prediction
             except Exception as exc:

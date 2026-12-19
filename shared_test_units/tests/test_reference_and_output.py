@@ -4950,3 +4950,28 @@ def test_dense_shear_sweep_leaves_room_for_its_label():
             assert not path.intersects_bbox(box, filled=False)
     finally:
         plt.close(figure)
+
+
+def test_finite_max_rejects_nan_after_finite():
+    """Python max can otherwise hide a later NaN in a README table."""
+    from shared_test_units.readme_tables_w0wa_native import _finite_max
+
+    assert 0.2 == _finite_max([0.1, 0.2], "scores")
+    for scores in ([0.1, np.nan], [np.inf, 0.1], []):
+        with pytest.raises(ValueError, match="scores needs nonempty finite values"):
+            _finite_max(scores, "scores")
+
+
+def test_gaussian_contours_reject_nonfinite_covariance():
+    """A missing variance must stop the plot before fitting an ellipse."""
+    pytest.importorskip("getdist")
+    from shared_test_units.plot_accuracy_and_points import _gaussian_contours
+
+    with pytest.raises(ValueError, match="nonfinite"):
+        _gaussian_contours(
+            ax=None,
+            center=np.zeros(2),
+            covariance=np.diag([1.0, np.nan]),
+            plane={"columns": [0, 1], "transform": np.eye(2)},
+            color="black",
+        )

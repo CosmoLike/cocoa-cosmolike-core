@@ -1499,8 +1499,10 @@ def _gaussian_contours(ax, center, covariance, plane, color):
     # eigh (for symmetric matrices) gives the ellipse axes: projected =
     # R diag(lambda) R^T, with the eigenvectors in the columns of R and the
     # variances lambda along them
+    if not np.isfinite(projected).all():
+        raise ValueError("The saved Fisher covariance contains nonfinite values")
     eigenvalues, rotation = np.linalg.eigh(projected)
-    if np.any(eigenvalues <= 0.0):
+    if not np.isfinite(eigenvalues).all() or np.any(eigenvalues <= 0.0):
         raise ValueError("The saved Fisher covariance is not positive definite")
     mean = transform @ center[indices]
     angle = np.linspace(0.0, 2.0 * np.pi, 401)

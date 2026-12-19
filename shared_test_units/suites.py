@@ -2602,29 +2602,38 @@ def nonlimber_endpoint_suite(
                 location=filename,
             )
             wrapper = importlib.util.module_from_spec(spec=spec)
-            spec.loader.exec_module(module=wrapper)
-            for endpoint in [
-                4.0,
-                4.5,
-                5.0,
-            ]:
-                wrapper.configure(nonlimber_zmax=endpoint)
-                self.assertEqual(wrapper._CONFIG["nonlimber_zmax"], endpoint)
-                self.assertEqual(native.get_nonlimber_zmax(), endpoint)
-            for value in [
-                3.999,
-                3.0,
-                0.0,
-                -1.0,
-                float("nan"),
-                float("inf"),
-                -float("inf"),
-            ]:
-                with self.subTest(value=value):
-                    with self.assertRaisesRegex(ValueError, "finite value >= 4.0"):
-                        wrapper.configure(nonlimber_zmax=value)
-                    self.assertEqual(wrapper._CONFIG["nonlimber_zmax"], 5.0)
-                    self.assertEqual(native.get_nonlimber_zmax(), 5.0)
+            # A freshly imported library reports zero until initial_setup
+            # installs the default. Zero is not a valid endpoint to restore.
+            if 0.0 == native.get_nonlimber_zmax():
+                native.initial_setup()
+            previous_endpoint = native.get_nonlimber_zmax()
+            try:
+                spec.loader.exec_module(module=wrapper)
+                for endpoint in [
+                    4.0,
+                    4.5,
+                    5.0,
+                ]:
+                    wrapper.configure(nonlimber_zmax=endpoint)
+                    self.assertEqual(wrapper._CONFIG["nonlimber_zmax"], endpoint)
+                    self.assertEqual(native.get_nonlimber_zmax(), endpoint)
+                for value in [
+                    3.999,
+                    3.0,
+                    0.0,
+                    -1.0,
+                    float("nan"),
+                    float("inf"),
+                    -float("inf"),
+                ]:
+                    with self.subTest(value=value):
+                        with self.assertRaisesRegex(ValueError, "finite value >= 4.0"):
+                            wrapper.configure(nonlimber_zmax=value)
+                        self.assertEqual(wrapper._CONFIG["nonlimber_zmax"], 5.0)
+                        self.assertEqual(native.get_nonlimber_zmax(), 5.0)
+            finally:
+                native.init_nonlimber_zmax(zmax=previous_endpoint)
+            self.assertEqual(native.get_nonlimber_zmax(), previous_endpoint)
 
         def test_endpoint_changes_projection(self):
             """The two endpoints must produce different finite predictions."""
