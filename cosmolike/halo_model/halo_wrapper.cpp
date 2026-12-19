@@ -34,9 +34,7 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // INPUT CHECKS (PRIVATE)
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -88,7 +86,6 @@ static void check_lens_bin(const char* fname, const int ni)
 // dln nu/dln M - which is where dlognudlogm enters.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Halo bias b(nu) of the peak-background split: Tinker et al. 2010 Eq. 6
@@ -116,15 +113,14 @@ double hb1nu_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Multiplicity function f(nu) of the Tinker et al. 2010 mass function
 // (the default), Eqs. 8-12 with the Table 4 parameters at Delta = 200;
 // the redshift evolution of the parameters is frozen beyond z = 3, as
-// the paper recommends (its simulations span 0 <= z <= 2.5). The
-// amplitude alpha of f(nu) is set at every a by Eq. 7 of the paper,
+// the paper recommends (its simulations span 0 <= z <= 2.5).
+//
+// The amplitude alpha of f(nu) is set at every a by Eq. 7 of the paper,
 // int b f dnu = 1 over all nu (matter is unbiased with respect to
 // itself). HMF_TINKER_2008 evaluates Tinker et al. 2008 instead, with
 // that paper's own amplitude and no table.
@@ -148,8 +144,6 @@ double fnu_cpp(
   return fnu(nu, a);
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -180,8 +174,6 @@ double conc_cpp(
   return conc(m, a);
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -215,8 +207,6 @@ double dlognudlogm_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Share of the halo-bias consistency relation that the tabulated mass
@@ -225,16 +215,22 @@ double dlognudlogm_cpp(
 //   bias_norm(a) = int_{nu(M_min)}^{nu(M_max)} b(nu) f(nu) dnu
 //
 // with M_min, M_max = limits.halo_m[RANGE_MIN], limits.halo_m[RANGE_MAX].
+//
 // Over all nu the integral is 1 by construction for the default mass
 // function: the amplitude alpha of f(nu) is set at every a by Tinker et
 // al. 2010 Eq. 7, int b f dnu = 1 (matter is unbiased with respect to
-// itself; halo.c tinker_alpha). Over the tabulated mass range it is
-// below 1, 0.83 at z = 0 and 0.72 at z = 1 with the defaults, because
-// the light halos under M_min hold a sizable share of the matter. The
-// HMx 2-halo matter integral runs over the tabulated range and adds
-// the missing 1 - bias_norm(a) back as halos of mass exactly M_min,
-// the additive correction of Mead et al. 2020 (2005.00009 App. A), so
+// itself; halo.c tinker_alpha).
+//
+// Over the tabulated mass range it is below 1, 0.83 at z = 0 and 0.72
+// at z = 1 with the defaults, because the light halos under M_min hold
+// a sizable share of the matter.
+//
+// The HMx prescription (Mead et al. 2020, 2005.00009 App. A) runs a
+// halo-model 2-halo matter integral over the tabulated range and adds
+// the missing 1 - bias_norm(a) back as halos of mass exactly M_min, so
 // that P_2h -> P_lin as k -> 0 with the mass function left as fitted.
+// The compiled galaxy spectra p_gm and p_gg do not read bias_norm: their
+// 2-halo term is bgal Pdelta.
 //
 // Calls halo.c bias_norm: a cached table on Ntable.N_a nodes in a over
 // [limits.a_min, 0.9999999], filled by one threaded Gauss-Legendre pass
@@ -256,14 +252,12 @@ double bias_norm_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO PROFILES
 //
 // A profile enters the halo model through its Fourier transform
 // normalized by the enclosed mass, u(k|m): u -> 1 as k -> 0 (on scales
 // much larger than the halo it is a point mass) and u falls off once
 // k r_Delta/c ~ 1 (the halo is resolved).
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -301,7 +295,6 @@ double u_nfw_c_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HOD INTEGRALS
 //
 // The halo occupation distribution (Zehavi et al. 2011 form) gives the
@@ -320,7 +313,6 @@ double u_nfw_c_cpp(
 // halo.c aborts on a bin whose lg M_min lies outside [10, 16]. The
 // ngal/bgal tables build all bins at once, so table reads (ngal, bgal,
 // p_gm, p_gg) need every lens bin set first.
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -352,8 +344,6 @@ double ngal_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Number-weighted mean galaxy bias of lens bin ni (the bgal line of
@@ -380,7 +370,6 @@ double bgal_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL POWER SPECTRA
 //
 // Every wrapped spectrum is a 1-halo term (both points in the same
@@ -391,10 +380,11 @@ double bgal_cpp(
 //   P_gg(k) = bgal^2 P_delta(k) + (1-halo HOD integral)/ngal^2
 //
 // with bgal the number-weighted mean galaxy bias and P_delta the full
-// nonlinear matter power: halo.c approximates the 2-halo term of these
+// nonlinear matter power. halo.c approximates the 2-halo term of these
 // galaxy spectra by bias times P_delta, not by the bias-weighted
-// profile integrals I_X(k) I_Y(k) P(k) it uses for its own matter
-// spectrum (halo.c POWER SPECTRA banner).
+// profile integrals I11_X(k) I11_Y(k) P_lin(k) of the halo-model
+// template (halo.c POWER SPECTRA banner), which no compiled spectrum
+// evaluates.
 //
 // halo.c tabulates ln P on a uniform (a, ln k) grid - per lens bin,
 // Ntable.halo_na_lens nodes over that bin's a-range times
@@ -402,7 +392,6 @@ double bgal_cpp(
 // limits.k_cH0[RANGE_MAX]] in k - and interpolates bilinearly. The
 // first call pays the whole table build (a mass integral per node);
 // later calls are lookups.
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -466,8 +455,6 @@ arma::Col<double> p_gm_cpp(
   return res;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -537,7 +524,6 @@ arma::Col<double> p_gg_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HOD PARAMETER SETTERS
 //
 // halo.c reads its galaxy parameters from the nuisance struct, and its
@@ -549,7 +535,6 @@ arma::Col<double> p_gg_cpp(
 // A setter that changes a parameter must therefore draw a new key
 // (RandomNumber, basics_interface.hpp), or the next call would return
 // a table built for the old values.
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -653,8 +638,6 @@ void set_nuisance_hod_cpp(
   }
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 

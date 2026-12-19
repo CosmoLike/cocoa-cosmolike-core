@@ -52,96 +52,63 @@
 //   3. Non-Limber correction. For the narrow galaxy kernels the
 //      Limber collapse fails at low l, so the gg and gs spectra keep
 //      the full double-Bessel radial projection there, evaluated with
-//      FFTLog - C_cl_tomo and C_cl_tomo_lowrank for gg, C_gs_tomo for
-//      gs - each spliced to the Limber value above its switch
-//      multipole.
+//      FFTLog and spliced to the Limber value above the switch
+//      multipole. These engines are in nonlimber/: C_cl_tomo and
+//      C_gs_tomo in nonlimber/cosmo2D_nonlimber_fkem.c, the low-rank
+//      C_cl_tomo_lowrank in nonlimber/cosmo2D_nonlimber_svd.c.
 //
-//   4. Entry points. The Fourier data vectors call C_gg_tomo_ells,
-//      C_gs_tomo_ells and the *_nointerp_ells batches at their band
-//      centers; the real-space observables (w_gg_tomo, w_gammat_tomo,
-//      xi_pm_tomo) run Legendre sums over
-//      tabulated C_l.
+//   4. Entry points. The Fourier data vectors call C_gg_tomo_ells and
+//      C_gs_tomo_ells (nonlimber/cosmo2D_nonlimber_fkem.c) and the
+//      *_nointerp_ells batches of this file at their band centers. The
+//      real-space observables (w_gg_tomo, w_gammat_tomo, xi_pm_tomo)
+//      run Legendre sums over tabulated C_l.
 //
-// The switches below select the model inside this fixed route; each
-// one's comment says what it changes and where.
+// The CMB-lensing spectra (gk, ks, kk) are in
+// cmb_data_vector/cosmo2D_cmb.c and the cluster spectra in
+// cluster_data_vector/cosmo2D_cluster.c.
+//
+// Units, as in cosmo3D.c (cosmology.coverH0 = c/H0 in Mpc/h):
+//   - distances chi and f_K in c/H0 units;
+//   - wavenumbers k in H0/c units (k in h/Mpc times coverH0);
+//   - power spectra P(k, a) in (c/H0)^3 units.
+// The scale-cut inputs are the exception: the ln k grid lnkx of
+// dC_ss_dlnk_tomo_limber_work and the k-window kmax are in h/Mpc.
 // ---------------------------------------------------------------------------
 
-// Physics gates for the Limber integrands (0 or 1). include_HOD_GX is
-// runtime-switchable (set_include_HOD_GX); the RSD gates are
-// compile-time.
+// The model switches this file reads are declared in structs.h and
+// defined, with their resets, in structs.c: include_HOD_GX,
+// include_halo_IA, use_lowrank_DD_GG (with lowrank_DD_GG_nrank and
+// lowrank_DD_GG_lmax) and use_nonlinear_kaiser_GG. The compile-time RSD
+// gates include_RSD_GS and include_RSD_GG are an enum in cosmo2D.h.
 //
-//   include_HOD_GX    = halo-model (HOD) galaxy power in the galaxy
-//                       probes: gg reads p_gg/p_gm and gs reads p_gm
-//                       from halo.c (Limber-only; no RSD, no one-loop
-//                       bias; gs is NLA-only); the gk batched path
-//                       aborts. 0 by default.
-//   include_halo_IA   = halo-model intrinsic alignments (Fortuna et al.
-//                       2021; halo_ia.c ia_* readers) in the Limber ss and
-//                       gs engines: NLA 2-halo for red centrals times
-//                       f_rc(a) and the k window, plus the satellite
-//                       1-halo terms. NLA only, perturbative-bias
-//                       galaxies only; ks, non-Limber gs and the
-//                       scale-cut responses abort. Runtime
-//                       (set_include_halo_IA); 0 by default.
-//   include_RSD_GS    = add the W_RSD (redshift-space distortion)
-//                       kernel to that probe's Limber integrand; GS
-//                       also gates the RSD row of the non-Limber
-//                       C_gs_tomo
-//   include_RSD_GG    = same gate for gg, in the Limber C_gg and in
-//                       the RSD row of the non-Limber C_cl_tomo (the
-//                       FKEM pair cancels at high l only when both
-//                       carry the term); 1 by default
-
-// Low-rank non-Limber galaxy clustering (default off: the FKEM path,
-// bit for bit). FKEM hands everything nonlinear to
-// a Limber term, whose error shrinks with the width of the radial
-// kernel - so for a very thin lens bin the split stays wrong far past
-// the switch multipole, exactly where non-Limber accuracy was the goal.
-// The low-rank path (C_cl_tomo_lowrank) instead SVD-factorizes
-// sqrt(P_g(k, z)) per lens bin and projects each rank with its own
-// FFTLog row, so the density-density term needs no Limber hand-off at
-// any multipole below the path's cap lowrank_DD_GG_lmax (above it the
-// spectrum is Limber throughout); RSD and magnification keep FKEM
-// (velocities do not
-// grow like densities nonlinearly, and the broad magnification kernel
-// is Limber-safe).
-//
-//   use_lowrank_DD_GG   = the runtime switch, 0 or 1; the w_gg_tomo
-//                         non-Limber path and the Fourier-space
-//                         C_gg_tomo_ells both dispatch on it
-//   lowrank_DD_GG_nrank = SVD ranks kept per lens bin (1..16; the rank
-//                         sweep of the validation battery)
-//   lowrank_DD_GG_lmax  = the multipole where the low-rank path splices
-//                         to the Limber table: its own cap, not
-//                         limits.LMAX_NOLIMBER - that shared limit also
-//                         sizes the gs non-Limber arrays, and the point
-//                         of the low-rank path is to raise the gg cap
-//                         without touching gs
-// nrank default 5: on the lsst_y1 frozen 3x2pt fiducial the gg-block
-// delta^T C^-1 delta against nrank = 16 falls 1.2e-2 -> 1.6e-5 ->
-// 4.8e-10 -> 4.1e-14 at nrank 1 -> 2 -> 4 -> 8, so five ranks leave
-// the truncation below 1e-10 - far under the 0.002 early-exit
-// tolerance - while costing three fewer FFTLog rows per bin than 8
-
-// Nonlinear Kaiser (default off: the linear Kaiser terms, bit for bit).
-// The RSD rows of the non-Limber gg engines take the one-loop velocity
-// spectra of standard perturbation theory, P_delta_Theta and
-// P_Theta_Theta at unequal times, instead of their linear limits.
-// Theta = -div v/(a H), so its linear part is f delta_L. Galaxies keep
-// linear bias in these rows and the redshift-space map stays linear.
-// The loop pieces ride extra FFTLog rows (D^2 and D^3 kernels) against
-// the templates of get_FPT_kaiser (pt_cfastpt.c), and the Limber linear
-// term subtracts their Limber limit, so they cancel at high l.
-
+// - include_HOD_GX, include_halo_IA: the setters below, whose headers
+//   say what each gate changes.
+// - use_lowrank_DD_GG: the low-rank non-Limber gg engine (default off:
+//   the FKEM path, bit for bit). Method and setter are in
+//   nonlimber/cosmo2D_nonlimber_svd.c. In this file w_gg_tomo dispatches
+//   on it; the Fourier entry C_gg_tomo_ells does too.
+// - use_nonlinear_kaiser_GG: one-loop velocity spectra in the RSD rows
+//   of the non-Limber gg engines (default off: the linear Kaiser terms,
+//   bit for bit). Rows and setter are in nonlimber/cosmo2D_nonlimber.h
+//   and nonlimber/cosmo2D_nonlimber.c; the Limber limit that cancels
+//   them at high l is nl_kaiser_limber below.
 
 
 // ---------------------------------------------------------------------------
 // Runtime switch of include_HOD_GX (bias_interface.cpp
 // init_include_HOD_GX; the likelihoods read the yaml key of the same
-// name). The C_l^gg and C_l^gs interpolation tables key their caches on
-// the flag, so flipping it rebuilds them on the next read. The real-space
-// projections key on nuisance.random_galaxy_bias instead, which
-// init_include_HOD_GX redraws on a flip.
+// name), 0 or 1, 0 by default.
+//
+// With 1, the galaxy probes use halo-model (HOD) galaxy power: gg reads
+// p_gg/p_gm and gs reads p_gm from halo_model/halo.c. These paths are
+// Limber only, with no RSD and no one-loop bias, and gs is NLA only.
+// The gk batch of cmb_data_vector/cosmo2D_cmb.c stops with a message.
+//
+// Cache keys: the C_l^gg and C_l^gs interpolation tables and the
+// real-space w_gammat_tomo and w_gg_tomo key their caches on the flag,
+// so flipping it rebuilds them on the next read. init_include_HOD_GX
+// also redraws nuisance.random_galaxy_bias on a flip, a key of every
+// galaxy-bias consumer.
 // ---------------------------------------------------------------------------
 void set_include_HOD_GX(const int flag)
 {
@@ -150,11 +117,14 @@ void set_include_HOD_GX(const int flag)
     exit(1);
   }
   // the reverse order of the include_HOD_GX = 0 checks in
-  // set_lowrank_DD_GG and set_nonlinear_kaiser_GG: an incompatibility
-  // must be refused whichever flag arrives second. Without this check,
-  // switching HOD galaxies on under a running engine passed, and the
-  // nlk gate of the non-Limber cores then dropped the nonlinear Kaiser
-  // rows from the next data vector without a message.
+  // set_lowrank_DD_GG (nonlimber/cosmo2D_nonlimber_svd.c) and
+  // set_nonlinear_kaiser_GG (nonlimber/cosmo2D_nonlimber.c): an
+  // incompatibility must be refused whichever flag arrives second.
+  //
+  // Without this check, switching HOD galaxies on under a running engine
+  // would let the nlk gate of the non-Limber cores
+  // (nonlimber/cosmo2D_nonlimber_fkem.c) drop the nonlinear Kaiser rows
+  // from the next data vector without a message.
   if (1 == flag && 1 == use_lowrank_DD_GG) {
     log_fatal("include_HOD_GX = 1 requires use_lowrank_DD_GG = 0");
     exit(1);
@@ -169,8 +139,20 @@ void set_include_HOD_GX(const int flag)
 
 // ---------------------------------------------------------------------------
 // Runtime switch of include_halo_IA (IA_interface.cpp
-// init_include_halo_IA; yaml key of the same name). The C_ss and C_gs
-// interpolation tables key their caches on the flag and on
+// init_include_halo_IA; yaml key of the same name), 0 or 1, 0 by default.
+//
+// With 1, the Limber ss and gs engines use the halo-model intrinsic
+// alignments of Fortuna et al. 2021 (the ia_* readers of
+// halo_model/halo_ia.c): the NLA 2-halo term of red centrals times
+// f_rc(a) and the 2-halo window f_2h(k), plus the satellite 1-halo terms.
+//
+// Supported: the NLA model and perturbative-bias galaxies only. The ks
+// engine of cmb_data_vector/cosmo2D_cmb.c, the non-Limber gs of
+// nonlimber/cosmo2D_nonlimber_fkem.c, the scale-cut responses and the
+// scale-cut k window stop with a message.
+//
+// Cache keys: the C_ss and C_gs interpolation tables and the real-space
+// xi_pm_tomo and w_gammat_tomo key their caches on the flag and on
 // nuisance.random_ia_halo.
 // ---------------------------------------------------------------------------
 void set_include_halo_IA(const int flag)
@@ -228,7 +210,9 @@ static inline void nl_kaiser_limber(
   *ttt = D4*(t[1] + 2.0*t[3]);
 }
 
-// refuse a path that has no halo-model IA implementation
+// Refuse a path that has no halo-model IA implementation: with
+// include_halo_IA = 1 it logs the caller's name and ends the process
+// with exit(1); with 0 it returns.
 static void halo_IA_unsupported(const char* where)
 {
   if (1 == include_halo_IA) {
@@ -568,7 +552,9 @@ static const int GS_BIAS_SRC[] = {
 // values fetched per 16 multiply-adds, each Cl[nz] read ntheta/4 times and
 // each Pl[i] read NSIZE/4 times. Each of the 16 sums adds the same products
 // in the same order as the reference loop does for that (nz, i), so the
-// results are bitwise those of the reference.
+// results are bitwise those of the reference. The omp simd reduction
+// clause of the loop permits the compiler to regroup a sum into per-lane
+// partial sums; the bitwise statement holds where it keeps the order.
 //
 // Why 4 x 4: the 16 sums and the 8 fetched values must stay in the CPU's
 // vector registers; a larger group spills them to memory.
@@ -609,6 +595,11 @@ void legendre_sums(
       const int i2  = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
       const int i3  = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
 
+      // Local restrict pointers promise the compiler that these rows do
+      // not overlap. Without them it cannot prove that rows of the
+      // pointer-to-pointer arrays Cl and Pl are distinct inside the
+      // collapse(2) region, and it emits slower code that guards against
+      // aliasing in the loop over l.
       const double* restrict cl0 = Cl[nz];   // C_l of spectra nz .. nz+3
       const double* restrict cl1 = Cl[nz1];
       const double* restrict cl2 = Cl[nz2];
@@ -626,6 +617,9 @@ void legendre_sums(
       double sum20 = 0.0, sum21 = 0.0, sum22 = 0.0, sum23 = 0.0;
       double sum30 = 0.0, sum31 = 0.0, sum32 = 0.0, sum33 = 0.0;
 
+      // omp simd lets the compiler vectorize the loop over l. The
+      // reduction clause gives each listed sum a private copy per SIMD
+      // lane and adds the copies at the end of the loop.
       #pragma omp simd reduction(+:sum00,sum01,sum02,sum03,\
                                    sum10,sum11,sum12,sum13,\
                                    sum20,sum21,sum22,sum23,\
@@ -675,17 +669,23 @@ void legendre_sums(
 //   xim[nz*ntheta + i] = sum_l Glm[i][l] * (Cl_EE[nz][l] - Cl_BB[nz][l])
 //
 // Same idea as legendre_sums (see the note there): the reference loop
-// makes one full pass over l per (nz, i), fetching
-// four values (EE, BB, Gl+, Gl-) for two multiply-adds and recomputing
-// EE + BB and EE - BB for every theta bin. The loop below takes 2 pairs
-// and 4 theta bins in one pass: 12 values fetched per 16 multiply-adds,
-// and EE +- BB computed once per pair. Each sum adds the same products in
-// the same order as the reference, so the results are bitwise identical.
+// makes one full pass over l per (nz, i), fetching four values (EE, BB,
+// Gl+, Gl-) for two multiply-adds and recomputing EE + BB and EE - BB
+// for every theta bin.
+//
+// The loop below takes 2 pairs and 4 theta bins in one pass: 12 values
+// fetched per 16 multiply-adds, and EE +- BB computed once per pair.
+// Each sum adds the same products in the same order as the reference, so
+// the results are bitwise identical where the compiler keeps that order
+// (the regrouping note of legendre_sums).
 //
 // Why 2 x 4: each pair brings two C_l arrays and each theta bin two
 // kernels, so 2 x 4 already holds 16 sums, 12 fetched values and 4
-// temporaries in the vector registers. Measured against 1x4, 2x2 and 4x2
-// at 10 to 55 pairs: the fastest or within noise of it at 4 threads.
+// temporaries in the vector registers.
+//
+// The local restrict pointers and the omp simd reduction follow
+// legendre_sums: no aliasing between the rows, one private copy of each
+// sum per SIMD lane.
 //
 // Thread safety: call outside parallel regions.
 //
@@ -808,10 +808,11 @@ void legendre_sums_xipm(
 // their derivatives P_l' (Pmin, Pmax, dPmin, dPmax) evaluated at the
 // angular bin edges (xmin = cos(theta_min), xmax = cos(theta_max),
 // following set_bin_average in basics.c: the min/max names track the
-// theta edges, so xmin > xmax numerically). This replaces the naive
-// point-evaluation J_0/J_4 Hankel transform with an exact bin average
-// (the closed forms of Friedrich et al. 2021, arXiv:2012.08568, appendix
-// on bin averaging).
+// theta edges, so xmin > xmax numerically).
+//
+// This replaces the naive point-evaluation J_0/J_4 Hankel transform with
+// an exact bin average (the closed forms of Friedrich et al. 2021,
+// arXiv:2012.08568, appendix on bin averaging).
 //
 // The C_l array is filled in two stages:
 //   1. Low-ell (l = 1..LMIN_tab-1): batch quadrature via
@@ -823,11 +824,14 @@ void legendre_sums_xipm(
 // 2 pairs x 4 theta bins per pass over l, SIMD-vectorized via #pragma omp
 // simd with one reduction accumulator per (pair, theta bin, +/-).
 //
-// Cache invalidation:
-// recomputes when cosmology, shear photo-z, IA (including halo IA),
-// redshift distribution, or Ntable settings change. The Gl_pm kernels only
-// depend on angular binning (Ntable.Ntheta, Ntable.LMAX) and are rebuilt
-// when Ntable.random changes.
+// Cache invalidation (the keys of cache[]):
+//   - allocations and Gl_pm kernels (angular binning Ntable.Ntheta and
+//     Ntable.LMAX): Ntable.random and the shear pair count
+//     NSIZE = tomo.shear_Npowerspectra;
+//   - C_l and the Legendre sums: cosmology.random,
+//     nuisance.random_photoz_shear, nuisance.random_ia,
+//     redshift.random_shear, Ntable.random, NSIZE, include_halo_IA and
+//     nuisance.random_ia_halo.
 //
 // Parameters:
 //   pm     - 1 for xi_+, 0 for xi_-
@@ -869,12 +873,15 @@ double xi_pm_tomo(
   // The cache mechanism (every cached function in this file follows it).
   //
   // Each parameter group in structs.h (cosmology, nuisance.*, redshift.*,
-  // Ntable, cmb) carries a uint64 tag named random/random_*. The set_*
-  // functions of the C++ interface (generic_interface) draw a fresh
-  // random uint64 into the tag whenever they change that group. A cached
-  // function keeps the tags it last computed with in a static uint64
-  // cache[] and compares with fdiff2 (plain uint64 inequality): any
-  // mismatch means that group changed after the cached values were built.
+  // Ntable; cmb in cmb_data_vector/structs_cmb.h) carries a uint64 tag
+  // named random/random_*. The set_* functions of the C++ interface
+  // (generic_interface) draw a fresh random uint64 into the tag whenever
+  // they change that group.
+  //
+  // A cached function keeps the tags it last computed with in a static
+  // uint64 cache[] and compares with fdiff2 (plain uint64 inequality):
+  // any mismatch means that group changed after the cached values were
+  // built.
   //
   // Static storage zero-initializes cache[] and the table pointers, so
   // the first call always rebuilds (NULL pointers) and refills.
@@ -1162,9 +1169,10 @@ double xi_pm_tomo(
 //        C_gs_tomo_limber_nointerp_batch
 //     2. High-ell (l = LMIN_tab..LMAX-1): interpolation of the cached
 //        log-spaced table via C_gs_tomo_limber_fill (AVX2 gather)
-//   limber = 0: the non-Limber C_gs_tomo for l < LMAX_NOLIMBER (it already
-//     continues converged pairs with the Limber values), then
-//     C_gs_tomo_limber_fill for l = LMAX_NOLIMBER..LMAX-1
+//   limber = 0: the non-Limber C_gs_tomo (nonlimber/cosmo2D_nonlimber_fkem.c)
+//     for l < LMAX_NOLIMBER (it already continues converged pairs with the
+//     Limber values), then C_gs_tomo_limber_fill for
+//     l = LMAX_NOLIMBER..LMAX-1
 // The data vector selects the path with like.adopt_limber[LIMBER_GS] (yaml key
 // adopt_limber_gs; 1 by default).
 //
@@ -1173,11 +1181,17 @@ double xi_pm_tomo(
 // Only lens-source pairs with redshift overlap contribute (test_zoverlap);
 // non-overlapping pairs return 0.
 //
-// Cache invalidation:
-// recomputes when cosmology, photo-z (shear or clustering),
-// IA (including halo IA), redshift distributions, Ntable, galaxy bias,
-// HOD, the Limber flag or nonlimber_tolerance_gs() change. The
-// flag and the tolerance are part of the cache key so that one process
+// Cache invalidation (the keys of cache[] and the two value keys):
+//   - allocations and the Pl kernel: Ntable.random and the ggl pair
+//     count NSIZE = tomo.ggl_Npowerspectra;
+//   - C_l and the Legendre sums: cosmology.random,
+//     nuisance.random_photoz_shear and random_photoz_clustering,
+//     nuisance.random_ia, redshift.random_shear and random_clustering,
+//     Ntable.random, nuisance.random_galaxy_bias, NSIZE,
+//     tomo.random_ggl (the lens-source pair behind each index),
+//     include_HOD_GX, include_halo_IA, nuisance.random_ia_halo, the
+//     limber flag and nonlimber_tolerance_gs().
+// The flag and the tolerance are part of the key so that one process
 // can switch between the two paths and between tolerances (the
 // projects' tests/data_vector/test_nonlimber_ggl.py and
 // test_nonlimber_tolerance.py do).
@@ -1387,9 +1401,10 @@ double w_gammat_tomo(
     else {
       // Switch-to-Limber tolerance of the non-Limber gs path
       // (nonlimber_tolerance_gs(): 0.01 by default, divided above
-      // accuracy boost 1; init_nonlimber_tolerance).
-      // A pair whose C_l agrees with Limber within it at the last
-      // multipole of a block of 16 takes the Limber values from there.
+      // accuracy boost 1; init_nonlimber_tolerance). A pair whose C_l
+      // agrees with Limber within it at the last multipole of a block of
+      // 16 takes the Limber values from there.
+      //
       // The switch multipole is an integer that moves with the
       // parameters, so a finite-difference derivative can see a step;
       // 0 disables the switch (every pair is non-Limber up to the cap).
@@ -1462,26 +1477,31 @@ double w_gammat_tomo(
 //     1. Low-ell (l = 1..LMIN_tab-1): batch quadrature via
 //        C_gg_tomo_limber_nointerp_batch
 //     2. High-ell (l = LMIN_tab..LMAX-1): C_gg_tomo_limber_fill
-//   limber = 0: non-Limber FFTLog (C_cl_tomo) for l < LMAX_NOLIMBER,
-//     then Limber fill for l >= LMAX_NOLIMBER; with use_lowrank_DD_GG = 1
-//     the low-rank path (C_cl_tomo_lowrank) replaces
-//     C_cl_tomo, with its own cap lowrank_DD_GG_lmax in place of
+//   limber = 0: non-Limber FFTLog (C_cl_tomo,
+//     nonlimber/cosmo2D_nonlimber_fkem.c) for l < LMAX_NOLIMBER, then
+//     Limber fill for l >= LMAX_NOLIMBER; with use_lowrank_DD_GG = 1 the
+//     low-rank path (C_cl_tomo_lowrank, nonlimber/cosmo2D_nonlimber_svd.c)
+//     replaces C_cl_tomo, with its own cap lowrank_DD_GG_lmax in place of
 //     LMAX_NOLIMBER
 // The data vector selects the path with like.adopt_limber[LIMBER_GG] (yaml key
 // adopt_limber_gg; 0 by default in the real-space projects).
 //
 // Only auto-correlations (ni = nj) are supported.
 //
-// Cache invalidation:
-// recomputes when cosmology, clustering photo-z,
-// clustering redshift distribution, Ntable, galaxy bias, HOD, the source
-// n(z) (with magnification it sets the lens range), the limber
-// flag, the low-rank DD settings (flag, nrank, lmax), the nonlinear
-// Kaiser flag or the early-exit tolerance nonlimber_tolerance_gg()
-// change. The flags and the tolerance are part of the cache key so that
-// one process can switch between the paths and get each bitwise back
-// (the projects' tests/data_vector/test_nonlimber_gg.py and
-// test_nonlimber_tolerance.py do).
+// Cache invalidation (the keys of cache[] and the three value keys):
+//   - allocations and the Pl kernel: Ntable.random and the lens pair
+//     count NSIZE = tomo.clustering_Npowerspectra;
+//   - C_l and the Legendre sums: cosmology.random,
+//     nuisance.random_photoz_clustering, redshift.random_clustering,
+//     Ntable.random, nuisance.random_galaxy_bias, redshift.random_shear
+//     (with magnification the source n(z) sets the lens range), NSIZE,
+//     include_HOD_GX, the limber flag, the packed low-rank DD and
+//     nonlinear Kaiser settings (flag, nrank, lmax; Kaiser flag) and the
+//     early-exit tolerance nonlimber_tolerance_gg().
+// The flags and the tolerance are part of the key so that one process
+// can switch between the paths and get each bitwise back (the projects'
+// tests/data_vector/test_nonlimber_gg.py and test_nonlimber_tolerance.py
+// do).
 //
 // Parameters:
 //   nt     - angular bin index (0..Ntable.Ntheta-1)
@@ -1649,13 +1669,14 @@ double w_gg_tomo(
   // the low-rank DD settings, packed collision-free into one 64-bit
   // key: a flip of the flag or either knob must invalidate the cached
   // w_vec, and the round-trip test (flag on, then off, in one process)
-  // must get the FKEM vector back bitwise. Disjoint bit fields, not
-  // decimal multipliers: lmax may reach Ntable.LMAX (~1e5, far past a
-  // 1000-wide decimal slot), so decimal packing would alias settings -
-  // (nrank 9, lmax 1000) and (nrank 8, lmax 2000) pack identically -
-  // and silently serve an out-of-date data vector; lmax < 2^24 and
-  // nrank < 2^16 can never cross their fields. The nonlinear Kaiser
-  // flag takes its own bit above them.
+  // must get the FKEM vector back bitwise.
+  //
+  // Disjoint bit fields, not decimal multipliers: lmax may reach
+  // Ntable.LMAX (~1e5, far past a 1000-wide decimal slot), so decimal
+  // packing would alias settings - (nrank 9, lmax 1000) and (nrank 8,
+  // lmax 2000) pack identically - and silently serve an out-of-date data
+  // vector. lmax < 2^24 and nrank < 2^16 can never cross their fields;
+  // the nonlinear Kaiser flag takes its own bit above them.
   const uint64_t ggdd = ((uint64_t) use_nonlinear_kaiser_GG << 48) |
                         ((uint64_t) use_lowrank_DD_GG << 40) |
                         ((uint64_t) lowrank_DD_GG_nrank << 24) |
@@ -1697,19 +1718,17 @@ double w_gg_tomo(
       // Switch-to-Limber tolerance of the non-Limber gg path
       // (nonlimber_tolerance_gg(): 0.002 by default, divided above
       // accuracy boost 1; init_nonlimber_tolerance).
+      //
       // The per-bin early exit of C_cl_tomo hands the multipoles above
       // its switch point l_s to the Limber table while the exact C_l
-      // still differs from Limber by up to the tolerance. That
-      // difference is real beyond-Limber and RSD power (it scales as
-      // the extended-Limber correction (chi0/sigma_chi)^2/(l + 0.5)^2
-      // of each lens kernel, where chi0 is the comoving distance to
-      // the center of the lens bin and sigma_chi the radial width of
-      // its kernel), so the tolerance bounds a physical
-      // modeling step at l_s, not a numerical one: at 0.01 the step
-      // reaches 0.25-0.96% of C_l at l_s = 32-80 (lsst_y1) and
-      // l_s = 32-112 (des_y3). The default 0.002 keeps the step at the
-      // size of the residual the split itself leaves at l = 149, at
-      // roughly twice the FFTLog cost of 0.01.
+      // still differs from Limber by up to the tolerance.
+      //
+      // That difference is real beyond-Limber and RSD power. It scales
+      // as the extended-Limber correction (chi0/sigma_chi)^2/(l + 0.5)^2
+      // of each lens kernel, with chi0 the comoving distance to the
+      // center of the lens bin and sigma_chi the radial width of its
+      // kernel. So the tolerance bounds a physical modeling step at l_s,
+      // not a numerical one.
       //
       // l_s is a multiple of 16 that moves with the parameters, so a
       // finite-difference derivative whose stencil points straddle a
@@ -1784,31 +1803,12 @@ double w_gg_tomo(
 // ----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-//  create_cosmo_nodes once: chi, G, f_K, hoverh0 at all quadrature nodes
-//                           These are independent of ell and tomo bins.
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Precomputed cosmological quantities at Gauss-Legendre quadrature nodes.
-//
-// The Limber integral for angular power spectra is evaluated as a weighted
-// sum over quadrature points in scale factor a. Each point requires several
-// expensive cosmological functions (comoving distance, growth factor,
-// Hubble rate). Since these depend only on a (not on multipole l or
-// tomographic bin), they can be computed once and reused across all
-// (ell, bin-pair) combinations.
-//
-// This is the core data structure enabling the loop-inversion optimization
-// of the Limber _work engines (ss, gs, gg, gk, ks): instead of recomputing
-// chi(a), D(a), H(a)/H0 inside every per-ell integrand call, the engines
-// evaluate them once at all quadrature nodes and pass flat arrays to the
-// vectorized inner loops.
-//
-// Memory layout: data[CN_NPARAMS][npts], one malloc2d block (each row
-// is padded to a 64-byte cache-line boundary, so consecutive rows are
-// not strictly back to back).
+// The cosmo_nodes of the Limber engines: chi, D, f_K and H/H0 at every
+// quadrature node, independent of l and of the tomographic bins. The
+// struct, its column enum and its memory layout are in cosmo2D.h. The
+// _work engines of this file (ss, gs, gg) read them in their vectorized
+// inner loops, as do the gk and ks engines of
+// cmb_data_vector/cosmo2D_cmb.c.
 // ---------------------------------------------------------------------------
 
 
@@ -1823,6 +1823,10 @@ double w_gg_tomo(
 // ladder, and the probe's multiplier (Ntable.integration_accuracy_ss,
 // _gs, _gg, ...) scales it (malloc_gslint_glfixed_scaled). Both refine
 // the integral while keeping its physical support [amin, amax] fixed.
+//
+// Flat cosmology: the CN_FK column stores the comoving distance chi,
+// which equals the comoving angular diameter distance f_K only for zero
+// curvature. A curved cosmology would need f_K(chi) of cosmo3D.c here.
 //
 // Thread safety: the loop over nodes runs single-threaded, so it safely
 // performs the first (lazy) initialization of the static interpolation
@@ -1890,9 +1894,11 @@ void free_cosmo_nodes(cosmo_nodes* cn) {
 // with sigma_ni = nuisance.photoz[1][1][ni] (stretch) and
 // dz_ni = nuisance.photoz[1][0][ni] (shift): the stretched table edge,
 // padded by one |dz_ni| for either sign of the shift and one more as
-// margin. This is the bound amax_lens (redshift_spline.c) returns for a
-// bin without magnification, written with the same operations in the
-// same order, so the two are the same double: keep them in step. With
+// margin.
+//
+// This is the bound amax_lens (redshift_spline.c) returns for a bin
+// without magnification, written with the same operations in the same
+// order, so the two are the same double: keep them in step. With
 // magnification amax_lens moves past a_nz to the lower edge of the source
 // sample, and a_nz stays the near edge of the padded lens n(z), the
 // support of the density kernel W_gal.
@@ -1918,22 +1924,26 @@ static double amax_lens_nz(const int ni)
 
 // ---------------------------------------------------------------------------
 // Gauss-Legendre nodes of lens bin ni on its Limber range [amin_lens(ni),
-// amax_lens(ni)]: the nodes of the C_gs, C_gg and C_gk Limber integrals,
-// and so of the Limber terms the non-Limber C_cl_tomo and C_gs_tomo
+// amax_lens(ni)]: the nodes of the C_gs and C_gg Limber integrals, of
+// C_gk (cmb_data_vector/cosmo2D_cmb.c), and so of the Limber terms the
+// non-Limber C_cl_tomo and C_gs_tomo (nonlimber/cosmo2D_nonlimber_fkem.c)
 // subtract.
 //
 // Why the range is split. Without magnification the range is the bin's
 // photo-z padded n(z) support, and one rule w covers it. With
 // magnification (gbmag(0, ni) != 0) amax_lens widens the range down to the
 // lower edge of the source sample, because the magnification kernel W_mag
-// has support in front of the lens galaxies. One rule on the widened range
-// spreads its nodes over the whole foreground and leaves fewer on the
-// narrow density kernel W_gal: the density terms then depend on how far
-// the range stretches, and b_mag = 0 against any b_mag != 0 changes the
-// resolution of the density terms, not only the physics. The widened range
-// is therefore split at a_nz = amax_lens_nz(ni), the near edge of the
-// padded n(z) support, into two panels, each a full rule w on its own
-// interval:
+// has support in front of the lens galaxies.
+//
+// One rule on the widened range spreads its nodes over the whole
+// foreground and leaves fewer on the narrow density kernel W_gal. The
+// density terms then depend on how far the range stretches, and b_mag = 0
+// against any b_mag != 0 changes the resolution of the density terms, not
+// only the physics.
+//
+// The widened range is therefore split at a_nz = amax_lens_nz(ni), the
+// near edge of the padded n(z) support, into two panels, each a full rule
+// w on its own interval:
 //
 //   n(z) panel        [amin_lens, a_nz]: node for node the rule of the bin
 //                     without magnification; every density term lives here
@@ -1948,9 +1958,9 @@ static double amax_lens_nz(const int ni)
 // callers allocate w for up to two panels.
 //
 // Nodes 0 .. w->n - 1 are the n(z) panel and the rest the foreground (the
-// layout of the cluster bins in cosmo2D_cluster.c). A Limber sum runs over
-// all cn.npts nodes of its bin, so the consumers need only the count,
-// which is larger for a bin with the foreground panel.
+// layout of the cluster bins in cluster_data_vector/cosmo2D_cluster.c). A
+// Limber sum runs over all cn.npts nodes of its bin, so the consumers need
+// only the count, which is larger for a bin with the foreground panel.
 //
 // One rule over the whole range (create_cosmo_nodes) remains when
 //   - the bin has no magnification: amax_lens = a_nz, nothing to split,
@@ -2044,21 +2054,26 @@ cosmo_nodes create_cosmo_nodes_lens(
 // one-loop IA kernels (tt, ta, ta_dE, mix). The structure is the
 // expanded product
 //   (WK1 - WS1*IA1) * (WK2 - WS2*IA2)
-// with the linear piece IA_i = C1i*PK. In the terms beyond linear
-// order the one-loop spectra stand in the place of PK - they are
-// complete correlators, not factors that multiply PK: C1*bta picks
-// the density-weighted kernels ta_dE and ta, 5*C2 the mixed kernels
-// mixA+mixB and mixEE, and 25*C2*C2 the tidal-tidal kernel tt (the 5
-// and 25 are explained below).
+// with the linear piece IA_i = C1i*PK.
+//
+// In the terms beyond linear order the one-loop spectra stand in the
+// place of PK - they are complete correlators, not factors that multiply
+// PK:
+// - C1*bta picks the density-weighted kernels ta_dE and ta;
+// - 5*C2 picks the mixed kernels mixA+mixB and mixEE;
+// - 25*C2*C2 picks the tidal-tidal kernel tt (the 5 and 25 are
+//   explained below).
 //
 // Where the factors 5 and 25 come from: Blazek et al. 2019
 // (arXiv:1708.09247) define the tidal-torquing amplitude as
 //   C2 = 5 * A2 * Cbar1 * rho_crit * Omega_m^2 / (Omega_m,fid * D(z)^2)
 // while IA_A2_Z1 (IA.c) returns A2 * Omega_m * c1rhocrit_ia / D^2: one
 // power of Omega_m (the DES Y1 scaling of Troxel et al. 2018, noted by
-// Blazek et al. 2019) and the 5 left out. The 5 is applied here instead,
-// one per power of the quadratic field in each correlator: 5*C2 in the
-// terms linear in C2, 25 = 5^2 in the C2*C2 (tt) term.
+// Blazek et al. 2019) and the 5 left out.
+//
+// The 5 is applied here instead, one per power of the quadratic field in
+// each correlator: 5*C2 in the terms linear in C2, 25 = 5^2 in the C2*C2
+// (tt) term.
 //
 // Parameters:
 //   PK     - P_delta(k, a): nonlinear matter power spectrum
@@ -2127,15 +2142,16 @@ static inline double int_for_C_ss_tomo_limber_tatt_EE_core(
 // Pure arithmetic on preloaded scalars for vectorization.
 //
 // BB modes arise only from the IA terms quadratic in the fields (density
-// weighting, bta, and tidal torquing, C2).
-// There is no tree-level BB contribution, so WK does not appear:
+// weighting, bta, and tidal torquing, C2). There is no tree-level BB
+// contribution, so WK does not appear:
 //   BB = WS1*WS2 * (C11*C12*bta1*bta2*ta
 //                    - 5*(C11*bta1*C22 + C12*bta2*C21)*mix
 //                    + 25*C21*C22*tt)
+//
 // For NLA the one-loop kernels (tt, ta, mix) are zero, so BB = 0
-// identically, whatever C2 and bta are.
-// The 5/25 factors are the Blazek et al. 2019 C2 normalization, applied
-// once per power of the quadratic field (see the EE core above).
+// identically, whatever C2 and bta are. The 5/25 factors are the Blazek
+// et al. 2019 C2 normalization, applied once per power of the quadratic
+// field (see the EE core above).
 //
 // Parameters:
 //   PK   - P_delta(k, a): NL MPS (unused but kept for API consistency)
@@ -2198,10 +2214,12 @@ static inline double int_for_C_ss_tomo_limber_tatt_BB_core(
 // returned). Never loop this over (l, ni, nj): call
 // C_ss_tomo_limber_nointerp_ells once and index the result instead.
 //
-// Kept in the API as the exact per-multipole entry point a future
-// non-Limber computation needs (the non-Limber pipelines evaluate the
-// Limber part per integer multipole; C_cl_tomo and C_gs_tomo take it from
-// their batch engines).
+// It is the exact per-multipole entry point a future non-Limber
+// computation needs. The non-Limber pipelines evaluate the Limber part
+// per integer multipole; C_cl_tomo and C_gs_tomo
+// (nonlimber/cosmo2D_nonlimber_fkem.c) take it from their batch engines.
+//
+// The gs and gg point diagnostics below follow the same pattern.
 //
 // Parameters:
 //   l    - multipole moment
@@ -2278,8 +2296,8 @@ double C_ss_tomo_limber_nointerp(
 //   lx     - array of multipole values, length nell
 //            (log-spaced for C_ss_tomo_limber, integer-spaced for batch)
 //   nell   - number of multipole values
-//   NSIZE  - number of tomographic shear power spectra (=
-//   shear_nbin*(shear_nbin+1)/2)
+//   NSIZE  - number of tomographic shear power spectra
+//            (= shear_nbin*(shear_nbin+1)/2)
 //   table  - output array [2][NSIZE][nell]: table[0] = EE, table[1] = BB
 //
 // Returns:
@@ -2299,7 +2317,8 @@ static void C_ss_tomo_limber_work(
   // -----------------------------------------------------------------------
   // halo-model IA (include_halo_IA; Fortuna et al. 2021): the IA leg of
   // each source bin becomes f_rc(a) C1 P_delta f_2h + P_1h,dI and the
-  // IA-IA term f_rc^2 C1 C1' P_delta f_2h + P_1h,II (halo_ia.c readers)
+  // IA-IA term f_rc^2 C1 C1' P_delta f_2h + P_1h,II (the readers of
+  // halo_model/halo_ia.c)
   const int halo_ia = include_halo_IA;
   if (1 == halo_ia && nuisance.IA_MODEL == IA_MODEL_TATT) {
     log_fatal("include_halo_IA supports the NLA model only");
@@ -2319,8 +2338,9 @@ static void C_ss_tomo_limber_work(
     const double gf   = cn->data[CN_GROWFAC][0];
     const double ell  = lx[0] + 0.5;
     if (1 == halo_ia) {
-      // halo_ia.c builds its IA tables in its own OpenMP regions: trigger
-      // them here, before this function's parallel regions
+      // halo_model/halo_ia.c builds its IA tables in its own OpenMP
+      // regions: trigger them here, before this function's parallel
+      // regions
       (void) ia_f_red_central(a);
       (void) ia_p1h_dI(ell/fK, a);
       (void) ia_p1h_II(ell/fK, a);
@@ -2397,11 +2417,12 @@ static void C_ss_tomo_limber_work(
         // Top-of-table clamp (the idiom of every FPTIA/FPTbias LERP
         // read in this file): the table spacing is limTATT[2] =
         // range/FPTIA.N, so the gated k range's top lies up to one
-        // spacing beyond the last node and b can reach FPTIA.N. When
-        // b+1 would step past the table, the read clamps to
-        // idx = N - 2 with dr = 0: it returns the penultimate sample
-        // tab[N - 2] (not the last node tab[N - 1]) instead of
-        // indexing out of bounds.
+        // spacing beyond the last node and cell_idx can reach FPTIA.N.
+        //
+        // When cell_idx + 1 would step past the table, the read clamps
+        // to idx = N - 2 with dr = 0: it returns the penultimate sample
+        // tab[N - 2] (not the last node tab[N - 1]) instead of indexing
+        // out of bounds.
         if (lnk >= limTATT[0] && lnk <= limTATT[1]) {
           const double r = (lnk - limTATT[0]) / limTATT[2];
           const int cell_idx = (int) floor(r);
@@ -2415,14 +2436,17 @@ static void C_ss_tomo_limber_work(
     }
   }
   // -----------------------------------------------------------------------
-  // The k window of the scale cuts (see gg_kwin): one step per (ell,
-  // node) on every 3D spectrum of the integrand - P_delta (KIA[10]) and,
-  // under TATT, the one-loop IA kernels (KIA[0..9]; zero under NLA). The
-  // GG, GI and II terms all multiply these slots, so one step splits them
-  // coherently. The threshold is always the node's own k_max/D(a): shear
-  // has no non-Limber engine, so no core ever asks for the per-bin
-  // threshold (gg_kwin.per_bin) here. In its own loop, so the precompute
-  // above stays as it is without a window.
+  // The k window of the scale cuts (gg_kwin, structs.h): one step per
+  // (ell, node) on every 3D spectrum of the integrand - P_delta (KIA[10])
+  // and, under TATT, the one-loop IA kernels (KIA[0..9]; zero under NLA).
+  //
+  // The GG, GI and II terms all multiply these slots, so one step splits
+  // them coherently. The threshold is always the node's own k_max/D(a):
+  // shear has no non-Limber engine, so no core ever asks for the per-bin
+  // threshold (gg_kwin.per_bin) here.
+  //
+  // The step has its own loop, so the precompute above is the same with
+  // and without a window.
   // -----------------------------------------------------------------------
   if (1 == gg_kwin.active) {
     #pragma omp parallel for collapse(2) schedule(static)
@@ -2463,19 +2487,22 @@ static void C_ss_tomo_limber_work(
 
   // -----------------------------------------------------------------------
   // Main integration loop.
-  // Always uses the TATT core function, which reduces identically to NLA
-  // when the one-loop kernels KIA[0..9] are zero: every C2 and bta term
-  // multiplies one of them, and they keep their zero3d initialization
-  // unless the IA model is TATT.
-  // This avoids the IA model switch inside the loop, so the SIMD reduction
+  //
+  // It always uses the TATT core function, which reduces identically to
+  // NLA when the one-loop kernels KIA[0..9] are zero: every C2 and bta
+  // term multiplies one of them, and they keep their zero3d
+  // initialization unless the IA model is TATT.
+  //
+  // This keeps the IA model switch out of the loop, so the SIMD reduction
   // over quadrature points (p) sees only pure arithmetic - no branches.
-  // The row pointers are hoisted before the p-loop, so the p index
-  // walks each row contiguously (vector loads instead of gathers).
+  // The row pointers are hoisted before the p-loop, so the p index walks
+  // each row contiguously (vector loads instead of gathers).
+  //
   // restrict adds a separate promise: no store through one pointer
   // changes data read through another, so the compiler skips
-  // conservative reload checks. On auto spectra (Z1NZ == Z2NZ) some
-  // rows alias; that stays within the C99 restrict rules because the
-  // aliased rows are const and only read.
+  // conservative reload checks. On auto spectra (Z1NZ == Z2NZ) some rows
+  // alias; that stays within the C99 restrict rules because the aliased
+  // rows are const and only read.
   //
   // Ell prefactor (1812.05995 eqs 74-79): two spin-2 shear fields, each
   // carrying the curved-sky factor sqrt((l-1)*l*(l+1)*(l+2))/(l+0.5)^2,
@@ -2520,12 +2547,12 @@ static void C_ss_tomo_limber_work(
       const double ell_pf = l*(l-1.)*(l+1.)*(l+2.)/ell4;
       double sEE = 0.0, sBB = 0.0;
       if (1 == halo_ia) {
-        /* PHYSICAL DERIVATION & LOGIC FLOW (Fortuna et al. 2021)
-           1. IA leg of bin j: f_rc C1_j P f_2h + P_1h,dI  (red centrals'
-              NLA, windowed, plus the satellites' 1-halo term)
-           2. EE = WK1 WK2 P - WS1 WK2 leg_1 - WS2 WK1 leg_2
-                   + WS1 WS2 (f_rc^2 C1_1 C1_2 P f_2h + P_1h,II)
-           3. BB = 0 (neither term sources B modes)                    */
+        // PHYSICAL DERIVATION & LOGIC FLOW (Fortuna et al. 2021)
+        // 1. IA leg of bin j: f_rc C1_j P f_2h + P_1h,dI  (red centrals'
+        //    NLA, windowed, plus the satellites' 1-halo term)
+        // 2. EE = WK1 WK2 P - WS1 WK2 leg_1 - WS2 WK1 leg_2
+        //         + WS1 WS2 (f_rc^2 C1_1 C1_2 P f_2h + P_1h,II)
+        // 3. BB = 0 (neither term sources B modes)
         const double* restrict PKT  = KHI[0][i];
         const double* restrict P1DI = KHI[1][i];
         const double* restrict P1II = KHI[2][i];
@@ -2731,27 +2758,33 @@ void C_ss_tomo_limber_nointerp_batch(
 // k = (l + 1/2)/chi(a), so dC_ss/dlnk at a given (k, ell) is the per-chi
 // C_ss integrand core/fK^2 evaluated at the single node with
 // chi(a) = (l + 1/2)/k, times |dchi/dlnk| = chi: the per-node amplitude
-// is 1/fK. Equivalently, it is the quadrature's per-a amplitude
-// dchida/fK^2 times |da/dlnk| = fK/dchida - the dchida cancels. There is
-// no quadrature sum here - every (k, ell, tomo pair) output is one core
-// evaluation.
+// is 1/fK.
+//
+// Equivalently, it is the quadrature's per-a amplitude dchida/fK^2 times
+// |da/dlnk| = fK/dchida - the dchida cancels. There is no quadrature sum
+// here: every (k, ell, tomo pair) output is one core evaluation.
 //
 // Same design as C_ss_tomo_limber_work: precompute every expensive
-// quantity per node - the nodes are the nlnk*nell grid points, flattened
-// as p = f*nell + i so each fixed f is one contiguous stretch - then fill
-// every (tomo pair, node) output with the always-TATT cores, which reduce
-// identically to NLA when the KIA kernels stay zero. A node whose scale
-// factor falls outside the source support (a outside (amin, amax)) keeps
-// AMP = 0 and zeroed kernels, so its outputs are exactly 0.
+// quantity per node, then fill every (tomo pair, node) output with the
+// always-TATT cores, which reduce identically to NLA when the KIA
+// kernels stay zero.
 //
-// With normalize = 0 the output is dC_ss/dlnk itself - what the real-space
-// dlnxi machinery needs, since it Legendre-sums dC over ell before
-// normalizing by xi(theta). With normalize = 1 the function also computes
-// C_ss(ell, pair) - the same quadrature machinery as C_ss_tomo_limber_work
-// -and writes dlnC_ss/dlnk = dC/C: one thread team computes the C_ss rows
-// and then fills the dC rows, dividing each one right after filling it,
-// while it is still cache-hot. No separate C_ss batch call, no
-// intermediate dC table, no second pass over the output.
+// - The nodes are the nlnk*nell grid points, flattened as
+//   p = f*nell + i so each fixed f is one contiguous stretch.
+// - A node whose scale factor falls outside the source support (a
+//   outside (amin, amax)) keeps AMP = 0 and zeroed kernels, so its
+//   outputs are exactly 0.
+//
+// With normalize = 0 the output is dC_ss/dlnk itself - what the
+// real-space dlnxi machinery needs, since it Legendre-sums dC over ell
+// before normalizing by xi(theta).
+//
+// With normalize = 1 the function also computes C_ss(ell, pair) - the
+// same quadrature machinery as C_ss_tomo_limber_work - and writes
+// dlnC_ss/dlnk = dC/C. One thread team computes the C_ss rows and then
+// fills the dC rows, dividing each one right after filling it, while it
+// is still cache-hot: no separate C_ss batch call, no intermediate dC
+// table, no second pass over the output.
 //
 // Cache invalidation:
 // none - no static state; every call recomputes
@@ -2974,29 +3007,24 @@ void dC_ss_dlnk_tomo_limber_work(
   // single node p(k, l), and changing variables from a to ln k multiplies
   // the per-a integrand core * (dchida/fK^2) by |da/dlnk| = fK/dchida:
   // the dchida cancels and one power of 1/fK survives (2011.06469 eq 17).
+  //
   // AMP carries that per-node amplitude, with AMP = 0 marking nodes
   // outside the source support. The core functions and their inputs
   // (WC, KIA) are exactly the ones the C_ell sum uses: only the amplitude
   // and the absence of the sum differ.
   //
-  // When normalizing, one thread team does everything: its first loop
+  // When normalizing, one thread team does everything. Its first loop
   // computes the C_ss rows (the quadrature sum below, one row per tomo
-  // pair - C_ss does not depend on k, so each row serves every f), and
-  // after the loop's implicit barrier the same team fills the dC rows and
-  // divides each one to dlnC = dC/C while it is still cache-hot. No
-  // intermediate dC table exists and no pass re-reads the output.
+  // pair - C_ss does not depend on k, so each row serves every f).
+  // After the loop's implicit barrier the same team fills the dC rows and
+  // divides each one to dlnC = dC/C while it is still cache-hot.
   //
-  // Always uses the TATT core function, which reduces identically to NLA
-  // when the one-loop kernels (KIA[0..9], KIAq[0..9]) keep their zero
-  // initialization, i.e. unless the IA model is TATT: every C2 and bta
-  // term multiplies one of them.
-  // This avoids the IA model switch inside the loop, so the SIMD body over
-  // the nell contiguous nodes of each f sees only pure arithmetic.
-  // The row pointers are hoisted before the inner loops, so the inner
-  // index walks each row contiguously (vector loads instead of
-  // gathers); restrict separately promises no aliasing between rows
-  // written and rows read, so the compiler skips conservative reload
-  // checks. Rows that may legally alias are const and only read.
+  // The loop body follows the main loop of C_ss_tomo_limber_work: the
+  // always-TATT cores (the one-loop kernels KIA[0..9] and KIAq[0..9] stay
+  // zero unless the IA model is TATT), row pointers hoisted so the SIMD
+  // body over the nell contiguous nodes of each f reads contiguous rows,
+  // and restrict rows, where the rows that may legally alias are const
+  // and only read.
   // -----------------------------------------------------------------------
   #pragma omp parallel
   {
@@ -3129,11 +3157,26 @@ void dC_ss_dlnk_tomo_limber_work(
 // ---------------------------------------------------------------------------
 // Shared state between C_ss_tomo_limber (which builds the interpolation table)
 // and C_ss_tomo_limber_fill (which reads it to fill Cl arrays at ~100k ell
-// values for real-space correlation functions).
+// values for real-space correlation functions). The gs_ and gg_ structs
+// below do the same for C_gs and C_gg; this comment explains all three.
 //
-// This avoids passing the table through function arguments, since both
-// functions are called independently from different places (C_ss_tomo_limber
-// from direct C_l queries, C_ss_tomo_limber_fill from xi_pm_tomo).
+// Why a batch reader: the real-space projections (xi_pm_tomo,
+// w_gammat_tomo, w_gg_tomo) need C_l at every integer multipole up to
+// Ntable.LMAX ~ 1e5, for every tomographic pair, inside their
+// Legendre/Hankel sums - millions of table reads per likelihood
+// evaluation.
+//
+// Only the vectorized batch reader (the _fill, which runs the interpol1d
+// linear read four multipoles at a time through AVX2 gathers) sustains
+// that rate; calling the builder one multipole at a time would dominate
+// the whole evaluation.
+//
+// Why a struct: the builder and the reader never call each other. The
+// real-space projection calls the builder once to refresh the table and
+// then the reader; the C_ell paths call only the builder. So no argument
+// list connects them: the builder publishes the table pointer and the
+// grid geometry (the ln(ell) limits, spacing and node count) here, and
+// the reader picks them up.
 //
 //   tab     - pointer to the cached table[2][shear_Npowerspectra][nell]
 //             tab[0] = EE, tab[1] = BB (owned by C_ss_tomo_limber's static)
@@ -3152,39 +3195,31 @@ static struct {
 // Shear-shear angular power spectrum C_l^EE or C_l^BB with interpolation.
 //
 // On first call (or when cosmology/nuisance parameters change), builds a
-// log-spaced interpolation table covering l = LMIN_tab..LMAX using
-// C_ss_tomo_limber_work, then caches it for subsequent lookups. Returns
-// the interpolated value at the requested l via interpol1d.
+// log-spaced interpolation table covering
+// l = max(LMIN_tab - 1, 1)..LMAX + 1 using C_ss_tomo_limber_work, then
+// caches it for subsequent lookups.
+// Returns the interpolated value at the requested l via interpol1d.
+//
+// The grid starts one multipole lower than the gs and gg grids, which
+// start at LMIN_tab. Every reader asks for l >= LMIN_tab, so both
+// starts cover the reads; the start sets where the log-spaced nodes
+// fall, so changing it changes the interpolated C_ss.
 //
 // When Ntable.N_ell[NODES_COARSE] is active, the exact quadrature instead
 // runs on the internal coarse grid and the house cubic spline
 // upsamples onto the unchanged N_ell nodes (the strategy block inside
 // explains why this wins).
 //
-// Why the table is shared through the ss_ static struct: the
-// real-space projection (xi_pm_tomo) needs C_l at every integer
-// multipole up to Ntable.LMAX ~ 1e5, for every tomographic pair,
-// inside its Legendre/Hankel sums - millions of table reads per
-// likelihood evaluation. Only the vectorized batch reader
-// (C_ss_tomo_limber_fill, which runs the interpol1d linear read four
-// multipoles at a time through AVX2 gathers) sustains that rate;
-// calling this function one multipole at a time would dominate the
-// whole evaluation.
-//
-// The struct is how the table travels between the two functions.
-// The builder (this function) and the reader (the _fill) never call
-// each other - the real-space projection calls the builder once to
-// refresh the table and then the reader, the C_ell paths call only the
-// builder - so no argument list connects them. Instead the
-// builder publishes the table pointer and the grid geometry (the
-// ln(ell) limits, spacing and node count) in the file-scope struct,
-// and the reader picks them up there.
+// The table travels to C_ss_tomo_limber_fill through the ss_ struct
+// above, whose comment says why.
 //
 // Cache invalidation:
-// recomputes when any of these change:
-//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
-//   redshift.random_shear, Ntable.random, include_halo_IA,
-//   nuisance.random_ia_halo
+//   - allocations, grid and Gauss-Legendre rule: the table is NULL,
+//     Ntable.random or the pair count tomo.shear_Npowerspectra changes;
+//   - values: cosmology.random, nuisance.random_photoz_shear,
+//     nuisance.random_ia, redshift.random_shear, Ntable.random,
+//     include_halo_IA, nuisance.random_ia_halo and
+//     tomo.shear_Npowerspectra.
 //
 // Parameters:
 //   l  - multipole moment (continuous, interpolated from the cached table)
@@ -3272,17 +3307,15 @@ double C_ss_tomo_limber(
     // is used, in the refill block below): every allocation lives
     // here, in the Ntable rebuild block; the per-cosmology refill only
     // fills. The pieces are:
-    //   lxc        - the ncoarse ell nodes, log-spaced over the same
-    //                [lim[0], lim[1]] range as the fine table
-    //   coarse_tab, coarse_curv - the coarse C_ell values and their
-    //   cubic-spline
-    //                coefficients, one row per (EE/BB, bin pair)
-    //   coarse_idx, coarse_offset - for each fine node, the coarse interval it
-    //   falls
-    //                in and its ln(ell) offset from that interval's
-    //                left node: both grids are uniform in ln(ell) with
-    //                shared endpoints, so this is pure grid geometry,
-    //                computed once - no search of any kind at refill
+    // - lxc: the ncoarse ell nodes, log-spaced over the same
+    //   [lim[0], lim[1]] range as the fine table;
+    // - coarse_tab, coarse_curv: the coarse C_ell values and their
+    //   cubic-spline coefficients, one row per (EE/BB, bin pair);
+    // - coarse_idx, coarse_offset: for each fine node, the coarse
+    //   interval it falls in and its ln(ell) offset from that interval's
+    //   left node. Both grids are uniform in ln(ell) with shared
+    //   endpoints, so this is pure grid geometry, computed once - no
+    //   search of any kind at refill.
     if (lxc != NULL) {
       free(lxc);
       lxc = NULL;
@@ -3390,9 +3423,9 @@ double C_ss_tomo_limber(
       //     -> the unchanged dense table
       //     -> the same fast linear reads by every consumer
       //
-      // This is safe because
-      // C_ss is smooth in ln(ell); C_gg keeps the exact grid - its
-      // BAO wiggles would be undersampled (see its header).
+      // This is safe because C_ss is smooth in ln(ell); C_gg keeps the
+      // exact grid - its BAO wiggles would be undersampled (see its
+      // header).
       // ---------------------------------------------------------------
       zero3d(coarse_tab, 2, tomo.shear_Npowerspectra, ncoarse);
 
@@ -3425,9 +3458,9 @@ double C_ss_tomo_limber(
       //   S(x_{j+1}) = y_{j+1}, interpolate the right node
       //     -> b = (y_{j+1} - y_j)/h - h (c_{j+1} + 2 c_j)/3
       //
-      // The polynomial is evaluated in Horner form; coarse_idx/coarse_offset
-      // hold
-      // each fine node's precomputed interval j and offset dx.
+      // The polynomial is evaluated in Horner form; coarse_idx and
+      // coarse_offset hold each fine node's precomputed interval j and
+      // offset dx.
       #pragma omp parallel for collapse(3) schedule(static)
       for (int c=0; c<2; c++) {
         for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
@@ -3592,11 +3625,11 @@ static inline double int_for_C_gs_tomo_limber_bias_oneloop_core(
 // Pure arithmetic on preloaded scalars for SIMD vectorization.
 //
 // Extends the NLA model with tidal torquing (C2), density weighting
-// (BTA) and one-loop IA kernels.
-// The intrinsic alignment field is:
-//   IA = C1*PK + IATATT
+// (BTA) and one-loop IA kernels. The intrinsic alignment field is
+//   IA = C1*PK + IATATT,
 // where IATATT = C1*BTA*(ta_dE1 + ta_dE2) - 5*C2*(mixA + mixB) collects
 // the density-weighted tidal alignment and quadratic tidal torquing terms.
+//
 // The 5 is the Blazek et al. 2019 C2 normalization that IA_A2_Z1 leaves
 // out, one factor per power of the quadratic field (see the ss EE core);
 // gs correlators are linear in C2, so no 25 appears here.
@@ -3666,14 +3699,14 @@ static inline double int_for_C_gs_tomo_limber_tatt_core(
     const double bmag_ell_prefactor
   ) // inline necessary for vectorization
 {
-  // First term: delta_g_D x (delta_kappa + delta_IA)
-  //             Here one-loop bias should only multiply
-  //             linear part of IA (otherwise it is 2-loop)
-  // Second Term: delta_RSD x (delta_kappa + delta_IA) (RSD)
-  // Third Term:  delta_mu  x (delta_kappa + delta_IA) (magnification)
-  // Where galaxy bias shows up? delta_g_D = b(z) x delta_m
-  // For RSD delta_RSD \propto velocity divergence (not galaxy)
-  // For delta_mu - magnification depends on matter
+  // The three terms, each against the source field delta_kappa + delta_IA:
+  // - term_gal: galaxy density delta_g_D = b(z) delta_m. The one-loop
+  //   bias multiplies only the linear part of IA (otherwise it is
+  //   two-loop);
+  // - term_rsd: delta_RSD, proportional to the velocity divergence (no
+  //   galaxy bias);
+  // - term_mag: magnification delta_mu, which traces matter (the
+  //   magnification bias bmag times the convergence, no galaxy bias b1).
   const double IATATT = C1*BTA*(ta_dE1 + ta_dE2) - 5.0*C2*(mixA + mixB);
   const double IA = C1*PK + IATATT;
   const double term_gal = WGAL*b1*(WK*PK - WS*IA) + WGAL*oneloop*(WK - WS*C1);
@@ -3686,17 +3719,15 @@ static inline double int_for_C_gs_tomo_limber_tatt_core(
 // Single-ell galaxy-galaxy lensing C_l: a point diagnostic on the batch
 // engine.
 //
-// Runs one C_gs_tomo_limber_nointerp_ells call at a single multipole and
-// reads one entry, so it pays the whole-tomography batch cost per call
-// (every enumerated lens-source pair is computed even though one number is
-// returned). Never loop this over (l, nl, ns): call
-// C_gs_tomo_limber_nointerp_ells once and index the result instead.
+// The C_ss_tomo_limber_nointerp pattern: one
+// C_gs_tomo_limber_nointerp_ells call at a single multipole, so it pays
+// the whole-tomography batch cost per call. Never loop this over
+// (l, nl, ns): call C_gs_tomo_limber_nointerp_ells once and index the
+// result instead.
 //
-// Kept in the API as the exact per-multipole entry point of the probe (the
-// C_ss_tomo_limber_nointerp pattern): notebooks evaluate single points
-// here, and a per-integer-multipole Limber value is what a non-Limber
-// pipeline consumes (C_gs_tomo backfills from the batch, not from this
-// wrapper).
+// Notebooks evaluate single points here. The non-Limber C_gs_tomo
+// (nonlimber/cosmo2D_nonlimber_fkem.c) backfills from the batch, not
+// from this wrapper.
 //
 // Parameters:
 //   l    - multipole moment
@@ -3771,22 +3802,19 @@ double C_gs_tomo_limber_nointerp(
 //     WC[2] = IA_A1       (linear tidal alignment, C1)
 //     WC[3] = IA_A2       (quadratic tidal alignment, C2)
 //     WC[4] = IA_BTA      (density weighting of tidal field)
-//   gs_kernel[10][clustering_nbin][nell][npts]: power spectrum, RSD, IA and
-//   bias kernels
-//     gs_kernel[0]   = P_delta(k, a)
-//     gs_kernel[1]   = W_RSD(ell, a0, a1, nl) (0 if RSD disabled)
-//     gs_kernel[2..5] = TATT IA kernels (mixA, mixB, ta_dE1, ta_dE2), via
-//     GS_IA_SRC
-//     gs_kernel[6..8] = one-loop bias kernels (d1d2, d1s2, d1p3), via
-//     GS_BIAS_SRC
-//     gs_kernel[9]   = the separable P_lin of the linear term (table_lin)
+//   gs_kernel[10][clustering_nbin][nell][npts]: power spectrum, RSD, IA
+//                                               and bias kernels
+//     gs_kernel[0]    = P_delta(k, a)
+//     gs_kernel[1]    = W_RSD(ell, a0, a1, nl) (0 if RSD disabled)
+//     gs_kernel[2..5] = TATT IA kernels (mixA, mixB, ta_dE1, ta_dE2),
+//                       via GS_IA_SRC
+//     gs_kernel[6..8] = one-loop bias kernels (d1d2, d1s2, d1p3),
+//                       via GS_BIAS_SRC
+//     gs_kernel[9]    = the separable P_lin of the linear term (table_lin)
 //
-// One-loop consistency: the inner loop calls _tatt_core which ensures
-//   - tree-level galaxy (b1*PK) multiplies the full IA (C1*PK + TATT terms)
-//   - one-loop galaxy (bias_oneloop from _bias_oneloop_core) multiplies only
-//   linear IA
-//   (the TATT kernels and the one-loop bias are each already one-loop
-//   order, so their cross terms would be two-loop and are dropped)
+// One-loop consistency: the inner loop calls _tatt_core, whose header
+// states the rule (tree-level galaxy x full IA, one-loop galaxy x linear
+// IA only).
 //
 // Cache invalidation:
 // none here - every input arrives precomputed; the
@@ -3913,8 +3941,9 @@ static void C_gs_tomo_limber_work(
     (void) ZL(0);
     (void) ZS(0);
     if (1 == hod) {
-      // halo.c builds its (a, ln k) tables inside its own OpenMP
-      // regions; trigger them before this function's parallel regions
+      // halo_model/halo.c builds its (a, ln k) tables inside its own
+      // OpenMP regions; trigger them before this function's parallel
+      // regions
       (void) p_gm(ell/fK, a, 0);
     }
     if (1 == halo_ia) {
@@ -4003,7 +4032,8 @@ static void C_gs_tomo_limber_work(
     limbias[2] = (limbias[1] - limbias[0])/FPTbias.N;
   }
 
-  // FKEM pivot per lens bin, as in C_cl_tomo (see the note there);
+  // FKEM pivot per lens bin, as in C_cl_tomo
+  // (nonlimber/cosmo2D_nonlimber_fkem.c, see the note there);
   // COSMO2D_FKEM_PIVOT_Z0 selects the z = 0 anchor instead.
   double apivw[MAX_SIZE_ARRAYS];
   double invgf2w[MAX_SIZE_ARRAYS];
@@ -4097,7 +4127,9 @@ static void C_gs_tomo_limber_work(
           const double ell = lx[i] + 0.5;
           const double k = ell / fK;
           // The second RSD radius can lie beyond the distance table.
-          // As for gg, leave every spectrum at this node zero in that case.
+          // As for gg, leave every spectrum at this node zero in that case
+          // (the check runs only when the RSD branch is on, include_RSD_GS
+          // in cosmo2D.h).
           if (1 == rsd && (ell + 1.0)/k > chi_a_min) {
             continue;
           }
@@ -4147,6 +4179,9 @@ static void C_gs_tomo_limber_work(
             }
           }
           if (1 == nonlinear_bias) {
+            // the inline LERP with the top-of-table clamp of
+            // C_ss_tomo_limber_work; C_gg_tomo_limber_work reads FPTbias
+            // with interpol1d instead (the note there)
             if (lnk >= limbias[0] && lnk <= limbias[1]) {
               const double r = (lnk - limbias[0]) / limbias[2];
               const int cell_idx = (int) floor(r);
@@ -4165,19 +4200,23 @@ static void C_gs_tomo_limber_work(
   }
 
   // -----------------------------------------------------------------------
-  // The k window of the scale cuts (see gg_kwin): one step per (lens bin,
-  // ell, node) on every 3D spectrum of the integrand - P_delta (gs_kernel[0]),
-  // the TATT kernels (gs_kernel[2..5]), the one-loop bias kernels
-  // (gs_kernel[6..8])
-  // and the separable P_lin of the linear term (gs_kernel[9]). Every term of
-  // the
-  // cores (linear bias, RSD, magnification, IA, one-loop bias, the b_K
-  // k^2 P term) multiplies one of these, so the step masks the whole
-  // node; the RSD kernel gs_kernel[1] is a radial weight and keeps its value.
+  // The k window of the scale cuts (gg_kwin, structs.h): one step per
+  // (lens bin, ell, node) on every 3D spectrum of the integrand:
+  // - P_delta (gs_kernel[0]);
+  // - the TATT kernels (gs_kernel[2..5]);
+  // - the one-loop bias kernels (gs_kernel[6..8]);
+  // - the separable P_lin of the linear term (gs_kernel[9]).
+  //
+  // Every term of the cores (linear bias, RSD, magnification, IA,
+  // one-loop bias, the b_K k^2 P term) multiplies one of these, so the
+  // step masks the whole node. The RSD kernel gs_kernel[1] is a radial
+  // weight and keeps its value.
+  //
   // The threshold is the node's own k_max/D(a), or the lens bin's
-  // (gg_kwin.Kbin) when C_gs_tomo_core asks for the Limber terms that
-  // must cancel its FFTLog sum (per_bin = 1). In its own loop, so the
-  // precompute above stays as it is without a window.
+  // (gg_kwin.Kbin) when C_gs_tomo_core (nonlimber/cosmo2D_nonlimber_fkem.c)
+  // asks for the Limber terms that must cancel its FFTLog sum
+  // (per_bin = 1). The step has its own loop, so the precompute above is
+  // the same with and without a window.
   // -----------------------------------------------------------------------
   if (1 == gg_kwin.active) {
     #pragma omp parallel for collapse(3) schedule(static)
@@ -4276,10 +4315,10 @@ static void C_gs_tomo_limber_work(
       const double* restrict b1      = WB[2][ZLNZ];
       const double* restrict bmag    = WB[3][ZLNZ];
 
-      // out_idx = 0: the full model into table; out_idx = 1: the linear term
-      // into
-      // table_lin (PK = the separable P_lin, the one-loop bias and TATT
-      // inputs at zero; no HOD and no halo IA, so always the plain sum)
+      // out_idx = 0: the full model into table; out_idx = 1: the linear
+      // term into table_lin (PK = the separable P_lin, the one-loop bias
+      // and TATT inputs at zero; no HOD and no halo IA, so always the
+      // plain sum)
       for (int out_idx=0; out_idx<2; out_idx++) {
         double** out = (0 == out_idx) ? table : table_lin;
         if (NULL == out) {
@@ -4302,12 +4341,12 @@ static void C_gs_tomo_limber_work(
 
         double sum = 0.0;
         if (0 == out_idx && 1 == hod) {
-          /* PHYSICAL DERIVATION & LOGIC FLOW
-             1. lens leg = W_gal p_gm + W_mag ell_prefactor b_mag P_delta
-                (bias inside p_gm; magnification traces matter)
-             2. source leg = W_kappa - W_source C1           (NLA only)
-             3. C_l^gs = sum_p lens x source x (dchi/da) ell_pf_shear w_p /
-                f_K^2 */
+          // PHYSICAL DERIVATION & LOGIC FLOW
+          // 1. lens leg = W_gal p_gm + W_mag ell_prefactor b_mag P_delta
+          //    (bias inside p_gm; magnification traces matter)
+          // 2. source leg = W_kappa - W_source C1           (NLA only)
+          // 3. C_l^gs = sum_p lens x source x (dchi/da) ell_pf_shear w_p
+          //    / f_K^2
           const double* restrict PGM = KH[0][ZLNZ][i];
           #pragma omp simd reduction(+:sum)
           for (int p = 0; p < npts; p++) {
@@ -4319,13 +4358,13 @@ static void C_gs_tomo_limber_work(
           }
         }
         else if (0 == out_idx && 1 == halo_ia) {
-          /* PHYSICAL DERIVATION & LOGIC FLOW (Fortuna et al. 2021)
-             1. lens leg = WGAL b1 + WMAG ell_pf_mag bmag + WRSD (perturbative)
-             2. source leg = WK P - WS (f_rc C1 P f_2h + P_1h,dI)
-             3. C_l^gs = sum_p [lens x source + WGAL oneloop (WK - WS f_rc
-                C1)] (dchi/da) ell_pf_shear w_p / f_K^2 - the one-loop bias
-                   meets
-                the tree-level IA only, as in the NLA case               */
+          // PHYSICAL DERIVATION & LOGIC FLOW (Fortuna et al. 2021)
+          // 1. lens leg = WGAL b1 + WMAG ell_pf_mag bmag + WRSD
+          //    (perturbative)
+          // 2. source leg = WK P - WS (f_rc C1 P f_2h + P_1h,dI)
+          // 3. C_l^gs = sum_p [lens x source + WGAL oneloop (WK - WS f_rc C1)]
+          //    (dchi/da) ell_pf_shear w_p / f_K^2 - the one-loop bias meets
+          //    the tree-level IA only, as in the NLA case
           const double* restrict PKT  = KHI[0][ZLNZ][i];
           const double* restrict P1DI = KHI[1][ZLNZ][i];
           const double* restrict frc  = FRC[ZLNZ];
@@ -4408,9 +4447,10 @@ static void C_gs_tomo_limber_work(
 // With both, one pass shares the nodes, the weights and the RSD kernel
 // between them (see C_gs_tomo_limber_work), bitwise two separate calls.
 //
-// Example: w_gammat_tomo with like.adopt_limber[LIMBER_GS] = 0 calls C_gs_tomo,
-// which calls this function once with ells = 0, 1, ..., 149 and both
-// outputs to get both Limber terms of the non-Limber split at once.
+// Example: w_gammat_tomo with like.adopt_limber[LIMBER_GS] = 0 calls
+// C_gs_tomo (nonlimber/cosmo2D_nonlimber_fkem.c), which calls this
+// function once with ells = 0, 1, ..., 149 and both outputs to get both
+// Limber terms of the non-Limber split at once.
 //
 // Cache invalidation:
 // the static Gauss-Legendre table w, whose size is selected by
@@ -4631,7 +4671,8 @@ void C_gs_tomo_limber_nointerp_batch(
 // ---------------------------------------------------------------------------
 // Shared state between C_gs_tomo_limber (which builds the interpolation table)
 // and C_gs_tomo_limber_fill (which reads it to fill Cl arrays at ~100k ell
-// values for real-space correlation functions).
+// values for real-space correlation functions). Why a struct and a batch
+// reader: the comment of the ss_ struct.
 //
 //   tab     - pointer to the cached table[ggl_Npowerspectra][nell]
 //             (owned by C_gs_tomo_limber's static)
@@ -4659,39 +4700,25 @@ static struct {
 // When Ntable.N_ell[NODES_COARSE] is active, the exact quadrature instead
 // runs on the internal coarse grid and the house cubic spline
 // upsamples onto the unchanged N_ell nodes (the strategy block inside
-// explains why this wins).
+// explains why this wins; the coarse grid is the one of
+// C_ss_tomo_limber).
 //
-// Why the table is shared through the gs_ static struct: the
-// real-space projection (w_gammat_tomo) needs C_l at every integer
-// multipole up to Ntable.LMAX ~ 1e5, for every tomographic pair,
-// inside its Legendre/Hankel sums - millions of table reads per
-// likelihood evaluation. Only the vectorized batch reader
-// (C_gs_tomo_limber_fill, which runs the interpol1d linear read four
-// multipoles at a time through AVX2 gathers) sustains that rate;
-// calling this function one multipole at a time would dominate the
-// whole evaluation.
-//
-// The struct is how the table travels between the two functions.
-// The builder (this function) and the reader (the _fill) never call
-// each other - the real-space projection calls the builder once to
-// refresh the table and then the reader, the C_ell paths call only the
-// builder - so no argument list connects them. Instead the
-// builder publishes the table pointer and the grid geometry (the
-// ln(ell) limits, spacing and node count) in the file-scope struct,
-// and the reader picks them up there.
+// The table travels to C_gs_tomo_limber_fill through the gs_ struct
+// above (why: the comment of the ss_ struct).
 //
 // Only lens-source pairs with redshift overlap contribute (test_zoverlap).
 //
 // Cache invalidation:
-// the static table, grid limits, Gauss-Legendre table (ladder order times
-// Ntable.integration_accuracy_gs)
-// and ell arrays rebuild when the table is NULL or Ntable.random changes;
-// the values refill when any of these change:
-//   cosmology.random, nuisance.random_photoz_shear,
-//   nuisance.random_photoz_clustering, nuisance.random_ia,
-//   redshift.random_shear, redshift.random_clustering,
-//   Ntable.random, nuisance.random_galaxy_bias, include_HOD_GX,
-//   include_halo_IA, nuisance.random_ia_halo
+//   - allocations, grid limits, Gauss-Legendre rule (ladder order times
+//     Ntable.integration_accuracy_gs) and ell arrays: the table is NULL,
+//     Ntable.random or the pair count tomo.ggl_Npowerspectra changes;
+//   - values: cosmology.random, nuisance.random_photoz_shear,
+//     nuisance.random_photoz_clustering, nuisance.random_ia,
+//     redshift.random_shear, redshift.random_clustering,
+//     Ntable.random, nuisance.random_galaxy_bias, include_HOD_GX,
+//     include_halo_IA, nuisance.random_ia_halo,
+//     tomo.ggl_Npowerspectra and tomo.random_ggl (the lens-source pair
+//     behind each row).
 //
 // Parameters:
 //   l  - multipole moment (continuous; outside the grid the lookup warns
@@ -4808,25 +4835,11 @@ double C_gs_tomo_limber(
       ell_pf_shear[i] = (tmp > 0) ? sqrt(tmp)/(ell*ell) : 0.0;
     }
 
-    // Coarse-grid workspace (the strategy is explained where the grid
-    // is used, in the refill block below): every allocation lives
-    // here, in the Ntable rebuild block; the per-cosmology refill only
-    // fills. The pieces are:
-    //   lxc, coarse_pf_mag, coarse_pf_shear - the ncoarse ell nodes, log-spaced
-    //   over the
-    //                same [lim[0], lim[1]] range as the fine table,
-    //                and their curved-sky prefactors: the same
-    //                formulas tabulated for the fine grid above,
-    //                evaluated on the coarse nodes
-    //   coarse_tab, coarse_curv - the coarse C_ell values and their
-    //   cubic-spline
-    //                coefficients, one row per (lens, source) pair
-    //   coarse_idx, coarse_offset - for each fine node, the coarse interval it
-    //   falls
-    //                in and its ln(ell) offset from that interval's
-    //                left node: both grids are uniform in ln(ell) with
-    //                shared endpoints, so this is pure grid geometry,
-    //                computed once - no search of any kind at refill
+    // Coarse-grid workspace: the pieces of C_ss_tomo_limber, allocated
+    // here in the Ntable rebuild block (the refill only fills), with one
+    // coarse_tab and coarse_curv row per (lens, source) pair. gs adds
+    // coarse_pf_mag and coarse_pf_shear: the curved-sky prefactors above,
+    // evaluated on the coarse nodes lxc.
     if (lxc != NULL) {
       free(lxc);
       lxc = NULL;
@@ -4876,25 +4889,9 @@ double C_gs_tomo_limber(
       }
       coarse_offset = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
-        // Where does fine node i sit on the coarse grid? Both grids
-        // run over the same [lim[0], lim[1]] in ln(ell), so the map
-        // is pure arithmetic:
-        //
-        //   fine node i -> ln(ell) = lim[0] + i*lim[2]
-        //               -> r = i*lim[2]/dlnc   (coarse spacings in)
-        //               -> j = (int) r         (interval's left node)
-        //               -> coarse_offset = (r - j)*dlnc (offset inside it)
-        //
-        // The spline evaluates on interval [j, j+1], so the largest
-        // legal j is ncoarse-2, the left node of the last interval.
-        //
-        // Why the clamp: at the shared top endpoint, i*lim[2] and
-        // (ncoarse-1)*dlnc are two floating-point roundings of the
-        // same length lim[1] - lim[0]. r can therefore land one ulp
-        // above ncoarse-1 and truncate to j = ncoarse-1 - one past
-        // the last interval. The clamp moves that node back onto the
-        // last interval, where it evaluates at (at most one ulp
-        // past) the interval's right endpoint.
+        // fine node i -> coarse interval j and its ln(ell) offset; the
+        // map and the clamp to j <= ncoarse - 2 are explained at the same
+        // loop in C_ss_tomo_limber
         const double r = (double) i * lim[2] / dlnc;
         int j = (int) r;
         if (j > ncoarse - 2) {
@@ -4933,33 +4930,12 @@ double C_gs_tomo_limber(
 
     if (ncoarse > 0) {
       // ---------------------------------------------------------------
-      // The internal coarse grid: general strategy.
-      //
-      // The real-space projections (w_gammat_tomo, via the shared gs_
-      // struct and C_gs_tomo_limber_fill) read this table at every
-      // integer ell up to Ntable.LMAX inside their Legendre
-      // sums. At that call rate only the optimized, vectorized linear
-      // read is affordable: a cubic-spline lookup per ell would
-      // dominate the whole evaluation.
-      //
-      // A linear read, however, is only accurate on a dense table -
-      // and each dense-table node costs one exact Limber
-      // quadrature, which is the expensive part.
-      //
-      // The coarse grid splits the difference: a cubic spline carries
-      // far more accuracy per node than a linear segment, so the
-      // expensive quadratures run on few nodes and a cheap cubic
-      // upsampling fills the dense table:
-      //
-      //   exact Limber quadrature on ncoarse nodes
-      //     -> spline_coeffs_uniform: one tridiagonal solve per row
-      //     -> Horner evaluation at the precomputed fine offsets
-      //     -> the unchanged dense table
-      //     -> the same fast linear reads by every consumer
-      //
-      // This is safe because
-      // C_gs is smooth in ln(ell); C_gg keeps the exact grid - its
-      // BAO wiggles would be undersampled (see its header).
+      // The internal coarse grid: the strategy of C_ss_tomo_limber
+      // (exact quadratures on ncoarse nodes, a cubic spline upsampled
+      // onto the unchanged dense table that w_gammat_tomo reads through
+      // the gs_ struct). It is safe because C_gs is smooth in ln(ell);
+      // C_gg keeps the exact grid - its BAO wiggles would be
+      // undersampled (see its header).
       // ---------------------------------------------------------------
       zero2d(coarse_tab, tomo.ggl_Npowerspectra, ncoarse);
 
@@ -4973,26 +4949,10 @@ double C_gs_tomo_limber(
         spline_coeffs_uniform(coarse_tab[nz], ncoarse, coarse_step,
             coarse_curv[nz]);
       }
-      // Upsampling. On interval [x_j, x_j + h] the house spline
-      // (spline_coeffs_uniform) is the cubic
-      //
-      //   S(x_j + dx) = y_j + b dx + c_j dx^2 + d dx^3
-      //
-      // where c is the coefficient array the tridiagonal solve above
-      // produced: the spline's second derivative / 2, with natural
-      // boundaries c_0 = c_{n-1} = 0.
-      //
-      // The other two coefficients follow from two conditions:
-      //
-      //   S'' runs linearly from 2 c_j to 2 c_{j+1}
-      //     -> d = (c_{j+1} - c_j) / (3 h)
-      //
-      //   S(x_{j+1}) = y_{j+1}, interpolate the right node
-      //     -> b = (y_{j+1} - y_j)/h - h (c_{j+1} + 2 c_j)/3
-      //
-      // The polynomial is evaluated in Horner form; coarse_idx/coarse_offset
-      // hold
-      // each fine node's precomputed interval j and offset dx.
+      // Upsampling: the cubic S(x_j + dx) = y_j + b dx + c_j dx^2 + d dx^3
+      // of the house spline in Horner form, with b and d derived in
+      // C_ss_tomo_limber, at each fine node's precomputed interval j and
+      // offset dx (coarse_idx, coarse_offset).
       #pragma omp parallel for collapse(2) schedule(static)
       for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
         for (int i=0; i<nell; i++) {
@@ -5108,17 +5068,15 @@ void C_gs_tomo_limber_fill(
 // Single-ell galaxy clustering C_l with the linear-spectrum switch: a point
 // diagnostic on the batch engine.
 //
-// Runs one C_gg_tomo_limber_linpsopt_nointerp_ells call at a single
-// multipole and reads one entry, so it pays the whole-tomography batch cost
-// per call (every lens bin is computed even though one number is returned).
-// Never loop this over (l, ni): call the batch once and index the result
-// instead.
+// The C_ss_tomo_limber_nointerp pattern: one
+// C_gg_tomo_limber_linpsopt_nointerp_ells call at a single multipole, so
+// it pays the whole-tomography batch cost per call. Never loop this over
+// (l, ni): call the batch once and index the result instead.
 //
-// Kept in the API as the exact per-multipole entry point of the probe (the
-// C_ss_tomo_limber_nointerp pattern): notebooks evaluate single points
-// here, and validation scripts compare the two use_linear_ps contents at
-// one multipole (C_cl_tomo backfills from the batch, not from this
-// wrapper).
+// Notebooks evaluate single points here, and validation scripts compare
+// the two use_linear_ps contents at one multipole. The non-Limber
+// C_cl_tomo (nonlimber/cosmo2D_nonlimber_fkem.c) backfills from the
+// batch, not from this wrapper.
 //
 // Parameters:
 //   l             - multipole moment
@@ -5189,24 +5147,26 @@ double C_gg_tomo_limber_nointerp(
 
 // ---------------------------------------------------------------------------
 // Batched galaxy-clustering Limber C_l^gg (auto spectra, ni = nj): the core
-// of the gg batch API. Callers: the interpolation table of C_gg_tomo_limber,
-// the low-ell loop of w_gg_tomo (through C_gg_tomo_limber_nointerp_batch),
-// the two Limber terms of the non-Limber C_cl_tomo, the Fourier-space data
-// vectors, and the notebook wrapper C_gg_tomo_limber_cpp.
+// of the gg batch API. Callers:
+// - the interpolation table of C_gg_tomo_limber;
+// - the low-ell loop of w_gg_tomo (through C_gg_tomo_limber_nointerp_batch);
+// - the two Limber terms of the non-Limber C_cl_tomo
+//   (nonlimber/cosmo2D_nonlimber_fkem.c);
+// - the Fourier-space data vectors and the notebook wrapper
+//   C_gg_tomo_limber_cpp.
 //
 // Computes, for every lens bin and every multipole in lx,
 //
-//   C_l = SUM_p wt_p * mask_p * [ (WGAL*b1 + WMAG*ell_pf_mag*bmag + WRSD)^2 *
-//   PK
-//                                 + oneloop + ct ] * (dchi/da) / fK^2
+//   C_l = SUM_p wt_p * mask_p
+//         * [ (WGAL*b1 + WMAG*ell_pf_mag*bmag + WRSD)^2 * PK
+//             + oneloop + ct ] * (dchi/da) / fK^2
 //
 // over the Gauss-Legendre nodes p of the bin (cn_all[bin], cn_all[bin].npts
 // of them; the count may differ between bins), with
 //   WGAL    = W_gal(a, bin) = n_i(z) dz/dchi = n_i(z) H/H0, the radial
 //             density kernel, and WMAG = W_mag the magnification kernel
 //             (radial_weights.c; chi in c/H0 units)
-//   ell_pf_mag      = l (l+1) / (l + 1/2)^2           (magnification ell
-//   prefactor)
+//   ell_pf_mag = l (l+1) / (l + 1/2)^2, the magnification ell prefactor
 //   PK      = P_delta(k, a) for table, or (D(a)/D(a_piv))^2 *
 //             P_lin(k, a_piv) per lens bin for the linear term table_lin,
 //             at the Limber wavenumber k = (l + 1/2)/fK
@@ -5221,17 +5181,18 @@ double C_gg_tomo_limber_nointerp(
 //             in table_lin; the DD outputs never carry it
 //   mask_p  = 0 where the RSD kernel would reach beyond chi(limits.a_min)
 //             (chi_1 > chi(a_min)), 1 elsewhere.
-// With a nonzero selection coefficient (has_selection_galaxies), b1
+//
+// With a nonzero selection coefficient A_sel (has_selection_galaxies), b1
 // becomes b1 - A_sel/3 in WGAL*b1 (the DD outputs included) and WRSD
 // becomes W_RSD + A_sel W_RSD_unit; the one-loop terms keep b1.
+//
 // The scalar C_gg_tomo_limber_linpsopt_nointerp reads one entry of one
 // batch call, so scalar and batch agree exactly by construction.
 //
 // The functions of the node alone (W_gal, W_mag, b1, bmag, b2, bs2, b3,
 // bK) are evaluated once per node, and only P(k,a), W_RSD and the one-loop
 // tables once per (node, ell); the sum over nodes is a vectorized loop.
-// W_RSD and P_delta dominate the cost (lsst_y1, 1750 ells x 5 bins, one
-// thread: 33 ms).
+// W_RSD and P_delta dominate the cost.
 //
 // Memory layout (npts = npts_max, the largest node count over the bins;
 // the precompute loops skip a bin's padding nodes and its sum never reads
@@ -5262,49 +5223,54 @@ double C_gg_tomo_limber_nointerp(
 //   table         - output [clustering_nbin][nell], the full model
 //                   (NULL: not computed)
 //   table_lin     - output [clustering_nbin][nell], the subtraction
-//                   template the non-Limber splice subtracts
-//                   (C_cl_tomo): the separable linear spectrum, no
-//                   one-loop galaxy bias. Its content follows the
-//                   flags: it carries the counterterm ct when alpha_2
-//                   is on, and the Limber limit of the loop velocity
-//                   rows when use_nonlinear_kaiser_GG is on (the nlk
-//                   gate below) - always exactly what the FFTLog term
-//                   carries, so the pair cancels at high l (NULL: not
-//                   computed)
+//                   template of the non-Limber splice (C_cl_tomo): the
+//                   separable linear spectrum, no one-loop galaxy bias
+//                   (NULL: not computed). Content: below.
 //   table_dd      - output [clustering_nbin][nell], the density-density
-//                   part of the full model alone: W_dd = W_gal*b1 against
-//                   P_delta plus the one-loop bias terms, no
-//                   magnification, no RSD (NULL: not computed); its
-//                   one-loop templates keep their low-k constants (no
-//                   sigma4 subtraction), to match the low-rank
-//                   factorization (C_gg_lowrank_decomp_work) - so it
-//                   differs from the density part of table by that
-//                   constant (the DD branch below writes out the sign)
+//                   part of the full model alone (NULL: not computed).
+//                   Content: below.
 //   table_dd_lin  - output [clustering_nbin][nell], the density-density
 //                   part of the linear term: W_dd against the separable
 //                   linear spectrum, b1 only (NULL: not computed)
 //
+// table_lin follows the flags: it carries the counterterm ct when
+// alpha_2 is on, and the Limber limit of the loop velocity rows when
+// use_nonlinear_kaiser_GG is on (the nlk gate below). It is always
+// exactly what the FFTLog term carries, so the pair cancels at high l.
+//
+// table_dd is W_dd = W_gal*b1 against P_delta plus the one-loop bias
+// terms, with no magnification and no RSD. Its one-loop templates keep
+// their low-k constants (no sigma4 subtraction), to match the low-rank
+// factorization (C_gg_lowrank_decomp_work,
+// nonlimber/cosmo2D_nonlimber_svd.c). So it differs from the density
+// part of table by that constant (the DD branch below writes out the
+// sign).
+//
 // Why one call can fill several: the non-Limber split needs every term
-// at the same multipoles, and they differ only in PK, in the one-loop
+// at the same multipoles. They differ only in PK, in the one-loop
 // galaxy-bias templates (which only the full and DD outputs carry; the
-// enabled counterterm and velocity-loop pieces of the ledger above
-// ride separate sums below) and in which kernel rows the
-// squared weight keeps. The nodes, the radial weights and the RSD kernel
-// with its mask - the a_chi and W_RSD lookups that dominate the cost -
-// are computed once and summed once per requested output. Each output's
-// sum is the same code it would be alone, so filling several at once is
-// bitwise the separate calls.
+// enabled counterterm and velocity-loop pieces of the ledger above ride
+// separate sums below) and in which kernel rows the squared weight
+// keeps.
+//
+// The nodes, the radial weights and the RSD kernel with its mask - the
+// a_chi and W_RSD lookups that dominate the cost - are computed once and
+// summed once per requested output. Each output's sum is the same code
+// it would be alone, so filling several at once is bitwise the separate
+// calls.
 //
 // Why the DD outputs live here and not in a separate quadrature: the
-// integrand squares the summed kernel (W_gal*b1 + W_mag*ell_pf_mag*bmag +
-// W_RSD),
-// so the rows mix - the density-density part of C_l cannot be read off
-// the full output after the fact. The low-rank non-Limber split
-// (C_cl_tomo_lowrank) replaces only that DD part and must subtract it
-// with the same nodes, the same mask and the same summation order as the
-// full term, or the four-term combination stops cancelling at high l at
-// machine precision. A caller that passes NULL for both DD outputs
-// skips every DD branch and gets the plain full-plus-linear fill.
+// integrand squares the summed kernel (W_gal*b1 + W_mag*ell_pf_mag*bmag
+// + W_RSD), so the rows mix - the density-density part of C_l cannot be
+// read off the full output after the fact.
+//
+// The low-rank non-Limber split (C_cl_tomo_lowrank,
+// nonlimber/cosmo2D_nonlimber_svd.c) replaces only that DD part. It must
+// subtract it with the same nodes, the same mask and the same summation
+// order as the full term, or the four-term combination stops cancelling
+// at high l at machine precision. A caller that passes NULL for both DD
+// outputs skips every DD branch and gets the plain full-plus-linear
+// fill.
 //
 // Returns:
 //   nothing; the results are written into the non-NULL outputs
@@ -5325,7 +5291,7 @@ static void C_gg_tomo_limber_work(
   // HOD mode (include_HOD_GX = 1): the galaxies are the halo-model
   // occupation field, so the density weight is W_gal alone
   // (n_i(z) H/H0; no bias factor - the bias lives inside
-  // the HOD spectra) and the power comes from halo.c:
+  // the HOD spectra) and the power comes from halo_model/halo.c:
   //
   //   density-density         W_gal^2                  p_gg(k, a, zl, zl)
   //   density-magnification   2 W_gal W_mag ell_pf_mag b_mag   p_gm(k, a, zl)
@@ -5407,8 +5373,8 @@ static void C_gg_tomo_limber_work(
     (void) gb1(0.1, 0);
     (void) gbmag(0.1, 0);
     if (1 == hod) {
-      // halo.c builds its (a, ln k) tables inside its own OpenMP
-      // regions; trigger the builds here, before this function's
+      // halo_model/halo.c builds its (a, ln k) tables inside its own
+      // OpenMP regions; trigger the builds here, before this function's
       // parallel regions (one call fills every lens bin)
       (void) p_gg(ell/fK, a, 0, 0);
       (void) p_gm(ell/fK, a, 0);
@@ -5475,7 +5441,8 @@ static void C_gg_tomo_limber_work(
                                nbin, nell, npts_max);
   }
 
-  // FKEM pivot per lens bin, as in C_cl_tomo (see the note there);
+  // FKEM pivot per lens bin, as in C_cl_tomo
+  // (nonlimber/cosmo2D_nonlimber_fkem.c, see the note there);
   // COSMO2D_FKEM_PIVOT_Z0 selects the z = 0 anchor instead.
   double apivw[MAX_SIZE_ARRAYS];
   double invgf2w[MAX_SIZE_ARRAYS];
@@ -5579,14 +5546,14 @@ static void C_gg_tomo_limber_work(
     //
     // schedule(dynamic): the iterations cost very different amounts - a
     // padding node returns at once, a node the RSD mask drops skips
-    // a_chi and W_RSD, a full node pays for all of them - so a static
-    // split leaves threads idle at this loop's barrier (~4% of all cycles
-    // of a des_cluster 6x2pt+N evaluation), and one thread preempted by
-    // another process stalls the whole team.
+    // a_chi and W_RSD, a full node pays for all of them. A static split
+    // leaves threads idle at this loop's barrier, and one thread
+    // preempted by another process stalls the whole team.
+    //
     // Each iteration writes only its own (bin, ell, node) slots, so the
     // order the chunks run in cannot change a bit of the result. A chunk
-    // of 128 iterations is ~50 us of work, far above the cost of taking
-    // it from the shared counter.
+    // of 128 iterations keeps the cost of taking it from the shared
+    // counter small against its work.
     // -----------------------------------------------------------------------
     #pragma omp for collapse(3) schedule(dynamic, 128)
     for (int zl=0; zl<nbin; zl++) {
@@ -5631,7 +5598,7 @@ static void C_gg_tomo_limber_work(
           if (1 == gg_kwin.active) {
             // the k window rides the node mask, which every non-HOD sum
             // below multiplies: the node threshold k_max/D(a), or the
-            // bin's own inside a non-Limber core (see gg_kwin)
+            // bin's own inside a non-Limber core (gg_kwin, structs.h)
             const double K = (1 == gg_kwin.per_bin) ?
                              gg_kwin.Kbin[zl] :
                              gg_kwin.kmax/cn->data[CN_GROWFAC][p];
@@ -5657,6 +5624,13 @@ static void C_gg_tomo_limber_work(
             // exactly these limits renormalizes the operators so every
             // one-loop correlator vanishes at large scales instead of
             // adding a constant, shot-noise-like power.
+            //
+            // These reads use interpol1d, where C_ss and C_gs use the
+            // inline LERP with the top-of-table clamp. Inside the gated
+            // range the two agree except in the top cell,
+            // r = (lnk - lb[0])/lb[2] in [N - 1, N]: there interpol1d
+            // returns tab[N - 1] and the clamp tab[N - 2]. Switching one
+            // read to the other changes that spectrum in the top cell.
             KB[0][zl][i][p] = in ?
               interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
                          lb[0], lb[1], lb[2], lnk) : 0.0;
@@ -5711,20 +5685,21 @@ static void C_gg_tomo_limber_work(
       // b1 either way)
       const double* restrict b1_eff    = (1 == sel) ? WB[4][zl] : WB[2][zl];
 
-      // out_idx = 0: the full model into table (PK = P_delta);
-      // out_idx = 1: the linear term into table_lin (PK = the separable P_lin;
-      //        no HOD and no one-loop galaxy bias, so its base is the
-      //        plain sum - the enabled counterterm and velocity-loop
-      //        additions follow in their own sums below);
-      // out_idx = 2: the DD part of the full model into table_dd (PK =
-      //        P_delta, kernel W_gal*b1 alone, one-loop terms kept);
-      // out_idx = 3: the DD part of the linear term into table_dd_lin (PK =
-      //        the separable P_lin, kernel W_gal*b1 alone).
-      // The DD sums keep the RSD reach mask of the full sums: the pair
-      // (full - DD) must recover the magnification and RSD rows plus
-      // the intended density residual (the constant of the DD branch
-      // below) and nothing else, so both sides drop the same masked
-      // nodes.
+      // The four outputs:
+      // - out_idx = 0: the full model into table (PK = P_delta);
+      // - out_idx = 1: the linear term into table_lin (PK = the separable
+      //   P_lin; no HOD and no one-loop galaxy bias, so its base is the
+      //   plain sum - the enabled counterterm and velocity-loop additions
+      //   follow in their own sums below);
+      // - out_idx = 2: the DD part of the full model into table_dd
+      //   (PK = P_delta, kernel W_gal*b1 alone, one-loop terms kept);
+      // - out_idx = 3: the DD part of the linear term into table_dd_lin
+      //   (PK = the separable P_lin, kernel W_gal*b1 alone).
+      //
+      // The DD sums keep the RSD reach mask of the full sums. The pair
+      // (full - DD) must recover the magnification and RSD rows plus the
+      // intended density residual (the constant of the DD branch below)
+      // and nothing else, so both sides drop the same masked nodes.
       for (int out_idx=0; out_idx<4; out_idx++) {
         double** out = (0 == out_idx) ? table :
                        (1 == out_idx) ? table_lin :
@@ -5737,12 +5712,12 @@ static void C_gg_tomo_limber_work(
 
         double sum = 0.0;
         if (0 == out_idx && 1 == hod) {
-          /* PHYSICAL DERIVATION & LOGIC FLOW
-             1. galaxy density weight  W_d = W_gal    (no bias factor)
-             2. magnification weight   W_m = W_mag ell_prefactor b_mag
-             3. Limber sum over the nodes p:
-                C_l^gg += [W_d^2 p_gg + 2 W_d W_m p_gm + W_m^2 P_delta]
-                          (dchi/da) w_p / f_K^2                          */
+          // PHYSICAL DERIVATION & LOGIC FLOW
+          // 1. galaxy density weight  W_d = W_gal    (no bias factor)
+          // 2. magnification weight   W_m = W_mag ell_prefactor b_mag
+          // 3. Limber sum over the nodes p:
+          //    C_l^gg += [W_d^2 p_gg + 2 W_d W_m p_gm + W_m^2 P_delta]
+          //              (dchi/da) w_p / f_K^2
           const double* restrict PGG = KH[0][zl][i];
           const double* restrict PGM = KH[1][zl][i];
           #pragma omp simd reduction(+:sum)
@@ -5795,26 +5770,29 @@ static void C_gg_tomo_limber_work(
           // sigma4 subtractions. Only the low-rank split asks for it,
           // and it must match that split's factorization, which drops
           // the subtractions so sqrt(P_g) exists (see
-          // C_gg_lowrank_decomp_work). Writing the bookkeeping out,
-          // with A = (sigma4/2) D^4 (b2 + 2 bs2/3)^2 >= 0 on the FPT
-          // k range (KB slot 6 marks it; A = 0 outside):
+          // C_gg_lowrank_decomp_work, nonlimber/cosmo2D_nonlimber_svd.c).
+          //
+          // The bookkeeping, with A = (sigma4/2) D^4 (b2 + 2 bs2/3)^2 >= 0
+          // on the FPT k range (KB slot 6 marks it; A = 0 outside):
           //
           //   P_unsub = P_sub + A.
           //
-          // The full output sums the subtracted P_sub and this DD
-          // output the unsubtracted P_unsub, so C_l(full) - C_l(DD) is
-          // the magnification and RSD rows minus the Limber projection
-          // of A - minus, not plus, because the add-back sits here.
+          // The full output sums the subtracted P_sub and this DD output
+          // the unsubtracted P_unsub. So C_l(full) - C_l(DD) is the
+          // magnification and RSD rows minus the Limber projection of A -
+          // minus, not plus, because the add-back sits here.
+          //
           // The restored term is P_wn = -A: a deterministic
-          // renormalization constant, not a catalogue shot-noise
-          // variance. In this auto formula A >= 0; the cross-pair
-          // counterpart carries one c from each bin and can take
-          // either sign (C_gg_cross_tomo_limber_work). A constant's
-          // Limber and non-Limber projections agree for the full k
-          // integral (Bessel closure), which is what lets the splice
-          // restore it through its Limber terms; the IR k window
+          // renormalization constant, not a catalogue shot-noise variance.
+          // In this auto formula A >= 0; the cross-pair counterpart carries
+          // one factor c = b2 + 2 bs2/3 from each bin and can take either
+          // sign (C_gg_cross_tomo_limber_work).
+          //
+          // A constant's Limber and non-Limber projections agree for the
+          // full k integral (Bessel closure), which is what lets the
+          // splice restore it through its Limber terms. The IR k window
           // breaks that identity, and C_gg_kwindow_white_noise_ells
-          // repairs it.
+          // (nonlimber/cosmo2D_nonlimber_svd.c) repairs it.
           const double* restrict growfac = cn->data[CN_GROWFAC];
           const double* restrict b2   = WO[0][zl];
           const double* restrict bs2  = WO[1][zl];
@@ -5881,7 +5859,9 @@ static void C_gg_tomo_limber_work(
         }
         // The nonlinear Kaiser loops of the linear term (out_idx = 1): the
         // density x RSD and RSD x RSD rows against the loop spectra, in a
-        // separate sum so the terms above keep their exact order
+        // separate sum so the terms above keep their exact order. The loop
+        // keeps the serial node order: it has no omp simd reduction, which
+        // would permit the compiler to regroup the additions.
         if (1 == nlk && 1 == out_idx) {
           const double* restrict ldt = KN[0][zl][i];
           const double* restrict ltt = KN[1][zl][i];
@@ -5935,15 +5915,17 @@ static void C_gg_tomo_limber_work(
 //   out_dd_lin - the density-density part of the linear term.
 // With several, one pass shares the nodes, the radial weights and the RSD
 // kernel between them (see C_gg_tomo_limber_work), bitwise the separate
-// calls. The DD outputs exist for the low-rank non-Limber split
-// (C_cl_tomo_lowrank), which replaces only the density-density part of
-// the FKEM combination and must subtract Limber DD terms built from the
-// same quadrature.
+// calls.
+//
+// The DD outputs exist for the low-rank non-Limber split
+// (C_cl_tomo_lowrank, nonlimber/cosmo2D_nonlimber_svd.c), which replaces
+// only the density-density part of the FKEM combination and must
+// subtract Limber DD terms built from the same quadrature.
 //
 // Example: C_cl_tomo_lowrank calls it once with ells = 0, 1, ...,
 // lowrank_lmax - 1 to get all four Limber terms of its split for every
-// lens bin at once; C_cl_tomo gets its two through the thin wrapper
-// below.
+// lens bin at once; C_cl_tomo (nonlimber/cosmo2D_nonlimber_fkem.c) gets
+// its two through the thin wrapper below.
 //
 // Cache invalidation:
 // the static Gauss-Legendre table w, whose size is selected by
@@ -6119,10 +6101,9 @@ void C_gg_tomo_limber_nointerp_ells(
 // l = lmin, ..., lmax-1, written at their own index: Cl[nz][l].
 // Thin wrapper around C_gg_tomo_limber_nointerp_ells.
 //
-// Example: w_gg_tomo (like.adopt_limber[LIMBER_GG] = 1) calls it with lmin = 1
-// and
-// lmax = limits.LMIN_tab = 20 for the multipoles below the interpolation
-// table; Cl[nz][0] is left untouched.
+// Example: w_gg_tomo (like.adopt_limber[LIMBER_GG] = 1) calls it with
+// lmin = 1 and lmax = limits.LMIN_tab = 20 for the multipoles below the
+// interpolation table; Cl[nz][0] is left untouched.
 //
 // Parameters:
 //   lmin  - first multipole (inclusive)
@@ -6165,7 +6146,8 @@ void C_gg_tomo_limber_nointerp_batch(
 // ---------------------------------------------------------------------------
 // Shared state between C_gg_tomo_limber (which builds the interpolation table)
 // and C_gg_tomo_limber_fill (which reads it to fill Cl arrays at ~100k ell
-// values for real-space correlation functions).
+// values for real-space correlation functions). Why a struct and a batch
+// reader: the comment of the ss_ struct.
 //
 //   tab     - pointer to the cached table[clustering_nbin][nell]
 //             (owned by C_gg_tomo_limber's static, auto-correlations only)
@@ -6190,24 +6172,8 @@ static struct {
 // caches it for subsequent lookups. Returns the interpolated value at
 // the requested l via interpol1d.
 //
-// Why the table is shared through the gg_ static struct: the
-// real-space projection (w_gg_tomo) needs C_l at every integer
-// multipole up to Ntable.LMAX ~ 1e5, for every tomographic pair,
-// inside its Legendre/Hankel sums - millions of table reads per
-// likelihood evaluation. Only the vectorized batch reader
-// (C_gg_tomo_limber_fill, which runs the interpol1d linear read four
-// multipoles at a time through AVX2 gathers) sustains that rate;
-// calling this function one multipole at a time would dominate the
-// whole evaluation.
-//
-// The struct is how the table travels between the two functions.
-// The builder (this function) and the reader (the _fill) never call
-// each other - the real-space projection calls the builder once to
-// refresh the table and then the reader, the C_ell paths call only the
-// builder - so no argument list connects them. Instead the
-// builder publishes the table pointer and the grid geometry (the
-// ln(ell) limits, spacing and node count) in the file-scope struct,
-// and the reader picks them up there.
+// The table travels to C_gg_tomo_limber_fill through the gg_ struct
+// above (why: the comment of the ss_ struct).
 //
 // The table keeps the exact per-node quadrature at every one of its
 // N_ell nodes: do not apply the internal coarse-grid upsampling of the
@@ -6216,12 +6182,13 @@ static struct {
 // smooth over.
 //
 // Cache invalidation:
-// the static table and grid limits rebuild when the
-// table is NULL or Ntable.random changes; the values refill when any of
-// cosmology.random, nuisance.random_photoz_clustering,
-// redshift.random_clustering, Ntable.random,
-// nuisance.random_galaxy_bias, include_HOD_GX, or redshift.random_shear
-// (with magnification the source n(z) sets the lens range) change.
+//   - allocations and grid limits: the table is NULL, Ntable.random or
+//     the lens bin count redshift.clustering_nbin changes;
+//   - values: cosmology.random, nuisance.random_photoz_clustering,
+//     redshift.random_clustering, Ntable.random,
+//     nuisance.random_galaxy_bias, include_HOD_GX, redshift.random_shear
+//     (with magnification the source n(z) sets the lens range) and
+//     redshift.clustering_nbin.
 //
 // Parameters:
 //   l  - multipole moment (continuous; outside the grid the lookup warns
@@ -6358,15 +6325,6 @@ void C_gg_tomo_limber_fill(
 
 
 
-
-
-
-
-
-
-
-
-
 // ============================================================================
 // [SECTION] CROSS-BIN GALAXY CLUSTERING FOR THIN BINS (gg pairs)
 // ============================================================================
@@ -6376,15 +6334,21 @@ void C_gg_tomo_limber_fill(
 // leak each bin's selection into its neighbors), and same-redshift
 // pairs of different samples, whose kernels overlap fully.
 //
-// The gg machinery above is auto-spectrum only (one
-// spectrum per bin, ni = nj everywhere), so everything the pairs need
-// lives here: the pair list set by the project, a pair-aware
-// quadrature node builder, the batched pair Limber integrals, and the
-// Fourier-space entry point the extended data vector calls.
+// The gg machinery above is auto-spectrum only (one spectrum per bin,
+// ni = nj everywhere). This section holds what the pairs need on the
+// Limber side: the setter of the pair list (gg_cross_npairs, gg_cross_i
+// and gg_cross_j of structs.h), a pair-aware quadrature node builder and
+// the batched pair Limber integrals.
+//
+// The non-Limber side lives in nonlimber/: the Fourier-space entry point
+// the extended data vector calls, C_gg_cross_tomo_ells
+// (nonlimber/cosmo2D_nonlimber.c), the FKEM twin of the pair integrals
+// (nonlimber/cosmo2D_nonlimber_fkem.c) and the low-rank pair core
+// (nonlimber/cosmo2D_nonlimber_svd.c).
 //
 // Without an installed pair list none of this section runs:
-// C_gg_tomo_ells dispatches to the FKEM twin of this section only
-// when the project sets a pair list.
+// C_gg_tomo_ells dispatches to the FKEM twin only when the project sets
+// a pair list.
 //
 // The pair list is data, not a rule: the measured pairs come from
 // redshift proximity (adjacent thin bins, and same-z bins of
@@ -6392,10 +6356,6 @@ void C_gg_tomo_limber_fill(
 // project reads them from its dataset files and hands them over
 // as-is.
 // ============================================================================
-
-// upper bound on the installed pair list: measured pair sets are
-// nearly diagonal in the bin index, so a few hundred covers any
-// thin-bin survey without sizing arrays off the full upper triangle
 
 // ---------------------------------------------------------------------------
 // Install the gg cross-pair list. Pair (bi[n], bj[n]) becomes
@@ -6410,6 +6370,11 @@ void C_gg_tomo_limber_fill(
 // Validation: 0 <= bi < bj < clustering_nbin for every pair, npairs
 // within GG_CROSS_MAX_PAIRS; violations are fatal (a wrong pair list
 // would silently scramble the data-vector layout).
+//
+// GG_CROSS_MAX_PAIRS (structs.h) bounds the installed list: measured
+// pair sets are nearly diagonal in the bin index, so a few hundred
+// covers any thin-bin survey without sizing arrays off the full upper
+// triangle.
 //
 // Cache invalidation:
 // none here - the C++ wrapper (init_gg_cross_pairs) bumps
@@ -6451,13 +6416,12 @@ void set_gg_cross_pairs(
 }
 
 
-
-
 // ---------------------------------------------------------------------------
-// Turn the k window of the gg engines on (see gg_kwin at the top of this
-// file). Each lens bin gets the threshold k_max/D at its mean redshift,
-// and each cross pair the one at the midpoint of its two means - the
-// redshifts the FKEM pivots use; the Limber nodes compute their own.
+// Turn the k window of the gg engines on (gg_kwin, declared in structs.h,
+// whose comment explains the window). Each lens bin gets the threshold
+// k_max/D at its mean redshift, and each cross pair the one at the
+// midpoint of its two means - the redshifts the FKEM pivots use; the
+// Limber nodes compute their own.
 //
 // The thresholds read the growth factor of the current cosmology, so
 // the call belongs right before the spectra it windows. Call outside
@@ -6507,6 +6471,12 @@ void set_gg_kwindow(
   gg_kwin.nonce++;
 }
 
+// ---------------------------------------------------------------------------
+// Turn the k window of the gg engines off: free the per-pair thresholds
+// Kpair, clear npairs, per_bin and active, and change gg_kwin.nonce, the
+// key of the cross-pair stash. Every engine then runs on the full,
+// unwindowed spectrum. Call outside parallel regions.
+// ---------------------------------------------------------------------------
 void unset_gg_kwindow(void)
 {
   if (gg_kwin.Kpair != NULL) {
@@ -6520,9 +6490,10 @@ void unset_gg_kwindow(void)
 }
 
 // ---------------------------------------------------------------------------
-
 // The Gauss-Legendre rule of every pair panel, shared by the three pair
-// integrals: the pair Limber batch, its FKEM twin and the low-rank core.
+// integrals: the pair Limber batch below, its FKEM twin
+// (nonlimber/cosmo2D_nonlimber_fkem.c) and the low-rank core
+// (nonlimber/cosmo2D_nonlimber_svd.c).
 //
 // The auto batches double their rule with each level of
 // integration_accuracy (128, 256, 512, ...). The pair rule grows by 64
@@ -6543,6 +6514,7 @@ void unset_gg_kwindow(void)
 // included). The lazy static rebuild is not synchronized, so call this
 // outside parallel regions, like the other cached rules of this file;
 // the caller must not free the returned table.
+// ---------------------------------------------------------------------------
 const gsl_integration_glfixed_table* gg_pair_glrule(void)
 {
   static gsl_integration_glfixed_table* w = NULL;
@@ -7119,11 +7091,12 @@ void C_gg_cross_tomo_limber_work(
     // --- 3. the pair Limber sums ---
     // One iteration owns one (pair, multipole) entry of every output
     // table, so no two threads ever write the same entry, and the sum
-    // over the pair's quadrature nodes runs serially in node order -
-    // the floating-point additions happen in the same order at any
-    // thread count (the determinism rule of the auto work). Stages 1
-    // and 2 tabulated the linear model; this loop reads those tables,
-    // looks up the one-loop templates when they are on, and
+    // over the pair's quadrature nodes runs serially in node order - the
+    // floating-point additions happen in the same order at any thread
+    // count (the determinism rule of the auto work).
+    //
+    // Stages 1 and 2 tabulated the linear model; this loop reads those
+    // tables, looks up the one-loop templates when they are on, and
     // accumulates.
     #pragma omp for collapse(2) schedule(static)
     for (int n=0; n<npairs; n++) {
@@ -7300,12 +7273,13 @@ void C_gg_cross_tomo_limber_work(
             // (the auto work's convention): the galaxy-matter spectrum
             // entering the lensing rows is b1 P_delta, so magnification
             // appears in the KM_i KM_j PK product alone and the loop
-            // terms multiply only the density weights. One-loop bias
-            // corrections to galaxy-matter also exist at the retained
-            // order P_lin^2 - projecting along the line of sight does
-            // not raise their perturbative order - but this model does
-            // not evaluate them. A modeling choice, not a consequence
-            // of order counting.
+            // terms multiply only the density weights.
+            //
+            // One-loop bias corrections to galaxy-matter also exist at
+            // the retained order P_lin^2 - projecting along the line of
+            // sight does not raise their perturbative order - but this
+            // model does not evaluate them. A modeling choice, not a
+            // consequence of order counting.
             sum += wt*maskp*(KM_i*KM_j*PK + wg_i*wg_j*loop_ij);
           }
           if (NULL != table_lin) {

@@ -4,39 +4,66 @@
 extern "C" {
 #endif
 
+// SCUTS_RESTRICT spells the restrict qualifier of the declarations
+// below: restrict in C, __restrict__ in C++ (which has no restrict).
 #ifdef __cplusplus
 #define SCUTS_RESTRICT __restrict__
 #else
 #define SCUTS_RESTRICT restrict
 
-// Shear and CMB lensing use the same logarithmic axes and zero limits.
+// Limits and grids shared by the shear scale cuts (cosmo2D_scuts.c) and
+// the CMB-lensing ones (cmb_data_vector/cosmo2D_scuts_cmb.c): both read
+// the same logarithmic axes and apply the same zero limits. C sources
+// only (this block sits in the #else branch).
+//
+//   SCUTS_MIN_RESPONSE_NORM - an RF denominator (the total absolute
+//                             response) at or below it gives RF = 0
+//   SCUTS_MIN_SIGNAL_ABS    - a derivative or a signal at or below it in
+//                             absolute value gives a log response of 0
+//   SCUTS_MIN_CUBIC_NODES   - the fewest nodes a natural cubic spline
+//                             needs; a coarse grid with fewer stays exact
 #define SCUTS_MIN_RESPONSE_NORM 1e-300
 #define SCUTS_MIN_SIGNAL_ABS 1.e-50
 #define SCUTS_MIN_CUBIC_NODES 4
 
+// The grid of a cached (ln k, ln l) table: bounds and uniform steps of
+// both axes (l the multipole, k the wavenumber in (Mpc/h)^-1).
 typedef struct {
-  double lnl_min;
-  double lnl_max;
-  double dlnl;
-  double lnk_min;
-  double lnk_max;
-  double dlnk;
+  double lnl_min; // ln l at the first node
+  double lnl_max; // ln l at the last node
+  double dlnl;    // node step in ln l
+  double lnk_min; // ln k at the first node
+  double lnk_max; // ln k at the last node
+  double dlnk;    // node step in ln k
 } scuts_log_grid;
 
+// The grid of a table in ln k alone (the real-space log responses).
 typedef struct {
-  double lnk_min;
-  double lnk_max;
-  double dlnk;
+  double lnk_min; // ln k at the first node
+  double lnk_max; // ln k at the last node
+  double dlnk;    // node step in ln k
 } scuts_lnk_grid;
 #endif
+
+// Blend two k-rows of a cached (ln k, ln l) table at one fixed weight t:
+// out[p][i] = row0[p][i] + t*(row1[p][i] - row0[p][i]) for every plane p
+// and ell node i. This is linear interpolation in ln k at one fixed k,
+// read on the table's own ell nodes; the body is SIMDe-vectorized.
 void limber_krow_blend(
-    const int ntab,
-    const double** SCUTS_RESTRICT row0,
-    const double** SCUTS_RESTRICT row1,
-    double** SCUTS_RESTRICT out,
-    const double t,
-    const int nell);
+    const int ntab,                     // number of planes (1 or 2)
+    const double** SCUTS_RESTRICT row0, // left k-row per plane [ntab][nell]
+    const double** SCUTS_RESTRICT row1, // right k-row per plane [ntab][nell]
+    double** SCUTS_RESTRICT out,        // output rows [ntab][nell]
+    const double t,                     // fixed blend weight
+    const int nell);                    // row length
+
+// Exact integral of |v| over one interval of width dx, with v linear
+// from va (left node) to vb (right node). A sign change inside the
+// interval splits the area into two triangles.
 double scuts_abs_lin_full(const double va, const double vb, const double dx);
+
+// The same integral over the first part [0, tt] of the interval only
+// (0 <= tt <= dx): the last, partial interval of an RF numerator.
 double scuts_abs_lin_part(const double va, const double vb, const double dx,
                           const double tt);
 #undef SCUTS_RESTRICT
@@ -44,22 +71,22 @@ double scuts_abs_lin_part(const double va, const double vb, const double dx,
 // ----------------------------------------------------------------------------
 // Naming convention:
 // ----------------------------------------------------------------------------
-// c = cluster position ("c" as in "cluster")
 // g = galaxy positions ("g" as in "galaxy")
-// k = kappa CMB ("k" as in "kappa")
 // s = kappa from source galaxies ("s" as in "shear")
+//
+// The CMB-lensing scale cuts (C_ks, w_ks) are declared in
+// cmb_data_vector/cosmo2D_scuts_cmb.h.
 
-// -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // DERIVATIVE: dlnX/dlnk: important to determine scale cuts (2011.06469 eq 17)
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // dlnxi_pm/dlnk at one wavenumber for every tomographic pair and angular
 // bin: Legendre sums of the batched dC_ss/dlnk over every integer
-// multipole, normalized by xi_pm(theta).
+// multipole, normalized by xi_pm(theta). Call it outside parallel
+// regions: its static work arrays are shared by every caller.
 double** dlnxi_dlnk_pm_tomo_nointerp(
     const double k    // wavenumber in (Mpc/h)^-1
   ); // returns [2][NSIZE*Ntheta] (caller frees): [0] = xi+, [1] = xi-
@@ -74,19 +101,12 @@ double dlnxi_dlnk_pm_tomo(
     const int nj      // second source redshift bin
   );
 
-// dlnw_ks/dlnk at one wavenumber for every source bin and angular bin:
-// Legendre sums of the batched dC_ks/dlnk over every integer multipole,
-// weighted by the CMB filter (beam + optional HEALPix window) and
-// normalized by w_ks(theta).
-
-// Cached (in ln k) version of the function above; what the RF_w_ks
-// integrals read. A k outside the Ntable.dCX_dlnk grid returns 0.
-
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
 // Cached dC_ss/dlnk (2011.06469 eq 17) on a (ln k, ln l) table filled by
-// dC_ss_dlnk_tomo_limber_work; a (k, l) outside the table returns 0.
+// dC_ss_dlnk_tomo_limber_work; a (k, l) outside the table returns 0
+// (k <= 0 and l <= 0 included).
 double dC_ss_dlnk_tomo_limber(
     const double k,   // wavenumber in (Mpc/h)^-1
     const double l,   // multipole
@@ -105,12 +125,6 @@ double dlnC_ss_dlnk_tomo_limber(
     const int EE      // 1 = E-mode, 0 = B-mode
   );
 
-// Cached dC_ks/dlnk (2011.06469 eq 17) on a (ln k, ln l) table filled by
-// dC_ks_dlnk_tomo_limber_work; a (k, l) outside the table returns 0.
-
-// Cached dlnC_ks/dlnk = (dC_ks/dlnk)/C_ks on the same grid, filled by the
-// normalized mode of dC_ks_dlnk_tomo_limber_work.
-
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
@@ -125,11 +139,6 @@ void RF_xi_tomo_limber_work(
     double**** table       // output [2][NSIZE][nkmax][Ntheta]: xi+ and xi-
   );
 
-// Batch real-space response function RF(kmax, theta) =
-// int_{-infty}^{ln kmax} |dlnw_ks/dlnk| normalized by the full-line
-// integral (2011.06469 eq 17), for every source bin and angular bin on
-// a ln kmax grid.
-
 // Batch response function RF(kmax, l) = int_{-infty}^{ln kmax} |dlnC/dlnk|
 // normalized by the full-line integral (2011.06469 eq 17), for every
 // tomographic pair on a (ln kmax, ell) grid.
@@ -142,10 +151,6 @@ void RF_C_ss_tomo_limber_work(
     double**** table       // output [2][NSIZE][nkmax][nl]: EE and BB
   );
 
-// Batch response function RF(kmax, l) = int_{-infty}^{ln kmax} |dlnC/dlnk|
-// normalized by the full-line integral (2011.06469 eq 17), for every
-// source bin on a (ln kmax, ell) grid.
-
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: FOURIER C_gg (arXiv:2603.13031)
@@ -153,6 +158,9 @@ void RF_C_ss_tomo_limber_work(
 // power spectrum times a step keeping k <= kmax/D(z) (kmax in h/Mpc at
 // z = 0, D the linear growth factor with D(0) = 1); a band is kept
 // while |C_l^UV|/(|C_l^UV| + |C_l^IR|) < alpha
+//
+// Every UV-fraction function below turns the global k window gg_kwin
+// (structs.h) on and off again: call them outside parallel regions.
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
@@ -191,7 +199,8 @@ void gg_scale_cuts_tomo_ells_work(
 // UV-FRACTION SCALE CUT: FOURIER C_ss AND C_gs (arXiv:2603.13031)
 // The split of the C_gg section above, for cosmic shear (Limber) and
 // galaxy-galaxy lensing (Limber or FKEM, as the likelihood selected),
-// through the same k window of cosmo2D.c
+// through the same k window gg_kwin (declared in structs.h, defined in
+// structs.c; set_gg_kwindow and unset_gg_kwindow in cosmo2D.c)
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 

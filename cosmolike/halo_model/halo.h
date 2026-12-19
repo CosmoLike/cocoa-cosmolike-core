@@ -20,9 +20,10 @@ extern "C" {
 #define HALO_PROFILE_NFW 0
 
 // FIELDS EXPOSED BY sigma2_field(M,a,field) -------------------------
-// Both variances are available for diagnostics. Halo statistics always
-// use CB: P_cb and rho_crit (Omega_m - Omega_nu), excluding neutrinos.
-// MATTER uses P_lin and rho_crit Omega_m for total-matter comparisons.
+// sigma2_field is in cosmo3D.c. Both variances are available for
+// diagnostics. Halo statistics always use HALO_FIELD_CB: P_cb and
+// rho_crit (Omega_m - Omega_nu), excluding neutrinos. HALO_FIELD_MATTER
+// uses P_lin and rho_crit Omega_m for total-matter comparisons.
 #define HALO_FIELD_MATTER 0
 #define HALO_FIELD_CB 1
 

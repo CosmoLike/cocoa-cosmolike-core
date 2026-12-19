@@ -37,8 +37,8 @@ using cube = arma::Cube<double>;
 
 // ---------------------------------------------------------------------------
 // Pybind wrappers of the scale-cut ("scuts") diagnostics: two tool
-// families over each observable X in {xi_pm, w_ks (real space); C_ss,
-// C_ks (fourier space)},
+// families over each observable X in {xi_pm (real space); C_ss
+// (Fourier space)},
 //
 //   dlnX/dlnk  - where in wavenumber the signal comes from
 //   RF_X(kmax) - what fraction of it comes from below kmax
@@ -46,15 +46,16 @@ using cube = arma::Cube<double>;
 // (definitions restated at the family banners below; engines in
 // cosmo2D_scuts.c), plus the UV-fraction scale-cut family
 // (arXiv:2603.13031): the k-window spectra and scale-cut dictionaries
-// of C_gg, C_ss, C_gs and w_gg, from C_gg_kwindow_tomo_cpp on. Same
-// batching and layout conventions as cosmo2D_wrapper.cpp: array
+// of C_gg, C_ss, C_gs and w_gg, from C_gg_kwindow_tomo_cpp on.
+//
+// Same batching and layout conventions as cosmo2D_wrapper.cpp: array
 // overloads are the batch tools, scalar overloads are point
-// diagnostics that pay the full batch cost.
+// diagnostics that pay the full batch cost. The CMB-lensing wrappers
+// (w_ks, C_ks) are in cmb_data_vector/cosmo2D_scuts_wrapper_cmb.cpp.
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // DERIVATIVE dlnX/dlnk (2011.06469 eq 17) - REAL SPACE
@@ -70,9 +71,8 @@ namespace cosmolike_interface
 // banners below integrate |dlnX/dlnk| in ln k to decide how much of a
 // point rides on untrusted small-scale power.
 //
-// This family: X = xi_pm(theta) and w_ks(theta), Legendre sums of the
-// dC/dlnk rows (engines in cosmo2D_scuts.c).
-// ---------------------------------------------------------------------------
+// This family: X = xi_pm(theta), Legendre sums of the dC_ss/dlnk rows
+// (engines in cosmo2D_scuts.c).
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -152,8 +152,6 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // dlnxi_pm/dlnk at many wavenumbers, stacked by to_np4d from one
@@ -199,16 +197,16 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // DERIVATIVE dlnX/dlnk (2011.06469 eq 17) - FOURIER SPACE
 //
 // The same log-response dlnX/dlnk = (dX/dlnk)/X as the REAL SPACE
-// banner above, now for X = C_l^ss and C_l^ks. In Limber each (k, l)
-// pair maps onto one line-of-sight node chi = (l + 1/2)/k, so dC/dlnk
-// is a single evaluation of the C_l integrand at that node (see
-// dC_ss_dlnk_tomo_limber in cosmo2D_scuts.c); the value is 0 when the
-// node falls outside the source support.
-// ---------------------------------------------------------------------------
+// banner above, for X = C_l^ss.
+//
+// In Limber each (k, l) pair maps onto one line-of-sight node
+// chi = (l + 1/2)/k, so dC/dlnk is a single evaluation of the C_l
+// integrand at that node (see dC_ss_dlnk_tomo_limber in
+// cosmo2D_scuts.c); the value is 0 when the node falls outside the
+// source support.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -301,8 +299,6 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // dlnC_ss/dlnk on a (k, l) grid, scattered from one dlnC_ss_dlnk_grid
@@ -384,7 +380,6 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // RESPONSE FUNCTION RF (2011.06469 eq 17) - REAL SPACE
 //
 // The scale-cut statistic. For a data point of observable X,
@@ -395,14 +390,15 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 // is the fraction of the point's total log-k response accumulated
 // below kmax; 1 - RF(kmax) is the share riding on scales above kmax,
 // where the power-spectrum modeling (nonlinearity, baryons) is not
-// trusted. Per-point cuts come from solving RF(kk) = alpha downstream
-// of these exports (neither this file nor cosmo2D_scuts.c root-finds;
-// see the cosmo2D_scuts.c preamble): kk is the wavenumber below which
-// the point has accumulated fraction alpha of its response, and
-// 2011.06469 keeps the point when kk <= kmax.
+// trusted.
 //
-// This family: X = xi_pm(theta) and w_ks(theta).
-// ---------------------------------------------------------------------------
+// Per-point cuts come from solving RF(kk) = alpha downstream of these
+// exports (neither this file nor cosmo2D_scuts.c root-finds; see the
+// cosmo2D_scuts.c preamble). kk is the wavenumber below which the
+// point has accumulated fraction alpha of its response, and 2011.06469
+// keeps the point when kk <= kmax.
+//
+// This family: X = xi_pm(theta).
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -488,8 +484,6 @@ py::tuple RF_xi_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Real-space response function RF(kmax, theta) (2011.06469 eq 17) on a
@@ -556,13 +550,11 @@ py::tuple RF_xi_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // RESPONSE FUNCTION RF (2011.06469 eq 17) - FOURIER SPACE
 //
 // The same statistic as the REAL SPACE banner above - RF(kmax) =
 // (response below kmax) / (total response), from integrating
-// |dlnX/dlnk| in ln k - now for X = C_l^ss and C_l^ks per multipole.
-// ---------------------------------------------------------------------------
+// |dlnX/dlnk| in ln k - for X = C_l^ss per multipole.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -653,8 +645,6 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Fourier-space response function RF(kmax, l) (2011.06469 eq 17) on a
@@ -737,15 +727,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: FOURIER C_gg (arXiv:2603.13031)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -808,13 +790,17 @@ py::tuple C_gg_kwindow_tomo_cpp(
 
 // ---------------------------------------------------------------------------
 // The white-noise correction alone, at the data-vector band centers:
-// what C_gg_kwindow_white_noise_ells (cosmo2D_nonlimber_svd.c) adds to the low-rank
-// IR spectra at this kmax - the one-loop constant's finite-k IR
-// projection minus its Limber-step one. C_gg_kwindow_tomo_cpp already
-// applies it; this export isolates it for notebooks and the scale-cut
-// tests, which compare it against an independent quadrature. Zero
-// unless the low-rank engine runs with one-loop galaxies. For the
-// model of the last evaluation.
+// what C_gg_kwindow_white_noise_ells (nonlimber/cosmo2D_nonlimber_svd.c)
+// adds to the low-rank IR spectra at this kmax - the one-loop constant's
+// finite-k IR projection minus its Limber-step one.
+//
+// C_gg_kwindow_tomo_cpp already applies it; this export isolates it for
+// notebooks and the scale-cut tests, which compare it against an
+// independent quadrature. Zero unless the low-rank engine runs with
+// one-loop galaxies. For the model of the last evaluation.
+//
+// Side effects: turns the global k window gg_kwin on around the call
+// and off again before it returns.
 //
 // Parameters:
 //   kmax - the cut at z = 0 in h/Mpc; must be > 0
@@ -913,7 +899,7 @@ py::tuple C_gg_kwindow_white_noise_cpp(
 // ---------------------------------------------------------------------------
 py::dict gg_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed uv_fraction fraction
+    const double alpha              // allowed UV fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1055,11 +1041,7 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: FOURIER C_ss AND C_gs (arXiv:2603.13031)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1113,11 +1095,12 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
 // The Fourier galaxy-galaxy lensing spectra at the data-vector band
 // centers (like.ell) with the k window of the UV-fraction scale cuts:
 // the IR part (keep_ir = 1) or the UV part (keep_ir = 0), or the full
-// spectra for kmax <= 0. Engine: C_gs_kwindow_tomo_ells
-// (cosmo2D_scuts.c), with the projection the likelihood selected
-// (like.adopt_limber[LIMBER_GS]: Limber, or FKEM below LMAX_NOLIMBER).
-// The values are the spectra before the shear calibration and the mask
-// of the data vector.
+// spectra for kmax <= 0.
+//
+// Engine: C_gs_kwindow_tomo_ells (cosmo2D_scuts.c), with the projection
+// the likelihood selected (like.adopt_limber[LIMBER_GS]: Limber, or FKEM
+// below LMAX_NOLIMBER). The values are the spectra before the shear
+// calibration and the mask of the data vector.
 //
 // Parameters:
 //   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
@@ -1164,11 +1147,12 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
 // The UV-fraction scale cuts (arXiv:2603.13031) of the Fourier
 // cosmic-shear EE spectra at the data-vector band centers (like.ell):
 // per band power the fraction |C_l^UV|/(|C_l^UV| + |C_l^IR|) of signal
-// above the cut kmax/D(z), and the bands kept below alpha, for the
-// cosmology and nuisances (intrinsic alignment included) of the model's
-// last evaluation. The engine is ss_scale_cuts_tomo_ells_work
-// (cosmo2D_scuts.c); this wrapper validates, allocates and converts, as
-// gg_scale_cuts_tomo_cpp does.
+// above the cut kmax/D(z), and the bands kept below alpha.
+//
+// The values hold for the cosmology and nuisances (intrinsic alignment
+// included) of the model's last evaluation. The engine is
+// ss_scale_cuts_tomo_ells_work (cosmo2D_scuts.c); this wrapper
+// validates, allocates and converts, as gg_scale_cuts_tomo_cpp does.
 //
 // The cuts are a diagnostic of that evaluated model: downstream
 // analysis fixes the selected data and covariance rows and evaluates
@@ -1201,7 +1185,7 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
 // ---------------------------------------------------------------------------
 py::dict ss_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed uv_fraction fraction
+    const double alpha              // allowed UV fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1316,7 +1300,7 @@ py::dict ss_scale_cuts_tomo_cpp(
 // ---------------------------------------------------------------------------
 py::dict gs_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed uv_fraction fraction
+    const double alpha              // allowed UV fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1394,11 +1378,7 @@ py::dict gs_scale_cuts_tomo_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: REAL-SPACE w_gg (arXiv:2603.13031)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1406,14 +1386,16 @@ py::dict gs_scale_cuts_tomo_cpp(
 // w(theta) of every lens bin with the k window of the UV-fraction scale
 // cuts (arXiv:2603.13031): the IR part (keep_ir = 1, modes
 // k <= kmax/D(z)) or the UV part (keep_ir = 0), or the full w(theta)
-// for kmax <= 0. Engine: w_gg_kwindow_tomo (cosmo2D_scuts.c), with the
-// projection the likelihood selected. With like.adopt_limber[LIMBER_GG]
-// = 1 the full w(theta) equals the data vector's w_gg_tomo bit for bit;
-// on the non-Limber engines it differs by the early-exit step of
-// w_gg_tomo
-// (see the engine's header). The IR and UV parts add up to the full
-// w(theta); the scale-cut tests verify that partition through this
-// function.
+// for kmax <= 0.
+//
+// Engine: w_gg_kwindow_tomo (cosmo2D_scuts.c), with the projection the
+// likelihood selected. With like.adopt_limber[LIMBER_GG] = 1 the full
+// w(theta) equals the data vector's w_gg_tomo bit for bit; on the
+// non-Limber engines it differs by the early-exit step of w_gg_tomo
+// (see the engine's header).
+//
+// The IR and UV parts add up to the full w(theta); the scale-cut tests
+// verify that partition through this function.
 //
 // Parameters:
 //   kmax    - cut at z = 0 in h/Mpc; kmax <= 0 = no window
@@ -1457,7 +1439,9 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
 // bin, at the real-space angular bins: per bin the fraction
 // |w_UV|/(|w_UV| + |w_IR|) of the correlation from modes above the cut
 // kmax/D(z), the bins kept below alpha, and the smallest kept angle
-// theta_min, for the cosmology and nuisances of the model's last
+// theta_min.
+//
+// The values hold for the cosmology and nuisances of the model's last
 // evaluation. The engine is w_gg_scale_cuts_tomo_work (cosmo2D_scuts.c,
 // where the criterion and the suffix rule are explained); this wrapper
 // validates, allocates and converts.
@@ -1498,7 +1482,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
 // ---------------------------------------------------------------------------
 py::dict w_gg_scale_cuts_tomo_cpp(
     const arma::Col<double> kmax,   // cuts at z = 0 in h/Mpc
-    const double alpha              // allowed uv_fraction fraction
+    const double alpha              // allowed UV fraction
   )
 {
   const int nk = static_cast<int>(kmax.n_elem);
@@ -1577,14 +1561,8 @@ py::dict w_gg_scale_cuts_tomo_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 } // end namespace cosmolike_interface
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

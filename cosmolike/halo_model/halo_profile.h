@@ -15,10 +15,10 @@ extern "C" {
 
 // ---------------------------------------------------------------------------
 // The shared NFW profile table: one owner of the numerical machinery
-// behind the truncated-NFW Fourier transform (halo.c's u_nfw_c header
-// derives the formulas). The table lives in a caller-owned descriptor
-// (nfw_profile below), so every consumer of these readers states which
-// table it reads:
+// behind the truncated-NFW Fourier transform (the u_nfw_c header in
+// halo_model/halo.c derives the formulas). The table lives in a
+// caller-owned descriptor (nfw_profile below), so every consumer of these
+// readers states which table it reads:
 //
 //   nfw_profile_prepare   builds the f, G rows into a descriptor
 //   nfw_profile_slopes    adds the Hermite slope rows (the IA reader)
@@ -30,15 +30,18 @@ extern "C" {
 //
 // Ownership: the descriptor belongs to the caller (halo.c holds the
 // instance of the ordinary halo and IA code; the three-point
-// covariance holds its own). A new descriptor must start
-// zero-initialized - nfw_profile prof = {0} - so the first
-// preparation sees NULL rows: the builders free whatever row pointers
-// they find. Preparation and the slope build take a mutable
-// descriptor; every reader takes a const one. The caller decides when
-// to rebuild: compare its own cache key AND the node count itself
-// against the built descriptor, then call nfw_profile_prepare
-// (halo.c's nfw_table shows the idiom). The table depends only on the
-// node count, never on cosmology or nuisance parameters.
+// covariance holds its own). Preparation and the slope build take a
+// mutable descriptor; every reader takes a const one.
+//
+// A new descriptor must start zero-initialized - nfw_profile prof =
+// {0} - so the first preparation sees NULL rows: the builders free
+// whatever row pointers they find.
+//
+// The caller decides when to rebuild: compare its own cache key and
+// also the node count itself against the built descriptor, then call
+// nfw_profile_prepare (halo.c's nfw_table shows the idiom). The table
+// depends only on the node count, never on cosmology or nuisance
+// parameters.
 //
 // The builders are defined inline in this header, so every target
 // that compiles a consumer links without a dedicated halo_profile
@@ -92,13 +95,14 @@ typedef struct {
 
 // Build the f, G rows of prof at n_nodes ln t nodes and store key as
 // its cache tag: frees any previous rows (the Hermite slope rows too,
-// which derive from the table), fills the new table (a parallel loop:
-// call outside any parallel region) and publishes it in prof. The
-// caller owns the rebuild condition (the file banner), hands in a
-// zero-initialized descriptor on the first call, and asks for at
-// least two nodes: the axis spacing divides by n_nodes - 1 and the
-// reads clamp onto the cell i = n_nodes - 2, so fewer than two nodes
-// defines no table (checked; a short request aborts).
+// which derive from the table), fills the table (a parallel loop: call
+// outside any parallel region) and publishes it in prof.
+//
+// The caller owns the rebuild condition (the file banner), hands in a
+// zero-initialized descriptor on the first call, and asks for at least
+// two nodes: the axis spacing divides by n_nodes - 1 and the reads clamp
+// onto the cell i = n_nodes - 2, so fewer than two nodes defines no
+// table (checked; a short request aborts).
 static inline void nfw_profile_prepare(
     nfw_profile* prof,   // the descriptor to (re)build
     const int n_nodes,   // ln t nodes of the table, at least 2
@@ -130,10 +134,12 @@ static inline void nfw_profile_prepare(
   lim[2] = (lim[1] - lim[0])/((double) n_nodes - 1.0);
 
   // --- 2. TABLE FILL ---
-  /* PHYSICAL DERIVATION & LOGIC FLOW
-     1. node: ln t_i = lim[0] + i lim[2],   t_i = exp(ln t_i)
-     2. f(t) =  Ci(t) sin t + (pi/2 - Si(t)) cos t
-     3. G(t) = -Ci(t) cos t + (pi/2 - Si(t)) sin t + ln t = g(t) + ln t */
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  //   1. node: ln t_i = lim[0] + i lim[2],   t_i = exp(ln t_i)
+  //   2. f(t) =  Ci(t) sin t + (pi/2 - Si(t)) cos t
+  //   3. G(t) = -Ci(t) cos t + (pi/2 - Si(t)) sin t + ln t = g(t) + ln t
+  //
+  // One node per iteration: each writes tab[0][i] and tab[1][i] only.
   #pragma omp parallel for schedule(static)
   for (int i=0; i<n_nodes; i++) {
     const double lnt = lim[0] + i*lim[2];
@@ -156,9 +162,9 @@ static inline void nfw_profile_prepare(
 // prof, if they are not built: at node ln t_i, h df/dln t = -h t g(t)
 // and h dG/dln t = h t f(t), with g = G - ln t and h the node spacing
 // (the slopes are exact: nfw_fg_read's header). nfw_profile_prepare
-// frees the rows with the table, so a rebuilt table never keeps stale
-// slopes. nfw_profile_prepare must have run; single-threaded, as the
-// builders above.
+// frees the rows with the table, so a rebuilt table never keeps the
+// slopes of the previous one. nfw_profile_prepare must have run;
+// single-threaded, as the builders above.
 static inline void nfw_profile_slopes(
     nfw_profile* prof    // the descriptor to add slope rows to
   )
@@ -342,10 +348,13 @@ static inline double nfw_u(
 // ---------------------------------------------------------------------------
 // SIMD path of the halo spectra: nfw_um on four mass nodes at once.
 //
-// The mass-node sums of p_gm and p_gg call nfw_um4, which
-// is nfw_um with each of its four arguments carrying four nodes (one
-// per lane of a v4d) and each lane of its result bitwise the scalar
-// nfw_um of that node. The helpers below build it, in reading order:
+// The mass-node sums of p_gm and p_gg call nfw_um4, which is nfw_um
+// with each of its four arguments carrying four nodes (one per lane of
+// a v4d) and each lane of its result bitwise the scalar nfw_um of that
+// node. v4d (four doubles) and v2d (two doubles) are the SIMDe vector
+// types of basics.h, which explains their lanes.
+//
+// The helpers below build nfw_um4, in reading order:
 //
 //   nfw_fmadd4, nfw_fnmadd4 - a*b + c and c - a*b, rounded once where
 //                             the scalar path fuses them
@@ -359,11 +368,12 @@ static inline double nfw_u(
 //
 // Each header says what its function computes, how the lanes map to
 // nodes and why its result is bitwise the scalar path's, under the
-// strict IEEE flags (-frounding-math -ftrapping-math): fused
-// multiply-adds exactly where the scalar path fuses, sign-bit masks
-// instead of FP compares, table indices truncated and clamped in
-// double, and every helper always inlined (on arm64 a v4d is a union of
-// two NEON registers and a real call would pass it through memory).
+// strict IEEE flags (-frounding-math -ftrapping-math):
+//   - fused multiply-adds exactly where the scalar path fuses
+//   - sign-bit masks instead of FP compares
+//   - table indices truncated and clamped in double
+//   - every helper always inlined (on arm64 a v4d is a union of two NEON
+//     registers and a real call would pass it through memory)
 // ---------------------------------------------------------------------------
 
 
@@ -379,16 +389,18 @@ static inline double nfw_u(
 // fuse the same products at the same places to stay bitwise equal to
 // it; nfw_fmadd4 is the one place where it does.
 //
-// With native x86 FMA, simde_mm256_fmadd_pd is one 256-bit FMA3
-// instruction (vfmadd...pd, one rounding).
-// Without it (arm64), that same call is a multiply and then an add, two
-// roundings: SIMDe has no NEON branch at 256 bits. The two-lane
-// simde_mm_fmadd_pd is a real fused NEON instruction (vfmaq_f64), so the
-// v4d is split into its two v2d halves (lanes 0,1 = the low half, lanes
-// 2,3 = the high half), each half is fused, and the halves are joined
-// again into a v4d. Lane l of the result is a[l]*b[l] + c[l] either
-// way. An x86 build without FMA also takes this split branch; there the
-// halves round twice, as the scalar path does, so the two still match.
+// The instruction depends on the architecture:
+//   - x86 with native FMA: simde_mm256_fmadd_pd is one 256-bit FMA3
+//     instruction (vfmadd...pd, one rounding).
+//   - arm64: the same 256-bit call would be a multiply and then an add,
+//     two roundings, because SIMDe has no NEON branch at 256 bits. The
+//     two-lane simde_mm_fmadd_pd is a real fused NEON instruction
+//     (vfmaq_f64), so the v4d is split into its two v2d halves (lanes
+//     0,1 = the low half, lanes 2,3 = the high half), each half is
+//     fused, and the halves are joined again into a v4d.
+//   - x86 without FMA: the same split branch; there the halves round
+//     twice, as the scalar path does, so the two still match.
+// Lane l of the result is a[l]*b[l] + c[l] in every case.
 //
 // Parameters:
 //   va - the four multiplicands a
@@ -649,11 +661,11 @@ static inline __attribute__((always_inline)) v4d nfw_read4(
 // path.
 //
 // nfw_um needs sin(c x/2) and sin(c x) per node, and they are about
-// half of the kernel's cost. There is no vector sine here by maintainer
-// decision: a vector math library (SLEEF and the like) would give a
-// different last bit from libm, and the SIMD path must be bitwise
-// nfw_um. So the
-// four angles are written out of the v4d into a plain double[4]
+// half of the kernel's cost. There is no vector sine here: a vector math
+// library (SLEEF and the like) would give a different last bit from
+// libm, and the SIMD path must be bitwise nfw_um.
+//
+// So the four angles are written out of the v4d into a plain double[4]
 // (storeu), sin is called on each one exactly as the scalar path does,
 // and the four sines are read back into a v4d (loadu). Lane l of the
 // result is sin of lane l of vangle.
@@ -811,24 +823,29 @@ static inline __attribute__((always_inline)) v4d nfw_G_asym4(
 //   1. branch masks: per lane, table (t <= NFW_TASY) or asymptotic
 //      series (t > NFW_TASY) for t = xu and for t = x, from the sign
 //      bit of NFW_TASY - t (movemask), no FP compare;
+//
 //   2. table reads: the position (i, frac) of ln xu and of ln x on the
 //      ln t grid (nfw_pos4), then f(xu), G(xu), G(x) by linear
 //      interpolation (nfw_read4), skipped when every lane is past
 //      NFW_TASY;
+//
 //   3. asymptotic series: f(xu), G(xu), G(x) in v = 1/t^2
 //      (nfw_series_step4, nfw_G_asym4), skipped when no lane needs it;
 //      per lane, blendv keeps the table value or takes the series;
+//
 //   4. the two sines sin(c x/2) and sin(c x) (nfw_sin4), then the
 //      combination above.
 //
 // Why it is bitwise nfw_um: the same operations in the same order on
 // every lane, a fused multiply-add exactly where the compiler fuses the
 // scalar a*b + c (nfw_fmadd4 / nfw_fnmadd4), and libm sin on every lane
-// (nfw_sin4). The branch is taken per lane by masks, so a lane past
-// NFW_TASY gets the series value and a lane below it the table value,
-// as the scalar if/else would give. Every function here is always
-// inlined: on arm64 a v4d is a union of two NEON registers and a real
-// call would pass it through memory.
+// (nfw_sin4).
+//
+// The branch is taken per lane by masks, so a lane past NFW_TASY gets
+// the series value and a lane below it the table value, as the scalar
+// if/else would give. Every function here is always inlined: on arm64 a
+// v4d is a union of two NEON registers and a real call would pass it
+// through memory.
 //
 // nfw_profile_prepare must have run (the build is not thread-safe;
 // this read is).
@@ -875,10 +892,12 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
   // scalar: if (xu <= NFW_TASY) read the table, else the series; the
   // same for x. NFW_TASY - t has its sign bit set exactly where
   // t > NFW_TASY (the asymptotic series) and clear where the table is
-  // read (+0 at t = NFW_TASY). The masks must see the rounded xu of the
-  // scalar compare: xu = (1 + c) x stays unfused because it has other
-  // uses (1/xu, the blend), which GCC's -ffp-contract=fast needs to
-  // leave the product alone
+  // read (+0 at t = NFW_TASY).
+  //
+  // The masks must see the rounded xu of the scalar compare:
+  // xu = (1 + c) x stays unfused because it has other uses (1/xu, the
+  // blend), which GCC's -ffp-contract=fast needs to leave the product
+  // alone
 
   // NFW_TASY - xu: negative (sign bit set) on the series lanes
   const v4d vasym_u = simde_mm256_sub_pd(vtasy, vxu);
@@ -1064,9 +1083,11 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
 // table by nfw_profile_slopes) holds h df/dln t and h dG/dln t at
 // every node, no derivative is approximated.
 //
-// Why the IA kernel needs it: the closed form of the kernel (the
-// section's kernel header) subtracts terms that can be about a million
-// times larger than their sum (near the series switch, large c, l = 6).
+// Why the IA kernel needs it: the closed form of the kernel (the header
+// of the satellite kernel K_l(t) in halo_model/halo_ia.c, above
+// IA_SWITCH_U_MIN) subtracts terms that can be about a million times
+// larger than their sum (near the series switch, large c, l = 6).
+//
 // The linear read's relative error of f, g is amplified by that factor
 // into percent-level errors of gamma_hat; the Hermite read keeps the
 // kernel near its floating-point limit. nfw_um has no such cancellation

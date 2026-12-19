@@ -16,8 +16,9 @@
 //   W_k(a) = 1.5 * Omega_m * fK(chi(a))/a * g_cmb(a)
 //
 // with g_cmb(a) = f_K(chi_cmb - chi(a)) / f_K(chi_cmb), the lensing
-// efficiency of the CMB source plane (see redshift_spline.c). Distances
-// in c/H0 units, so the (H0/c)^2 prefactor is unity.
+// efficiency of the CMB source plane (see
+// cmb_data_vector/redshift_spline_cmb.c). Distances in c/H0 units, so
+// the (H0/c)^2 prefactor is unity.
 //
 // Parameters:
 //   a  - scale factor, 0 < a < 1

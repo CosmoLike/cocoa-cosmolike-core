@@ -1,3 +1,5 @@
+// <complex.h> comes first, before basics.h includes <fftw3.h>: FFTW
+// then defines fftw_complex as the C99 double complex type.
 #include <complex.h>
 #include <gsl/gsl_math.h>
 #include <math.h>
@@ -22,31 +24,37 @@
 // Physical scale cuts from the response function RF (2011.06469 eq 17).
 //
 // The cut quantity is the comoving wavenumber k, in h/Mpc. Each data
-// point - one multipole l of C_ss or C_ks, or one angular bin theta of
-// xi_pm or w_ks - receives power from a range of k through the Limber
-// relation k = (l + 1/2)/chi, with chi the comoving distance. For an
-// observable X, the weight of the modes below a candidate cut kmax is
-// measured by
+// point - one multipole l of C_ss, or one angular bin theta of xi_pm -
+// receives power from a range of k through the Limber relation
+// k = (l + 1/2)/chi, with chi the comoving distance.
+//
+// For an observable X, the weight of the modes below a candidate cut
+// kmax is measured by
 //
 //   RF(kmax) = int_{-infty}^{ln kmax} dlnk |dlnX/dlnk|
 //              / int_{-infty}^{+infty} dlnk |dlnX/dlnk|,
 //
 // the fraction of X's total logarithmic response contributed by
-// k < kmax (RF grows monotonically from 0 to 1). Eq 17 writes the
-// condition as int |dlnX/dlnk| dlnk = alpha, with alpha defined in the
-// text as a fraction of the total; the denominator above makes that
-// normalization explicit. The absolute value counts the k ranges where
-// the integrand is negative (xi_+ has some) as response too.
+// k < kmax (RF grows monotonically from 0 to 1).
+//
+// Eq 17 writes the condition as int |dlnX/dlnk| dlnk = alpha, with
+// alpha defined in the text as a fraction of the total; the denominator
+// above makes that normalization explicit. The absolute value counts
+// the k ranges where the integrand is negative (xi_+ has some) as
+// response too.
 //
 // What the derivative notation means here: at fixed l or theta the
 // observable is a k integral, X = int I_X(k) dlnk, each logarithmic
-// k interval contributing a piece of the projected signal. dX/dlnk
-// denotes that contribution density I_X - not the spectral slope
-// dlnP/dlnk of the 3D power spectrum - and dlnX/dlnk abbreviates
-// I_X/X where X is nonzero. The absolute value is applied to this
-// density before integrating; the gg UV fraction further down this
-// file instead splits already-integrated signed spectra, so the two
-// criteria treat cancellations differently.
+// k interval contributing a piece of the projected signal.
+//
+//   - dX/dlnk denotes that contribution density I_X, not the spectral
+//     slope dlnP/dlnk of the 3D power spectrum
+//   - dlnX/dlnk abbreviates I_X/X where X is nonzero
+//
+// The absolute value is applied to this density before integrating.
+// The UV fraction further down this file instead splits
+// already-integrated signed spectra, so the two criteria treat
+// cancellations differently.
 //
 // A data point's scale cut is the kk solving RF(kk) = alpha for a chosen
 // threshold alpha: the modes beyond kk carry the remaining fraction
@@ -64,51 +72,51 @@
 //   CAMB P(k)
 //     -> dC_X/dlnk tables, one Limber node per (k, l) entry: the
 //        contribution density I_C defined above
-//        (filled by the _work functions in cosmo2D.c; cached here)
+//        (filled by dC_ss_dlnk_tomo_limber_work in cosmo2D.c; cached
+//        here)
 //     -> dlnC_X/dlnk = (dC_X/dlnk)/C_X (Fourier space) and, through
-//        the Legendre sums below, dlnxi_pm/dlnk and dlnw_ks/dlnk
-//        (real space)
+//        the Legendre sums below, dlnxi_pm/dlnk (real space)
 //     -> RF(kmax, l) and RF(kmax, theta) tables (the RF_*_work
 //        functions)
 //     -> root-find RF(kk) = alpha, one kk per data point.
 //
-// Observables: Fourier C_ss (EE and BB) and C_ks; real-space xi_pm and
-// w_ks. For these, the file only tabulates RF: the root-find happens
-// downstream of the cosmo2D_scuts_wrapper.cpp exports. A second,
-// independent criterion fills the second half of the file: the
-// UV-fraction scale cut of the gg spectra (arXiv:2603.13031), which
-// computes its kept-bin counts here in C.
+// Observables: Fourier C_ss (EE and BB) and real-space xi_pm. For
+// these, the file only tabulates RF: the root-find happens downstream
+// of the cosmo2D_scuts_wrapper.cpp exports. The CMB-lensing
+// counterparts (C_ks, w_ks) are in cmb_data_vector/cosmo2D_scuts_cmb.c.
+//
+// A second, independent criterion fills the second half of the file:
+// the UV-fraction scale cut (arXiv:2603.13031) of C_gg, C_ss, C_gs and
+// w_gg, which computes its kept-bin counts here in C.
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // DERIVATIVE: dlnX/dlnk: FOURIER SPACE
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Shared state between the cached dC tables (which own the static
-// storage) and the dln*_nointerp node fills (which read it).
+// Shared state between the cached dC_ss table (dC_ss_dlnk_tomo_limber,
+// which owns the static storage) and the node fill
+// dlnxi_dlnk_pm_tomo_nointerp (which reads it).
 //
 // At one fixed k, evaluating a dC table on its own ell nodes is a
 // single fixed-weight blend of the two k-rows that bracket k - the
-// same weight for every (pair, ell) entry. The nointerp fills read
-// the rows through these structs instead of paying the scalar
-// lookup (cache-key checks, bin mapping, one bilinear read) once
-// per entry. Builder and reader never call each other, so the
-// file-scope struct carries the table pointer and the grid geometry
-// between them - the ss_/gs_ pattern of cosmo2D.c.
+// same weight for every (pair, ell) entry.
 //
-//   tab        - the cached table ([2][pairs][nlnk][nell] for ss,
-//                [nbin][nlnk][nell] for ks), owned by the builder
+// The node fill reads the rows through this struct instead of paying
+// the scalar lookup (cache-key checks, bin mapping, one bilinear read)
+// once per entry. The builder returns one value per call, not its
+// table, so the file-scope struct carries the table pointer and the
+// grid geometry between them - the ss_/gs_ pattern of cosmo2D.c.
+//
+// The builder rewrites the struct whenever it reallocates the table
+// (an Ntable.random or pair-count change). A cosmology refill writes
+// into the same storage, so the pointer stays valid.
+//
+//   tab        - the cached table [2][pairs][nlnk][nell] (EE and BB),
+//                owned by the builder
 //   grid       - named ln l and ln k bounds and steps
 //   nlnk, nell - node counts along ln k and ln l
 // ---------------------------------------------------------------------------
@@ -158,12 +166,12 @@ static struct {
 // the vector entries can differ in the last bit.
 //
 // Parameters:
-//   ntab - number of planes blended together (1 or 2)
-//   row0 - left k-row per plane [ntab][nell]
-//   row1 - right k-row per plane [ntab][nell]
-//   out  - output rows [ntab][nell]
-//   t    - the fixed blend weight, in [0, 1) on the interior
-//   nell - row length
+//   ntab   - number of planes blended together (1 or 2)
+//   row0   - left k-row per plane [ntab][nell]
+//   row1   - right k-row per plane [ntab][nell]
+//   out    - output rows [ntab][nell]
+//   weight - the fixed blend weight t, in [0, 1) on the interior
+//   nell   - row length
 //
 // Returns:
 //   void (out filled)
@@ -190,11 +198,14 @@ void limber_krow_blend(
     //     o[i] = a[i] + t*(b[i] - a[i]);
     //   }
     //
-    // a and b are dC_X/dlnk at the k nodes below and above k, o the
-    // value at k, all along the table's ell nodes. Lane j of an
-    // iteration handles ell node i + j; nothing is added across lanes.
-    // The vector loop runs while four entries remain (i <= nell - 4);
-    // the scalar tail below finishes the last nell % 4 nodes.
+    // a = left_row and b = right_row are dC_X/dlnk at the k nodes below
+    // and above k, o = out_row the value at k and t = weight, all along
+    // the table's ell nodes.
+    //
+    // Lane j of an iteration handles ell node i + j; nothing is added
+    // across lanes. The vector loop runs while four entries remain
+    // (i <= nell - 4); the scalar tail below finishes the last nell % 4
+    // nodes.
     int i = 0;
     for (; i <= nell - 4; i += 4) { // 4 entries per iteration
       // a[i..i+3]: the lower k-row at ell nodes i..i+3 (loadu reads
@@ -204,13 +215,18 @@ void limber_krow_blend(
       // b[i..i+3]: the upper k-row at the same ell nodes
       const v4d v1 = simde_mm256_loadu_pd(right_row + i);
 
-      // o[i..i+3] = a[i] + t*(b[i] - a[i]), the nested calls evaluated
-      // inside out: sub_pd forms b[i] - a[i] on each lane; fmadd_pd
-      // multiplies that by t and adds a[i] (one rounding with x86 FMA;
-      // on arm64 the product is rounded, then the sum - see the
-      // header); storeu_pd writes the four lanes to o[i..i+3]
+      // o[i..i+3] = a[i] + t*(b[i] - a[i]), in the operation order of
+      // the scalar tail: first the difference, then the multiply-add
+
+      // delta = b[i] - a[i] on each lane
       const v4d delta = simde_mm256_sub_pd(v1, v0);
+
+      // blended = t*delta + a[i] on each lane (one rounding with x86
+      // FMA; on arm64 the product is rounded, then the sum - see the
+      // header)
       const v4d blended = simde_mm256_fmadd_pd(vt, delta, v0);
+
+      // write the four lanes to o[i..i+3] (no aligned address required)
       simde_mm256_storeu_pd(out_row + i, blended);
     }
     for (; i < nell; i++) { // scalar tail
@@ -283,6 +299,7 @@ void limber_krow_blend(
 //
 // Returns:
 //   dC_ss/dlnk at (k, l) for the (ni, nj) pair; 0 outside the table
+//   (k <= 0, l <= 0 and NaN included)
 // ---------------------------------------------------------------------------
 double dC_ss_dlnk_tomo_limber(
     const double k,   // wavenumber in (Mpc/h)^-1
@@ -348,12 +365,15 @@ double dC_ss_dlnk_tomo_limber(
     }
 
     // Coarse-grid workspace: allocations live here, in the Ntable
-    // rebuild block; the per-cosmology refill only fills. Each axis
-    // coarsens independently: Ntable.N_ell[NODES_COARSE] on the ell axis
-    // (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k axis
-    // (where the BAO wiggles live; structs.c records the measured RF
-    // error of its default). An axis whose knob is 0 (off) or out of
-    // range - fewer than the 4 nodes a natural cubic spline needs, or
+    // rebuild block; the per-cosmology refill only fills.
+    //
+    // Each axis coarsens independently: Ntable.N_ell[NODES_COARSE] on
+    // the ell axis (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on
+    // the ln k axis (where the BAO wiggles live; structs.c records the
+    // measured RF error of its default).
+    //
+    // An axis whose knob is 0 (off) or out of range - fewer than the
+    // SCUTS_MIN_CUBIC_NODES = 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
     if (lnkc != NULL) {
       free(lnkc);
@@ -458,6 +478,8 @@ double dC_ss_dlnk_tomo_limber(
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
+  // k <= 0, l <= 0 or NaN has no logarithm: such a point lies outside
+  // the table and returns 0 before the log-grid read
   if (!(k > 0.0) || !(l > 0.0)) {
     return 0.0;
   }
@@ -472,7 +494,6 @@ double dC_ss_dlnk_tomo_limber(
                     nell, grid.lnl_min, grid.lnl_max, grid.dlnl, lnl);
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -524,6 +545,7 @@ double dC_ss_dlnk_tomo_limber(
 //
 // Returns:
 //   dlnC_ss/dlnk at (k, l) for the (ni, nj) pair; 0 outside the table
+//   (k <= 0, l <= 0 and NaN included)
 // ---------------------------------------------------------------------------
 double dlnC_ss_dlnk_tomo_limber(
     const double k,   // wavenumber in (Mpc/h)^-1
@@ -584,12 +606,15 @@ double dlnC_ss_dlnk_tomo_limber(
     }
 
     // Coarse-grid workspace: allocations live here, in the Ntable
-    // rebuild block; the per-cosmology refill only fills. Each axis
-    // coarsens independently: Ntable.N_ell[NODES_COARSE] on the ell axis
-    // (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k axis
-    // (where the BAO wiggles live; structs.c records the measured RF
-    // error of its default). An axis whose knob is 0 (off) or out of
-    // range - fewer than the 4 nodes a natural cubic spline needs, or
+    // rebuild block; the per-cosmology refill only fills.
+    //
+    // Each axis coarsens independently: Ntable.N_ell[NODES_COARSE] on
+    // the ell axis (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on
+    // the ln k axis (where the BAO wiggles live; structs.c records the
+    // measured RF error of its default).
+    //
+    // An axis whose knob is 0 (off) or out of range - fewer than the
+    // SCUTS_MIN_CUBIC_NODES = 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
     if (lnkc != NULL) {
       free(lnkc);
@@ -674,6 +699,8 @@ double dlnC_ss_dlnk_tomo_limber(
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
+  // k <= 0, l <= 0 or NaN has no logarithm: such a point lies outside
+  // the table and returns 0 before the log-grid read
   if (!(k > 0.0) || !(l > 0.0)) {
     return 0.0;
   }
@@ -690,22 +717,13 @@ double dlnC_ss_dlnk_tomo_limber(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// physical mode cut-off (R = response function): FOURIER SPACE
-// find kk such that RF \equiv \int_{-\infty}^{ln(kk)} dlnk |dlnXdlnk| = alpha
-// (RF is normalized by its kk -> infty value, so RF runs from 0 to 1;
-// alpha = the kept response fraction. The functions below tabulate
-// RF(kmax, l) on a kmax grid - the root-find for kk happens downstream.
-// See the file preamble.)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+// physical mode cut-off (RF = response function): FOURIER SPACE
+// Find kk such that RF(kk) = int_{-inf}^{ln kk} dlnk |dlnX/dlnk| = alpha.
+// RF is normalized by its kk -> infinity value, so RF runs from 0 to 1,
+// and alpha is the kept response fraction.
+//
+// The functions below tabulate RF(kmax, l) on a kmax grid; the
+// root-find for kk happens downstream (see the file preamble).
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -802,7 +820,8 @@ double scuts_abs_lin_part(
 //        found by one division and a cast (uniform grid, no search)
 //
 // Vanishing-denominator guard: the BB response is identically zero
-// under NLA, so a zero full cumulative writes 0, never 0/0 = NaN.
+// under NLA, so a full cumulative at or below SCUTS_MIN_RESPONSE_NORM
+// (cosmo2D_scuts.h) writes 0, never 0/0 = NaN.
 //
 // Cache invalidation:
 // none (stateless); each call first builds (or reuses) the cached
@@ -847,6 +866,13 @@ void RF_C_ss_tomo_limber_work(
   // build the cached dlnC table (and the statics it warms) single-threaded
   (void) dlnC_ss_dlnk_tomo_limber(1.0, lx[0], Z1(0), Z2(0), 1);
 
+  // OpenMP layout:
+  //   - one parallel region; each thread allocates its own prof and cum
+  //     rows once and frees them at the end
+  //   - the collapsed (EE/BB, pair, multipole) loop hands out the rows
+  //     in static chunks
+  //   - a row reads the cached dlnC table (built above, read-only here)
+  //     and writes only table[ee][nz][m][i] for its own (ee, nz, i)
   #pragma omp parallel
   {
     double* prof = (double*) malloc1d(nlnk); // one row's response
@@ -903,15 +929,7 @@ void RF_C_ss_tomo_limber_work(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // DERIVATIVE: dlnX/dlnk: REAL SPACE
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -931,6 +949,7 @@ void RF_C_ss_tomo_limber_work(
 //   3. Legendre-sum against the bin-averaged Glpm kernels (hoisted
 //      restrict pointers and a SIMD reduction, as in xi_pm_tomo);
 //   4. normalize by xi_pm(theta).
+//
 // Steps 1 and 2 combined equal one bilinear (ln k, ln l) read of the
 // 2D table at each integer multipole (same knots, same weights), so
 // splitting the read loses no accuracy and no per-multipole cache is
@@ -948,6 +967,19 @@ void RF_C_ss_tomo_limber_work(
 // cosmology enters only through the cached dC and xi tables read on
 // every call.
 //
+// Thread safety: call outside parallel regions. The static work arrays
+// dCgrid and cx are shared by every caller, and the function opens its
+// own OpenMP loops.
+//
+// Side effects:
+//   - rebuilds the static kernels and work arrays above on an
+//     Ntable.random or tomography-size change
+//   - for k inside the grid, builds (or reuses) the cached
+//     dC_ss_dlnk_tomo_limber table and the xi_pm_tomo tables, both
+//     single-threaded
+//   - the first call of set_bin_average fills that function's static
+//     Legendre tables (hence its serial edge loop)
+//
 // Parameters:
 //   k - wavenumber in (Mpc/h)^-1
 //
@@ -957,6 +989,7 @@ void RF_C_ss_tomo_limber_work(
 //   nz*Ntheta + i over (tomo pair nz, angular bin i) with
 //   NSIZE = tomo.shear_Npowerspectra; all zeros when k is outside the
 //   open interval (Ntable.dCX_dlnk_k[RANGE_MIN], Ntable.dCX_dlnk_k[RANGE_MAX])
+//   (k <= 0 and NaN included)
 // ---------------------------------------------------------------------------
 double** dlnxi_dlnk_pm_tomo_nointerp(
     const double k    // wavenumber in (Mpc/h)^-1
@@ -1020,15 +1053,26 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     //   xi_+/-(theta) = sum_l Gl_+/-(theta, l) (C_EE +/- C_BB)
     //
     // integrated in x = cos(theta) over the angular bin and divided by
-    // the bin width - hence the trailing /(xmin - xmax), with
-    // xmin = cos(theta) at the bin's lower angular edge and xmax at
-    // the upper (cosine reverses the order, so xmin > xmax). Every
-    // term reduces, via Legendre recurrences, to P_l and dP_l at the
-    // two edges - the Pmin/Pmax/dPmin/dPmax arrays above. The two
-    // formulas differ only in the sign of their last two terms (the
-    // d^l_{2,+2} vs d^l_{2,-2} parts of the spin-2 kernel). Identical
-    // to the kernels xi_pm_tomo sums against - see the derivation
-    // block inside xi_pm_tomo (cosmo2D.c).
+    // the bin width - hence the trailing /(xmin - xmax).
+    //
+    // xmin = cos(theta) at the bin's lower angular edge and xmax at the
+    // upper (cosine reverses the order, so xmin > xmax).
+    //
+    // Symbols:
+    //   - P_l(x): the Legendre polynomial of degree l at x = cos(theta)
+    //   - dP_l: its derivative dP_l/dx
+    //   - d^l_{2,+2} and d^l_{2,-2}: the Wigner small-d functions, the
+    //     angular kernels that carry a spin-2 field such as shear from
+    //     multipole l to angle theta (P_l plays this role for a scalar
+    //     field); xi_+ is built on d^l_{2,+2}, xi_- on d^l_{2,-2}
+    //
+    // Every term reduces, via Legendre recurrences, to P_l and dP_l at
+    // the two edges - the Pmin/Pmax/dPmin/dPmax arrays above.
+    //
+    // The two formulas differ only in the sign of their last two terms
+    // (the d^l_{2,+2} vs d^l_{2,-2} parts of the spin-2 kernel).
+    // Identical to the kernels xi_pm_tomo sums against - see the
+    // derivation block inside xi_pm_tomo (cosmo2D.c).
     #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<Ntable.Ntheta; i++) {
       for (int l=lmin; l<Ntable.LMAX; l++) {
@@ -1092,6 +1136,8 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
       }
     }
   }
+  // a k <= 0 or NaN gives no finite ln k: both comparisons below fail
+  // and the zeros above are returned
   const double lnk = log(k);
   if (lnk > log(Ntable.dCX_dlnk_k[RANGE_MIN]) &&
       lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
@@ -1115,7 +1161,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     // pairs times per k)
     const double k_pos = (log(k) - dCss_.grid.lnk_min)/dCss_.grid.dlnk;
     int k_idx = (int) k_pos;
-    if (k_idx > dCss_.nlnk - 2) { // 1-ulp division overshoot near kmax
+    if (k_idx > dCss_.nlnk - 2) { // 1-ulp division overshoot near the top
       k_idx = dCss_.nlnk - 2;
     }
     const double k_frac = k_pos - k_idx;
@@ -1151,11 +1197,12 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
           const int flat_idx = nz * Ntable.Ntheta + i;
           // ans rows are p = 0 -> xi+, p = 1 -> xi-, while xi_pm_tomo
           // takes 1 = xi+, 0 = xi-: hence the 1 - p index flip (its
-          // last argument is the limber flag, 1 = Limber). Double
-          // guard, as in the dlnC fill (cosmo2D.c): a ~0 derivative
-          // stays 0 without reading xi, and a ~0 xi denominator maps
-          // to 0, so the ratio never blows up where the signal
-          // vanishes
+          // last argument is the limber flag, 1 = Limber).
+          //
+          // Double guard, as in the dlnC fill (cosmo2D.c): a derivative
+          // at or below SCUTS_MIN_SIGNAL_ABS stays 0 without reading xi,
+          // and such a small xi denominator maps to 0, so the ratio
+          // never blows up where the signal vanishes
           const double dxipmdlnk = ans[p][flat_idx];
           if (fabs(ans[p][flat_idx])>SCUTS_MIN_SIGNAL_ABS) {
             const double xipm = xi_pm_tomo(1 - p, i, Z1(nz), Z2(nz), 1);
@@ -1172,7 +1219,6 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
   return ans;
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1194,13 +1240,17 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
 // (xi component, tomo pair x angular bin), with nlnk =
 // Ntable.dCX_dlnk_nlnk[NODES_DENSE] log-spaced k in
 // [Ntable.dCX_dlnk_k[RANGE_MIN], Ntable.dCX_dlnk_k[RANGE_MAX]]; lookups
-// interpolate linearly in ln k and a k outside the grid returns 0.
+// interpolate linearly in ln k and a k outside the grid (k <= 0 and NaN
+// included) returns 0.
+//
 // Each nointerp call returns every pair and angular bin at one k. With
 // the coarse ln k grid active (Ntable.dCX_dlnk_nlnk[NODES_COARSE], on
 // by default) the fill calls it once per coarse node and a natural
 // cubic spline in ln k upsamples every row onto the dense nodes;
-// otherwise it calls it once per dense node. The two end nodes lie on
-// the edges of the nointerp's open k interval, where it returns zeros.
+// otherwise it calls it once per dense node.
+//
+// The two end nodes lie on the edges of the nointerp's open k
+// interval, where it returns zeros.
 //
 // Cache invalidation:
 // recomputes when any of these change:
@@ -1257,13 +1307,16 @@ double dlnxi_dlnk_pm_tomo(
     table = (double***) malloc3d(2, NSIZE*Ntable.Ntheta, nlnk);
 
     // Coarse-grid workspace: allocations live here, in the Ntable
-    // rebuild block; the per-cosmology refill only fills. Unlike the
-    // dC tables (whose nodes are cheap), every ln k node of this
-    // cache costs one full nointerp build - the expensive-node case
-    // the coarse-exact + cubic-upsample pattern exists for. The same
-    // scale-cut k knob gates both grids
+    // rebuild block; the per-cosmology refill only fills.
+    //
+    // Unlike the dC tables (whose nodes are cheap), every ln k node of
+    // this cache costs one full nointerp build - the expensive-node
+    // case the coarse-exact + cubic-upsample pattern exists for.
+    //
+    // The same scale-cut k knob gates both grids
     // (Ntable.dCX_dlnk_nlnk[NODES_COARSE]; 0 or out of range = exact;
-    // > 3 because a natural cubic spline needs 4 nodes).
+    // at least SCUTS_MIN_CUBIC_NODES = 4, the nodes a natural cubic
+    // spline needs).
     if (qidx != NULL) {
       free(qidx);
       qidx = NULL;
@@ -1410,6 +1463,8 @@ double dlnxi_dlnk_pm_tomo(
     log_fatal("internal logic error in selecting bin number");
     exit(1);
   }
+  // k <= 0 or NaN has no logarithm: such a k lies outside the grid and
+  // returns 0 before the log-grid read
   if (!(k > 0.0)) {
     return 0.0;
   }
@@ -1423,22 +1478,13 @@ double dlnxi_dlnk_pm_tomo(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// physical mode cut-off (R = response function): REAL SPACE
-// find kk such that RF \equiv \int_{-\infty}^{ln(kk)} dlnk |dlnXdlnk| = alpha
-// (RF is normalized by its kk -> infty value, so RF runs from 0 to 1;
-// alpha = the kept response fraction. The functions below tabulate
-// RF(kmax, theta) on a kmax grid - the root-find for kk happens
-// downstream. See the file preamble.)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+// physical mode cut-off (RF = response function): REAL SPACE
+// Find kk such that RF(kk) = int_{-inf}^{ln kk} dlnk |dlnX/dlnk| = alpha.
+// RF is normalized by its kk -> infinity value, so RF runs from 0 to 1,
+// and alpha is the kept response fraction.
+//
+// The functions below tabulate RF(kmax, theta) on a kmax grid; the
+// root-find for kk happens downstream (see the file preamble).
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1467,9 +1513,10 @@ double dlnxi_dlnk_pm_tomo(
 //     -> every requested kmax = prefix + the cut last piece,
 //        found by one division and a cast (uniform grid, no search)
 //
-// No vanishing-denominator guard: the xi_+/- responses mix the EE
-// rows into every entry, so the full cumulative is positive whenever
-// the tabulated response is not identically zero.
+// Vanishing-denominator guard: a full cumulative at or below
+// SCUTS_MIN_RESPONSE_NORM (cosmo2D_scuts.h) writes 0, never 0/0 = NaN.
+// The xi_+/- responses mix the EE rows into every entry, so this
+// happens only where the tabulated response is identically zero.
 //
 // Cache invalidation:
 // none (stateless); each call first builds (or reuses) the cached
@@ -1515,6 +1562,14 @@ void RF_xi_tomo_limber_work(
   // region below reads it
   (void) dlnxi_dlnk_pm_tomo(1.0, 1, 0, Z1(0), Z2(0));
 
+  // OpenMP layout:
+  //   - one parallel region; each thread allocates its own prof and cum
+  //     rows once and frees them at the end
+  //   - the collapsed (xi_+/xi_-, pair, angular bin) loop hands out the
+  //     rows in static chunks
+  //   - a row reads the cached dlnxi table (built above, read-only
+  //     here) and writes only table[sp][nz][m][nt] for its own
+  //     (sp, nz, nt)
   #pragma omp parallel
   {
     double* prof = (double*) malloc1d(nlnk); // one row's response
@@ -1569,22 +1624,10 @@ void RF_xi_tomo_limber_work(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: FOURIER C_gg (arXiv:2603.13031)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1613,21 +1656,27 @@ void RF_xi_tomo_limber_work(
 // with alpha = 0.05 as the paper's baseline (0.01 as the tighter
 // choice).
 //
-// Every gg engine implements the same split through the k window of
-// structs.c (gg_kwin) - Limber, FKEM and the low-rank non-Limber path -
-// so a thin bin's radial modes, which Limber misses, count toward its
-// UV part. The radial realization of the threshold differs by engine,
-// though: the Limber sums apply each line-of-sight node's own
-// kmax/D(a), while the non-Limber sums - and the Limber terms that must
-// cancel them at high l - use one pivot threshold per bin or pair,
-// kmax/D at the bin's mean redshift. The gg_kwin contract in structs.c
-// explains why.
+// Every gg engine implements the same split through the k window
+// gg_kwin - Limber, FKEM and the low-rank non-Limber path - so a thin
+// bin's radial modes, which Limber misses, count toward its UV part.
+// gg_kwin is declared and documented in structs.h and defined in
+// structs.c; set_gg_kwindow and unset_gg_kwindow (cosmo2D.c) switch it.
+//
+// The radial realization of the threshold differs by engine, though:
+// the Limber sums apply each line-of-sight node's own kmax/D(a), while
+// the non-Limber sums - and the Limber terms that must cancel them at
+// high l - use one pivot threshold per bin or pair, kmax/D at the
+// bin's mean redshift. The gg_kwin contract in structs.h explains why.
 //
 // One term needs care beyond the step: the one-loop white-noise
-// constant that the sigma4 subtractions introduce, which the low-rank
-// engine restores through its Limber splice. Under the window its IR
-// part must be projected with the same finite-k kernel as the rest of
-// the low-rank IR spectrum (C_gg_kwindow_white_noise_ells, cosmo2D_nonlimber_svd.c).
+// constant, a power constant in k that the sigma4 subtractions of the
+// quadratic-bias templates introduce and that the low-rank engine
+// restores through its Limber splice.
+//
+// Under the window the IR part of that constant must be projected with
+// the same finite-k kernel as the rest of the low-rank IR spectrum
+// (C_gg_kwindow_white_noise_ells, nonlimber/cosmo2D_nonlimber_svd.c,
+// whose header defines sigma4 and the constant).
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -1639,10 +1688,18 @@ void RF_xi_tomo_limber_work(
 // kmax <= 0 it returns the data vector's own spectra.
 //
 // A windowed run with the low-rank engine and one-loop galaxies does
-// two things more (see C_gg_kwindow_white_noise_ells in cosmo2D_nonlimber_svd.c):
-// the IR part receives the finite-k correction of the spliced
-// white-noise constant, and the UV part is computed as full - IR, so
-// IR + UV = full stays exact.
+// two things more (see C_gg_kwindow_white_noise_ells in
+// nonlimber/cosmo2D_nonlimber_svd.c): the IR part receives the
+// finite-k correction of the spliced white-noise constant, and the UV
+// part is computed as full - IR, so IR + UV = full stays exact.
+//
+// Side effects: for kmax > 0 it turns the global k window gg_kwin on
+// (set_gg_kwindow, cosmo2D.c) around the engine calls; the window is
+// off when it returns. Each set and unset advances gg_kwin.nonce, the
+// key of the cross-pair stash (structs.h).
+//
+// Thread safety: call outside parallel regions. gg_kwin is one global
+// shared by every thread, and the engines open their own OpenMP loops.
 //
 // Parameters:
 //   kmax    - the cut at z = 0 in h/Mpc; kmax <= 0 = no window
@@ -1653,12 +1710,12 @@ void RF_xi_tomo_limber_work(
 //   outx    - output pairs [gg_cross_npairs][nell]; NULL without pairs
 // ---------------------------------------------------------------------------
 void C_gg_kwindow_tomo_ells(
-    const double kmax,
-    const int keep_ir,
-    const double* ells,
-    const int nell,
-    double** out,
-    double** outx
+    const double kmax,    // cut at z = 0 in h/Mpc; <= 0 = no window
+    const int keep_ir,    // 1 = IR part, 0 = UV part
+    const double* ells,   // band centers (length nell)
+    const int nell,       // number of band centers
+    double** out,         // output autos [clustering_Npowerspectra][nell]
+    double** outx         // output pairs [gg_cross_npairs][nell] (or NULL)
   )
 {
   const int NSIZE  = tomo.clustering_Npowerspectra;
@@ -1719,8 +1776,8 @@ void C_gg_kwindow_tomo_ells(
     // fraction of it than the finite-k FFTLog step keeps of the raw
     // sum's matching plateau. Replace the constant's Limber-step IR
     // projection by the finite-k one (see the function's header in
-    // cosmo2D.c). Only the IR branch reaches this point: the UV branch
-    // returned above with full - IR.
+    // nonlimber/cosmo2D_nonlimber_svd.c). Only the IR branch reaches
+    // this point: the UV branch returned above with full - IR.
     C_gg_kwindow_white_noise_ells(ells, nell, out, outx);
   }
   unset_gg_kwindow();
@@ -1739,13 +1796,17 @@ void C_gg_kwindow_tomo_ells(
 // values are taken after the projection integrals, so cancellations
 // inside either sector have already happened (C_l^IR = 1 with
 // C_l^UV = -1 gives a zero total spectrum and a UV fraction of 1/2).
-// For the same reason a zero denominator means both sectors vanish; a
-// zero total alone does not imply it. The fractions diagnose the model
-// at its evaluated cosmology and nuisances - they bound neither
-// arbitrary omitted contributions nor derivatives of terms whose
-// fiducial value is zero. Downstream analyses use them to decide which
-// data and covariance rows enter a likelihood; the selected rows are
-// then fixed, and the full theory is evaluated on them with no window.
+//
+// For the same reason a zero denominator means both sectors vanish (the
+// fraction is then 0); a zero total alone does not imply it.
+//
+// The fractions diagnose the model at its evaluated cosmology and
+// nuisances - they bound neither arbitrary omitted contributions nor
+// derivatives of terms whose fiducial value is zero.
+//
+// Downstream analyses use them to decide which data and covariance
+// rows enter a likelihood; the selected rows are then fixed, and the
+// full theory is evaluated on them with no window.
 //
 // Spectra are numbered s = 0 .. NSIZE - 1 for the autos and NSIZE + n
 // for cross pair n: the order of the gg and gg-cross blocks of the data
@@ -1770,7 +1831,11 @@ void C_gg_kwindow_tomo_ells(
 // rest of the spectrum.
 //
 // Validation: nkmax > 0 with kmax > 0 strictly ascending, 0 < alpha
-// < 1, ells strictly ascending; violations are fatal.
+// < 1, ells positive and strictly ascending; violations are fatal.
+//
+// Side effects: those of C_gg_kwindow_tomo_ells (see its header), once
+// without the window and once per kmax: gg_kwin is off when it returns.
+// Thread safety: call outside parallel regions.
 //
 // Parameters:
 //   kmax   - the cuts at z = 0 in h/Mpc, ascending (length nkmax)
@@ -1784,15 +1849,15 @@ void C_gg_kwindow_tomo_ells(
 //   nkeep  - output [nkmax][NSIZE + npairs], bands kept (a prefix)
 // ---------------------------------------------------------------------------
 void gg_scale_cuts_tomo_ells_work(
-    const double* kmax,
-    const int nkmax,
-    const double alpha,
-    const double* ells,
-    const int nell,
-    double** full,
-    double*** ir,
-    double*** uvfrac,
-    int** nkeep
+    const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
+    const int nkmax,      // number of cuts
+    const double alpha,   // allowed UV fraction
+    const double* ells,   // band centers, ascending (nell)
+    const int nell,       // number of band centers
+    double** full,        // output [NSIZE + npairs][nell]
+    double*** ir,         // output [nkmax][NSIZE + npairs][nell]
+    double*** uvfrac,     // output [nkmax][NSIZE + npairs][nell]
+    int** nkeep           // output [nkmax][NSIZE + npairs]
   )
 {
   if (nkmax < 1) {
@@ -1880,15 +1945,7 @@ void gg_scale_cuts_tomo_ells_work(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: FOURIER C_ss AND C_gs (arXiv:2603.13031)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1901,13 +1958,15 @@ void gg_scale_cuts_tomo_ells_work(
 //
 //   |C_l^UV| / (|C_l^UV| + |C_l^IR|) < alpha,
 //
-// and the same window of structs.c (gg_kwin; the gg_ prefix of its names
-// is historical). The criterion matters most for shear: the lensing
-// efficiency spans the whole line of sight from the observer to the
-// source, so one multipole l collects 3D modes k = (l + 1/2)/chi from a
-// decade or more of wavenumbers, and a sharp cut in k never maps onto a
-// sharp cut in l. GGL sits between gg and ss: one narrow lens kernel, one
-// broad lensing kernel.
+// and the same k window gg_kwin (structs.h), which serves these engines
+// despite the gg_ prefix of its names.
+//
+// The criterion matters most for shear: the lensing efficiency spans
+// the whole line of sight from the observer to the source, so one
+// multipole l collects 3D modes k = (l + 1/2)/chi from a decade or more
+// of wavenumbers, and a sharp cut in k never maps onto a sharp cut in
+// l. GGL sits between gg and ss: one narrow lens kernel, one broad
+// lensing kernel.
 //
 // Where each engine applies the step:
 //
@@ -1943,6 +2002,14 @@ void gg_scale_cuts_tomo_ells_work(
 // the data vector's own spectra, before the shear calibration and the
 // mask. The BB output of the engine goes into scratch and is discarded.
 //
+// Side effects: for kmax > 0 it turns the global k window gg_kwin on
+// (set_gg_kwindow, cosmo2D.c) around the engine calls; the window is
+// off when it returns. Each set and unset advances gg_kwin.nonce, the
+// key of the cross-pair stash (structs.h).
+//
+// Thread safety: call outside parallel regions. gg_kwin is one global
+// shared by every thread, and the engines open their own OpenMP loops.
+//
 // Parameters:
 //   kmax    - the cut at z = 0 in h/Mpc; kmax <= 0 = no window
 //   keep_ir - 1 = the IR part (k <= kmax/D(z)), 0 = the UV part
@@ -1952,11 +2019,11 @@ void gg_scale_cuts_tomo_ells_work(
 //             (Z1(s), Z2(s))
 // ---------------------------------------------------------------------------
 void C_ss_kwindow_tomo_ells(
-    const double kmax,
-    const int keep_ir,
-    const double* ells,
-    const int nell,
-    double** out_EE
+    const double kmax,    // cut at z = 0 in h/Mpc; <= 0 = no window
+    const int keep_ir,    // 1 = IR part, 0 = UV part
+    const double* ells,   // band centers (length nell)
+    const int nell,       // number of band centers
+    double** out_EE       // output [shear_Npowerspectra][nell]
   )
 {
   const int NSIZE = tomo.shear_Npowerspectra;
@@ -1981,6 +2048,14 @@ void C_ss_kwindow_tomo_ells(
 // kmax <= 0 it returns the data vector's own spectra, before the shear
 // calibration and the mask.
 //
+// Side effects: for kmax > 0 it turns the global k window gg_kwin on
+// (set_gg_kwindow, cosmo2D.c) around the engine calls; the window is
+// off when it returns. Each set and unset advances gg_kwin.nonce, the
+// key of the cross-pair stash (structs.h).
+//
+// Thread safety: call outside parallel regions. gg_kwin is one global
+// shared by every thread, and the engines open their own OpenMP loops.
+//
 // Parameters:
 //   kmax    - the cut at z = 0 in h/Mpc; kmax <= 0 = no window
 //   keep_ir - 1 = the IR part (k <= kmax/D(z)), 0 = the UV part
@@ -1990,11 +2065,11 @@ void C_ss_kwindow_tomo_ells(
 //             (ZL(s), ZS(s)) the project keeps after init_ggl_exclude
 // ---------------------------------------------------------------------------
 void C_gs_kwindow_tomo_ells(
-    const double kmax,
-    const int keep_ir,
-    const double* ells,
-    const int nell,
-    double** out
+    const double kmax,    // cut at z = 0 in h/Mpc; <= 0 = no window
+    const int keep_ir,    // 1 = IR part, 0 = UV part
+    const double* ells,   // band centers (length nell)
+    const int nell,       // number of band centers
+    double** out          // output [ggl_Npowerspectra][nell]
   )
 {
   const int NSIZE = tomo.ggl_Npowerspectra;
@@ -2024,7 +2099,11 @@ void C_gs_kwindow_tomo_ells(
 // largest kmax down are explained there.
 //
 // Validation: nkmax > 0 with kmax > 0 strictly ascending, 0 < alpha
-// < 1, ells strictly ascending; violations are fatal.
+// < 1, ells positive and strictly ascending; violations are fatal.
+//
+// Side effects: those of C_ss_kwindow_tomo_ells (see its header), once
+// without the window and once per kmax: gg_kwin is off when it returns.
+// Thread safety: call outside parallel regions.
 //
 // Parameters:
 //   kmax   - the cuts at z = 0 in h/Mpc, ascending (length nkmax)
@@ -2038,15 +2117,15 @@ void C_gs_kwindow_tomo_ells(
 //   nkeep  - output [nkmax][shear_Npowerspectra], bands kept (a prefix)
 // ---------------------------------------------------------------------------
 void ss_scale_cuts_tomo_ells_work(
-    const double* kmax,
-    const int nkmax,
-    const double alpha,
-    const double* ells,
-    const int nell,
-    double** full,
-    double*** ir,
-    double*** uvfrac,
-    int** nkeep
+    const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
+    const int nkmax,      // number of cuts
+    const double alpha,   // allowed UV fraction
+    const double* ells,   // band centers, ascending (nell)
+    const int nell,       // number of band centers
+    double** full,        // output [shear_Npowerspectra][nell]
+    double*** ir,         // output [nkmax][shear_Npowerspectra][nell]
+    double*** uvfrac,     // output [nkmax][shear_Npowerspectra][nell]
+    int** nkeep           // output [nkmax][shear_Npowerspectra]
   )
 {
   if (nkmax < 1) {
@@ -2140,7 +2219,11 @@ void ss_scale_cuts_tomo_ells_work(
 // fraction is never smoothed.
 //
 // Validation: nkmax > 0 with kmax > 0 strictly ascending, 0 < alpha
-// < 1, ells strictly ascending; violations are fatal.
+// < 1, ells positive and strictly ascending; violations are fatal.
+//
+// Side effects: those of C_gs_kwindow_tomo_ells (see its header), once
+// without the window and once per kmax: gg_kwin is off when it returns.
+// Thread safety: call outside parallel regions.
 //
 // Parameters:
 //   kmax   - the cuts at z = 0 in h/Mpc, ascending (length nkmax)
@@ -2154,15 +2237,15 @@ void ss_scale_cuts_tomo_ells_work(
 //   nkeep  - output [nkmax][ggl_Npowerspectra], bands kept (a prefix)
 // ---------------------------------------------------------------------------
 void gs_scale_cuts_tomo_ells_work(
-    const double* kmax,
-    const int nkmax,
-    const double alpha,
-    const double* ells,
-    const int nell,
-    double** full,
-    double*** ir,
-    double*** uvfrac,
-    int** nkeep
+    const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
+    const int nkmax,      // number of cuts
+    const double alpha,   // allowed UV fraction
+    const double* ells,   // band centers, ascending (nell)
+    const int nell,       // number of band centers
+    double** full,        // output [ggl_Npowerspectra][nell]
+    double*** ir,         // output [nkmax][ggl_Npowerspectra][nell]
+    double*** uvfrac,     // output [nkmax][ggl_Npowerspectra][nell]
+    int** nkeep           // output [nkmax][ggl_Npowerspectra]
   )
 {
   if (nkmax < 1) {
@@ -2243,15 +2326,7 @@ void gs_scale_cuts_tomo_ells_work(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // UV-FRACTION SCALE CUT: REAL-SPACE w_gg (arXiv:2603.13031)
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -2297,11 +2372,13 @@ void gs_scale_cuts_tomo_ells_work(
 // Why a separate driver, and not w_gg_tomo under the window: the Limber
 // fill of w_gg_tomo reads the interpolation table of C_gg_tomo_limber.
 // Every real-space data vector shares that table, so it refuses to run
-// under the window and can never hold windowed spectra; its non-Limber
-// engines, C_cl_tomo and C_cl_tomo_lowrank, continue converged bins
-// from that table and refuse the window for the same reason. This
-// driver owns its kernel Pl and its Limber table. It reads no cache of
-// w_gg_tomo and writes none, so the data vector is untouched.
+// under the window and can never hold windowed spectra.
+//
+// The non-Limber engines of w_gg_tomo, C_cl_tomo and C_cl_tomo_lowrank,
+// continue converged bins from that table and refuse the window for the
+// same reason. This driver owns its kernel Pl and its Limber table. It
+// reads no cache of w_gg_tomo and writes none, so the data vector is
+// untouched.
 //
 // The fill of C_l at every integer l follows the engine the likelihood
 // selected (like.adopt_limber[LIMBER_GG], use_lowrank_DD_GG); the cut
@@ -2319,10 +2396,11 @@ void gs_scale_cuts_tomo_ells_work(
 //     (limits.LMAX_NOLIMBER for FKEM, lowrank_DD_GG_lmax for the
 //     low-rank engine) the C_l at every integer l come from
 //     C_gg_kwindow_tomo_ells above, the window-aware Fourier entry of
-//     the same engine; the Limber table fills the multipoles above. At
-//     an integer the Fourier entry is exactly the non-Limber C_l (its
-//     interpolation between integers drops out), and it brings along
-//     what the window needs on the low-rank path: the white-noise
+//     the same engine; the Limber table fills the multipoles above.
+//
+//     At an integer the Fourier entry is exactly the non-Limber C_l
+//     (its interpolation between integers drops out), and it brings
+//     along what the window needs on the low-rank path: the white-noise
 //     correction of the IR part and UV = full - IR.
 //
 // The Fourier entry has no early exit (tol = 0): every bin is computed
@@ -2330,11 +2408,21 @@ void gs_scale_cuts_tomo_ells_work(
 // bin to Limber once |C_l/C_l^limber - 1| < nonlimber_tolerance_gg()
 // (Ntable.NL_tol_gg, 0.002 by default, scaled by the accuracy boost;
 // 0 disables the switch), so the two full w(theta) can differ by that
-// switching step. The cut takes its full w from
-// this driver too, so w, w_IR and w_UV share one sequence.
+// switching step.
+//
+// The cut takes its full w from this driver too, so w, w_IR and w_UV
+// share one sequence.
 //
 // Every path that turns the window on turns it off again right after
 // its spectra are computed.
+//
+// Side effects: for kmax > 0 it turns the global k window gg_kwin on
+// (set_gg_kwindow, cosmo2D.c) around the engine calls; the window is
+// off when it returns. Each set and unset advances gg_kwin.nonce, the
+// key of the cross-pair stash (structs.h).
+//
+// Thread safety: call outside parallel regions. gg_kwin is one global
+// shared by every thread, and the engines open their own OpenMP loops.
 //
 // Parameters:
 //   kmax    - the cut at z = 0 in h/Mpc; kmax <= 0 = no window
@@ -2344,9 +2432,9 @@ void gs_scale_cuts_tomo_ells_work(
 //             w_gg_tomo's cache)
 // ---------------------------------------------------------------------------
 void w_gg_kwindow_tomo(
-    const double kmax,
-    const int keep_ir,
-    double* w_vec
+    const double kmax,    // cut at z = 0 in h/Mpc; <= 0 = no window
+    const int keep_ir,    // 1 = IR part, 0 = UV part
+    double* w_vec         // output [clustering_nbin*Ntheta], nz*Ntheta + i
   )
 {
   if (0 == Ntable.Ntheta) {
@@ -2566,6 +2654,10 @@ void w_gg_kwindow_tomo(
 // Validation: nkmax > 0 with kmax > 0 strictly ascending and
 // 0 < alpha < 1; violations are fatal.
 //
+// Side effects: those of w_gg_kwindow_tomo (see its header), once
+// without the window and once per kmax: gg_kwin is off when it returns.
+// Thread safety: call outside parallel regions.
+//
 // Parameters:
 //   kmax   - the cuts at z = 0 in h/Mpc, ascending (length nkmax)
 //   nkmax  - number of cuts
@@ -2577,13 +2669,13 @@ void w_gg_kwindow_tomo(
 //            kept: bins Ntheta - nkeep .. Ntheta - 1 (a suffix)
 // ---------------------------------------------------------------------------
 void w_gg_scale_cuts_tomo_work(
-    const double* kmax,
-    const int nkmax,
-    const double alpha,
-    double** full,
-    double*** ir,
-    double*** uvfrac,
-    int** nkeep
+    const double* kmax,   // cuts at z = 0 in h/Mpc, ascending (nkmax)
+    const int nkmax,      // number of cuts
+    const double alpha,   // allowed UV fraction
+    double** full,        // output [clustering_nbin][Ntheta]
+    double*** ir,         // output [nkmax][clustering_nbin][Ntheta]
+    double*** uvfrac,     // output [nkmax][clustering_nbin][Ntheta]
+    int** nkeep           // output [nkmax][clustering_nbin]
   )
 {
   if (nkmax < 1) {

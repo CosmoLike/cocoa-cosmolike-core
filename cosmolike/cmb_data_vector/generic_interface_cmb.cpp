@@ -20,6 +20,18 @@ using vector = arma::Col<double>;
 
 static constexpr std::string_view errorns2_cmb = "{}: {}={} not supported"sv;
 
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Class IPCMB MEMBER FUNCTIONS: instance, flags, w_xk setters, kk getters
+// (the file readers and the band declaration follow the free functions)
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// The single IPCMB instance (a function-local static). The first call
+// binds params_ to the C global cmb, so every member reads and writes
+// that struct.
+// ---------------------------------------------------------------------------
 IPCMB& IPCMB::get_instance()
 {
   static IPCMB instance;
@@ -29,6 +41,11 @@ IPCMB& IPCMB::get_instance()
   return instance;
 }
 
+// ---------------------------------------------------------------------------
+// Clear every set flag and the failed-load flag of the front end. The
+// struct values are reset separately by reset_cmb_struct; reset_cmb
+// calls both.
+// ---------------------------------------------------------------------------
 void IPCMB::reset()
 {
   this->is_wxk_fwhm_set_ = false;
@@ -42,6 +59,19 @@ void IPCMB::reset()
   return;
 }
 
+// ---------------------------------------------------------------------------
+// Discard the kk band representation after a failed load
+// (init_cmb_auto_bandpower calls it when the load throws).
+//
+// - Frees the band matrix and the offsets, sets nbp_kk and lbp_kk to 0
+//   and the Hartlap factor to 1, clears the band flags and raises
+//   kk_bandpower_failed_.
+// - Only kk changes: the w_xk cross settings (beam, range, pixel
+//   window) stay as they were.
+// - While the flag is raised, append_cmb_blocks gives kk zero rows and
+//   fill_cmb_blocks refuses to predict kk. A valid
+//   set_kk_binning_bandpower or reset() clears it.
+// ---------------------------------------------------------------------------
 void IPCMB::invalidate_kk_bandpower()
 {
   // A missing band matrix must never silently select the unbinned
@@ -65,17 +95,25 @@ void IPCMB::invalidate_kk_bandpower()
   }
 }
 
+// true when kk is predicted as band powers, false for the unbinned C_kk
 bool IPCMB::is_kk_bandpower() const
 {
   return this->is_kk_bandpower_;
 }
 
+// Store a new cache key in cmb.random; the tables keyed on it refill.
 void IPCMB::update_cache(const uint64_t random)
 {
   this->params_->random = random;
   return;
 }
 
+// ---------------------------------------------------------------------------
+// Set the beam FWHM of the kappa map, in rad (cmb.fwhm).
+//
+// Validation: finite and >= 0, else critical() + exit(1). A zero width
+// is valid: B_l = 1 at every multipole (no smoothing).
+// ---------------------------------------------------------------------------
 void IPCMB::set_wxk_beam_size(const double fwhm)
 {
   if (!(fwhm >= 0.0) || !std::isfinite(fwhm)) {
@@ -87,6 +125,13 @@ void IPCMB::set_wxk_beam_size(const double fwhm)
   return;
 }
 
+// ---------------------------------------------------------------------------
+// Set the multipole range [lmin, lmax] of the w_xk sums (cmb.lk_wxk);
+// beam_cmb is 0 outside it.
+//
+// Validation: 0 <= lmin <= lmax, else critical() + exit(1). lmin = 0 is
+// valid because the beam and the pixel window both cover the monopole.
+// ---------------------------------------------------------------------------
 void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
 {
   if (lmin < 0 || lmax < lmin) {
@@ -99,6 +144,8 @@ void IPCMB::set_wxk_lminmax(const int lmin, const int lmax)
   return;
 }
 
+// Store the Hartlap factor of the kkkk covariance block; the caller
+// (init_cmb_auto_bandpower) checks that it is finite and > 0.
 void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
 {
   this->params_->alpha_Hartlap_cov_kkkk = alpha;
@@ -106,6 +153,11 @@ void IPCMB::set_alpha_Hartlap_cov_kkkk(const double alpha)
   return;
 }
 
+// ---------------------------------------------------------------------------
+// Band weight of band ci at multipole lmin + cj. critical() + exit(1)
+// when no matrix is loaded or when (ci, cj) is outside
+// [0, nbp_kk) x [0, lmax - lmin + 1).
+// ---------------------------------------------------------------------------
 double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_binning_matrix"sv;
@@ -128,6 +180,8 @@ double IPCMB::get_kk_binning_matrix(const int ci, const int cj) const
   return this->params_->binning_matrix_kk[ci][cj];
 }
 
+// Theory offset of band ci. critical() + exit(1) when no offsets are
+// loaded or when ci is outside [0, nbp_kk).
 double IPCMB::get_kk_theory_offset(const int ci) const
 {
   static constexpr std::string_view fn = "IPCMB::get_kk_theory_offset"sv;
@@ -143,6 +197,8 @@ double IPCMB::get_kk_theory_offset(const int ci) const
   return this->params_->theory_offset_kk[ci];
 }
 
+// The Hartlap factor. critical() + exit(1) when it is not set (no bands
+// loaded).
 double IPCMB::get_alpha_Hartlap_cov_kkkk() const
 {
   static constexpr std::string_view fn = "IPCMB::get_alpha_Hartlap_cov_kkkk"sv;
@@ -153,6 +209,7 @@ double IPCMB::get_alpha_Hartlap_cov_kkkk() const
   return this->params_->alpha_Hartlap_cov_kkkk;
 }
 
+// Plain reads of cmb.nbp_kk and cmb.lbp_kk (0 when no bands are loaded).
 int IPCMB::get_nbins_kk_bandpower() const
 {
   return this->params_->nbp_kk;
@@ -168,12 +225,28 @@ int IPCMB::get_lmax_kk_bandpower() const
   return this->params_->lbp_kk[RANGE_MAX];
 }
 
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// FREE FUNCTIONS: CMB settings, data-vector blocks, reset, accuracy, probes
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
 // Configure the w_xk real-space cross correlation with CMB lensing through
 // the IPCMB singleton (a front end to the C global struct cmb).
 //
 // Writes cmb.fwhm (input beam fwhm in arcmin, stored in rad),
 // cmb.lk_wxk[RANGE_MIN] and cmb.lk_wxk[RANGE_MAX], and the tabulated
 // HealPix window (cmb.healpixwin = column 1 of healpixwin_filename).
+//
+// Validation, each failure critical() + exit(1):
+// - the window file (checks in IPCMB::set_wxk_healpix_window)
+// - fwhm finite and >= 0; 0 is valid (no smoothing)
+// - 0 <= lmin <= lmax; lmin = 0 is valid (the beam and the window cover
+//   the monopole)
+//
+// The window is read first, so an exception from the read (read_table
+// throws on an unparsable first row) leaves the beam and range unchanged.
 //
 // Cache invalidation:
 // bumps cmb.random so tables keyed on it rebuild.
@@ -209,10 +282,6 @@ void init_cmb_cross_correlation (
 }
 
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Configure the CMB lensing auto-spectrum (kk) bandpower compression
 // through the IPCMB singleton.
 //
@@ -232,13 +301,20 @@ void init_cmb_cross_correlation (
 // joint inversion, which scales that block of the inverse by exactly
 // alpha when kk has no cross-covariance with the other probes.
 //
+// Failure handling:
+// - alpha must be finite and > 0, else critical() + exit(1)
+// - an exception during the load (read_table throws on an unparsable
+//   first row) invalidates the kk bands alone
+//   (IPCMB::invalidate_kk_bandpower) and is rethrown; the w_xk cross
+//   settings stay. A later valid load restores the requested bands.
+//
 // Cache invalidation:
 // bumps cmb.random so tables keyed on it rebuild.
 //
 // Parameters:
 //   nbins          - number of kk band powers (> 0)
 //   lmin           - lowest multipole entering the bands (> 0)
-//   lmax           - highest multipole entering the bands (> 0)
+//   lmax           - highest multipole entering the bands (>= lmin)
 //   binning_matrix - file with the nbins x (lmax - lmin + 1) matrix
 //   theory_offset  - file with per-band offsets ("" = zeros)
 //   alpha          - Hartlap alpha for the kkkk covariance block
@@ -280,10 +356,28 @@ void init_cmb_auto_bandpower (
 }
 
 // ---------------------------------------------------------------------------
-
+// Append the three CMB blocks to a data-vector layout, in the measured
+// order gk, ks, kk. Each block is enabled by its cmb.probe flag; a
+// disabled block keeps its length.
+// Layout rules and stages: DataVectorLayout in generic_interface.hpp.
+//
+// Block sizes, with bins = Ntable.Ntheta (real space) or like.Ncl
+// (Fourier space):
+//   gk - bins x clustering_nbin (one spectrum per lens bin)
+//   ks - bins x shear_nbin (one spectrum per source bin)
+//   kk - nbp_kk when the band powers are loaded, else like.Ncl
+//
+// kk details:
+// - The auto-spectrum uses the measured band powers when supplied; the
+//   Hartlap factor is the covariance divisor of the kk block alone.
+// - After a failed band load, kk has zero rows and is disabled.
+// - Unbinned kk reads C_kk at the like.ell bin centers, so the layout
+//   sets uses_band_centers (IP then also checks the multipole bins).
+//
+// Parameters:
+//   layout - the layout to extend
+//   space  - Space::real or Space::fourier
 // ---------------------------------------------------------------------------
-// The auto-spectrum uses measured band powers when supplied. Its
-// covariance correction applies only within that block.
 void append_cmb_blocks(DataVectorLayout& layout, Space space)
 {
   const int64_t bins = Space::real == space ? Ntable.Ntheta : like.Ncl;
@@ -303,6 +397,29 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
     binned ? bands.get_alpha_Hartlap_cov_kkkk() : 1.);
 }
 
+// ---------------------------------------------------------------------------
+// Fill the enabled CMB blocks of a theory data vector. Only unmasked
+// entries are written; masked entries keep their value.
+// Layout rules and stages: DataVectorLayout in generic_interface.hpp.
+//
+// - gk, ks: w_gk_tomo / w_ks_tomo (Limber) at entry offset + Ntheta*nz
+//   + i, for lens or source bin nz and angular bin i. Only these two
+//   need angular bins: Space::real and Ntable.Ntheta > 0, else
+//   critical() + exit(1).
+// - kk, unbinned: C_kk at like.ell[i], from the direct quadrature
+//   C_kk_limber_nointerp for l <= limits.LMIN_tab and from the table
+//   C_kk_limber above it.
+// - kk, band powers: for every band, the sum over l = lmin..lmax of
+//   C_kk(l) times the band weight, in increasing l, minus the band's
+//   theory offset. The sum adds onto dv, so the kk rows must enter as
+//   zeros (IP::prediction returns zeros).
+// - kk after a failed band load: critical() + exit(1) (reload first).
+//
+// Parameters:
+//   dv     - theory vector of the full layout length (written in place)
+//   layout - the layout from append_cmb_blocks
+//   space  - Space::real or Space::fourier
+// ---------------------------------------------------------------------------
 void fill_cmb_blocks(
     vector& dv,
     const DataVectorLayout& layout,
@@ -382,6 +499,23 @@ void fill_cmb_blocks(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Apply the fast nuisance terms to the CMB blocks of a full-length theory
+// vector (also one supplied by an emulator). Layout rules and stages:
+// DataVectorLayout in generic_interface.hpp.
+//
+// - every masked entry of an enabled block is set to 0
+// - ks entry i is multiplied by (1 + m) of its source bin i/Ntheta, one
+//   factor only, because the CMB lensing leg has no shear calibration
+// - gk and kk have no calibration term
+//
+// The source-bin index divides by Ntable.Ntheta, so an enabled ks block
+// requires Ntheta > 0, else critical() + exit(1).
+//
+// Parameters:
+//   dv     - theory vector of the full layout length (modified in place)
+//   layout - the layout from append_cmb_blocks
+// ---------------------------------------------------------------------------
 void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
 {
   const IP& survey = IP::get_instance();
@@ -406,13 +540,19 @@ void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
   }
 }
 
-// Class IPCMB MEMBER FUNCTIONS
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Class IPCMB MEMBER FUNCTIONS: file readers and the kk band declaration
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Load the HealPix window applied to the w_xk real-space cross
 // correlation: cmb.healpixwin[l] = column 1 of the file,
 // cmb.healpixwin_ncls = row count. Sets is_wxk_healpix_window_set_.
+//
+// Validation: at least 2 columns, between 1 and INT_MAX rows and a finite
+// column 1, else critical() + exit(1). A new window replaces the old one.
 //
 // Parameters:
 //   healpixwin_filename - table whose column 1 is the window (row = l)
@@ -443,12 +583,13 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
 }
 
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Load the kk bandpower binning matrix, nbins x (lmax - lmin + 1), into
 // cmb.binning_matrix_kk. Requires set_kk_binning_bandpower first (sizes
 // and the bandpower flag), else critical() + exit(1). Sets
 // is_kk_binning_matrix_set_.
+//
+// Validation: at least nbins rows and lmax - lmin + 1 columns, all
+// finite, else critical() + exit(1); extra rows and columns are ignored.
 //
 // Parameters:
 //   binned_matrix_filename - file with the nbins x (lmax - lmin + 1) matrix
@@ -493,11 +634,12 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
 }
 
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Load the per-band kk theory offsets (column 0 of the file), or zeros
 // when the filename is empty. Requires set_kk_binning_bandpower first,
 // else critical() + exit(1). Sets is_kk_offset_set_.
+//
+// Validation: at least nbins rows and a finite column 0, else critical()
+// + exit(1).
 //
 // Parameters:
 //   theory_offset_filename - column-0 offsets file; "" installs zeros
@@ -541,13 +683,13 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
 }
 
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // Declare the kk bandpower compression: cmb.nbp_kk bands over multipoles
 // [lmin, lmax], and raise the is_kk_bandpower_ flag that gates the other
-// kk setters and the Hartlap scaling in IP::set_inv_cov.
+// kk setters and the Hartlap scaling in IP::set_inv_cov. It also clears
+// kk_bandpower_failed_, so a valid reload restores kk.
 //
-// Validation: nb, lmin, lmax > 0, else critical() + exit(1).
+// Validation: nb > 0, lmin > 0 and lmax >= lmin, else critical() +
+// exit(1).
 //
 // Parameters:
 //   nb   - number of kk band powers (cmb.nbp_kk)
@@ -588,6 +730,13 @@ void IPCMB::set_kk_binning_bandpower (
   debug("{}: {}", fname, errends);
 }
 
+// ---------------------------------------------------------------------------
+// Return every CMB setting to its default: reset_cmb_struct (the C
+// defaults; frees the window and band arrays), IPCMB::reset (the set and
+// failed-load flags), and a new Ntable.random so the tables keyed on it
+// rebuild. The initial_setup binding of a CMB project calls it after
+// the optical initial_setup.
+// ---------------------------------------------------------------------------
 void reset_cmb()
 {
   reset_cmb_struct();
@@ -595,6 +744,22 @@ void reset_cmb()
   Ntable.random = RandomNumber::get_instance().get();
 }
 
+// ---------------------------------------------------------------------------
+// Set the node-count factors of the gk, ks and kk Limber quadratures
+// (cmb.integration_accuracy_*). Each multiplies the base Gauss-Legendre
+// order of the Ntable.high_def_integration ladder.
+//
+// Validation: every factor finite and > 0, else critical() + exit(1);
+// all three are checked before any is stored.
+//
+// Cache invalidation:
+// bumps Ntable.random (the quadrature rules are keyed on it).
+//
+// Parameters:
+//   integration_accuracy_gk - factor of the gk rule (default 1)
+//   integration_accuracy_ks - factor of the ks rule (default 1)
+//   integration_accuracy_kk - factor of the kk rule (default 1)
+// ---------------------------------------------------------------------------
 void init_accuracy_boost_cmb(double integration_accuracy_gk,
                              double integration_accuracy_ks,
                              double integration_accuracy_kk)
@@ -618,6 +783,20 @@ void init_accuracy_boost_cmb(double integration_accuracy_gk,
   Ntable.random = RandomNumber::get_instance().get();
 }
 
+// ---------------------------------------------------------------------------
+// Select the probes by name (case-insensitive; leading and trailing
+// spaces and tabs are ignored). A CMB name sets the optical flags
+// like.probe[ss, gs, gg] and the CMB flags cmb.probe[gk, ks, kk]
+// together, from the table below.
+//
+// The table, not the name, defines the selection: for example
+// 3x2pt_ss_sk_sk selects ss, ks and kk. Any other name goes to the
+// optical init_probes (generic_interface.cpp) and turns every CMB probe
+// off.
+//
+// Parameters:
+//   possible_probes - probe-combination name
+// ---------------------------------------------------------------------------
 void init_probes_cmb(std::string possible_probes)
 {
   boost::trim_if(possible_probes, boost::is_any_of("\t "));

@@ -27,8 +27,14 @@
 #include "cosmolike/cmb_data_vector/radial_weights_cmb.h"
 #include "cosmolike/cmb_data_vector/redshift_spline_cmb.h"
 
+// 1 adds the RSD term to the gk lens kernel. It is fixed at 0 (there is
+// no runtime switch), so the RSD branch of C_gk_tomo_limber_work stays
+// inactive and its rows hold W_RSD = 0 and mask = 1.
 static int include_RSD_GK = 0; // 0 or 1
 
+// Refuse a path that has no halo-model IA implementation: the ks
+// spectra below carry the NLA term only, so with include_halo_IA = 1 this
+// logs the caller's name and ends the process with exit(1).
 static void halo_IA_unsupported(const char* where)
 {
   if (1 == get_include_halo_IA()) {
@@ -40,68 +46,64 @@ static void halo_IA_unsupported(const char* where)
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // BASIC DEFINITIONS & DECLARATIONS
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
 // ----------------------------------------------------------------------------
-// ARCHITECTURE MAP: how a data-vector entry is computed.
+// ARCHITECTURE MAP: how a CMB-lensing data-vector entry is computed.
 //
-// The probes are xy = ss (shear-shear), gs (galaxy-shear), gg (clustering),
-// gk (galaxy x CMB lensing), ks (CMB lensing x shear), kk (CMB lensing auto).
+// The probes are gk (galaxy density x CMB lensing convergence kappa), ks
+// (kappa x shear) and kk (kappa auto). The CMB is a single source plane,
+// so gk has one spectrum per lens bin, ks one per source bin and kk one.
 //
-// Real space (the public entry points the data vector calls):
+// Real space, gk and ks (fill_cmb_blocks in
+// cmb_data_vector/generic_interface_cmb.cpp calls these):
 //
-//   xi_pm_tomo / w_gammat_tomo / w_gg_tomo / w_gk_tomo / w_ks_tomo
-//     -> l = 1..LMIN_tab-1:      C_xy_tomo_limber_nointerp_batch
+//   w_gk_tomo / w_ks_tomo
+//     -> l = 1..LMIN_tab-1:      C_{gk,ks}_tomo_limber_nointerp_batch
 //                                (exact quadrature per integer multipole)
-//     -> l = LMIN_tab..LMAX-1:   C_xy_tomo_limber builds the log-spaced
-//                                C_l table (optionally: exact quadrature
-//                                on a coarse grid -> cubic-spline
-//                                upsampling onto the dense table)
-//                                -> C_xy_tomo_limber_fill reads the
-//                                table at every integer l (AVX2 batch)
+//     -> l = LMIN_tab..LMAX-1:   C_{gk,ks}_tomo_limber builds the
+//                                log-spaced C_l table (optionally: exact
+//                                quadrature on a coarse grid -> cubic-
+//                                spline upsampling onto the dense table)
+//                                -> C_{gk,ks}_tomo_limber_fill reads the
+//                                table at every integer l (SIMDe gather)
+//     -> C_l times the CMB filter: beam_cmb(l), times w_pixel(l) when a
+//        HEALPix window is loaded
 //     -> Legendre sum over l = 1..LMAX-1 against the bin-averaged kernels
+//        (legendre_sums, cosmo2D.c)
 //
-// Limber engines (one chain per probe):
+// Limber engines of gk and ks (one chain per probe):
 //
-//   C_xy_tomo_limber_nointerp_ells
-//     -> create_cosmo_nodes      (chi, D, H/H0, dchi/da at the
-//                                Gauss-Legendre nodes; ell
+//   C_{gk,ks}_tomo_limber_nointerp_ells
+//     -> cosmo_nodes             (chi, D, H/H0, dchi/da at the
+//                                Gauss-Legendre nodes, cosmo2D.c; ell
 //                                independent, computed once per call:
-//                                one node set for ss, one per bin for
-//                                gs, gg, gk, ks; the lens bins of gs,
-//                                gg, gk go through
-//                                create_cosmo_nodes_lens, one rule on
-//                                the n(z) support and one on the
-//                                magnification foreground)
-//     -> C_xy_tomo_limber_work   (precompute weights + kernels per node
-//                                -> SIMD quadrature per (ell, pair))
+//                                one node set per lens bin for gk, through
+//                                create_cosmo_nodes_lens, one rule on the
+//                                n(z) support and one on the magnification
+//                                foreground; one per source bin for ks,
+//                                through create_cosmo_nodes)
+//     -> C_{gk,ks}_tomo_limber_work (precompute weights + kernels per node
+//                                -> SIMD quadrature per (ell, bin))
 //
-// Non-Limber (gg and gs, l < LMAX_NOLIMBER, FKEM split):
+// kk (read at multipoles in every data vector; no tomography):
 //
-//   C_cl_tomo / C_gs_tomo
-//     -> radial kernels on the log-chi grid
-//     -> cfftlog_ells_p1         (ell-independent forward FFT, once)
-//     -> cfftlog_ells_p2         (ell-dependent inverse transform,
-//                                blocks of 16 multipoles)
-//     -> C_l = C^fftlog(P_lin) + C^Limber(P_NL) - C^Limber(P_lin)
-//     -> early exit per bin/pair once the ratio to Limber converges;
-//        the remaining multipoles take the Limber-path values
+//   C_kk_limber
+//     -> one log-spaced C_l table, filled per ell by C_kk_limber_nointerp:
+//        a scalar GSL fixed-order Gauss-Legendre quadrature of
+//        int_for_C_kk_limber over the whole line of sight
+//     -> the data vector reads C_kk at the like.ell centers or sums it
+//        into band powers (generic_interface_cmb.cpp), with direct
+//        C_kk_limber_nointerp calls for l <= LMIN_tab; no beam or pixel
+//        window
+//
+// Scale cuts of ks: dC_ks_dlnk_tomo_limber_work (this file) feeds the
+// response tables of cmb_data_vector/cosmo2D_scuts_cmb.c.
+//
+// There is no non-Limber path: w_gk_tomo and w_ks_tomo exit when
+// limber = 0.
 // ----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -119,6 +121,9 @@ static void halo_IA_unsupported(const char* where)
 // and its harmonic transform is B_l = exp(-l(l+1) sigma_b^2 / 2). The
 // code folds that 1/2 into the width: sigma^2 = sigma_b^2/2, i.e.
 // sigma = FWHM/sqrt(16 ln 2).
+//
+// cmb.fwhm is in rad; FWHM = 0 gives B_l = 1 (no smoothing), and the
+// range may start at l = 0 (the monopole).
 //
 // Parameters:
 //   l - multipole moment
@@ -150,8 +155,9 @@ double beam_cmb(
 //   l - multipole moment
 //
 // Returns:
-//   cmb.healpixwin[l] for l < cmb.healpixwin_ncls; 0 beyond the
-//   precomputed range
+//   cmb.healpixwin[l] for 0 <= l < cmb.healpixwin_ncls; 0 for negative l
+//   and beyond the precomputed range. Exits (log_fatal) when no window
+//   is loaded (cmb.healpixwin_ncls = 0).
 // ---------------------------------------------------------------------------
 double w_pixel(
     const int l  // multipole moment
@@ -180,7 +186,7 @@ double w_pixel(
 //   1. Low-ell (l = 1..LMIN_tab-1): batch quadrature via
 //      C_gk_tomo_limber_nointerp_batch
 //   2. High-ell (l = LMIN_tab..LMAX-1): interpolation of the cached
-//      log-spaced table via C_gk_tomo_limber_fill (AVX2 gather)
+//      log-spaced table via C_gk_tomo_limber_fill (SIMDe gather)
 // and then multiplied by the CMB filter cmbf[l] = beam_cmb(l), times
 // w_pixel(l) when cmb.healpixwin_ncls > 0.
 //
@@ -189,10 +195,12 @@ double w_pixel(
 // bin - the CMB is a single source plane).
 //
 // Cache invalidation:
-// recomputes when cosmology, clustering photo-z,
-// clustering redshift distribution, Ntable, galaxy bias, the source
-// n(z) (with magnification it sets the lens range), or the CMB
-// configuration (cmb.random) change.
+// - recomputes when cosmology, clustering photo-z, clustering redshift
+//   distribution, Ntable, galaxy bias, the source n(z) (with
+//   magnification it sets the lens range), the CMB configuration
+//   (cmb.random), or the lens-bin count redshift.clustering_nbin change
+// - a new bin count or Ntable also reallocates the tables
+// - the filter cmbf is refilled on every recompute
 //
 // Parameters:
 //   nt     - angular bin index (0..Ntable.Ntheta-1)
@@ -263,7 +271,7 @@ double w_gk_tomo(
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
     for (int i=0; i<Ntable.Ntheta; i++)
-    { // Cocoa: dont thread (init of static variables inside set_bin_average)
+    { // Cocoa: do not thread (init of static variables inside set_bin_average)
       bin_avg r = set_bin_average(i,0);
       xmin[i] = r.xmin;
       xmax[i] = r.xmax;
@@ -437,7 +445,7 @@ double w_gk_tomo(
 //   1. Low-ell (l = 1..LMIN_tab-1): batch quadrature via
 //      C_ks_tomo_limber_nointerp_batch
 //   2. High-ell (l = LMIN_tab..LMAX-1): interpolation of the cached
-//      log-spaced table via C_ks_tomo_limber_fill (AVX2 gather)
+//      log-spaced table via C_ks_tomo_limber_fill (SIMDe gather)
 // and then multiplied by the CMB filter cmbf[l] = beam_cmb(l), times
 // w_pixel(l) when cmb.healpixwin_ncls > 0.
 //
@@ -445,9 +453,11 @@ double w_gk_tomo(
 // W_k_cmb). One source bin index only (the CMB is a single source plane).
 //
 // Cache invalidation:
-// recomputes when cosmology, shear photo-z, IA,
-// shear redshift distribution, Ntable, or the CMB configuration
-// (cmb.random) change.
+// - recomputes when cosmology, shear photo-z, IA, shear redshift
+//   distribution, Ntable, the CMB configuration (cmb.random), or the
+//   source-bin count redshift.shear_nbin change
+// - a new bin count or Ntable also reallocates the tables
+// - the filter cmbf is refilled on every recompute
 //
 // Parameters:
 //   nt     - angular bin index (0..Ntable.Ntheta-1)
@@ -518,7 +528,7 @@ double w_ks_tomo(
     double xmin[Ntable.Ntheta];
     double xmax[Ntable.Ntheta];
     for (int i=0; i<Ntable.Ntheta; i++)
-    { // Cocoa: dont thread (init of static variables inside set_bin_average)
+    { // Cocoa: do not thread (init of static variables inside set_bin_average)
       bin_avg r = set_bin_average(i,0);
       xmin[i] = r.xmin;
       xmax[i] = r.xmax;
@@ -549,12 +559,16 @@ double w_ks_tomo(
     //   uses the same harmonic expansion as galaxy-shear gamma_t(theta):
     //     w_ks(theta) = sum_l (2l+1)/(4*pi*l*(l+1)) * C_l^ks
     //                   * P_l^2(cos(theta))
-    //   where P_l^2(x) is the associated Legendre polynomial of degree l,
-    //   order 2; as in w_gammat_tomo, this kernel is (2l+1)/(4pi) d^l_{20}
-    //   times sqrt((l-1)(l+2)/[l(l+1)]). The C_l^ks summed against it
-    //   carries sqrt((l-1)l(l+1)(l+2))/(l+1/2)^2 on its source leg and
-    //   l(l+1)/(l+1/2)^2 on its CMB leg (C_ks_tomo_limber_work): relative
-    //   to the d^l_{20} sum, the code applies both shear factors.
+    //
+    //   P_l^2(x) is the associated Legendre polynomial of degree l, order
+    //   2; as in w_gammat_tomo (cosmo2D.c), this kernel is (2l+1)/(4pi)
+    //   d^l_{20} times sqrt((l-1)(l+2)/[l(l+1)]).
+    //
+    //   The C_l^ks summed against it carries sqrt((l-1)l(l+1)(l+2))/
+    //   (l+1/2)^2 on its source leg and l(l+1)/(l+1/2)^2 on its CMB leg
+    //   (C_ks_tomo_limber_work): relative to the d^l_{20} sum, the code
+    //   applies both shear factors.
+    //
     //   Only the C_l summed against differs (C_l^ks instead of C_l^gs).
     //
     //   Bin-averaging the kernel over [theta_min, theta_max]:
@@ -566,9 +580,9 @@ double w_ks_tomo(
     //   edges, so xmin > xmax numerically).
     //
     // ANALYTIC BIN INTEGRATION:
-    //   Same kernel and antiderivative as w_gammat_tomo (the derivation
-    //   lives there: P_l^2 = (1-x^2) P_l'', reduced with Legendre's
-    //   differential equation and integrated by parts):
+    //   Same kernel and antiderivative as w_gammat_tomo (cosmo2D.c; the
+    //   derivation lives there: P_l^2 = (1-x^2) P_l'', reduced with
+    //   Legendre's differential equation and integrated by parts):
     //
     //     integral P_l^2(x) dx = (l+2/(2l+1)) * P_{l-1}(x)
     //                          + (2-l) * x * P_l(x)
@@ -674,11 +688,8 @@ double w_ks_tomo(
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // GK = GALAXY x CMB LENSING
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -687,10 +698,11 @@ double w_ks_tomo(
 // table in C_gk_tomo_limber and the low-ell batch in
 // C_gk_tomo_limber_nointerp_batch).
 //
-// Same design as C_gg_tomo_limber_work with one galaxy leg replaced by the
-// CMB convergence kernel: precompute all expensive quantities on a fixed
-// grid of quadrature points, then evaluate the Limber integral for every
-// (ell, lens bin) combination with SIMD-vectorized inner loops.
+// Same design as C_gg_tomo_limber_work (cosmo2D.c; "the gg batch" below)
+// with one galaxy leg replaced by the CMB convergence kernel: precompute
+// all expensive quantities on a fixed grid of quadrature points, then
+// evaluate the Limber integral for every (ell, lens bin) combination with
+// SIMD-vectorized inner loops.
 //
 // Computes, per lens bin and multipole l, with ep = l(l+1)/(l+0.5)^2 and
 // k = (l + 1/2)/fK(a):
@@ -700,11 +712,18 @@ double w_ks_tomo(
 //              + W_gal (D^4 (b2/2 P_d1d2 + bs2/2 P_d1s2 + b3/2 P_d1p3)
 //                       + bK k^2 P_delta) ]
 //
+// Units (the code's c/H0 system): fK = chi(a) and dchida in c/H0 (flat
+// cosmology: f_K(chi) = chi), k in H0/c, P_delta and the FPTbias spectra
+// in (c/H0)^3, so bK carries (c/H0)^2 and C_l^gk is dimensionless.
+//
 // The one-loop bias terms (second line) enter only when has_b2_galaxies()
-// and read the FPTbias tables (zero outside their k range, as in the gg
-// batch). RSD is gated on the file-scope include_RSD_GK with the same
-// reach mask as the gg batch. HOD is not implemented here (log_fatal),
-// unlike the gg batch, which has an HOD branch.
+// and read the FPTbias tables (k in H0/c; zero outside their k range, as
+// in the gg batch). HOD is not implemented here (log_fatal), unlike the
+// gg batch, which has an HOD branch.
+//
+// RSD is gated on the file-scope include_RSD_GK with the same reach mask
+// as the gg batch. With include_RSD_GK = 0 (fixed) the sum still reads
+// the W_RSD rows (0) and the mask rows (1).
 //
 // Memory layout (npts = npts_max, the largest node count over the lens
 // bins, as in the gg batch: each bin's sum runs over its own nodes):
@@ -803,9 +822,10 @@ static void C_gk_tomo_limber_work(
     KB = (double****) malloc4d(3, nbin, nell, npts_max);
   }
 
-  // per-thread scratch of the batched P reads (Pdelta_at_a: one call per
-  // node, the z half of the table read once per node instead of once per
-  // multipole): KPN[2t] = the node's Limber wavenumbers, KPN[2t+1] = P
+  // per-thread scratch of the batched P reads (Pdelta_at_a, cosmo3D.c: one
+  // call per node, the z half of the table read once per node instead of
+  // once per multipole): KPN[2t] = the node's Limber wavenumbers,
+  // KPN[2t+1] = P
   double** KPN = (double**) malloc2d(2*omp_get_max_threads(), nell);
   #pragma omp parallel
   {
@@ -910,7 +930,7 @@ static void C_gk_tomo_limber_work(
   // -----------------------------------------------------------------------
   // Main integration loop. Row pointers are hoisted so the inner index
   // walks contiguous rows; restrict promises no aliasing (no reload
-  // checks).
+  // checks; see the main fill loop of dC_ks_dlnk_tomo_limber_work).
   // -----------------------------------------------------------------------
   #pragma omp parallel for collapse(2) schedule(static)
   for (int zl=0; zl<nbin; zl++) {
@@ -988,9 +1008,11 @@ static void C_gk_tomo_limber_work(
 // Builds the Gauss-Legendre nodes of each lens bin on [amin_lens,
 // amax_lens], with resolution selected by Ntable.high_def_integration
 // and refined by cmb.integration_accuracy_gk.
+//
 // Magnification extends the support: those bins get a separate rule on
-// the foreground (see create_cosmo_nodes_lens). Also builds the spin-0 factor
-// l*(l+1)/(l + 1/2)^2 per multipole, then calls C_gk_tomo_limber_work.
+// the foreground (see create_cosmo_nodes_lens, cosmo2D.c). Also builds
+// the spin-0 factor l*(l+1)/(l + 1/2)^2 per multipole, then calls
+// C_gk_tomo_limber_work.
 //
 // Cache invalidation:
 // the static Gauss-Legendre table (ladder order times
@@ -1128,9 +1150,9 @@ void C_gk_tomo_limber_nointerp_batch(
 // index the result instead.
 //
 // Kept in the API as the exact per-multipole entry point of the probe (the
-// C_ss_tomo_limber_nointerp pattern): notebooks evaluate single points
-// here, and a per-integer-multipole Limber value is what a non-Limber
-// pipeline consumes.
+// C_ss_tomo_limber_nointerp pattern of cosmo2D.c): notebooks evaluate
+// single points here, and a per-integer-multipole Limber value is what a
+// non-Limber pipeline consumes.
 //
 // Parameters:
 //   l    - multipole moment
@@ -1185,22 +1207,23 @@ static struct { double** tab; double lim[3]; int nell; } gk_ = {0};
 //
 // Why the table is shared through the gk_ static struct: the
 // real-space projection (w_gk_tomo) needs C_l at every integer
-// multipole up to Ntable.LMAX ~ 1e5, for every tomographic pair,
-// inside its Legendre/Hankel sums - millions of table reads per
-// likelihood evaluation. Only the vectorized batch reader
-// (C_gk_tomo_limber_fill, which runs the interpol1d linear read four
-// multipoles at a time through AVX2 gathers) sustains that rate;
-// calling this function one multipole at a time would dominate the
-// whole evaluation.
+// multipole up to Ntable.LMAX ~ 1e5, for every lens bin, inside its
+// Legendre/Hankel sums - millions of table reads per likelihood
+// evaluation.
 //
-// The struct is how the table travels between the two functions.
-// The builder (this function) and the reader (the _fill) never call
-// each other - the real-space projection calls the builder once to
-// refresh the table and then the reader, the C_ell paths call only the
-// builder - so no argument list connects them. Instead the
-// builder publishes the table pointer and the grid geometry (the
-// ln(ell) limits, spacing and node count) in the file-scope struct,
-// and the reader picks them up there.
+// Only the vectorized batch reader (C_gk_tomo_limber_fill, which runs
+// the interpol1d linear read four multipoles at a time through SIMDe
+// gathers) sustains that rate; calling this function one multipole at
+// a time would dominate the whole evaluation.
+//
+// The struct is how the table travels between the two functions:
+// - The builder (this function) and the reader (the _fill) never call
+//   each other. The real-space projection calls the builder once to
+//   refresh the table and then the reader; the C_ell paths call only
+//   the builder. So no argument list connects them.
+// - Instead the builder publishes the table pointer and the grid
+//   geometry (the ln(ell) limits, spacing and node count) in the
+//   file-scope struct, and the reader picks them up there.
 //
 // Stored values carry no CMB beam or pixel window; w_gk_tomo
 // multiplies its own copy by the beam_cmb/w_pixel filter.
@@ -1211,16 +1234,20 @@ static struct { double** tab; double lim[3]; int nell; } gk_ = {0};
 // explains why this wins).
 //
 // Cache invalidation:
-// the static table and grid limits rebuild when the
-// table is NULL or Ntable.random changes; the values refill when any of
-// cosmology.random, nuisance.random_photoz_clustering,
-// redshift.random_clustering, Ntable.random,
-// nuisance.random_galaxy_bias, or redshift.random_shear (with
-// magnification the source n(z) sets the lens range) change.
+// - the static table and grid limits rebuild when the table is NULL,
+//   Ntable.random changes or the lens-bin count redshift.clustering_nbin
+//   changes
+// - the values refill when any of cosmology.random,
+//   nuisance.random_photoz_clustering, redshift.random_clustering,
+//   Ntable.random, nuisance.random_galaxy_bias, redshift.random_shear
+//   (with magnification the source n(z) sets the lens range) or
+//   redshift.clustering_nbin change
 //
 // Parameters:
 //   l  - multipole moment (continuous; outside the grid the lookup warns
-//        and extrapolates)
+//        and extrapolates). l = 0 goes to the direct quadrature
+//        C_gk_tomo_limber_nointerp (no log of 0); a negative or
+//        non-finite l exits.
 //   ni - lens redshift bin (the CMB is a single source plane, so there
 //        is no second bin index)
 //
@@ -1273,7 +1300,9 @@ double C_gk_tomo_limber(const double l, const int ni)
     // Coarse-grid workspace (the strategy is explained where the grid
     // is used, in the refill block below): every allocation lives
     // here, in the Ntable rebuild block; the per-cosmology refill only
-    // fills. The pieces are:
+    // fills.
+    //
+    // The pieces are:
     //   lxc        - the ncoarse ell nodes, log-spaced over the same
     //                [lim[0], lim[1]] range as the fine table
     //   tabc, cspl - the coarse C_ell values and their cubic-spline
@@ -1385,7 +1414,8 @@ double C_gk_tomo_limber(const double l, const int ni)
       //
       // This is safe because the cross-spectrum's BAO features are
       // mild; C_gg - the auto-spectrum, where the wiggles are
-      // strongest - keeps the exact grid (see its header).
+      // strongest - keeps the exact grid (see the C_gg_tomo_limber
+      // header, cosmo2D.c).
       // ---------------------------------------------------------------
       C_gk_tomo_limber_nointerp_ells(lxc, ncoarse,
                                      redshift.clustering_nbin, tabc);
@@ -1397,7 +1427,7 @@ double C_gk_tomo_limber(const double l, const int ni)
         spline_coeffs_uniform(tabc[nz], ncoarse, hc, cspl[nz]);
       }
       // Upsampling. On interval [x_j, x_j + h] the house spline
-      // (spline_coeffs_uniform) is the cubic
+      // (spline_coeffs_uniform, basics.c) is the cubic
       //
       //   S(x_j + dx) = y_j + b dx + c_j dx^2 + d dx^3
       //
@@ -1465,12 +1495,16 @@ double C_gk_tomo_limber(const double l, const int ni)
 // Fast batch interpolation of the galaxy x CMB-lensing C_l table at
 // integer multipoles. Called by w_gk_tomo to fill ~100k ell values for the
 // Hankel transform C_l -> w_gk(theta): the vectorized fill is faster than
-// per-ell lookups, and GCC cannot auto-vectorize the indirect (gather)
-// table access, so limber_fill_interp provides the explicit AVX2 path
-// (i32gather_pd, 4 ells per iteration).
+// per-ell lookups.
 //
-// Requires C_gk_tomo_limber to have been called first to populate gk_.tab.
-// The output carries no CMB beam or pixel window (w_gk_tomo applies it).
+// GCC cannot auto-vectorize the indirect (gather) table access, so
+// limber_fill_interp (cosmo2D.c) writes it with SIMDe intrinsics, 4 ells
+// per iteration: the AVX2 i32gather_pd on x86, portable equivalents on
+// other CPUs (NEON on Apple Silicon), with GCC or Clang.
+//
+// Requires C_gk_tomo_limber to have been called first to populate gk_.tab;
+// otherwise it exits (log_fatal). The output carries no CMB beam or pixel
+// window (w_gk_tomo applies it).
 //
 // Parameters:
 //   nz     - lens bin index (0..clustering_nbin-1)
@@ -1499,29 +1533,27 @@ void C_gk_tomo_limber_fill(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // KS = CMB LENSING x SHEAR
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // CMB-lensing x shear integrand core.
 // Pure arithmetic on preloaded scalars - no branches, no table lookups -
-// so GCC can vectorize the calling loop with #pragma omp simd.
+// so the compiler (GCC or Clang) can vectorize the calling loop with
+// #pragma omp simd.
 //
 // The IA contribution is the linear alignment term only (C1 of the
 // source bin) under every IA model: the TATT one-loop terms, which
-// C_gs_tomo_limber_work includes for the galaxy density leg, are not
-// implemented for the CMB convergence leg.
+// C_gs_tomo_limber_work (cosmo2D.c) includes for the galaxy density leg,
+// are not implemented for the CMB convergence leg.
 //
 // Computes: (WK1 - WS1) * WKC * PK
+//
+// Why the minus sign: IA_A1_Z1 (IA.c) returns a positive amplitude for
+// A1 > 0, while the NLA coefficient is C1 = -A1 Cbar1 rho_crit Omega_m/D
+// (arXiv:1708.09247): intrinsic shapes align radially, opposite to the
+// tangential lensing shear. The caller applies that sign by subtracting.
 //
 // Parameters:
 //   PK  - P_delta(k, a): nonlinear matter power spectrum
@@ -1555,9 +1587,9 @@ static inline double int_for_C_ks_tomo_limber_core(
 // index the result instead.
 //
 // Kept in the API as the exact per-multipole entry point of the probe (the
-// C_ss_tomo_limber_nointerp pattern): notebooks evaluate single points
-// here, and a per-integer-multipole Limber value is what a non-Limber
-// pipeline consumes.
+// C_ss_tomo_limber_nointerp pattern of cosmo2D.c): notebooks evaluate
+// single points here, and a per-integer-multipole Limber value is what a
+// non-Limber pipeline consumes.
 //
 // Parameters:
 //   l    - multipole moment
@@ -1592,10 +1624,11 @@ double C_ks_tomo_limber_nointerp(
 // table in C_ks_tomo_limber and the low-ell batch in
 // C_ks_tomo_limber_nointerp_batch).
 //
-// Same design as C_ss_tomo_limber_work: precompute all expensive quantities
-// (radial weights, IA amplitude, matter power spectrum) on a fixed grid of
-// quadrature points, then evaluate the Limber integral for every
-// (ell, source bin) combination with SIMD-vectorized inner loops.
+// Same design as C_ss_tomo_limber_work (cosmo2D.c): precompute all
+// expensive quantities (radial weights, IA amplitude, matter power
+// spectrum) on a fixed grid of quadrature points, then evaluate the
+// Limber integral for every (ell, source bin) combination with
+// SIMD-vectorized inner loops.
 //
 // Key difference from SS (shared with GS): the integration limits differ
 // per source bin (amin_source, amax_source vary with ni), so cosmo_nodes
@@ -1610,6 +1643,9 @@ double C_ks_tomo_limber_nointerp(
 //                                see int_for_C_ks_tomo_limber_core)
 //     WC[2] = W_k               (CMB lensing convergence kernel)
 //   KP[shear_nbin][nell][npts]: P_delta(k, a) at k = (l + 1/2)/chi(a)
+//
+// Units: chi(a) = fK and dchida in c/H0 (flat cosmology: f_K(chi) =
+// chi), k in H0/c, P_delta in (c/H0)^3; C_l^ks is dimensionless.
 //
 // Ell prefactor: [l*(l+1)/(l+0.5)^2] * [sqrt((l-1)*l*(l+1)*(l+2))/(l+0.5)^2]
 //   = product of the convergence (spin-0) and shear (spin-2) field
@@ -1719,6 +1755,7 @@ static void C_ks_tomo_limber_work(
       const double ell2 = ell*ell;
       const double ell_pf1 = l*(l + 1.)/ell2;
       const double tmp = (l - 1.)*l*(l + 1.)*(l + 2.);
+      // spin-2 shear has no l < 2 modes: tmp <= 0 there, prefactor 0
       const double ell_pf2 = (tmp > 0) ? sqrt(tmp)/ell2 : 0.0;
       const double ell_pf = ell_pf1*ell_pf2;
       double sum = 0.0;
@@ -1739,11 +1776,11 @@ static void C_ks_tomo_limber_work(
 
 // ---------------------------------------------------------------------------
 // Batch computation of CMB-lensing x shear C_l at arbitrary multipole
-// values. Same design as C_ss_tomo_limber_nointerp_ells: takes an
-// arbitrary array of ell values and writes results indexed 0..nell-1.
+// values. Same design as C_ss_tomo_limber_nointerp_ells (cosmo2D.c): takes
+// an arbitrary array of ell values and writes results indexed 0..nell-1.
 //
 // Cache invalidation:
-// the static Gauss-Legendre table w, whose size is selected by
+// the static Gauss-Legendre table gl_table, whose size is selected by
 // abs(Ntable.high_def_integration) and cmb.integration_accuracy_ks
 // (one panel per source bin), rebuilds when Ntable.random changes; the
 // per-bin cosmo_nodes are rebuilt on every call (they depend on the
@@ -1869,33 +1906,41 @@ void C_ks_tomo_limber_nointerp_batch(
 // ---------------------------------------------------------------------------
 // Batch computation of the scale-cut derivative dC_ks/dlnk on a
 // (ln k, ell) grid, the input of the k_max scale-cut criterion of
-// arXiv:2011.06469 (see dC_ss_dlnk_tomo_limber_work).
+// arXiv:2011.06469 (see dC_ss_dlnk_tomo_limber_work, cosmo2D.c).
 //
 // In the Limber integral each scale factor maps one-to-one onto
 // k = (l + 1/2)/chi(a), so dC_ks/dlnk at a given (k, ell) is the per-chi
 // C_ks integrand core/fK^2 evaluated at the single node with
 // chi(a) = (l + 1/2)/k, times |dchi/dlnk| = chi: the per-node amplitude
-// is 1/fK. Equivalently, it is the quadrature's per-a amplitude
-// dchida/fK^2 times |da/dlnk| = fK/dchida - the dchida cancels. There is
-// no quadrature sum here - every (k, ell, source bin) output is one core
-// evaluation.
+// is 1/fK.
+//
+// Equivalently, it is the quadrature's per-a amplitude dchida/fK^2 times
+// |da/dlnk| = fK/dchida - the dchida cancels. There is no quadrature sum
+// here - every (k, ell, source bin) output is one core evaluation.
 //
 // Same integrand as C_ks_tomo_limber_work: (W_kappa - W_source*IA_A1) *
 // W_k * P_delta with the spin-0 x spin-2 ell prefactor pf1*pf2
 // (1812.05995 eqs 74-79). The ks cross keeps the NLA term under every IA
 // model, so there is no EE/BB split and no TATT kernel table - one
-// component per source bin. Unlike ss, the source support differs per
-// bin (amin_source, amax_source vary with b), so the kernels are gated
-// per (bin, node): a node whose scale factor falls outside bin b's
-// support keeps that bin's kernels zero, and its output is exactly 0.
+// component per source bin.
+//
+// Unlike ss, the source support differs per bin (amin_source,
+// amax_source vary with b), so the kernels are gated per (bin, node): a
+// node whose scale factor falls outside bin b's support keeps that bin's
+// kernels zero, and its output is exactly 0.
 //
 // With normalize = 0 the output is dC_ks/dlnk itself - what the
 // real-space dlnw_ks machinery needs, since it Legendre-sums dC over ell
-// before normalizing by w_ks(theta). With normalize = 1 the function
-// also computes C_ks(ell, bin) - the same per-bin Gauss-Legendre
-// quadrature as C_ks_tomo_limber_work - and writes dlnC_ks/dlnk = dC/C:
-// one thread team computes the C_ks rows and then fills the dC rows,
-// dividing each one right after filling it, while it is still cache-hot.
+// before normalizing by w_ks(theta).
+//
+// With normalize = 1 the function also computes C_ks(ell, bin) - the
+// same per-bin Gauss-Legendre quadrature as C_ks_tomo_limber_work - and
+// writes dlnC_ks/dlnk = dC/C: one thread team computes the C_ks rows and
+// then fills the dC rows, dividing each one right after filling it,
+// while it is still cache-hot.
+//
+// fK = chi(a) throughout, in c/H0 units: the comoving angular diameter
+// distance only in a flat cosmology (f_K(chi) = chi), as in the ss case.
 //
 // Cache invalidation:
 // none - no static state; every call recomputes
@@ -1958,7 +2003,7 @@ void dC_ks_dlnk_tomo_limber_work(
   {
     const double a = 0.5*(aminw + amaxw); // inside the source support
     struct chis chidchi = chi_all(a);
-    const double fK   = chidchi.chi;
+    const double fK   = chidchi.chi; // flat cosmology: f_K(chi) = chi
     const double hoh0 = hoverh0v2(a, chidchi.dchida);
     const double gf   = growfac(a);
     const double ell  = lx[0] + 0.5;
@@ -1984,12 +2029,13 @@ void dC_ks_dlnk_tomo_limber_work(
   // -----------------------------------------------------------------------
   // Quadrature-side precompute (only when normalizing): C_ks needs its own
   // Gauss-Legendre node set along the line of sight, because the C_ell sum
-  // runs over quadrature nodes, not (k, ell) grid nodes. Same machinery
-  // and layouts as C_ks_tomo_limber_work: per-bin cosmo_nodes (the
-  // integration limits differ per source bin), radial weights per
-  // (source bin, node) in WCq, P_delta per (bin, ell, node) in KPq
-  // (there k = (l + 1/2)/chi varies with ell at fixed node, so KPq keeps
-  // the ell dimension the grid-side PKn does not need)
+  // runs over quadrature nodes, not (k, ell) grid nodes.
+  //
+  // Same machinery and layouts as C_ks_tomo_limber_work: per-bin
+  // cosmo_nodes (the integration limits differ per source bin), radial
+  // weights per (source bin, node) in WCq, P_delta per (bin, ell, node) in
+  // KPq (there k = (l + 1/2)/chi varies with ell at fixed node, so KPq
+  // keeps the ell dimension the grid-side PKn does not need)
   // -----------------------------------------------------------------------
   gsl_integration_glfixed_table* gl_table = NULL;
   cosmo_nodes cn_all[redshift.shear_nbin];
@@ -2078,11 +2124,12 @@ void dC_ks_dlnk_tomo_limber_work(
       struct chis chidchi = chi_all(a);
       const double growfac_a = growfac(a);
       const double hoverh0 = hoverh0v2(a, chidchi.dchida);
-      const double fK = chidchi.chi;
+      const double fK = chidchi.chi; // flat cosmology: f_K(chi) = chi
       const double k = ell/fK;
       const double ell2 = ell*ell;
       const double ell_pf1 = l*(l + 1.)/ell2;
       const double tmp = (l - 1.)*l*(l + 1.)*(l + 2.);
+      // spin-2 shear has no l < 2 modes: tmp <= 0 there, prefactor 0
       const double ell_pf2 = (tmp > 0) ? sqrt(tmp)/ell2 : 0.0;
       AMP[p] = (ell_pf1*ell_pf2)/fK;
       for (int bin = 0; bin < redshift.shear_nbin; bin++) {
@@ -2114,23 +2161,31 @@ void dC_ks_dlnk_tomo_limber_work(
   // single node p(k, l), and changing variables from a to ln k multiplies
   // the per-a integrand core * (dchida/fK^2) by |da/dlnk| = fK/dchida:
   // the dchida cancels and one power of 1/fK survives (2011.06469 eq 17).
-  // AMP carries that per-node amplitude,
-  // with AMP = 0 marking nodes outside every bin's source support and
-  // zeroed WC kernels marking the per-bin exclusions. The core function
-  // and its inputs (WC, PKn) are exactly the ones the C_ell sum uses:
-  // only the amplitude and the absence of the sum differ.
+  //
+  // AMP carries that per-node amplitude, with AMP = 0 marking nodes
+  // outside every bin's source support and zeroed WC kernels marking the
+  // per-bin exclusions. The core function and its inputs (WC, PKn) are
+  // exactly the ones the C_ell sum uses: only the amplitude and the
+  // absence of the sum differ.
   //
   // When normalizing, one thread team does everything: its first loop
   // computes the C_ks rows (the quadrature sum below, one row per source
-  // bin - C_ks does not depend on k, so each row serves every f), and
-  // after the loop's implicit barrier the same team fills the dC rows and
+  // bin - C_ks does not depend on k, so each row serves every f).
+  //
+  // After the loop's implicit barrier the same team fills the dC rows and
   // divides each one to dlnC = dC/C while it is still cache-hot. No
   // intermediate dC table exists and no pass re-reads the output.
-  // The row pointers are hoisted before the inner loops, so the inner
-  // index walks each row contiguously (vector loads instead of
-  // gathers); restrict separately promises no aliasing between rows
-  // written and rows read, so the compiler skips conservative reload
-  // checks. Rows that may legally alias are const and only read.
+  //
+  // Memory access:
+  // - The row pointers are hoisted before the inner loops, so the inner
+  //   index walks each row contiguously (vector loads instead of
+  //   gathers).
+  // - restrict is a promise to the compiler that, inside the loop, no
+  //   other pointer reaches the same memory. Without it the compiler
+  //   must assume that a store through out may change the values read
+  //   through PK or WK1, and reload them after every store; with it,
+  //   no reload is needed and the loop vectorizes.
+  // - Rows that may legally alias are const and only read.
   // -----------------------------------------------------------------------
   #pragma omp parallel
   {
@@ -2150,6 +2205,7 @@ void dC_ks_dlnk_tomo_limber_work(
         const double ell2 = ell*ell;
         const double ell_pf1 = l*(l + 1.)/ell2;
         const double tmp = (l - 1.)*l*(l + 1.)*(l + 2.);
+        // spin-2 shear has no l < 2 modes: tmp <= 0 there, prefactor 0
         const double ell_pf2 = (tmp > 0) ? sqrt(tmp)/ell2 : 0.0;
         const double ell_pf = ell_pf1*ell_pf2;
         double sum = 0.0;
@@ -2211,7 +2267,6 @@ void dC_ks_dlnk_tomo_limber_work(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Shared state between C_ks_tomo_limber (which builds the interpolation table)
@@ -2230,44 +2285,33 @@ static struct { double** tab; double lim[3]; int nell; } ks_ = {0};
 // ---------------------------------------------------------------------------
 // CMB-lensing x shear angular power spectrum C_l with interpolation.
 // Builds the (source bin, log ell) table with one
-// C_ks_tomo_limber_nointerp_ells call, then caches it for subsequent
-// lookups. Returns the interpolated value at the requested l via
-// interpol1d.
+// C_ks_tomo_limber_nointerp_ells call (log-spaced grid,
+// Ntable.N_ell[NODES_DENSE] points covering l = LMIN_tab..LMAX), then
+// caches it for subsequent lookups. Returns the interpolated value at
+// the requested l via interpol1d.
 //
-// Why the table is shared through the ks_ static struct: the
-// real-space projection (w_ks_tomo) needs C_l at every integer
-// multipole up to Ntable.LMAX ~ 1e5, for every tomographic pair,
-// inside its Legendre/Hankel sums - millions of table reads per
-// likelihood evaluation. Only the vectorized batch reader
-// (C_ks_tomo_limber_fill, which runs the interpol1d linear read four
-// multipoles at a time through AVX2 gathers) sustains that rate;
-// calling this function one multipole at a time would dominate the
-// whole evaluation.
-//
-// The struct is how the table travels between the two functions.
-// The builder (this function) and the reader (the _fill) never call
-// each other - the real-space projection calls the builder once to
-// refresh the table and then the reader, the C_ell paths call only the
-// builder - so no argument list connects them. Instead the
-// builder publishes the table pointer and the grid geometry (the
-// ln(ell) limits, spacing and node count) in the file-scope struct,
-// and the reader picks them up there.
-//
-// When Ntable.N_ell[NODES_COARSE] is active, the exact quadrature instead
-// runs on the internal coarse grid and the house cubic spline
-// upsamples onto the unchanged N_ell nodes (the strategy block inside
-// explains why this wins).
+// The same design as C_gk_tomo_limber, with one row per source bin: see
+// its header for why the table travels to C_ks_tomo_limber_fill through
+// a file-scope struct (here ks_), and its body for the optional coarse
+// grid (Ntable.N_ell[NODES_COARSE]: exact quadrature on the coarse
+// nodes, cubic-spline upsampling onto the unchanged N_ell nodes).
 //
 // Cache invalidation:
-// recomputes when any of these change:
-//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
-//   redshift.random_shear, Ntable.random
+// - the static table and grid limits rebuild when the table is NULL,
+//   Ntable.random changes or the source-bin count redshift.shear_nbin
+//   changes
+// - the values refill when any of these change: cosmology.random,
+//   nuisance.random_photoz_shear, nuisance.random_ia,
+//   redshift.random_shear, Ntable.random, redshift.shear_nbin
+//
 // Stored values carry no CMB beam or pixel window; w_ks_tomo multiplies
 // its own copy by the beam_cmb/w_pixel filter.
 //
 // Parameters:
 //   l  - multipole moment (continuous; outside the grid the lookup warns
-//        and extrapolates)
+//        and extrapolates). l = 0 goes to the direct quadrature
+//        C_ks_tomo_limber_nointerp (no log of 0); a negative or
+//        non-finite l exits.
 //   ni - source redshift bin (the CMB is a single source plane, so there
 //        is no second bin index)
 //
@@ -2321,19 +2365,10 @@ double C_ks_tomo_limber(
       lx[i] = exp(lim[0] + i*lim[2]);
     }
 
-    // Coarse-grid workspace (the strategy is explained where the grid
-    // is used, in the refill block below): every allocation lives
-    // here, in the Ntable rebuild block; the per-cosmology refill only
-    // fills. The pieces are:
-    //   lxc        - the ncoarse ell nodes, log-spaced over the same
-    //                [lim[0], lim[1]] range as the fine table
-    //   tabc, cspl - the coarse C_ell values and their cubic-spline
-    //                coefficients, one row per source bin
-    //   qidx, qdel - for each fine node, the coarse interval it falls
-    //                in and its ln(ell) offset from that interval's
-    //                left node: both grids are uniform in ln(ell) with
-    //                shared endpoints, so this is pure grid geometry,
-    //                computed once - no search of any kind at refill
+    // Coarse-grid workspace, the same pieces as in C_gk_tomo_limber
+    // (lxc, qidx/qdel, and tabc/cspl with one row per source bin):
+    // every allocation lives here, in the Ntable rebuild block; the
+    // per-cosmology refill only fills.
     if (lxc != NULL) {
       free(lxc);
       lxc = NULL;
@@ -2365,25 +2400,9 @@ double C_ks_tomo_limber(
       qidx = (int*) malloc(sizeof(int) * nell);
       qdel = (double*) malloc1d(nell);
       for (int i=0; i<nell; i++) {
-        // Where does fine node i sit on the coarse grid? Both grids
-        // run over the same [lim[0], lim[1]] in ln(ell), so the map
-        // is pure arithmetic:
-        //
-        //   fine node i -> ln(ell) = lim[0] + i*lim[2]
-        //               -> r = i*lim[2]/dlnc   (coarse spacings in)
-        //               -> j = (int) r         (interval's left node)
-        //               -> qdel = (r - j)*dlnc (offset inside it)
-        //
-        // The spline evaluates on interval [j, j+1], so the largest
-        // legal j is ncoarse-2, the left node of the last interval.
-        //
-        // Why the clamp: at the shared top endpoint, i*lim[2] and
-        // (ncoarse-1)*dlnc are two floating-point roundings of the
-        // same length lim[1] - lim[0]. r can therefore land one ulp
-        // above ncoarse-1 and truncate to j = ncoarse-1 - one past
-        // the last interval. The clamp moves that node back onto the
-        // last interval, where it evaluates at (at most one ulp
-        // past) the interval's right endpoint.
+        // fine node i -> coarse interval j and offset qdel, with j
+        // clamped onto the last interval against a 1-ulp overshoot at
+        // the shared top endpoint (derivation in C_gk_tomo_limber)
         const double r = (double) i * lim[2] / dlnc;
         int j = (int) r;
         if (j > ncoarse - 2) {
@@ -2406,33 +2425,15 @@ double C_ks_tomo_limber(
   {
     if (ncoarse > 0) {
       // ---------------------------------------------------------------
-      // The internal coarse grid: general strategy.
-      //
-      // The real-space projection (w_ks_tomo, via the shared ks_
-      // struct and C_ks_tomo_limber_fill) reads this table at every
-      // integer ell up to Ntable.LMAX inside its Legendre
-      // sums. At that call rate only the optimized, vectorized linear
-      // read is affordable: a cubic-spline lookup per ell would
-      // dominate the whole evaluation.
-      //
-      // A linear read, however, is only accurate on a dense table -
-      // and each dense-table node costs one exact Limber
-      // quadrature, which is the expensive part.
-      //
-      // The coarse grid splits the difference: a cubic spline carries
-      // far more accuracy per node than a linear segment, so the
-      // expensive quadratures run on few nodes and a cheap cubic
-      // upsampling fills the dense table:
-      //
-      //   exact Limber quadrature on ncoarse nodes
-      //     -> spline_coeffs_uniform: one tridiagonal solve per row
-      //     -> Horner evaluation at the precomputed fine offsets
-      //     -> the unchanged dense table
-      //     -> the same fast linear reads by every consumer
+      // The internal coarse grid: the strategy of C_gk_tomo_limber
+      // (exact quadrature on ncoarse nodes -> spline_coeffs_uniform ->
+      // Horner evaluation at the fine offsets -> the unchanged dense
+      // table and its fast linear reads; see the block there).
       //
       // This is safe because C_ks is smooth in ln(ell) - both
       // fields are lensing kernels, no galaxy density enters; C_gg
-      // keeps the exact grid (see its header).
+      // keeps the exact grid (see the C_gg_tomo_limber header,
+      // cosmo2D.c).
       // ---------------------------------------------------------------
       C_ks_tomo_limber_nointerp_ells(lxc, ncoarse, redshift.shear_nbin, tabc);
 
@@ -2442,25 +2443,9 @@ double C_ks_tomo_limber(
       for (int nz=0; nz<redshift.shear_nbin; nz++) {
         spline_coeffs_uniform(tabc[nz], ncoarse, hc, cspl[nz]);
       }
-      // Upsampling. On interval [x_j, x_j + h] the house spline
-      // (spline_coeffs_uniform) is the cubic
-      //
-      //   S(x_j + dx) = y_j + b dx + c_j dx^2 + d dx^3
-      //
-      // where c is the coefficient array the tridiagonal solve above
-      // produced: the spline's second derivative / 2, with natural
-      // boundaries c_0 = c_{n-1} = 0.
-      //
-      // The other two coefficients follow from two conditions:
-      //
-      //   S'' runs linearly from 2 c_j to 2 c_{j+1}
-      //     -> d = (c_{j+1} - c_j) / (3 h)
-      //
-      //   S(x_{j+1}) = y_{j+1}, interpolate the right node
-      //     -> b = (y_{j+1} - y_j)/h - h (c_{j+1} + 2 c_j)/3
-      //
-      // The polynomial is evaluated in Horner form; qidx/qdel hold
-      // each fine node's precomputed interval j and offset dx.
+      // Upsampling: the cubic S(x_j + dx) = y_j + b dx + c_j dx^2 +
+      // d dx^3 in Horner form (b and d derived in C_gk_tomo_limber);
+      // qidx/qdel hold each fine node's interval j and offset dx.
       #pragma omp parallel for collapse(2) schedule(static)
       for (int nz=0; nz<redshift.shear_nbin; nz++) {
         for (int i=0; i<nell; i++) {
@@ -2510,13 +2495,12 @@ double C_ks_tomo_limber(
 // ---------------------------------------------------------------------------
 // Fast batch interpolation of the CMB-lensing x shear C_l table at
 // integer multipoles. Called by w_ks_tomo to fill ~100k ell values for the
-// Hankel transform C_l -> w_ks(theta): the vectorized fill is faster than
-// per-ell lookups, and GCC cannot auto-vectorize the indirect (gather)
-// table access, so limber_fill_interp provides the explicit AVX2 path
-// (i32gather_pd, 4 ells per iteration).
+// Hankel transform C_l -> w_ks(theta); the SIMDe gather path of
+// limber_fill_interp (cosmo2D.c) is described at C_gk_tomo_limber_fill.
 //
-// Requires C_ks_tomo_limber to have been called first to populate ks_.tab.
-// The output carries no CMB beam or pixel window (w_ks_tomo applies it).
+// Requires C_ks_tomo_limber to have been called first to populate ks_.tab;
+// otherwise it exits (log_fatal). The output carries no CMB beam or pixel
+// window (w_ks_tomo applies it).
 //
 // Parameters:
 //   nz     - source bin index (0..shear_nbin-1)
@@ -2545,15 +2529,7 @@ void C_ks_tomo_limber_fill(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // KK = CMB LENSING AUTO
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -2569,6 +2545,9 @@ void C_ks_tomo_limber_fill(
 // convergence field (1812.05995 eqs 74-79). The CMB is a single source
 // plane, so there is no tomographic bin index, and no CMB beam or pixel
 // window enters here.
+//
+// Units: fK = chi(a) and dchi/da in c/H0 (flat cosmology: f_K(chi) =
+// chi), k in H0/c, P_delta in (c/H0)^3; the integrand is dimensionless.
 //
 // Parameters:
 //   a      - scale factor (integration variable; must satisfy 0 < a < 1)
@@ -2589,7 +2568,7 @@ double int_for_C_kk_limber(double a, void* params)
 
   struct chis chidchi = chi_all(a);
   const double ell = l + 0.5;
-  const double fK = chidchi.chi;
+  const double fK = chidchi.chi; // flat cosmology: f_K(chi) = chi
   const double k = ell/fK;
   const double WK = W_k(a, fK);
   const double PK = Pdelta(k,a);
@@ -2611,7 +2590,7 @@ double int_for_C_kk_limber(double a, void* params)
 // does this before its parallel table fill).
 //
 // Cache invalidation:
-// the static GSL table w, whose size is selected by
+// the static Gauss-Legendre table gl_table, whose size is selected by
 // abs(Ntable.high_def_integration) and cmb.integration_accuracy_kk
 // (one panel: the whole line of sight), rebuilds when Ntable.random
 // changes.
@@ -2683,7 +2662,9 @@ double C_kk_limber_nointerp(const double l, const int init)
 //
 // Parameters:
 //   l - multipole moment (continuous; outside the grid the lookup warns
-//       and extrapolates)
+//       and extrapolates). l = 0 goes to the direct quadrature
+//       C_kk_limber_nointerp (no log of 0); a negative or non-finite l
+//       exits.
 //
 // Returns:
 //   C_l^kk, interpolated from the cached table via interpol1d; no CMB

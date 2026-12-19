@@ -1,3 +1,20 @@
+// ---------------------------------------------------------------------------
+// generic_interface.cpp: the optical (3x2pt) layer of the C++ interface
+// ---------------------------------------------------------------------------
+// Bodies of the functions declared in generic_interface.hpp. The header
+// of that file lists what stays here and what basics_interface and the
+// eight physics interfaces own.
+//
+// Sections, in the order of a likelihood setup:
+//   - INIT FUNCTIONS: initial_setup, the accuracy boost and the binning,
+//     probe and survey setters;
+//   - SET FUNCTIONS: the shear calibration and photo-z nuisances;
+//   - COMPUTE FUNCTIONS: angular bin centers and the baryon-PC addition;
+//   - Class DataVectorLayout and Class IP MEMBER FUNCTIONS;
+//   - 3x2pt DATA-VECTOR LAYOUT, FILL AND CALIBRATION: append, layout,
+//     fill, calibrate, compute and compute_baryon_pcas;
+//   - Class PointMass MEMBER FUNCTIONS.
+// ---------------------------------------------------------------------------
 #include "cosmolike/generic_interface.hpp"
 #include <bit>
 #include <cctype>
@@ -7,21 +24,20 @@
 #include <utility>
 using namespace std::literals; // enables "sv" literal
 
-// Python Binding
-
 // boost library
 #include <boost/algorithm/string.hpp>
 
-// std::isnan: -ffast-math (through -ffinite-math-only) optimizes the
-// check away at run time, so the NaN guards below need builds without
-// it; see stackoverflow.com/a/47703550/2472169
+// The finite-value guards below (std::isfinite) need builds without
+// -ffast-math: through -ffinite-math-only it lets the compiler assume no
+// NaN or infinity and remove the checks at run time; see
+// stackoverflow.com/a/47703550/2472169
 
 using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
 using spdlog::debug;
 using spdlog::critical;
-// Interface functions take and return arma types (arma::Col, arma::Mat,
-// arma::Cube); the carma headers pulled in by generic_interface.hpp
+// Interface functions take and return arma types (arma::Col,
+// arma::Mat); the carma headers pulled in by generic_interface.hpp
 // convert them to and from numpy arrays at the pybind11 boundary.
 
 namespace cosmolike_interface
@@ -31,33 +47,52 @@ namespace cosmolike_interface
 // INIT FUNCTIONS
 // ---------------------------------------------------------------------------
 // How a likelihood option reaches the C kernels (representative rows;
-// each project's interface.cpp binds the python names):
+// each project's interface.cpp binds the python names). A setter defined
+// outside this file has its file in parentheses.
 //
 //   yaml option      -> init_* setters         -> C struct field
 //                                              -> consumer
+//
 //   probe            -> init_probes            -> like.probe[PROBE_SS..PROBE_GG]
 //                       -> selects the optical blocks in DataVectorLayout
+//
 //   n_theta, theta_* -> init_binning_real_space-> Ntable.Ntheta/vt[]
 //                       -> real-space kernels (cosmo2D.c)
+//
 //   accuracyboost    -> init_accuracy_boost    -> Ntable.N_a/N_ell/...
 //                       -> every interpolation-table resolution
-//   lmax             -> init_ntable_lmax       -> Ntable.LMAX
+//
+//   lmax             -> init_ntable_lmax (cosmo2D_interface.cpp)
+//                                              -> Ntable.LMAX
 //                       -> Legendre sums (cosmo2D.c)
-//   mask/cov/data    -> IP::set             -> IP singleton
+//
+//   mask/cov/data    -> IP::set, through the project's init_data_real or
+//                       init_data_fourier      -> IP singleton
 //                       -> IP::get_chi2
+//
 //   lens/source file -> init_redshift_distributions_from_files
+//                       (redshift_spline_interface.cpp)
 //                       -> redshift.*_zdist_table -> redshift_spline.c
+//
 //   nonlimber_lowrank_gg (+_rank, _lmax)
 //                    -> init_lowrank_nonlimber_gg
+//                       (nonlimber/cosmo2D_nonlimber_interface.cpp)
 //                                              -> use_lowrank_DD_GG et al.
+//                                                 (structs.c)
 //                       -> the w_gg_tomo non-Limber dispatch (cosmo2D.c)
+//
 //   nonlinear_kaiser -> init_nonlinear_kaiser_gg
+//                       (nonlimber/cosmo2D_nonlimber_interface.cpp)
 //                                              -> use_nonlinear_kaiser_GG
+//                                                 (structs.c)
 //                       -> the RSD rows of the non-Limber gg engines
+//
 //   nonlimber_tolerance_gg, nonlimber_tolerance_gs
 //                    -> init_nonlimber_tolerance
+//                       (nonlimber/cosmo2D_nonlimber_interface.cpp)
 //                                              -> Ntable.NL_tol_gg/gs
 //                       -> the early exit of w_gg_tomo and w_gammat_tomo
+//                          (cosmo2D.c)
 // ---------------------------------------------------------------------------
 
 // Clears the accuracy-boost baselines (defined next to them, below);
@@ -67,24 +102,36 @@ static void reset_boost_baselines(void);
 // ---------------------------------------------------------------------------
 // Reset every Cosmolike global struct to a defined startup state.
 //
-// First asks OpenBLAS for one thread (set_blas_single_threaded) and loads
-// the spdlog verbosity from the environment (SPDLOG_LEVEL). Then zeroes
-// every like.probe[] slot (ss, gs, gg and the tSZ slots) and
-// the Fourier binning (like.Ncl, like.lrange), runs the reset_*_struct
-// family (redshift, nuisance, cosmology, tomo, Ntable, like), and
-// sets the defaults like.adopt_limber[LIMBER_GG] = 0,
-// like.adopt_limber[LIMBER_GS] = 1 and pdeltaparams.runmode = "Halofit".
-// Module state outside the structs is cleared too: the accuracy-boost
-// baselines (reset_boost_baselines), the gg cross-pair list and the k
-// window of cosmo2D.c, the run-mode latch of Pdelta (cosmo3D.c), the
-// baryon scenario (reset_bary_struct), the cosmo2D.c model switches,
-// the non-Limber multipole cap, the point masses (PointMass), the
-// loaded measurement (IP::reset: mask, data vector, covariance and the
-// binning they were loaded with), the baryon principal components
-// (BaryonScenario::reset).
-//
 // Runs once, before any other init_/set_ call, so later writes land on a
-// defined state.
+// defined state. Call it outside OpenMP parallel regions
+// (reset_variance_tables stops the run otherwise).
+//
+// The setup and the structs:
+//   - asks OpenBLAS for one thread (set_blas_single_threaded) and loads
+//     the spdlog verbosity from the environment (SPDLOG_LEVEL);
+//   - zeroes every like.probe[] slot (ss, gs, gg and the tSZ slots) and
+//     the Fourier binning (like.Ncl, like.lrange);
+//   - runs the reset_*_struct family of structs.c (redshift, nuisance,
+//     cosmology, tomo, Ntable, like);
+//   - sets the defaults like.adopt_limber[LIMBER_GG] = 0,
+//     like.adopt_limber[LIMBER_GS] = 1 and pdeltaparams.runmode =
+//     "Halofit".
+//
+// Module state outside the structs:
+//   - the two variance workspaces of cosmo3D.c and their FFTW plans
+//     (reset_variance_tables);
+//   - the accuracy-boost baselines (reset_boost_baselines);
+//   - the baryon scenario (reset_bary_struct, baryons.c);
+//   - the gg cross-pair list, the k window and the projection switches
+//     (reset_gg_cross_pairs, reset_gg_kwin_struct, reset_cosmo2D_switches,
+//     all in structs.c);
+//   - the non-Limber multipole cap limits.LMAX_NOLIMBER;
+//   - the loaded measurement (IP::reset: mask, data vector, covariance
+//     and the binning they were loaded with), the baryon principal
+//     components (BaryonScenario::reset) and the point masses (PointMass);
+//   - the Python FAST-PT table flags (reset_FPT_from_python,
+//     pt_cfastpt.c);
+//   - the run-mode latch of Pdelta (reset_pdelta_dispatch, cosmo3D.c).
 //
 // Parameters:
 //   (none)
@@ -108,7 +155,7 @@ void initial_setup()
   like.lrange[RANGE_MIN] = 0;
   like.lrange[RANGE_MAX] = 0;
 
-  // reset bias - pretty important to setup variables to zero or 1 via reset
+  // the C structs, back to the defaults of structs.c
   reset_redshift_struct();
   reset_nuisance_struct();
   reset_cosmology_struct();
@@ -157,46 +204,41 @@ void initial_setup()
 }
 
 // ---------------------------------------------------------------------------
-
-// Bin-count record. Each stored n(z) table keeps the number of
-// tomographic bins it was saved with next to it in the redshift struct
-// (redshift.shear_zdist_table_nbin, redshift.clustering_zdist_table_nbin).
-// set_*_sample_size can change the declared count (redshift.shear_nbin,
-// redshift.clustering_nbin) before the next load, so a stored table
-// must be read with its own count, never the declared one. The record
-// sits in the struct, not in this file, because the 3pcf bridge also
-// installs the source table: every installer writes the same record.
-
-// The baselines init_accuracy_boost multiplies by the boost: boost_base
-// holds the unboosted table sizes, fpt_boost_base the unboosted
-// C-FAST-PT internal grid fraction (Ntable.FPT_internal_accuracy_boost).
-// Its first call after initial_setup captures them, and later calls in
-// the same setup reuse them, so calling the boost twice never boosts an
-// already boosted size.
+// The baselines init_accuracy_boost multiplies by the boost:
+//   - boost_base: the unboosted table sizes, one named field per Ntable
+//     field (0 = not captured yet);
+//   - fpt_boost_base: the unboosted C-FAST-PT internal grid fraction
+//     (Ntable.FPT_internal_accuracy_boost).
+//
+// The first boost call after initial_setup captures them, and later
+// calls in the same setup reuse them, so calling the boost twice never
+// boosts an already boosted size.
 //
 // They last one setup, not the whole process: reset_boost_baselines,
-// called from initial_setup, clears them together with the
-// non-Limber radial-grid baseline. A second likelihood built in the same
-// process then scales its own values, including a value a dedicated
-// setter such as init_fpt_internal_boost wrote before the boost call;
-// baselines kept for the whole process would silently hand it the first
-// build's values instead.
+// called from initial_setup, clears them together with the non-Limber
+// radial-grid baseline (reset_nonlimber_accuracy_baseline,
+// nonlimber/cosmo2D_nonlimber_interface.cpp).
+//
+// A second likelihood built in the same process then scales its own
+// values, including a value a dedicated setter such as
+// init_fpt_internal_boost wrote before the boost call. Baselines kept
+// for the whole process would silently hand it the first build's values.
 struct BoostBaselines {
-  int n_a = 0;
-  int ell_dense = 0;
-  int dcdlnk_dense = 0;
-  int nz_fine_factor = 0;
-  int ell_coarse = 0;
-  int dcdlnk_coarse = 0;
-  int halo_mass_coarse = 0;
-  int halo_uks_lnc = 0;
-  int halo_uks_lnz = 0;
-  int halo_nfw = 0;
-  int halo_na_lens = 0;
-  int halo_ia_na = 0;
-  int sigma_gauss_nr = 0;
-  int sigma_gauss_na = 0;
-  int sigma_gauss_ninv = 0;
+  int n_a = 0;               // Ntable.N_a
+  int ell_dense = 0;         // Ntable.N_ell[NODES_DENSE]
+  int dcdlnk_dense = 0;      // Ntable.dCX_dlnk_nlnk[NODES_DENSE]
+  int nz_fine_factor = 0;    // Ntable.nz_fine_sampling_factor
+  int ell_coarse = 0;        // Ntable.N_ell[NODES_COARSE]
+  int dcdlnk_coarse = 0;     // Ntable.dCX_dlnk_nlnk[NODES_COARSE]
+  int halo_mass_coarse = 0;  // Ntable.N_M[NODES_COARSE]
+  int halo_uks_lnc = 0;      // Ntable.halo_uks_n[UKS_N_LNC]
+  int halo_uks_lnz = 0;      // Ntable.halo_uks_n[UKS_N_LNZ]
+  int halo_nfw = 0;          // Ntable.halo_nfw_n
+  int halo_na_lens = 0;      // Ntable.halo_na_lens
+  int halo_ia_na = 0;        // Ntable.halo_ia_na
+  int sigma_gauss_nr = 0;    // Ntable.sigma_gauss_nr
+  int sigma_gauss_na = 0;    // Ntable.sigma_gauss_na
+  int sigma_gauss_ninv = 0;  // Ntable.sigma_gauss_ninv
 };
 static BoostBaselines boost_base;
 static double fpt_boost_base = 0.0;
@@ -204,6 +246,8 @@ static double fpt_boost_base = 0.0;
 // Ntable.N_a_refinement (set_n_a below)
 static double n_a_accuracy_boost = 1.0;
 
+// Clear boost_base, fpt_boost_base, the non-Limber radial-grid baseline
+// and the last boost (called from initial_setup).
 static void reset_boost_baselines(void)
 {
   boost_base = {};
@@ -222,8 +266,9 @@ static void reset_boost_baselines(void)
 // The grid is endpoint-inclusive, so N_a - 1 counts its intervals. The
 // boost multiplies them by m, a power of two up to 16; the refinement r
 // multiplies them once more. Both keep the nodes of every coarser grid,
-// and r = 1 gives the sizes of the accuracy boost alone. A boost at
-// or below 1 keeps ceil(baseline * boost) nodes, and so
+// and r = 1 gives the sizes of the accuracy boost alone.
+//
+// A boost at or below 1 keeps ceil(baseline * boost) nodes, and so
 // ceil(baseline * boost) - 1 intervals, before r multiplies them.
 // ---------------------------------------------------------------------------
 static void set_n_a(void)
@@ -249,7 +294,7 @@ static void set_n_a(void)
 // tabulate the lensing efficiencies on this grid and are read by linear
 // interpolation. A test of that grid alone keeps every other table at
 // accuracyboost 1. The same N_a also sizes the halo-model tables of
-// scale factor (halo.c, the sigma^2 field of cosmo3D.c).
+// scale factor (halo_model/halo.c, the sigma^2 field of cosmo3D.c).
 //
 // Cache invalidation:
 // bumps Ntable.random.
@@ -296,9 +341,11 @@ int get_lensing_efficiency_nodes()
 // catch-all: a single call shifts them all).
 //
 // The first call after initial_setup snapshots the incoming values of
-// the knobs below in the file-scope baselines (boost_base,
-// fpt_boost_base; initial_setup clears them, so every setup captures its
-// own). Later calls in the same setup rescale from those baselines, so
+// the knobs below in the file-scope baselines boost_base and
+// fpt_boost_base. initial_setup clears them, so every setup captures its
+// own.
+//
+// Later calls in the same setup rescale from those baselines, so
 // repeated calls do not compound:
 //
 //   Ntable.N_a                     -> (baseline - 1) * m + 1, m =
@@ -307,22 +354,28 @@ int get_lensing_efficiency_nodes()
 //                                     at boost <= 1; then times the
 //                                     lensing-efficiency refinement
 //                                     (the rule at set_n_a)
-//   Ntable.N_ell[NODES_DENSE]                   -> ceil(baseline * boost)
+//
+//   Ntable.N_ell[NODES_DENSE]           -> ceil(baseline * boost)
 //   Ntable.N_ell[NODES_COARSE]          -> ceil(baseline * boost)
-//   Ntable.dCX_dlnk_nlnk[NODES_DENSE]           -> ceil(baseline * boost)
+//   Ntable.dCX_dlnk_nlnk[NODES_DENSE]   -> ceil(baseline * boost)
 //   Ntable.dCX_dlnk_nlnk[NODES_COARSE]  -> ceil(baseline * boost)
-//   Ntable.N_M[NODES_COARSE]            -> ceil(baseline * boost)
+//
+//   Ntable.N_M[NODES_COARSE]       -> ceil(baseline * boost)
 //   Ntable.halo_uks_n[UKS_N_LNC]   -> ceil(baseline * boost) (u_KS, not
 //   Ntable.halo_uks_n[UKS_N_LNZ]   -> ceil(baseline * boost)  compiled)
 //   Ntable.halo_nfw_n              -> ceil(baseline * boost)
 //   Ntable.halo_na_lens            -> ceil(baseline * boost)
 //   Ntable.halo_ia_na              -> ceil(baseline * boost)
+//
 //   Ntable.sigma_gauss_nr          -> (baseline - 1) * m + 1 (nested,
 //   Ntable.sigma_gauss_na             like N_a; interpolation grids of
 //   Ntable.sigma_gauss_ninv           the Gaussian variance tables)
+//
 //   Ntable.NL_Nchi                 -> nested interval doubling of the
 //                                     combined boost * NL_Nchi_boost
-//                                     (apply_nonlimber_accuracy_boost)
+//                                     (apply_nonlimber_accuracy_boost,
+//                                     nonlimber/cosmo2D_nonlimber_interface.cpp)
+//
 //   Ntable.nz_fine_sampling_factor -> ceil(baseline * boost)
 //   Ntable.FPT_internal_accuracy_boost -> baseline * boost (double)
 //
@@ -330,29 +383,40 @@ int get_lensing_efficiency_nodes()
 // so the coarse/dense ratios are boost-invariant, and a knob whose
 // baseline is 0 (disabled) stays 0 under any boost.
 //
-// The dedicated setters (init_ntable_ell_internal,
-// init_ntable_dcx_dlnk_nlnk_internal, init_fpt_internal_boost) remain
-// for individual overrides: called before the setup's first boost call
-// they define the baseline, called after they overwrite the boosted
-// value.
+// Dedicated setters remain for individual overrides:
+//   - init_ntable_ell_internal and init_ntable_dcx_dlnk_nlnk_internal
+//     (cosmo2D_interface.cpp);
+//   - init_fpt_internal_boost (pt_cfastpt_interface.cpp).
+// Called before the setup's first boost call, they define the baseline;
+// called after it, they overwrite the boosted value.
 //
-// Also writes Ntable.FPTboost (int(boost - 1) for boost > 1, else 0;
-// enlarges the FAST-PT grids in pt_cfastpt.c),
-// Ntable.high_def_integration = integration_accuracy (selects larger
-// fixed-order quadrature tables downstream) and Ntable.accuracy_boost =
-// boost (above 1 it divides the non-Limber early-exit tolerances by
-// 1 + 2 (boost - 1); see init_nonlimber_tolerance).
+// Also writes:
+//   - Ntable.FPTboost = int(boost - 1) for boost > 1, else 0; it
+//     enlarges the FAST-PT grids in pt_cfastpt.c;
+//   - Ntable.high_def_integration = integration_accuracy, which selects
+//     larger fixed-order quadrature tables downstream;
+//   - Ntable.accuracy_boost = boost; above 1 it divides the non-Limber
+//     early-exit tolerances by 1 + 2 (boost - 1)
+//     (nonlimber/cosmo2D_nonlimber.c; see init_nonlimber_tolerance).
 //
 // Per-probe quadrature factors. integration_accuracy picks one
 // Gauss-Legendre order (number of nodes per panel) from each probe's
-// ladder. The ten integration_accuracy_* factors then multiply that
-// order for one probe only, so a convergence study can refine, say,
-// galaxy clustering without paying for finer shear integrals. The
-// order used is ceil(order * factor), and never fewer than one node.
-// Example: an order of 200 nodes with factor 1.5 becomes 300 nodes. The
-// factors are copied to Ntable.integration_accuracy_*; the default 1
+// ladder. The three integration_accuracy_* factors of this function
+// (ss, gs, gg) then multiply that order for one probe only.
+//
+// A convergence study can then refine, say, galaxy clustering without
+// paying for finer shear integrals. The order used is ceil(order *
+// factor), and never fewer than one node. Example: an order of 200
+// nodes with factor 1.5 becomes 300 nodes.
+//
+// The factors are copied to Ntable.integration_accuracy_*; the default 1
 // leaves every rule unchanged. They do not touch the shared tables
 // above (N_a, the halo and FFTLog grids), which follow accuracy_boost.
+//
+// The CMB and cluster probes have their own factors and setters
+// (init_accuracy_boost_cmb in cmb_data_vector/generic_interface_cmb.cpp,
+// init_accuracy_boost_cluster in
+// cluster_data_vector/generic_interface_cluster.cpp).
 //
 // Cache invalidation:
 // bumps Ntable.random so all tables keyed on it rebuild.
@@ -418,14 +482,17 @@ void init_accuracy_boost(
 
   // N_a: the a grid of the lensing-efficiency tables (g_tomo and its
   // relatives in redshift_spline.c, read by linear interpolation) and of
-  // the halo-model tables. Above boost 1 it refines dyadically with
-  // nested nodes, N_a - 1 = (baseline - 1)*m, so every coarser grid's
-  // nodes are a subset of every finer grid's and a higher boost tightens
-  // the same interpolation (the scheme of the P(k) z nodes in the
-  // likelihoods). ceil(baseline*boost) re-phased the nodes at every
-  // boost: desy1xplanck's 6x2pt chi2 (real data, far from its best fit)
-  // jumped between +0.28 and -0.17 from boost 2 to 5 with no trend, for
-  // data-vector changes of delta^T C^-1 delta <= 1e-4.
+  // the halo-model tables.
+  //
+  // Above boost 1 it refines dyadically with nested nodes,
+  // N_a - 1 = (baseline - 1)*m, so every coarser grid's nodes are a
+  // subset of every finer grid's and a higher boost tightens the same
+  // interpolation (the scheme of the P(k) z nodes in the likelihoods).
+  //
+  // ceil(baseline*boost) would move the nodes at every boost, so two
+  // boosts would compare different node placements, not only different
+  // resolutions, and chi2 could jump between boosts with no trend.
+  //
   // Boost <= 1 (the emulator path asks for 0.35) keeps ceil(baseline*boost).
   // set_n_a applies the rule, with the lensing-efficiency refinement on top.
   if (0 == boost_base.n_a) {
@@ -448,7 +515,7 @@ void init_accuracy_boost(
 
   apply_nonlimber_accuracy_boost(accuracy_boost);
   // Above one, this boost also tightens the early-exit tolerances in
-  // cosmo2D_nonlimber.c. The final Ntable.random update invalidates
+  // nonlimber/cosmo2D_nonlimber.c. The final Ntable.random update invalidates
   // the real-space spectra computed with the previous tolerances.
   Ntable.accuracy_boost = accuracy_boost;
   debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
@@ -565,16 +632,23 @@ void init_accuracy_boost(
 // Writes like.Ncl, like.lrange[RANGE_MIN, RANGE_MAX], like.lmax_shear and
 // reallocates like.ell with the Ncl log-spaced bin centers
 //   ell_i = exp(ln(lmin) + (i + 0.5) dlnl),  dlnl = ln(lmax/lmin)/Ncl.
-// No cache key is bumped here, unlike init_binning_fourier_ells below,
-// even though the gg-cross stash of cosmo2D.c holds values at the band
-// centers and keys on Ntable.random. That stash is filled and consumed
-// within one evaluation, so the first evaluation after a binning change
-// rebuilds it at the new centers; a mid-run binning switch that must
-// reach the keyed caches goes through init_binning_fourier_ells. The
-// Fourier data vectors hand like.ell to the *_ells functions of
-// cosmo2D.c on every call.
 //
-// Validation: nells > 0, else critical() + exit(1).
+// No cache key is bumped here, unlike init_binning_fourier_ells below,
+// even though the gg-cross stash of nonlimber/cosmo2D_nonlimber.c holds
+// values at the band centers and keys on Ntable.random.
+//
+// That stash is filled and consumed within one evaluation, so the first
+// evaluation after a binning change rebuilds it at the new centers. A
+// mid-run binning switch that must reach the keyed caches goes through
+// init_binning_fourier_ells.
+//
+// The Fourier data vectors hand like.ell on every call to the Limber
+// *_nointerp_ells functions of cosmo2D.c and to the non-Limber
+// C_gs_tomo_ells and C_gg_tomo_ells of nonlimber/cosmo2D_nonlimber_fkem.c
+// (C_gg_tomo_ells hands the low-rank case to
+// nonlimber/cosmo2D_nonlimber_svd.c).
+//
+// Validation: nells > 0 and 0 < lmin < lmax, else critical() + exit(1).
 //
 // Parameters:
 //   nells      - number of band powers (> 0), written to like.Ncl
@@ -633,16 +707,20 @@ void init_binning_fourier(
 // The sibling of init_binning_fourier for band powers that are not
 // log-spaced: writes like.Ncl = the list's length, like.lrange as the
 // integer envelope of the first and last center, like.lmax_shear, and
-// reallocates like.ell with the given centers verbatim. A survey that
-// bins linearly with (2l+1)-weighted centers (for example Delta l = 10
-// bands with centers 19.9, 29.8, ...)
-// hands them in here, so a covariance built per band elsewhere applies
-// band by band with no remapping. Everything downstream (the templated
-// Fourier data vectors, the *_ells functions of cosmo2D.c) reads
-// like.ell and cannot tell the two inits apart.
+// reallocates like.ell with the given centers verbatim.
 //
-// Validation: at least one center, every center positive and strictly
-// increasing, else critical() + exit(1).
+// A survey that bins linearly with (2l+1)-weighted centers (for example
+// Delta l = 10 bands with centers 19.9, 29.8, ...) hands them in here, so
+// a covariance built per band elsewhere applies band by band with no
+// remapping.
+//
+// Everything downstream (the Limber *_nointerp_ells functions of
+// cosmo2D.c, the non-Limber *_ells functions of
+// nonlimber/cosmo2D_nonlimber_fkem.c) reads like.ell and cannot tell the
+// two inits apart.
+//
+// Validation: at least one center; every center finite, positive, at
+// most INT_MAX and strictly increasing; else critical() + exit(1).
 //
 // Cache invalidation:
 // bumps Ntable.random when the centers changed.
@@ -727,7 +805,8 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
 // them rebuild (they are keyed on Ntable.random, not on the range);
 // unchanged input leaves the key alone.
 //
-// Validation: Ntheta > 0, else critical() + exit(1).
+// Validation: Ntheta > 0 and finite 0 < theta_min < theta_max, else
+// critical() + exit(1).
 //
 // Parameters:
 //   Ntheta           - number of angular bins (> 0)
@@ -759,15 +838,18 @@ void init_binning_real_space(
     critical("{}: require finite 0 < theta_min < theta_max", fname);
     exit(1);
   }
+  // one arcmin in radians, pi/(180 * 60)
   constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
   const double vtmin = theta_min_arcmin * ARCMIN_TO_RAD;
   const double vtmax = theta_max_arcmin * ARCMIN_TO_RAD;
   // The bin-averaged Legendre kernels (set_bin_average in basics.c, the
-  // kernels of cosmo2D.c, cosmo2D_scuts.c and cosmo2D_cluster.c) and the
-  // real-space blocks summed with them are cached on Ntable.random, not
-  // on the binning itself. Without a new key, a new range with the same
-  // Ntheta returned the old range's values, and a new Ntheta read blocks
-  // allocated with the old one.
+  // kernels of cosmo2D.c, cosmo2D_scuts.c and
+  // cluster_data_vector/cosmo2D_cluster.c) and the real-space blocks
+  // summed with them are cached on Ntable.random, not on the binning.
+  //
+  // Without a new key, a new range with the same Ntheta would return the
+  // old range's values, and a new Ntheta would read blocks allocated with
+  // the old one.
   int cache_update = 0;
   if (Ntable.Ntheta != Ntheta ||
       fdiff(Ntable.vt[RANGE_MIN], vtmin) ||
@@ -787,7 +869,30 @@ void init_binning_real_space(
 // ---------------------------------------------------------------------------
 // Turn on the probes that enter the data vector.
 //
-// Selects the optical probe combination by name.
+// Selects the optical probe combination by name. The name is trimmed of
+// spaces and tabs and lowercased. Each name writes the three slots
+// like.probe[PROBE_SS] (ss), like.probe[PROBE_GS] (gs) and
+// like.probe[PROBE_GG] (gg): 1 for the slots listed below, 0 otherwise.
+//
+//   "xi"                     -> ss          (cosmic shear)
+//   "gammat"                 -> gs          (galaxy-galaxy lensing)
+//   "wtheta"                 -> gg          (galaxy clustering)
+//   "2x2pt"                  -> gs, gg
+//   "3x2pt"                  -> ss, gs, gg
+//   "xi_ggl", "2x2pt_ss_sg"  -> ss, gs
+//   "xi_gg", "2x2pt_ss_gg"   -> ss, gg
+//
+// The other like.probe[] slots (the tSZ probes) and the CMB and cluster
+// probe flags keep their values. No cache key is bumped: the flags only
+// decide which blocks a DataVectorLayout enables.
+//
+// A layout built after a change of the flags differs from the loaded
+// one, so IP::check_layout then asks for the loader (init_data_*) again.
+//
+// Validation: an unknown name gives critical() + exit(1).
+//
+// Parameters:
+//   possible_probes - probe combination name (see the list above)
 //
 // Returns:
 //   void
@@ -885,14 +990,15 @@ void init_survey(
 // ---------------------------------------------------------------------------
 // Set the per-bin multiplicative shear calibration
 // nuisance.shear_calibration_m[i]. No cache key exists for m: the (1 + m)
-// factors are applied at data-vector assembly (compute_*_masked in
-// generic_interface.hpp), not through cached tables.
+// factors are applied at data-vector assembly (calibrate_3x2pt_blocks
+// below; the CMB and cluster interfaces apply their own), not through
+// cached tables.
 //
-// Validation: shear_nbin set and equal to the input size, no NaN entries,
-// else critical() + exit(1).
+// Validation: shear_nbin set and equal to the input size, finite
+// entries, else critical() + exit(1).
 //
 // Parameters:
-//   M - per-bin multiplicative shear bias m_i (length shear_nbin)
+//   shear_m - per-bin multiplicative shear bias m_i (length shear_nbin)
 //
 // Returns:
 //   void
@@ -928,11 +1034,11 @@ void set_nuisance_shear_calib(vector shear_m)
 // changed (fdiff), so the source-side kernels and C_ell caches recompute;
 // unchanged input leaves the key alone.
 //
-// Validation: shear_nbin set and equal to the input size, no NaN entries,
-// else critical() + exit(1).
+// Validation: shear_nbin set and equal to the input size, finite
+// entries, else critical() + exit(1).
 //
 // Parameters:
-//   SP - per-bin source photo-z shifts (length shear_nbin)
+//   photoz_shift_s - per-bin source photo-z shifts (length shear_nbin)
 //
 // Returns:
 //   void
@@ -976,11 +1082,11 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
 // bumps nuisance.random_photoz_clustering when any
 // value changed (fdiff); unchanged input leaves the key alone.
 //
-// Validation: clustering_nbin set and equal to the input size, no NaN
+// Validation: clustering_nbin set and equal to the input size, finite
 // entries, else critical() + exit(1).
 //
 // Parameters:
-//   CP - per-bin lens photo-z shifts (length clustering_nbin)
+//   photoz_shift_l - per-bin lens photo-z shifts (length clustering_nbin)
 //
 // Returns:
 //   void
@@ -1026,9 +1132,16 @@ void set_nuisance_clustering_photoz(vector photoz_shift_l)
 // bumps nuisance.random_photoz_clustering when any
 // value changed (fdiff); unchanged input leaves the key alone.
 //
-// The input must contain one finite positive width per lens bin.
-// An invalid width raises an exception so a sampler can reject the
-// proposal without losing the previous set of widths.
+// Validation:
+//   - clustering_nbin set and equal to the input size, else critical()
+//     + exit(1);
+//   - every width finite and positive, checked for the whole array
+//     before any width changes.
+//
+// A bad width (for example a draw from the tail of a Gaussian prior)
+// throws std::invalid_argument, which pybind11 maps to a Python
+// ValueError. The sampler can reject the proposal without ending the
+// process, and the previous widths and cache key stay in place.
 //
 // Parameters:
 //   photoz_stretch_l - stretch factors in lens-bin order
@@ -1083,7 +1196,8 @@ void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
 //
 //   theta_i = (2/3) (th_max^3 - th_min^3) / (th_max^2 - th_min^2)
 //
-// over Ntable.Ntheta bins spanning [Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]].
+// with th_min and th_max the edges of bin i, over Ntable.Ntheta bins
+// spanning [Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]].
 //
 // Validation: Ntheta and the (vtmin, vtmax) range must be set (via
 // init_binning_real_space), else critical() + exit(1).
@@ -1132,13 +1246,15 @@ vector compute_binning_real_space()
 //   dv(j) += sum_i Q(i) * PC(j, i)   wherever the IP mask is 1
 //
 // with the PCs from BaryonScenario::set_pcs; masked-out entries pass
-// through unchanged.
+// through unchanged. The PCs are copied once (get_pcs), and the mask is
+// read once per row.
 //
-// Validation: PCs set, PC column count >= size of Q, PC row count == size
-// of dv, else critical() + exit(1).
+// Validation: PCs set; dv as long as the loaded layout (IP::get_ndata);
+// PC column count >= size of Q; PC row count == size of dv; else
+// critical() + exit(1).
 //
 // Parameters:
-//   Q  - PC amplitudes (one per retained principal component)
+//   Q  - PC amplitudes (one per principal component used)
 //   dv - data vector to contaminate (full length)
 //
 // Returns:
@@ -1180,19 +1296,48 @@ vector compute_add_baryons_pcs(vector Q, vector dv)
 }
 
 // ---------------------------------------------------------------------------
-// Class IP MEMBER FUNCTIONS
+// Class DataVectorLayout MEMBER FUNCTIONS
 // ---------------------------------------------------------------------------
-// All offsets refer to the full file, including disabled probes. Compute
-// products in 64 bits and check them before converting to native row indices.
+// All offsets refer to the full file, including disabled probes. Callers
+// compute block sizes in 64 bits (int64_t), and append checks them before
+// converting to native row indices.
+//
+// An empty layout: no blocks and uses_band_centers = (Space::fourier ==
+// mode). mode picks the binning: Space::real (angular bins,
+// Ntable.Ntheta) or Space::fourier (multipole bands, like.ell). name is
+// the loader that error messages ask to call again ("init_data_real").
 DataVectorLayout::DataVectorLayout(Space mode, std::string name)
     : space(mode), uses_band_centers(Space::fourier == mode),
       init_name(std::move(name)) {}
 
+// Rows of the full data vector: 0 if empty, else offset + size of the
+// last block, which is the total because append places blocks
+// contiguously.
 int DataVectorLayout::size() const
 {
   return blocks.empty() ? 0 : blocks.back().offset + blocks.back().size;
 }
 
+// ---------------------------------------------------------------------------
+// Reserve the next contiguous slice: the block's offset is start =
+// size(), the current end of the layout.
+//
+// Validation: critical() + exit(1) when the size is negative or the total
+// would pass INT_MAX (count <= INT_MAX - start keeps the 64-bit count
+// inside int), the divisor is not finite and positive, the name repeats
+// an earlier block, or a forced zero lies outside [0, count).
+//
+// Parameters:
+//   name                - block label, unique in the layout
+//   count               - rows of the block in the full file (64 bits)
+//   enabled             - false keeps the rows but masks them
+//   forced_zero_indices - rows (counted from the block start) whose model
+//                         is identically zero
+//   divisor             - divides the covariance within the block
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void DataVectorLayout::append(
     std::string name,
     int64_t count,
@@ -1223,6 +1368,8 @@ void DataVectorLayout::append(
                     std::move(forced_zero_indices), divisor});
 }
 
+// The block with this name, by a linear search over the few blocks; a
+// missing name gives critical() + exit(1).
 const DataVectorBlock& DataVectorLayout::block(std::string_view name) const
 {
   for (const auto& entry : blocks) {
@@ -1234,6 +1381,8 @@ const DataVectorBlock& DataVectorLayout::block(std::string_view name) const
   exit(1);
 }
 
+// The size of every block, in file order (the projects'
+// compute_data_vector_*_sizes bindings).
 std::vector<int> DataVectorLayout::sizes() const
 {
   std::vector<int> result;
@@ -1243,6 +1392,8 @@ std::vector<int> DataVectorLayout::sizes() const
   return result;
 }
 
+// The 0-based offset of every block, in file order (the projects'
+// compute_data_vector_*_starts bindings).
 std::vector<int> DataVectorLayout::starts() const
 {
   std::vector<int> result;
@@ -1252,12 +1403,20 @@ std::vector<int> DataVectorLayout::starts() const
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Class IP MEMBER FUNCTIONS
+// ---------------------------------------------------------------------------
+// The one measurement of the process: a function-local static, built at
+// first use.
 IP& IP::get_instance()
 {
   static IP survey;
   return survey;
 }
 
+// Forget the layout, the binning, the mask, the data and the covariance.
+// initial_setup calls it, and set calls it first and again when a load
+// fails.
 void IP::reset()
 {
   layout_ = DataVectorLayout(Space::real, "");
@@ -1271,21 +1430,45 @@ void IP::reset()
   inv_cov_masked_sqzd_.reset();
 }
 
+// The layout loaded by set.
 const DataVectorLayout& IP::layout() const
 {
   return layout_;
 }
 
+// Rows of the full layout, masked rows included.
 int IP::get_ndata() const
 {
   return layout_.size();
 }
 
+// Retained rows (mask = 1); 0 before a load.
 int IP::get_ndata_sqzd() const
 {
   return static_cast<int>(kept_.n_elem);
 }
 
+// ---------------------------------------------------------------------------
+// Stop unless the current layout and binning match the loaded measurement.
+//
+// Four checks, with exact equality:
+//   - same_angles: in real space, Ntable.Ntheta and the angular range
+//     against the values recorded at load;
+//   - same_bands: when the layout uses band centers, like.ell against the
+//     recorded centers;
+//   - layout_ != current: the layout itself (space, uses_band_centers,
+//     loader name, every block field and the bin pairs);
+//   - kept_.empty(): a mask must be loaded.
+//
+// Any difference gives critical() + exit(1), with a request to call the
+// loader (current.init_name) again.
+//
+// Parameters:
+//   current - the layout the caller is about to fill or compare
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void IP::check_layout(const DataVectorLayout& current) const
 {
   const bool same_angles = Space::real != current.space ||
@@ -1304,12 +1487,39 @@ void IP::check_layout(const DataVectorLayout& current) const
   }
 }
 
+// A zero vector of the full length of current, after check_layout. The
+// fill functions then write only the retained rows.
 vector IP::prediction(const DataVectorLayout& current) const
 {
   check_layout(current);
   return vector(current.size(), arma::fill::zeros);
 }
 
+// ---------------------------------------------------------------------------
+// Load one measurement for a layout: mask, data vector and covariance.
+//
+// Steps:
+//   1. reset, then store the layout; an empty layout gives critical() +
+//      exit(1);
+//   2. record the binning the files belong to: ntheta_ and theta_range_
+//      (Ntable.Ntheta, Ntable.vt) in real space, and band_centers_
+//      (like.ell) when the layout uses band centers (unset bands give
+//      critical() + exit(1));
+//   3. set_mask, set_data and set_inv_cov read the three files.
+//
+// All or nothing: when a reader throws (for example read_table on an
+// unparsable first row), reset clears the partial load and the exception
+// goes on to the caller.
+//
+// Parameters:
+//   layout    - the full-file layout of the measurement
+//   mask_file - one row per layout row; column 1 holds 0 or 1
+//   data_file - one row per layout row; column 1 holds the value
+//   cov_file  - the covariance (formats in the set_inv_cov header)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void IP::set(
     const DataVectorLayout& layout,
     const std::string& mask_file,
@@ -1347,6 +1557,19 @@ void IP::set(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Step 1 of set: read the mask file and build the retained-row index.
+//
+// Three masking layers, then the index:
+//   1. the file: one row per layout row, column 1 holds 0 or 1;
+//   2. every row of a disabled block is set to 0;
+//   3. the forced zeros of every block are set to 0;
+//   then kept_ lists the rows still at 1, in file order.
+//
+// Validation: critical() + exit(1) when the row count differs from the
+// layout, the file has fewer than 2 columns, a flag is not exactly 0 or
+// 1, or no row survives.
+// ---------------------------------------------------------------------------
 void IP::set_mask(const std::string& filename)
 {
   const matrix table = read_table(filename);
@@ -1380,6 +1603,10 @@ void IP::set_mask(const std::string& filename)
   }
 }
 
+// Step 2 of set: read the data file (column 1, one row per layout row)
+// and store value * mask, so masked rows hold 0. Validation: the row count
+// of the mask, at least 2 columns and finite values, else critical() +
+// exit(1).
 void IP::set_data(const std::string& filename)
 {
   const matrix table = read_table(filename);
@@ -1397,6 +1624,8 @@ void IP::set_data(const std::string& filename)
   }
 }
 
+// The mask (0 or 1) of one full-layout row; an index outside
+// [0, get_ndata()) gives critical() + exit(1).
 int IP::get_mask(int index) const
 {
   if (index < 0 || index >= get_ndata()) [[unlikely]] {
@@ -1406,26 +1635,33 @@ int IP::get_mask(int index) const
   return mask_(index);
 }
 
+// The full mask, one 0 or 1 per layout row.
 arma::Col<int> IP::get_mask() const
 {
   return mask_;
 }
 
+// The full-length data, 0 at the masked rows.
 vector IP::get_dv_masked() const
 {
   return data_masked_;
 }
 
+// The full covariance: block divisors applied, off-diagonal entries with
+// a masked row or column set to 0, the diagonal kept.
 matrix IP::get_cov_masked() const
 {
   return cov_masked_;
 }
 
+// The covariance of the retained rows and columns, in file order.
 matrix IP::get_cov_masked_sqzd() const
 {
   return cov_masked_.submat(kept_, kept_);
 }
 
+// The full-size inverse for the Python diagnostic getter: the retained
+// block holds the stored inverse, every other entry is 0.
 matrix IP::get_inv_cov_masked() const
 {
   matrix full(get_ndata(), get_ndata(), arma::fill::zeros);
@@ -1456,9 +1692,11 @@ static bool is_npy_file(const std::string& file_name)
 //
 // Why: the joint covariance of the cluster data set (n = 2812) is 124 MB as
 // text and 32 MB in this form, and every regeneration of it adds a Git LFS
-// object. The doubles are stored exactly (scripts/make_synthetic_data.py
-// writes them), so the inverse and every chi2 are bitwise those of the
-// text file holding the same numbers.
+// object.
+//
+// The doubles are stored exactly (scripts/make_synthetic_data.py writes
+// them), so the inverse and every chi2 are bitwise those of the text file
+// holding the same numbers.
 //
 // Validation: critical() + exit(1) unless the file holds an .npy header of
 // version 1-3 describing a C-ordered 1-D '<f8' array of n(n+1)/2 entries,
@@ -1580,15 +1818,28 @@ static matrix read_npy_packed_upper_cov(
 }
 
 // ---------------------------------------------------------------------------
-// Load the covariance, mask and invert it, and build the squeezed copies.
+// Step 3 of set: load the covariance, apply the mask and the block
+// divisors, and invert the retained block.
 //
 // Accepted formats (read_table columns): 3 = (i, j, cov); 4 = (i, j,
 // gauss, non-gauss) summed; 10 = legacy CosmoCov layout, cov = col 8 +
-// col 9. The stored triangle is symmetrized; off-diagonal entries are
-// zeroed when either index is masked.
+// col 9. A NumPy .npy file holds the packed upper triangle
+// (read_npy_packed_upper_cov). The stored triangle is symmetrized;
+// off-diagonal entries are zeroed when either index is masked.
 //
 // Only the diagonal sub-block of a probe may carry a covariance
 // correction. Cross-correlations retain the values measured in the file.
+//
+// Validation, each failure critical() + exit(1):
+//   - an unknown column count; an index that is not an integer in
+//     [0, ndata); a non-finite entry or sum;
+//   - a non-positive or non-finite variance on any row, masked or not,
+//     except a forced zero, whose variance may be exactly 0;
+//   - a retained correlation matrix that is not positive definite, a
+//     failed solve, or max |R R^-1 - I| >= 1e-8.
+//
+// The factorization, solve and residual run on one BLAS thread
+// (set_blas_single_threaded, ScopedSerialAlgebra in basics_interface.hpp).
 // ---------------------------------------------------------------------------
 void IP::set_inv_cov(const std::string& cov_filename)
 {
@@ -1672,6 +1923,11 @@ void IP::set_inv_cov(const std::string& cov_filename)
     }
   }
 
+  // --- 3. BLOCK DIVISORS AND VARIANCE CHECK ---
+
+  // The file table is no longer needed. Each block divides its own
+  // covariance by cov_divisor, then every row must have a positive,
+  // finite variance; only a forced zero may have exactly 0.
   table.reset();
   for (const auto& block : layout_.blocks) {
     const int end = block.offset + block.size;
@@ -1699,8 +1955,12 @@ void IP::set_inv_cov(const std::string& cov_filename)
     }
   }
 
-  // Equilibrate in dimensionless correlation units. Check the Cholesky
-  // factorization and solve residual with the BLAS team pinned to one.
+  // --- 4. INVERSE OF THE RETAINED BLOCK ---
+
+  // Equilibrate in dimensionless correlation units:
+  //   R_ab = C_ab / (sigma_a sigma_b),  sigma_a = sqrt(C_aa),
+  // over the retained rows a, b. Check the Cholesky factorization and
+  // solve residual with the BLAS team pinned to one.
   const matrix kept_covariance = get_cov_masked_sqzd();
   set_blas_single_threaded();
   {
@@ -1719,10 +1979,12 @@ void IP::set_inv_cov(const std::string& cov_filename)
     //
     // The check is a Cholesky factorization R = L L^T, with L lower
     // triangular. The factorization divides by a sequence of pivots, and
-    // every pivot is positive exactly when R is positive definite, so a
-    // successful factorization proves positivity and a failed one stops the
-    // run. Only this yes/no answer is needed: a full eigenvalue
+    // every pivot is positive exactly when R is positive definite.
+    //
+    // So a successful factorization proves positivity and a failed one
+    // stops the run. Only this yes/no answer is needed: a full eigenvalue
     // decomposition would give the same answer at several times the cost.
+    //
     // L itself is not used, and it is as large as R, so it is released at
     // once. The inverse below still comes from solve(R, I).
     const vector sigma = arma::sqrt(kept_covariance.diag());
@@ -1756,6 +2018,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
     this->inv_cov_masked_sqzd_ = inv_corr/sigma_pair;
   }
 
+  // --- 5. EXACT SYMMETRY ---
+
   // solve(R, I) is symmetric only to round-off. Copying the lower
   // triangle into the upper one makes (a,b) and (b,a) the same double.
   // Iteration a writes the above-diagonal part of column a and reads
@@ -1769,6 +2033,24 @@ void IP::set_inv_cov(const std::string& cov_filename)
   }
 }
 
+// ---------------------------------------------------------------------------
+// chi2 of a full-length theory vector t against the loaded data d:
+//
+//   chi2 = (t - d)^T C^-1 (t - d)
+//
+// summed over the retained rows only, with C^-1 the stored inverse of the
+// retained covariance block. check_layout runs first.
+//
+// Validation: critical() + exit(1) when the layout check fails, the input
+// length differs from the full layout, or chi2 is negative or not finite.
+//
+// Parameters:
+//   datavector - full-length theory vector (masked rows are ignored)
+//   current    - the layout the caller used to build datavector
+//
+// Returns:
+//   chi2
+// ---------------------------------------------------------------------------
 double IP::get_chi2(
     const vector& datavector,
     const DataVectorLayout& current
@@ -1785,6 +2067,9 @@ double IP::get_chi2(
   return chi2;
 }
 
+// Retained rows -> full length: input (get_ndata_sqzd entries, in file
+// order) goes to the retained rows, zeros elsewhere. A wrong input length
+// gives critical() + exit(1).
 vector IP::expand_theory_data_vector_from_sqzd(const vector& input) const
 {
   if (kept_.n_elem != input.n_elem) {
@@ -1796,6 +2081,8 @@ vector IP::expand_theory_data_vector_from_sqzd(const vector& input) const
   return result;
 }
 
+// Full length -> retained rows: the entries of input at the retained
+// rows, in file order. A wrong input length gives critical() + exit(1).
 vector IP::sqzd_theory_data_vector(const vector& input) const
 {
   if (mask_.n_elem != input.n_elem) {
@@ -1805,8 +2092,35 @@ vector IP::sqzd_theory_data_vector(const vector& input) const
   return input.elem(kept_);
 }
 
+// ---------------------------------------------------------------------------
+// 3x2pt DATA-VECTOR LAYOUT, FILL AND CALIBRATION
+// ---------------------------------------------------------------------------
+// The three stages of the mental model in generic_interface.hpp (above
+// struct DataVectorBlock): build the layout, fill, calibrate and score.
+// Append the three optical blocks to a layout, in file order "ss", "gs",
+// "gg", after any blocks it already holds.
+//
 // Shear has two angular correlation functions in real space, but just
 // the EE spectrum in Fourier space. Disabled blocks keep their lengths.
+// With bins = Ntable.Ntheta (real) or like.Ncl (Fourier):
+//   - ss: 2 * bins * shear_Npowerspectra in real space (xi_+, xi_-),
+//         bins * shear_Npowerspectra in Fourier space (EE);
+//   - gs: bins * ggl_Npowerspectra;
+//   - gg: bins * clustering_Npowerspectra (one auto pair per lens bin).
+//
+// Each block is enabled by its like.probe[] slot (init_probes). When gs
+// is enabled, the (lens, source) bins (ZL(n), ZS(n)) of every gs pair
+// also go into layout.bin_pairs, so a different pair selection of the
+// same size changes the layout.
+//
+// Parameters:
+//   layout - the layout to extend; the CMB and cluster interfaces append
+//            their blocks after these
+//   space  - Space::real or Space::fourier
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void append_3x2pt_blocks(DataVectorLayout& layout, Space space)
 {
   const bool real = Space::real == space;
@@ -1822,6 +2136,19 @@ void append_3x2pt_blocks(DataVectorLayout& layout, Space space)
   layout.append("gg", bins*tomo.clustering_Npowerspectra, like.probe[PROBE_GG]);
 }
 
+// ---------------------------------------------------------------------------
+// The layout of a 3x2pt-only measurement: an empty layout named after its
+// loader ("init_data_real" or "init_data_fourier", the Python names that
+// error messages ask to call again), plus the three optical blocks.
+// Projects with CMB or cluster blocks append theirs to this layout.
+//
+// Parameters:
+//   space - Space::real or Space::fourier
+//
+// Returns:
+//   the layout, built from the current probes, binning and tomographic
+//   pairs; nothing is stored
+// ---------------------------------------------------------------------------
 DataVectorLayout layout_3x2pt(Space space)
 {
   DataVectorLayout layout(space, Space::real == space ?
@@ -1830,8 +2157,45 @@ DataVectorLayout layout_3x2pt(Space space)
   return layout;
 }
 
+// ---------------------------------------------------------------------------
+// Evaluate the 3x2pt model at the retained rows of dv.
+//
+// dv normally comes from IP::prediction (zeros). Only rows with mask 1 in
+// enabled blocks are written, so masked rows stay 0. Inside a block, row
+// offset + bins * nz + i holds tomographic pair nz at bin i.
+//
+// The real-space ss block, with P = shear_Npowerspectra pairs and bins
+// angular rows per entry:
+//
+//   [ xi_+(pair 0) .. xi_+(pair P-1) | xi_-(pair 0) .. xi_-(pair P-1) ]
+//
+// Per block:
+//   - ss, real space: xi_+ of every pair first, then xi_- of every pair
+//     (xi_pm_tomo with +1 and -1); the xi_- rows start bins * pairs later.
+//   - ss, Fourier space: one batch call returns EE and BB for every pair;
+//     only EE is stored, and only in bands with ell < like.lmax_shear.
+//   - gs: w_gammat_tomo in real space; in Fourier space the Limber batch
+//     C_gs_tomo_limber_nointerp_ells or the non-Limber C_gs_tomo_ells.
+//     like.adopt_limber[LIMBER_GS] chooses in both spaces.
+//   - gg: auto-correlations only (pair nz = lens bin nz with itself);
+//     w_gg_tomo in real space; in Fourier space the Limber batch or the
+//     non-Limber C_gg_tomo_ells, chosen by like.adopt_limber[LIMBER_GG].
+//
 // A row of each Fourier batch spans the same bands. The shear reader
 // returns both modes, although the data vector stores only the E mode.
+//
+// Validation: check_layout compares the whole layout, appended CMB or
+// cluster blocks included, with the loaded one; dv must have the layout's
+// length and space; else critical() + exit(1).
+//
+// Parameters:
+//   dv     - full-length data vector, filled in place
+//   layout - the layout used to build dv
+//   space  - Space::real or Space::fourier (equal to layout.space)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void fill_3x2pt_blocks(
     vector& dv,
     const DataVectorLayout& layout,
@@ -1935,9 +2299,38 @@ void fill_3x2pt_blocks(
   }
 }
 
-// A prediction supplied by an emulator already has the full length.
-// Apply the angular point-mass correction before calibrating the source
-// shear. Only the shear-shear block has two factors of (1+m).
+// ---------------------------------------------------------------------------
+// Add the point mass, apply the shear calibration and zero the masked
+// rows of the 3x2pt blocks.
+//
+// dv comes from fill_3x2pt_blocks or from an emulator: a prediction
+// supplied by an emulator already has the full length. With m_i =
+// nuisance.shear_calibration_m[i], the multiplicative shear bias of source
+// bin i, each enabled block gets:
+//   - ss: times (1 + m_i)(1 + m_j) for the source bins i, j of the pair,
+//     on both the xi_+ and xi_- rows in real space;
+//   - gs: in real space with point_mass, first the point-mass term
+//     PointMass::get_pm(lens bin, source bin, theta) at the bin centers of
+//     compute_binning_real_space; then times (1 + m) of the source bin;
+//   - gg: no factor.
+// Only the shear-shear block has two factors of (1+m).
+//
+// Masked rows of every enabled block are set to 0. Disabled blocks stay
+// as they are; the mask already removes them from chi2.
+//
+// Validation: check_layout on the whole layout and dv of the layout's
+// length, else critical() + exit(1).
+//
+// Parameters:
+//   dv         - full-length data vector, modified in place
+//   layout     - the layout used to build dv
+//   point_mass - true (default) adds the point-mass term in real space;
+//                false skips it (the force_exclude_pm option of the
+//                emulator bindings)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void calibrate_3x2pt_blocks(
     vector& dv,
     const DataVectorLayout& layout,
@@ -1998,6 +2391,17 @@ void calibrate_3x2pt_blocks(
   }
 }
 
+// ---------------------------------------------------------------------------
+// The 3x2pt model data vector of the loaded measurement: layout_3x2pt,
+// IP::prediction (zeros of the full length, after the layout check),
+// fill_3x2pt_blocks and calibrate_3x2pt_blocks with the point mass.
+//
+// Parameters:
+//   space - Space::real or Space::fourier
+//
+// Returns:
+//   the full-length vector; masked rows and disabled blocks hold 0
+// ---------------------------------------------------------------------------
 vector compute_3x2pt(Space space)
 {
   const auto layout = layout_3x2pt(space);
@@ -2007,7 +2411,51 @@ vector compute_3x2pt(Space space)
   return dv;
 }
 
-
+// ---------------------------------------------------------------------------
+// Baryon principal components (PCs) of the data vector.
+//
+// Each baryon scenario s (a hydrodynamical simulation listed in
+// BaryonScenario) changes the model data vector by D_s = t_s - t_DM, with
+// t_DM the dark-matter-only prediction. A likelihood then samples one
+// amplitude Q_i per PC (compute_add_baryons_pcs).
+//
+// Whitening: with the covariance C = L L^T (L lower triangular), a
+// vector x of covariance C becomes L^-1 x of unit covariance, so every
+// direction carries the same noise. In these units the singular values
+// measure signal-to-noise.
+//
+// PHYSICAL DERIVATION & LOGIC FLOW
+// 1. Cholesky factor of the retained covariance, C = L L^T, and L^-1.
+// 2. t_DM with no baryon contamination (reset_bary_struct).
+// 3. t_s for every scenario; D holds the differences D_s as columns
+//    (retained rows only).
+// 4. Singular value decomposition L^-1 D = U Sigma V^T: the columns u_i
+//    of U, ordered by decreasing Sigma_i, are the whitened directions.
+// 5. PC_i = L u_i, back in data units, for the first nscenarios columns.
+// 6. Each PC is expanded to the full layout, with zeros at masked rows.
+//
+// Side effects:
+//   - bumps cosmology.random before every prediction and at the end, so
+//     the tables built from P(k) rebuild at each scenario switch;
+//   - leaves the baryon scenario cleared (reset_bary_struct): any
+//     contamination set before the call is gone;
+//   - does not store the PCs: the caller passes them to
+//     BaryonScenario::set_pcs (the set_baryon_pcs binding).
+//
+// The factorizations and the SVD run on one thread (ScopedSerialAlgebra);
+// the predictions keep the full CosmoLike team.
+//
+// Validation: critical() + exit(1) when predict is null, no scenarios are
+// set, the scenario count is not in [1, retained rows] (a measurement must
+// be loaded), or the Cholesky factor, its inverse or the SVD fails.
+//
+// Parameters:
+//   predict - function returning the full-length model data vector of the
+//             current setup (for example compute_3x2pt in real space)
+//
+// Returns:
+//   (get_ndata x nscenarios) matrix; column i is PC_i
+// ---------------------------------------------------------------------------
 matrix compute_baryon_pcas(vector (*predict)())
 {
   static constexpr std::string_view fname = "compute_baryon_pcas"sv;
@@ -2027,11 +2475,12 @@ matrix compute_baryon_pcas(vector (*predict)())
     exit(1);
   }
 
-  // Compute Cholesky decomposition of the covariance matrix.
+  // --- 1. CHOLESKY FACTOR OF THE COVARIANCE ---
+
   // The factorization runs on one thread (ScopedSerialAlgebra: the
   // OpenMP OpenBLAS resizes its team on every call outside a parallel
-  // region, and threaded factorizations have produced wrong results);
-  // the scope closes before the scenario loop below, whose data-vector
+  // region, and its threaded factorizations can return wrong results).
+  // The scope closes before the scenario loop below, whose data-vector
   // evaluations keep the full CosmoLike team.
   debug("{}: Cholesky Decomposition of the cov Matrix begins", fname);
   matrix chol_lower, inv_chol_lower;
@@ -2045,13 +2494,19 @@ matrix compute_baryon_pcas(vector (*predict)())
   }
   debug("{}: Cholesky Decomposition of the cov Matrix ends", fname);
 
-  // Compute Dark Matter data vector --------------------------------------
+  // --- 2. DARK-MATTER-ONLY DATA VECTOR ---
+
   debug("{}: Comp. DM only data vector begins", fname);
   cosmology.random = RandomNumber::get_instance().get();
   reset_bary_struct(); // make sure there is no baryon contamination
   vector dv_dm = ip.sqzd_theory_data_vector(predict());
   debug("{}: Comp. DM only data vector ends", fname);
-  // Compute data vector for all Baryon scenarios -------------------------
+
+  // --- 3. ONE DIFFERENCE COLUMN PER BARYON SCENARIO ---
+
+  // One iteration switches on scenario i under a new cosmology.random key
+  // (so every table built from P(k) rebuilds), predicts the data vector
+  // and stores t_s - t_DM, on the retained rows, in column i.
   matrix scenario_deltas = matrix(ndata_sqzd, nscenarios);
   for (int i=0; i<nscenarios; i++) {
     debug("{}: comp. dv w/ scenario {} begins", fname, bs.get_scenario(i));
@@ -2069,8 +2524,10 @@ matrix compute_baryon_pcas(vector (*predict)())
   reset_bary_struct();
   cosmology.random = RandomNumber::get_instance().get();
 
-  // weight the diff matrix by the inverse Cholesky factor; then SVD
-  // one thread again for the decomposition and the dense products
+  // --- 4. WHITENED DIFFERENCES AND THEIR SVD ---
+
+  // Weight the differences by the inverse Cholesky factor, then
+  // decompose; one thread again for the SVD and the dense products.
   matrix left_vectors, right_vectors, pcs_sqzd;
   vector singular_values;
   {
@@ -2081,11 +2538,13 @@ matrix compute_baryon_pcas(vector (*predict)())
       exit(1);
     }
 
-    // compute PCs --------------------------------------------------------
+    // --- 5. PCs IN DATA UNITS: PC_i = L u_i ---
     pcs_sqzd = chol_lower * left_vectors;
   }
 
-  // Expand the number of dims --------------------------------------------
+  // --- 6. EXPAND TO THE FULL LAYOUT ---
+
+  // Only the first nscenarios columns of L U are kept; masked rows get 0.
   matrix pcs_full = matrix(ndata, nscenarios);
   for (int i=0; i<nscenarios; i++) {
     pcs_full.col(i) = ip.expand_theory_data_vector_from_sqzd(pcs_sqzd.col(i));

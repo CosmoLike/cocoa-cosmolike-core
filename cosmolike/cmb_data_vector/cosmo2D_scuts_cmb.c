@@ -30,11 +30,15 @@
 //
 // The filtered counterpart of legendre_sums (cosmo2D.c; the reasons for
 // the grouping are given there): 4 spectra and 4 theta bins per pass over
-// l. The product keeps the left-to-right order of the plain reference
+// l.
+//
+// The product keeps the left-to-right order of the plain reference
 // loop, sum += Pl[i][l]*filter[l]*Cl[nz][l], that is (Pl*filter)*Cl,
 // and every (nz, i) keeps its own sum, so the results are bitwise those
 // of that loop. Pl*filter is formed once per theta bin of the group
-// instead of once per (nz, i). (w_ks_tomo multiplies Cl*filter first;
+// instead of once per (nz, i).
+//
+// (w_ks_tomo, cmb_data_vector/cosmo2D_cmb.c, multiplies Cl*filter first;
 // the two orders agree to rounding.)
 //
 // Thread safety: call outside parallel regions.
@@ -151,6 +155,9 @@ static void legendre_sums_filtered(
   }
 }
 
+// Shared state between dC_ks_dlnk_tomo_limber (which builds the dC table)
+// and dlnw_ks_dlnk_tomo_nointerp (which blends its ln k rows): the table
+// pointer, its (ln l, ln k) grid and its node counts.
 static struct {
   double*** tab;
   scuts_log_grid grid;
@@ -161,11 +168,11 @@ static struct {
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Cached dC_ks/dlnk (2011.06469 eq 17): interpolates a (ln k, ln l)
-// table filled by dC_ks_dlnk_tomo_limber_work (cosmo2D.c).
+// table filled by dC_ks_dlnk_tomo_limber_work
+// (cmb_data_vector/cosmo2D_cmb.c).
 //
 // One table entry = one Limber node, as in the ss case (with k in
 // h/Mpc the chi of this relation is in Mpc/h; the fK below is the same
@@ -203,13 +210,14 @@ static struct {
 // the refill block).
 //
 // Cache invalidation:
-// recomputes when any of these change:
-//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
-//   redshift.random_shear, Ntable.random
-// (the same keys as the C_ks C_ell cache; the CMB beam enters only
-// downstream, in the w_ks projection, so cmb.random is not a key here.
-// Allocation and grid limits rebuild on Ntable.random, or on a change
-// of redshift.shear_nbin, which also forces a refill).
+// - recomputes when any of these change: cosmology.random,
+//   nuisance.random_photoz_shear, nuisance.random_ia,
+//   redshift.random_shear, Ntable.random (the same keys as the C_ks
+//   C_ell cache)
+// - cmb.random is not a key: the CMB beam enters only downstream, in
+//   the w_ks projection
+// - allocation and grid limits rebuild on Ntable.random, or on a change
+//   of redshift.shear_nbin, which also forces a refill
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -227,7 +235,8 @@ double dC_ks_dlnk_tomo_limber(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table;
-  // lim = table grid: [0..2] = ln l (min, max, step), [3..5] = ln k
+  // grid = table grid: ln l (lnl_min, lnl_max, dlnl) and ln k (lnk_min,
+  // lnk_max, dlnk)
   static scuts_log_grid grid;
   static int nell;
   static int nlnk;
@@ -281,10 +290,11 @@ double dC_ks_dlnk_tomo_limber(
     }
 
     // Coarse-grid workspace: allocations live here, in the Ntable
-    // rebuild block; the per-cosmology refill only fills. Each axis
-    // coarsens independently: Ntable.N_ell[NODES_COARSE] on the ell axis
-    // (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k axis
-    // (where the BAO wiggles live; structs.c records the measured RF
+    // rebuild block; the per-cosmology refill only fills.
+    //
+    // Each axis coarsens independently: Ntable.N_ell[NODES_COARSE] on the
+    // ell axis (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k
+    // axis (where the BAO wiggles live; structs.c records the measured RF
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
@@ -328,11 +338,11 @@ double dC_ks_dlnk_tomo_limber(
     if (nkc < nlnk || nlc < nell) {
       // Internal coarse grid, in 2D: exact single-node Limber on the
       // (nkc x nlc) coarse nodes, then the tensor-product natural
-      // bicubic of spline2d_upsample_uniform fills the unchanged
-      // dense table (full strategy note: dC_ss_dlnk_tomo_limber's
-      // refill above; the ell axis is smooth, the ln k axis carries
-      // the BAO wiggles; structs.c records the default's measured RF
-      // error).
+      // bicubic of spline2d_upsample_uniform (basics.c) fills the
+      // unchanged dense table (full strategy note: the refill of
+      // dC_ss_dlnk_tomo_limber, cosmo2D_scuts.c; the ell axis is smooth,
+      // the ln k axis carries the BAO wiggles; structs.c records the
+      // default's measured RF error).
       dC_ks_dlnk_tomo_limber_work(lnkc, nkc, lxc, nlc,
                                 redshift.shear_nbin, 0, tabc);
 
@@ -380,7 +390,6 @@ double dC_ks_dlnk_tomo_limber(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Cached dlnC_ks/dlnk = (dC_ks/dlnk)/C_ks (2011.06469 eq 17): interpolates
@@ -414,13 +423,13 @@ double dC_ks_dlnk_tomo_limber(
 // the refill block).
 //
 // Cache invalidation:
-// recomputes when any of these change:
-//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
+// - recomputes when any of these change: cosmology.random,
+//   nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random
-// (cmb.random is not a key: the CMB beam enters only downstream, in
-// the w_ks projection. Allocation and grid limits rebuild on
-// Ntable.random, or on a change of redshift.shear_nbin, which also
-// forces a refill).
+// - cmb.random is not a key: the CMB beam enters only downstream, in
+//   the w_ks projection
+// - allocation and grid limits rebuild on Ntable.random, or on a change
+//   of redshift.shear_nbin, which also forces a refill
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -438,7 +447,8 @@ double dlnC_ks_dlnk_tomo_limber(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table;
-  // lim = table grid: [0..2] = ln l (min, max, step), [3..5] = ln k
+  // grid = table grid: ln l (lnl_min, lnl_max, dlnl) and ln k (lnk_min,
+  // lnk_max, dlnk)
   static scuts_log_grid grid;
   static int nell;
   static int nlnk;
@@ -487,10 +497,11 @@ double dlnC_ks_dlnk_tomo_limber(
     }
 
     // Coarse-grid workspace: allocations live here, in the Ntable
-    // rebuild block; the per-cosmology refill only fills. Each axis
-    // coarsens independently: Ntable.N_ell[NODES_COARSE] on the ell axis
-    // (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k axis
-    // (where the BAO wiggles live; structs.c records the measured RF
+    // rebuild block; the per-cosmology refill only fills.
+    //
+    // Each axis coarsens independently: Ntable.N_ell[NODES_COARSE] on the
+    // ell axis (smooth) and Ntable.dCX_dlnk_nlnk[NODES_COARSE] on the ln k
+    // axis (where the BAO wiggles live; structs.c records the measured RF
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
@@ -534,11 +545,11 @@ double dlnC_ks_dlnk_tomo_limber(
     if (nkc < nlnk || nlc < nell) {
       // Internal coarse grid, in 2D: exact single-node Limber on the
       // (nkc x nlc) coarse nodes, then the tensor-product natural
-      // bicubic of spline2d_upsample_uniform fills the unchanged
-      // dense table (full strategy note: dC_ss_dlnk_tomo_limber's
-      // refill above; the ell axis is smooth, the ln k axis carries
-      // the BAO wiggles; structs.c records the default's measured RF
-      // error).
+      // bicubic of spline2d_upsample_uniform (basics.c) fills the
+      // unchanged dense table (full strategy note: the refill of
+      // dC_ss_dlnk_tomo_limber, cosmo2D_scuts.c; the ell axis is smooth,
+      // the ln k axis carries the BAO wiggles; structs.c records the
+      // default's measured RF error).
       dC_ks_dlnk_tomo_limber_work(lnkc, nkc, lxc, nlc,
                                 redshift.shear_nbin, 1, tabc);
 
@@ -586,7 +597,6 @@ double dlnC_ks_dlnk_tomo_limber(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // RF of C_ks over kmax, exact from the tabulated response.
@@ -602,8 +612,8 @@ double dlnC_ks_dlnk_tomo_limber(
 // read by bilinear interpolation in (ln k, ln l) - at fixed l that
 // read is linear between the ln k nodes - and exactly zero outside
 // the grid. The integrand is therefore piecewise linear, and both
-// integrals are closed form (see scuts_abs_lin_full/_part above):
-// no quadrature rule, no error.
+// integrals are closed form (see scuts_abs_lin_full/_part,
+// cosmo2D_scuts.c): no quadrature rule, no error.
 //
 // Per (source bin, multipole) row:
 //
@@ -614,8 +624,9 @@ double dlnC_ks_dlnk_tomo_limber(
 //     -> every requested kmax = prefix + the cut last piece,
 //        found by one division and a cast (uniform grid, no search)
 //
-// Vanishing-denominator guard kept for symmetry with RF_C_ss: a zero
-// full cumulative writes 0, never 0/0 = NaN.
+// Vanishing-denominator guard, as in RF_C_ss_tomo_limber_work
+// (cosmo2D_scuts.c): a full cumulative of magnitude at or below
+// SCUTS_MIN_RESPONSE_NORM (cosmo2D_scuts.h) writes 0, never 0/0 = NaN.
 //
 // Cache invalidation:
 // none (stateless); each call first builds (or reuses) the cached
@@ -707,7 +718,6 @@ void RF_C_ks_tomo_limber_work(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // dlnw_ks/dlnk at one wavenumber, for every source bin and angular bin
@@ -716,19 +726,24 @@ void RF_C_ks_tomo_limber_work(
 //   dw_ks/dlnk(theta) = sum_l Pl(theta, l) * cmbf(l) * dC_ks(k, l)
 //   dlnw_ks/dlnk      = (dw_ks/dlnk) / w_ks(theta)
 //
-// Pipeline (the same design as dlnxi_dlnk_pm_tomo_nointerp, with the
-// w_ks projection in place of xi_pm's):
+// Pipeline (the same design as dlnxi_dlnk_pm_tomo_nointerp,
+// cosmo2D_scuts.c, with the w_ks projection in place of xi_pm's):
+//
 //   1. read dC_ks/dlnk at this k on the cached dC table's own multipole
 //      log-grid (an exact-node read in ln l), so only the ln k direction
 //      is interpolated;
+//
 //   2. gather those rows onto every integer multipole with the vectorized
-//      linear interpolation of limber_fill_interp;
+//      linear interpolation of limber_fill_interp (cosmo2D.c);
+//
 //   3. Legendre-sum against the bin-averaged Pl kernel (the same spin-0
 //      x spin-2, gamma_t-type kernel as w_ks_tomo) with each multipole
 //      weighted by the CMB filter cmbf(l) = beam_cmb(l) (times the
 //      HEALPix pixel window when one is loaded), exactly as w_ks_tomo
 //      filters its C_l before summing;
+//
 //   4. normalize by w_ks(theta).
+//
 // Steps 1 and 2 combined equal one bilinear (ln k, ln l) read of the
 // 2D table at each integer multipole (same knots, same weights), so
 // splitting the read loses no accuracy and no per-multipole cache is
@@ -742,11 +757,14 @@ void RF_C_ks_tomo_limber_work(
 //   cmbf[LMAX]       - CMB filter, refilled when cmb or Ntable change
 //
 // Cache invalidation:
-// A new source-bin count resizes the work arrays. The beam and pixel
-// window have one entry per multipole, independent of the source bins.
-// Keep the filter across bin changes. Rebuild it on first use or when
-// the CMB settings or the multipole grid change. Cosmology enters the
-// cached dC and w_ks tables read on each call.
+// - a new source-bin count or Ntable.random rebuilds Pl, ln_ell and the
+//   work arrays (dCgrid and cx have one row per source bin)
+// - the filter cmbf has one entry per multipole, independent of the
+//   source bins, so a bin-count change keeps it; it is allocated and
+//   filled on first use or when Ntable.random changes, and refilled
+//   when cmb.random changes
+// - cosmology enters through the cached dC and w_ks tables read on
+//   each call
 //
 // Parameters:
 //   k - wavenumber in (Mpc/h)^-1
@@ -815,7 +833,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
       }
     }
     // the same bin-averaged spin-0 x spin-2 kernel as w_ks_tomo (see the
-    // w_gammat kernel documentation for the derivation)
+    // w_gammat_tomo kernel documentation, cosmo2D.c, for the derivation)
     #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<Ntable.Ntheta; i++) {
       for (int l=lmin; l<Ntable.LMAX; l++) {
@@ -889,16 +907,17 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     const double lnl_min = 0.0; // ln(l = 1): the grid start
     const double dlnl = (log(Ntable.LMAX + 1.) - lnl_min)/
       ((double) nell - 1.);
-    // the same fixed-weight two-row blend as the ss fill above, on
-    // the dCks_ struct (one weight tk for every (bin, ell) entry)
+    // the same fixed-weight two-row blend as the ss fill
+    // (dlnxi_dlnk_pm_tomo_nointerp, cosmo2D_scuts.c), on the dCks_
+    // struct (one weight k_frac for every (bin, ell) entry)
     const double k_pos = (log(k) - dCks_.grid.lnk_min)/dCks_.grid.dlnk;
     int k_idx = (int) k_pos;
     if (k_idx > dCks_.nlnk - 2) { // 1-ulp division overshoot near kmax
       k_idx = dCks_.nlnk - 2;
     }
     const double k_frac = k_pos - k_idx;
-    // SIMDe-vectorized fixed-weight blend (limber_krow_blend), one
-    // plane per source bin
+    // SIMDe-vectorized fixed-weight blend (limber_krow_blend,
+    // cosmo2D_scuts.c), one plane per source bin
     #pragma omp parallel for schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
       const double* r0[1] = {dCks_.tab[nz][k_idx]};
@@ -924,11 +943,11 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     for (int nz=0; nz<NSIZE; nz++) {
       for (int i=0; i<Ntable.Ntheta; i++) {
         const int flat_idx = nz * Ntable.Ntheta + i;
-        // double guard, as in the dlnC fill (cosmo2D.c): a ~0
-        // derivative stays 0 without reading w_ks, and a ~0 w_ks
-        // denominator maps to 0, so the ratio never blows up where
-        // the signal vanishes (w_ks_tomo's last argument is the
-        // limber flag, 1 = Limber)
+        // double guard, as in the dlnC fill (cosmo2D.c): a derivative
+        // at or below SCUTS_MIN_SIGNAL_ABS is set to 0 without reading
+        // w_ks, and such a small w_ks denominator maps to 0, so the
+        // ratio never blows up where the signal vanishes (w_ks_tomo's
+        // last argument is the limber flag, 1 = Limber)
         const double dwksdlnk = ans[flat_idx];
         if (fabs(dwksdlnk) > SCUTS_MIN_SIGNAL_ABS) {
           const double wks = w_ks_tomo(i, nz, 1);
@@ -945,7 +964,6 @@ double* dlnw_ks_dlnk_tomo_nointerp(
 }
 
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -968,21 +986,22 @@ double* dlnw_ks_dlnk_tomo_nointerp(
 // angular bin), with nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE]
 // log-spaced k in [Ntable.dCX_dlnk_k[RANGE_MIN],
 // Ntable.dCX_dlnk_k[RANGE_MAX]]; lookups interpolate linearly in ln k
-// and a k outside the grid returns 0. Each nointerp call returns every
-// bin at one k; the fill calls it once per coarse ln k node and
-// upsamples with a natural cubic spline when the coarse grid is active
-// (as in dlnxi_dlnk_pm_tomo above), once per dense node otherwise. The
-// two end nodes lie on the edges of the nointerp's open k interval,
-// where it returns zeros.
+// and a k outside the grid returns 0.
+//
+// Each nointerp call returns every bin at one k; the fill calls it once
+// per coarse ln k node and upsamples with a natural cubic spline when
+// the coarse grid is active (as in dlnxi_dlnk_pm_tomo, cosmo2D_scuts.c),
+// once per dense node otherwise. The two end nodes lie on the edges of
+// the nointerp's open k interval, where it returns zeros.
 //
 // Cache invalidation:
-// recomputes when any of these change:
-//   cosmology.random, nuisance.random_photoz_shear, nuisance.random_ia,
+// - recomputes when any of these change: cosmology.random,
+//   nuisance.random_photoz_shear, nuisance.random_ia,
 //   redshift.random_shear, Ntable.random, cmb.random
-// (cmb.random is a key here, unlike the Fourier-space dC tables, because
-// the CMB beam enters the w_ks projection; allocation and grid limits
-// rebuild on Ntable.random, or on a change of redshift.shear_nbin,
-// which also forces a refill).
+// - cmb.random is a key here, unlike the Fourier-space dC tables,
+//   because the CMB beam enters the w_ks projection
+// - allocation and grid limits rebuild on Ntable.random, or on a change
+//   of redshift.shear_nbin, which also forces a refill
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -1000,7 +1019,7 @@ double dlnw_ks_dlnk_tomo(
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double** table = NULL;
-  // lim = ln k grid: (min, max, step)
+  // grid = ln k grid: (lnk_min, lnk_max, dlnk)
   static scuts_lnk_grid grid;
   static int nlnk;
   static int nkc = 0;     // used coarse ln k count (= nlnk when exact)
@@ -1028,10 +1047,11 @@ double dlnw_ks_dlnk_tomo(
     table = (double**) malloc2d(NSIZE*Ntable.Ntheta, nlnk);
 
     // Coarse-grid workspace: allocations live here, in the Ntable
-    // rebuild block; the per-cosmology refill only fills. Unlike the
-    // dC tables (whose nodes are cheap), every ln k node of this
-    // cache costs one full dlnw nointerp build - the expensive-node case
-    // the coarse-exact + cubic-upsample pattern exists for. The same
+    // rebuild block; the per-cosmology refill only fills.
+    //
+    // Unlike the dC tables (whose nodes are cheap), every ln k node of
+    // this cache costs one full dlnw nointerp build - the expensive-node
+    // case the coarse-exact + cubic-upsample pattern exists for. The same
     // scale-cut k knob gates both grids
     // (Ntable.dCX_dlnk_nlnk[NODES_COARSE]; 0 or out of range = exact;
     // > 3 because a natural cubic spline needs 4 nodes).
@@ -1084,8 +1104,8 @@ double dlnw_ks_dlnk_tomo(
   {
     if (nkc < nlnk) {
       // coarse exact nointerp builds + house cubic upsample in ln k,
-      // as in dlnxi_dlnk_pm_tomo above (serial f loop for the same
-      // nesting reason: each nointerp call parallelizes internally)
+      // as in dlnxi_dlnk_pm_tomo (cosmo2D_scuts.c; serial f loop for the
+      // same nesting reason: each nointerp call parallelizes internally)
       for (int i_lnk=0; i_lnk<nkc; i_lnk++) {
         double* tmp = dlnw_ks_dlnk_tomo_nointerp(exp(grid.lnk_min + i_lnk*dkc));
         for (int nz=0; nz<NSIZE; nz++) {
@@ -1101,9 +1121,10 @@ double dlnw_ks_dlnk_tomo(
       for (int flat_idx=0; flat_idx<nrows; flat_idx++) {
         spline_coeffs_uniform(tabc[flat_idx], nkc, dkc, cspl[flat_idx]);
       }
-      // same Horner spline evaluation as dlnxi_dlnk_pm_tomo above
-      // (b hits the right node, d makes S'' linear; qidx/qdel are
-      // the precomputed interval and offset of each fine node)
+      // same Horner spline evaluation as dlnxi_dlnk_pm_tomo
+      // (cosmo2D_scuts.c; b hits the right node, d makes S'' linear;
+      // qidx/qdel are the precomputed interval and offset of each fine
+      // node)
       #pragma omp parallel for collapse(2) schedule(static)
       for (int flat_idx=0; flat_idx<nrows; flat_idx++) {
         for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
@@ -1120,7 +1141,7 @@ double dlnw_ks_dlnk_tomo(
     }
     else {
       // exact build: one nointerp call per dense ln k node, as in
-      // dlnxi_dlnk_pm_tomo above
+      // dlnxi_dlnk_pm_tomo (cosmo2D_scuts.c)
       for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
         double* tmp =
             dlnw_ks_dlnk_tomo_nointerp(exp(grid.lnk_min + i_lnk*grid.dlnk));
@@ -1168,7 +1189,6 @@ double dlnw_ks_dlnk_tomo(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // RF of w_ks over kmax, exact from the tabulated response.
@@ -1183,8 +1203,8 @@ double dlnw_ks_dlnk_tomo(
 // a table on the uniform Ntable.dCX_dlnk grid in ln k, read by
 // linear interpolation and exactly zero outside the grid. The
 // integrand is therefore piecewise linear, and both integrals are
-// closed form (see scuts_abs_lin_full/_part above): no quadrature
-// rule, no error.
+// closed form (see scuts_abs_lin_full/_part, cosmo2D_scuts.c): no
+// quadrature rule, no error.
 //
 // Per (source bin, angular bin) row:
 //
@@ -1195,9 +1215,11 @@ double dlnw_ks_dlnk_tomo(
 //     -> every requested kmax = prefix + the cut last piece,
 //        found by one division and a cast (uniform grid, no search)
 //
-// No vanishing-denominator guard: w_ks has no identically-zero rows
-// (there is no BB analog here), so the full cumulative is positive
-// whenever the tabulated response is not identically zero.
+// Vanishing-denominator guard, as in RF_C_ks_tomo_limber_work: a full
+// cumulative of magnitude at or below SCUTS_MIN_RESPONSE_NORM
+// (cosmo2D_scuts.h) writes 0, never 0/0 = NaN. w_ks has no
+// identically-zero rows (there is no BB analog here), so the guard acts
+// only where the tabulated response itself vanishes.
 //
 // Cache invalidation:
 // none (stateless); each call first builds (or reuses) the cached

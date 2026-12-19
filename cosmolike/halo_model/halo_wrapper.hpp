@@ -14,16 +14,18 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Halo-model bindings (halo.c), implemented in halo_wrapper.cpp.
+// Halo-model bindings (halo_model/halo.c), implemented in
+// halo_model/halo_wrapper.cpp. The halo-model IA bindings are in
+// halo_model/halo_ia_wrapper.hpp.
 //
 // halo.c computes the halo model: the halo mass function and halo bias
 // (Tinker et al. 2010 fits by default; like.halo_model selects the
 // alternatives), the halo concentration and density profile (NFW), the
-// HOD galaxy counts, and the power spectra assembled from them. Its
-// functions are plain C. This layer makes them callable from Python, so
-// the unit tests (projects/roman_real/tests/data_vector/test_halo.py)
-// and notebooks can evaluate them one number at a time.
+// HOD galaxy counts, and the power spectra assembled from them.
+//
+// Its functions are plain C. This layer makes them callable from Python,
+// so the project unit tests and notebooks can evaluate them one number
+// at a time.
 //
 // One Python call travels
 //
@@ -40,7 +42,6 @@ namespace cosmolike_interface
 // scale-cut bindings): halo.c p_gm -> p_gm_cpp -> ci.p_gm.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Units: halo.c works in cosmolike code units and this layer passes them
@@ -53,15 +54,16 @@ namespace cosmolike_interface
 //   m, M   = halo mass in M_sun/h
 //   rv     = halo radius in c/H0
 //   ngal   = comoving galaxy number density in (c/H0)^-3
+//
 //   a      = scale factor; the mass-function parameters (fnu_params_at
-//            in halo.c) abort outside 0 < a < 1, the HOD and spectrum
-//            readers (ngal, bgal, p_gm, p_gg) return 0 outside their
-//            tabulated a ranges, and the IA wrappers abort here
-//            (check_scale_factor) before their C readers run
+//            in halo_model/halo_shared.h) abort outside 0 < a < 1, and
+//            the HOD and spectrum readers (ngal, bgal, p_gm, p_gg)
+//            return 0 outside their tabulated a ranges
+//
 //   ni, nj = lens (clustering) tomographic bins, counted from 0
 //
-// Dimensionless: u_nfw_c, conc, hb1nu, fnu, dlognudlogm,
-// bias_norm, bgal, ia_f_red_central, ia_window_2h.
+// Dimensionless: u_nfw_c, conc, hb1nu, fnu, dlognudlogm, bias_norm,
+// bgal.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -77,9 +79,7 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // PEAK-BACKGROUND SPLIT KERNELS (Tinker et al. 2010) AND CONCENTRATION
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -104,9 +104,7 @@ double bias_norm_cpp(const double a);
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO PROFILES
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -116,9 +114,7 @@ double u_nfw_c_cpp(const double c, const double k, const double m,
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HOD INTEGRALS (galaxies in lens bin ni)
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -130,12 +126,10 @@ double bgal_cpp(const int ni, const double a);
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL POWER SPECTRA (cached 2D tables in (a, ln k))
 //
 // m = matter, g = galaxies. Scalar overloads
 // return one value; array overloads batch over k at one a.
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -160,13 +154,12 @@ arma::Col<double> p_gg_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HOD PARAMETER SETTERS
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
-// halo.c's built-in HOD table (Coupon et al. 2012) for lens bin ni
+// halo.c's built-in HOD table (Coupon et al. 2012) for lens bin ni;
+// draws a new nuisance.random_galaxy_bias first
 void set_HOD_cpp(const int ni);
 
 // HOD parameters and galaxy concentration factor of lens bin ni

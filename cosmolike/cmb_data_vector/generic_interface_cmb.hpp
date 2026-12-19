@@ -20,9 +20,13 @@ namespace cosmolike_interface
 //   plain Ncl = C_kk read directly at the like.Ncl bin-center ells,
 //               no matrix, offset or Hartlap factor
 //
+// A failed band load (kk_bandpower_failed_) selects neither: kk leaves
+// the data vector until a valid load or reset().
+//
 // "wxk" names the real-space w_xk = (galaxy or shear) x CMB-kappa
 // cross settings: the kappa-map beam and multipole range consumed by
-// the beam/window functions of cosmo2D.c.
+// the beam/window functions (beam_cmb, w_pixel) of
+// cmb_data_vector/cosmo2D_cmb.c.
 //
 // name = meaning of the wrapped fields:
 //   fwhm                   = kappa-map beam fwhm (rad)
@@ -34,8 +38,9 @@ namespace cosmolike_interface
 //   theory_offset_kk       = per-band offset subtracted from theory
 //   alpha_Hartlap_cov_kkkk = kkkk covariance debias factor
 //
-// Several functions in this header bind IPCMB& cmb locally; inside
-// them that name shadows the C global struct the class wraps.
+// The functions in cmb_data_vector/generic_interface_cmb.cpp bind the
+// instance under other names (cmb_iface, bands), so "cmb" there always
+// means the C global struct.
 // ---------------------------------------------------------------------------
 class IPCMB
 {
@@ -54,6 +59,7 @@ public:
 
     void invalidate_kk_bandpower();
 
+    // true after a failed band load, until a valid load or reset()
     bool kk_bandpower_failed() const {
       return kk_bandpower_failed_;
     }

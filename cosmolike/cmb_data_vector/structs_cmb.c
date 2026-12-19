@@ -1,6 +1,16 @@
 #include <stdlib.h>
 #include "cosmolike/cmb_data_vector/structs_cmb.h"
 
+// The CMB-lensing settings (CMBparams, see structs_cmb.h) and their reset.
+//
+// - The initializer below and reset_cmb_struct give the same defaults:
+//   every probe off, unit integration-accuracy factors, zero beam width
+//   and w_xk multipole range, no pixel window, no kk bands and a Hartlap
+//   factor of 1.
+// - reset_cmb_struct also frees the window, band matrix and offset
+//   arrays and sets the cache key cmb.random to 0.
+// - The C++ front end (cmb_data_vector/generic_interface_cmb.cpp) fills
+//   the struct; reset_cmb there calls reset_cmb_struct.
 CMBparams cmb =
 {
   .random = 0,

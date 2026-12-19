@@ -14,18 +14,28 @@
 //
 //   g_cmb(a) = f_K(chi_cmb - chi(a)) / f_K(chi_cmb)
 //
-// with chi_cmb = chi(a = 1/1091), the comoving distance to z = 1090, and
-// f_K the curvature-dependent comoving angular diameter distance. The
-// single-source analog of g_tomo; it enters the CMB lensing convergence
-// kernel W_k.
+// - chi(a) is the comoving distance in c/H0 units; f_K is the
+//   curvature-dependent comoving angular diameter distance (same units).
+// - chi_cmb = chi(a = 1/1091) is the distance to z_* = 1090: the
+//   last-scattering surface, treated as a single source plane at a fixed
+//   redshift (z_* does not vary with cosmology).
+// - The single-source analog of g_tomo (redshift_spline.c); it enters
+//   the CMB lensing convergence kernel W_k
+//   (cmb_data_vector/radial_weights_cmb.c).
+//
+// At and behind the source plane: g_cmb(1/1091) = 0, and for a < 1/1091
+// the argument chi_cmb - chi(a) is negative, so g_cmb < 0 (unphysical).
+// There is no range check; the kk quadrature starts at limits.a_min,
+// which is above 1/1091.
 //
 // Cache invalidation:
-// chi_cmb and f_K(chi_cmb) are recomputed when
+// chi_cmb and f_K(chi_cmb) are computed on the first call (fchi_cmb is
+// still 0, even when cosmology.random is still 0) and recomputed when
 // cosmology.random changes. The first call after a cosmology change must
 // happen outside OpenMP regions.
 //
 // Parameters:
-//   a - scale factor
+//   a - scale factor (0 < a < 1 in every caller)
 //
 // Returns:
 //   g_cmb(a) (dimensionless).

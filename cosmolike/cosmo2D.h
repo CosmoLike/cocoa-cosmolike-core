@@ -11,6 +11,17 @@ extern "C" {
 #endif
 
 #include <gsl/gsl_integration.h>
+
+// Cosmological quantities at the Gauss-Legendre nodes of a Limber
+// integral. The integral over the scale factor a is a weighted sum over
+// the nodes, and each node needs the comoving distance, the growth
+// factor and the Hubble rate. These depend on a only, not on the
+// multipole l or the tomographic bin, so the Limber engines evaluate
+// them once per node and reuse them for every (l, bin pair).
+//
+// Memory layout: data[CN_NPARAMS][npts], one malloc2d block. Each row
+// is padded to a 64-byte cache-line boundary, so consecutive rows are
+// not strictly back to back. free_cosmo_nodes releases it.
 typedef struct {
   int npts;       // number of Gauss-Legendre quadrature points (= w->n;
                   // 2 w->n for a lens bin split by create_cosmo_nodes_lens)
@@ -41,18 +52,17 @@ cosmo_nodes create_cosmo_nodes_lens(const int ni,
 int has_b2_galaxies(void);
 
 // ----------------------------------------------------------------------------
-// Naming convention:
+// Naming convention of this header:
 // ----------------------------------------------------------------------------
-// c = cluster position ("c" as in "cluster")
 // g = galaxy positions ("g" as in "galaxy")
-// k = kappa CMB ("k" as in "kappa")
 // s = kappa from source galaxies ("s" as in "shear")
+// The CMB-lensing spectra (k = kappa CMB) are declared in
+// cmb_data_vector/cosmo2D_cmb.h and the cluster spectra (c = cluster)
+// in cluster_data_vector/cosmo2D_cluster.h.
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // Correlation Functions (real Space) - Full Sky - bin average
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
@@ -73,9 +83,7 @@ double w_gg_tomo(const int nt, const int ni, const int nj, const int limber);
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // Limber Approximation (Angular Power Spectrum)
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
@@ -102,14 +110,17 @@ void set_include_halo_IA(const int flag);
 // keeps every pre-existing project on its exact auto-only path
 void set_gg_cross_pairs(const int* bi, const int* bj, const int npairs);
 
-// k window of the gg engines (gg_kwin in structs.c): every Fourier gg
-// engine multiplies the 3D power spectrum by a step at kmax/D(z) (kmax
-// in h/Mpc, D the linear growth factor with D(0) = 1), keeping
-// k <= kmax/D(z) (keep_ir = 1) or k > kmax/D(z) (keep_ir = 0). The
-// UV-fraction scale cuts of cosmo2D_scuts.c (arXiv:2603.13031) set it
-// around one evaluation; unset_gg_kwindow restores the production state
+// k window of the gg engines (gg_kwin, declared in structs.h): every
+// Fourier gg engine multiplies the 3D power spectrum by a step at
+// kmax/D(z) (kmax in h/Mpc, D the linear growth factor with D(0) = 1),
+// keeping k <= kmax/D(z) (keep_ir = 1) or k > kmax/D(z) (keep_ir = 0).
+// The UV-fraction scale cuts of cosmo2D_scuts.c (arXiv:2603.13031) set
+// it around one evaluation; unset_gg_kwindow restores the production
+// state
 void set_gg_kwindow(const double kmax, const int keep_ir);
 
+// Turn the k window off: free the per-pair thresholds, clear active and
+// per_bin, and change the nonce that keys the cross-pair stash.
 void unset_gg_kwindow(void);
 
 // ----------------------------------------------------------------------------
@@ -118,7 +129,7 @@ void unset_gg_kwindow(void);
 
 // Point diagnostic on the batch engine: one C_ss_tomo_limber_nointerp_ells
 // call at a single multipole, so it pays the whole-tomography batch cost
-// per call — never loop it over (l, ni, nj). Kept as the exact
+// per call - never loop it over (l, ni, nj). It is the exact
 // per-multipole entry point a future non-Limber computation needs.
 double C_ss_tomo_limber_nointerp(
     const double l,  // multipole moment
@@ -164,7 +175,8 @@ void limber_fill_interp(
 // theta bin i: w_vec[nz*ntheta + i] = sum_{l=lmin}^{lmax-1} Pl[i][l]*Cl[nz][l].
 // Grouped (4 spectra x 4 theta bins per pass over l) so each C_l and
 // kernel array is read far fewer times; bitwise equal to the one-sum-
-// per-pass scalar reference. Details in cosmo2D.c.
+// per-pass scalar reference where the compiler keeps the order of each
+// sum. Details in cosmo2D.c.
 // Call outside parallel regions.
 void legendre_sums(
     const int NSIZE,   // number of spectra (rows of Cl)
@@ -317,6 +329,13 @@ void C_gg_tomo_limber_nointerp_batch(
 // Projection helpers shared by the C engines.
 #ifndef __cplusplus
 #include "cosmolike/structs.h"
+// Compile-time RSD gates (0 or 1) of the galaxy engines:
+// - include_RSD_GS adds the W_RSD (redshift-space distortion) kernel to
+//   the Limber gs integrand and gates the RSD row of the non-Limber
+//   C_gs_tomo (nonlimber/cosmo2D_nonlimber_fkem.c).
+// - include_RSD_GG is the same gate for the Limber C_gg and the RSD row
+//   of the non-Limber C_cl_tomo; the FKEM pair cancels at high l only
+//   when both carry the term.
 enum { include_RSD_GS = 0, include_RSD_GG = 1 };
 // 1.0 when a mode passes the window, 0.0 when the step removes it.
 // The engines measure k in units of H0/c (k times c/H0); the thresholds

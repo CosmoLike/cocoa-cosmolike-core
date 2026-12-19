@@ -41,9 +41,7 @@ static void check_scale_factor(const char* fname, const double a)
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // HALO-MODEL INTRINSIC ALIGNMENT (Fortuna et al. 2021, 2003.02700)
@@ -76,12 +74,13 @@ static void check_scale_factor(const char* fname, const double a)
 // halo_ia.c tabulates ln S_dI and ln S_II on a uniform (a, ln k) grid -
 // Ntable.halo_ia_na x Ntable.N_k_nlin nodes over the source a range
 // [min_i amin_source(i), max_i amax_source(i)] x [limits.k_cH0[RANGE_MIN],
-// limits.k_cH0[RANGE_MAX]] - and f_rc on the same a nodes. The readers return
-// 0 outside the source a range. The tables are refilled when the
-// cosmology, Ntable, the IA parameters (nuisance.random_ia_halo), the
-// source n(z) or the source photo-z shifts change; the first call pays
-// the build (a mass integral per node), later calls are lookups.
-// ---------------------------------------------------------------------------
+// limits.k_cH0[RANGE_MAX]] - and f_rc on the same a nodes. The readers
+// return 0 outside the source a range.
+//
+// The tables are refilled when the cosmology, Ntable, the IA parameters
+// (nuisance.random_ia_halo), the source n(z) or the source photo-z
+// shifts change; the first call pays the build (a mass integral per
+// node), later calls are lookups.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -109,8 +108,6 @@ double ia_f_red_central_cpp(
   return ia_f_red_central(a);
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -160,8 +157,6 @@ arma::Col<double> ia_window_2h_cpp(
   return res;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -224,8 +219,6 @@ arma::Col<double> ia_p1h_dI_cpp(
   return res;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -291,23 +284,34 @@ arma::Col<double> ia_p1h_II_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Set the halo-model intrinsic-alignment parameters (Fortuna et al.
 // 2021; halo_ia.c's IA tables, structs.c's include_halo_IA mode):
 //
-//   ia_halo(0) = a_1h     satellite radial alignment amplitude; |a_1h|
-//                         must stay below 0.3 (the profile saturates
-//                         at the 0.3 cap there - F21 Eq. 20)
+//   ia_halo(0) = a_1h     satellite radial alignment amplitude at
+//                         z_pivot; |a_1h| must stay below 0.3 (at 0.3
+//                         the cap gamma_max of F21 Eq. 20 reaches r_vir
+//                         and the whole profile saturates)
 //   ia_halo(1) = eta_1h   a_1h (1+z)^eta_1h/(1+z_pivot)^eta_1h
 //   ia_halo(2) = z_pivot
+//
 //   ia_red(0..3)          red fractions of centrals and satellites,
 //                         sigmoids in log10 M: lg M_c,cen, width_cen,
 //                         lg M_c,sat, width_sat
+//
 //   ia_hod(0..5)          HOD of the IA (source) population, {lg M_min,
 //                         sigma_lgM, lg M_1, lg M_0, alpha, f_c}
+//
+// The 0.3 check covers the pivot value a_1h only. With eta_1h != 0 the
+// evolved a_1h(a) = a_1h [(1+z)/(1+z_pivot)]^eta_1h can pass 0.3 at
+// other redshifts. The flat core radius r_e, at least
+// r_vir (|a_1h(a)|/0.3)^(1/2), then reaches r_vir or beyond.
+//
+// ia_tables (halo_model/halo_ia.c) handles that case without a clamp:
+// the inner edge stops at the halo boundary (x_in = min(x_e, c) = c, in
+// units of the scale radius r_s), the power-law piece drops out, and
+// the shear is 0.3 in size at every radius inside r_vir.
 //
 // Cache invalidation:
 // draws new nuisance.random_ia_halo (the halo IA tables) and

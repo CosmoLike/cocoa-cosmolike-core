@@ -50,19 +50,20 @@
 // of Tinker et al. 2010 (1001.3162 sec. 2), not the squared peak height
 // of Cooray & Sheth 2002 (astro-ph/0206508 Eq. 57).
 //
-// The two constants below:
+// The two constants of the halo definition, defined in
+// halo_model/halo_shared.h:
 //
-//   delta_c          = 1.686, the linear collapse threshold of
-//                      spherical collapse, (3/20)(12 pi)^(2/3); the
-//                      value the Tinker fits assume (1001.3162 sec. 2)
-//   Delta            = 200, the halo overdensity with respect to the
-//                      mean matter density,
-//                      M = (4 pi/3) R_Delta^3 Delta rho_m
-//                      (1001.3162 Eq. 1). With the comoving mean
-//                      density rho_m = rho_crit Omega_m, R_Delta is
-//                      comoving and a-independent. The mass function,
-//                      the bias and the concentration below all use
-//                      this halo definition.
+//   delta_c = 1.686, the linear collapse threshold of spherical
+//             collapse, (3/20)(12 pi)^(2/3); the value the Tinker fits
+//             assume (1001.3162 sec. 2)
+//
+//   Delta   = 200, the halo overdensity with respect to the mean matter
+//             density, M = (4 pi/3) R_Delta^3 Delta rho_m
+//             (1001.3162 Eq. 1)
+//
+// With the comoving mean density rho_m = rho_crit Omega_m, R_Delta is
+// comoving and a-independent. The mass function, the bias and the
+// concentration below all use this halo definition.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -77,15 +78,19 @@
 //   hb1nu        = b_1(nu), the linear (first-order) halo bias as a
 //                  function of the peak height nu: "h" halo, "b1" bias of
 //                  first order, "nu" its variable
+//
 //   fnu          = f(nu), the halo multiplicity function: the mass
 //                  function per unit nu
 //   tinker_alpha = alpha(a), the amplitude of f(nu), fixed at every a
 //                  by int b_1 f dnu = 1 (a table in a)
+//
 //   conc         = c(M), the NFW concentration r_Delta/r_s
 //   dlognudlogm  = d ln nu/d ln M, the Jacobian from nu to halo mass
+//
 //   bias_norm    = int b_1 f dnu over the tabulated mass range;
 //                  1 - bias_norm is the share of the matter that range
 //                  misses (a table in a)
+//
 //   *_params_at,
 //   *_core       = the two halves of hb1nu and fnu: the nu-independent
 //                  coefficients and the nu-dependent remainder
@@ -101,8 +106,10 @@
 //   HOD_nc       = <N_c|M>, mean number of central galaxies
 //   HOD_ns       = <N_s|M>, mean number of satellite galaxies
 //   HOD_fc       = f_c, completeness factor of the centrals
+//
 //   ngal         = n_g, comoving galaxy number density
 //   bgal         = b_g, number-weighted mean galaxy bias
+//
 //   set_HOD      = built-in HOD values for lens bin ni: fills
 //                  nuisance.hod[ni][0..5], sets nuisance.gc[ni] = 1 and
 //                  stores b_g in nuisance.gb[0][ni]
@@ -129,12 +136,17 @@
 //   (the 1-halo sums of p_gm and p_gg: the galaxy-matter and the
 //   galaxy-galaxy pairs of one halo, divided by n_g and n_g^2)
 //
+// u_g, I02 and I11 name quantities of the formulas, not C functions:
+// p_gm and p_gg compute u_g and their 1-halo sums inline, and no
+// compiled spectrum evaluates I11 (the galaxy spectra take Pdelta b_gal
+// as their 2-halo term).
+//
 // Spectra: p_gm(k, a) and p_gg(k, a) (m = matter, g = galaxies).
 //
 // Suffixes:
 //
 //   *_tables     = builds or refills a cached table (hod_tables,
-//                  ia_tables in halo_ia.c)
+//                  ia_tables in halo_model/halo_ia.c)
 //   (no suffix)  = the cached reader, interpolating its table
 //   (*_params_at, *_shape and *_core: the fit splits of hb1nu and fnu,
 //   listed with the quantities above)
@@ -191,14 +203,17 @@
 //   C = 0.019 + 0.107 y + 0.19 exp[-(4/y)^4]  = 0.26523
 //   c = 2.4
 //
-// (hb1nu_params holds A, a, delta_c^a, B, C; b and c are literals in
-// hb1nu_core.) b -> 1 as nu -> 0, slowly because a is small (b ~ 0.6
-// at nu = 0.2); b ~ 1 near nu = 1; the C nu^2.4 term takes over for
-// rare, massive halos (b ~ 5 at nu = 3). The fit has no redshift
-// dependence: it combines all outputs 0 <= z <= 2.5, over which the
-// evolution at fixed nu is at most very weak (1001.3162 sec. 3.1). The
-// scale factor stays in the signature so that a z-dependent fit could
-// use it.
+// hb1nu_params holds A, a, delta_c^a, B and C; b and c are literals in
+// hb1nu_core.
+//
+// b -> 1 as nu -> 0, slowly because the exponent a is small (b ~ 0.6 at
+// nu = 0.2); b ~ 1 near nu = 1; the C nu^2.4 term takes over for rare,
+// massive halos (b ~ 5 at nu = 3).
+//
+// The fit has no redshift dependence: it combines all outputs
+// 0 <= z <= 2.5, over which the evolution at fixed nu is at most very
+// weak (1001.3162 sec. 3.1). The scale factor stays in the signature so
+// that a z-dependent fit could use it.
 //
 // Parameters:
 //   nu - peak height delta_c/sigma(M, a)
@@ -430,14 +445,17 @@ double hb1nu(
 //
 // Map of the build:
 //
-//   nu_node[q]      = nu_q = e^(s_q)              (NS trapezoid nodes)
+//   nu_node[q]      = nu_q = e^(s_q)              (n_s trapezoid nodes)
 //   bias_weight[q]  = w_q nu_q b(nu_q), w_q = DS (DS/2 at the two ends)
+//
 //   alpha_coarse[i] = alpha(aa_i) = 1/I(aa_i) at the coarse nodes
-//                     aa_i = aa0 + i hc: NC on [0.25, 1] plus PAD
-//                     beyond each end (NE = NC + 2 PAD)
+//                     aa_i = aa0 + i hc: n_coarse on [0.25, 1] plus PAD
+//                     beyond each end (n_ext = n_coarse + 2 PAD)
+//
 //   spline_curv[j]  = S''(aa_j)/2 of the natural cubic spline S
 //                     through the coarse alpha values
-//   table[i]        = S(aa) at the ND dense nodes aa = 0.25 + i lim[2]
+//   table[i]        = S(aa) at the n_dense dense nodes
+//                     aa = 0.25 + i lim[2]
 //
 // The PAD nodes put the spline's S'' = 0 end condition, wrong for the
 // curved alpha(aa), six intervals outside [0.25, 1], where its effect
@@ -483,16 +501,15 @@ double tinker_alpha(
   {
     n_dense = Ntable.halo_hmf_n[NODES_DENSE][like.halo_model[0]];
 
-    /* PHYSICAL DERIVATION & LOGIC FLOW
-       1. trapezoid in s = ln nu: bias_weight[q] = w_q nu_q b(nu_q)
-       2. alpha_coarse[i] = 1/sum_q bias_weight[q] ftilde(nu_q; aa_i)
-       3. natural cubic spline through alpha_coarse -> table[] on the
-          dense aa grid (full derivation: the header above) */
+    // PHYSICAL DERIVATION & LOGIC FLOW
+    //   1. trapezoid in s = ln nu: bias_weight[q] = w_q nu_q b(nu_q)
+    //   2. alpha_coarse[i] = 1/sum_q bias_weight[q] ftilde(nu_q; aa_i)
+    //   3. natural cubic spline through alpha_coarse -> table[] on the
+    //      dense aa grid (full derivation: the header above)
 
     // --- 1. COARSE PADDED aa NODES ---
     // aa_i = aa0 + i hc: n_coarse exact nodes on [0.25, 1] plus PAD beyond
     // each end; 0.75 below is the width of the [0.25, 1] range.
-    // exact nodes
     const int n_coarse  = Ntable.halo_hmf_n[NODES_COARSE][like.halo_model[0]];
     const int PAD = Ntable.halo_spline_pad; // exact nodes beyond each end
     const int n_ext  = n_coarse + 2*PAD;
@@ -533,6 +550,9 @@ double tinker_alpha(
     const double* restrict nu_q = nu_node;
     const double* restrict bw_q = bias_weight;
 
+    // One coarse node per iteration: each sums its n_s trapezoid terms
+    // serially and writes alpha_coarse[i] only, so the table does not
+    // depend on the thread count.
     #pragma omp parallel for schedule(static)
     for (int i=0; i<n_ext; i++) {
       const fnu_params shape_par = fnu_shape(aa0 + i*hc);
@@ -691,15 +711,20 @@ double conc(
 // (fnu), and nu_min, nu_max the cold-field peak heights of
 // limits.halo_m[RANGE_MIN] and limits.halo_m[RANGE_MAX].
 //
-// Why the 2-halo term needs it: matter is unbiased with respect to
-// itself, int b f dnu = 1 over all nu, so P_2h = I11_m^2 P_lin (file
-// glossary) tends to P_lin as k -> 0. The mass integrals of this file
-// stop at M_min, and f grows toward light halos. Below M_min = 1e4
-// M_sun/h, halos hold about 0.17 of the integral at z = 0 (0.28 at
-// z = 1) for a Planck-like cosmology, so I11_m(k -> 0) would be ~0.83
-// and P_2h -> 0.68 P_lin. In the HMx prescription the missing
-// 1 - bias_norm(a) enters the I11 sum as halos of mass M_min.
-// This function measures the shortfall.
+// Why a halo-model 2-halo term needs it: matter is unbiased with
+// respect to itself, int b f dnu = 1 over all nu, so P_2h = I11_m^2 P_lin
+// (file glossary) tends to P_lin as k -> 0.
+//
+// The mass integrals of this file stop at M_min, and f grows toward
+// light halos. Below M_min = 1e4 M_sun/h, halos hold about 0.17 of the
+// integral at z = 0 (0.28 at z = 1) for a Planck-like cosmology, so
+// I11_m(k -> 0) would be ~0.83 and P_2h -> 0.68 P_lin.
+//
+// In the HMx prescription the missing 1 - bias_norm(a) enters the I11
+// sum as halos of mass M_min; this function measures the shortfall.
+// The compiled galaxy spectra p_gm and p_gg do not read it (their 2-halo
+// term is Pdelta b_gal); the Python binding bias_norm_cpp
+// (halo_model/halo_wrapper.cpp) exposes it.
 //
 // At each a, the lower and upper peak heights are read from the cb
 // variance at M_min and M_max. Growth is mass dependent, so these two
@@ -794,6 +819,9 @@ double bias_norm(
     const double* restrict gl_w = gl_weight;
     const int n = n_gauss;
 
+    // One a row per iteration: each maps the shared Gauss-Legendre rule
+    // onto its own [nu_min, nu_max] and writes table[i] only, so the
+    // table does not depend on the thread count.
     #pragma omp parallel for schedule(static)
     for (int i=0; i<Ntable.N_a; i++) {
       // Peak-height endpoints and nu-independent coefficients at a_i
@@ -831,8 +859,10 @@ double bias_norm(
 // dln nu/dlnM = -dln sigma_cb/dlnM at fixed a. The FFTLog derivative
 // kernel supplies this slope on the same (a, lnM) grid as sigma2;
 // finite differencing the interpolated variance would add grid noise.
+//
 // Cache invalidation:
-// follows the variance tables (cosmology.random and Ntable.random).
+//   follows the variance tables of cosmo3D.c (cosmology.random and
+//   Ntable.random).
 // ---------------------------------------------------------------------------
 double dlognudlogm(
     const double M, // halo mass in M_sun/h
@@ -863,10 +893,10 @@ double dlognudlogm(
 // The NFW transform table (halo_profile.h owns the machinery): nfw_ is
 // the one shared descriptor of the ordinary halo and IA code, holding
 // f(t) and G(t) = g(t) + ln t at Ntable.halo_nfw_n nodes uniform in
-// ln t, plus the Hermite slope rows of the IA reader (built in
-// the ia_tables rebuild in halo_ia.c). u_nfw_c, the spectrum table builders and
-// the IA kernel read it through the halo_profile.h readers (nfw_um,
-// nfw_um4, nfw_fg_read).
+// ln t, plus the Hermite slope rows of the IA reader (built in the
+// ia_tables rebuild in halo_model/halo_ia.c). u_nfw_c, the spectrum table
+// builders and the IA kernel read it through the halo_profile.h readers
+// (nfw_um, nfw_um4, nfw_fg_read).
 // ---------------------------------------------------------------------------
 nfw_profile nfw_ = {0};
 
@@ -1053,11 +1083,12 @@ double HOD_nc(
 //   N_s(M) = N_c(M) [(M - M_0)/M_1]^alpha
 //
 // The factor N_c makes satellites need a central: a halo too light to
-// host a central hosts no satellites either. Above M_0 the count grows
-// as a power law of slope alpha, and M_1 sets its amplitude (N_s ~ 1 at
-// M = M_1 when M_0 and M_min are well below M_1). In the code (GALAXY
-// PROFILES banner), nuisance.hod[ni][2] = log10 M_1, [3] = log10 M_0
-// and [4] = alpha.
+// host a central hosts no satellites either.
+//
+// Above M_0 the count grows as a power law of slope alpha, and M_1 sets
+// its amplitude (N_s ~ 1 at M = M_1 when M_0 and M_min are well below
+// M_1). In the code (GALAXY PROFILES banner), nuisance.hod[ni][2] =
+// log10 M_1, [3] = log10 M_0 and [4] = alpha.
 //
 // M <= M_0 returns 1e-15 (the power law has no real value there for
 // non-integer alpha), and so does an N_s that underflows to 0: N_s
@@ -1197,8 +1228,10 @@ static struct {
 //   node_data[0][b][q]    M_q, the quadrature mass
 //   node_data[1][b][q]    P_q = half_width w_q (rho_cb/M_q)
 //                           <N|M_q>
+//
 //   a_nodes[j], mult_pars[j], bias_pars[j]
 //                         a_j, fit parameters of f and b at a_j
+//
 //   tab[0][b][j]          ngal(a_j) = sum_q P_q dlnnu/dlnM nu f(nu),
 //                         with nu = delta_c/sigma_cb(M_q,a_j)
 //   tab[1][b][j]          bgal(a_j) = sum_q P_q dlnnu/dlnM nu f(nu) b(nu)
@@ -1210,9 +1243,10 @@ static struct {
 // The a grid: Ntable.N_a nodes uniform in a over [1/(1 + z_max),
 // 1/(1 + z_min)] of the clustering n(z), all bins, widened to every lens
 // bin's [amin_lens, amax_lens] when one reaches past it (the refill
-// explains why); ngal and bgal return 0 outside it and interpolate
-// linearly inside, accurate to about 1e-5 (the quadrature itself is
-// converged below 1e-6).
+// explains why), and capped at a = 0.9999999 because fnu_params_at needs
+// a < 1. ngal and bgal return 0 outside it and interpolate linearly
+// inside, accurate to about 1e-5 (the quadrature itself is converged
+// below 1e-6).
 //
 // Aborts: HOD_nc, on a lens bin whose HOD is not set; the tables cover
 // all bins at once.
@@ -1297,9 +1331,12 @@ static void hod_tables(void)
   {
     // The a grid: min, max, step. It must cover every a at which p_gm and
     // p_gg read ngal and bgal, i.e. every lens bin's [amin_lens, amax_lens]
-    // (the rows of their per-bin grids): outside the grid ngal and bgal
-    // are 0, the row's P = bgal P_delta + GM02/ngal is GM02/0 = inf, and
-    // W_gal p_gm (cosmo2D.c) is 0 x inf = NaN in every gammat and w entry.
+    // (the rows of their per-bin grids).
+    //
+    // Outside the grid ngal and bgal are 0, the row's
+    // P = bgal P_delta + GM02/ngal is GM02/0 = inf, and W_gal p_gm
+    // (cosmo2D.c) is 0 x inf = NaN in every gammat and w entry.
+    //
     // Two effects move the lens ranges (redshift_spline.c) past the
     // clustering table's [1/(1 + zmax_all), 1/(1 + zmin_all)]:
     //   - magnification bias (gbmag != 0) widens amax_lens to the source
@@ -1312,12 +1349,15 @@ static void hod_tables(void)
     //     desy1xplanck MagLim: every bin reaches z = 1.58, zmax_all =
     //     1.59, and bins 1 and 4 (stretch 1.31 and 1.08) start at
     //     a = 0.333 and 0.379, below 1/2.59 = 0.386.
+    //
     // So the grid is the union of the table's range and every bin's.
-    // When no bin reaches past the table, the grid (and every result) is
-    // exactly the previous one. When a bin extends the top, the top gets
-    // a 1e-12 relative margin: the last row amin + (na - 1) step of p_gm
-    // and p_gg can round a few ulps past amax_lens (the first row is amin
-    // exactly, so the bottom needs none).
+    // When no bin reaches past the table, the grid is exactly the
+    // table's range.
+    //
+    // When a bin extends the top, the top gets a 1e-12 relative margin:
+    // the last row amin + (na - 1) step of p_gm and p_gg can round a few
+    // ulps past amax_lens (the first row is amin exactly, so the bottom
+    // needs none).
     const double a_table_min =
         1.0/(redshift.clustering_zdist_zall[RANGE_MAX] + 1.0);
     const double a_table_max =
@@ -1391,13 +1431,18 @@ static void hod_tables(void)
     }
 
     // --- 3. TABLE FILL: THE (BIN, a) OPENMP LOOP ---
-    /* PHYSICAL DERIVATION & LOGIC FLOW
-       1. nu = delta_c/sigma_cb(M_q,a_j)    peak height at mass node q
-       2. P_q dlnnu/dlnM nu f(nu) = half_width w_q (dn/dlnM) <N|M_q>
-       3. ngal(a_j) = sum_q P_q dlnnu/dlnM nu f(nu)
-                    = int dlnM (dn/dlnM) <N|M>
-       4. bgal(a_j) = sum_q P_q dlnnu/dlnM nu f(nu) b(nu) / ngal(a_j)
-                    = (1/ngal) int dlnM (dn/dlnM) b(nu) <N|M>            */
+    // PHYSICAL DERIVATION & LOGIC FLOW
+    //   1. nu = delta_c/sigma_cb(M_q,a_j)    peak height at mass node q
+    //   2. P_q dlnnu/dlnM nu f(nu) = half_width w_q (dn/dlnM) <N|M_q>
+    //   3. ngal(a_j) = sum_q P_q dlnnu/dlnM nu f(nu)
+    //                = int dlnM (dn/dlnM) <N|M>
+    //   4. bgal(a_j) = sum_q P_q dlnnu/dlnM nu f(nu) b(nu) / ngal(a_j)
+    //                = (1/ngal) int dlnM (dn/dlnM) b(nu) <N|M>
+    //
+    // collapse(2) spreads the nbin x n_a (bin, a) pairs over the threads.
+    // Each pair sums its n_nodes mass nodes serially and writes
+    // tab[0][b][j] and tab[1][b][j] only, so the tables do not depend on
+    // the thread count.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int b=0; b<nbin; b++) {
       for (int j=0; j<n_a; j++) {
@@ -1446,7 +1491,13 @@ static void hod_tables(void)
 //
 // tabulated by hod_tables (its header) and interpolated linearly on its
 // a grid; 0 outside that grid ([1/(1 + z_max), 1/(1 + z_min)] of the
-// clustering n(z), widened to every lens bin's [amin_lens, amax_lens]).
+// clustering n(z), widened to every lens bin's [amin_lens, amax_lens]
+// and capped below a = 1).
+//
+// Cache invalidation (hod_tables, its header):
+//   rebuild: Ntable.random, redshift.random_clustering
+//   refill: those two, cosmology.random, nuisance.random_galaxy_bias,
+//     nuisance.random_photoz_clustering, redshift.random_shear
 //
 // Parameters:
 //   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
@@ -1484,6 +1535,9 @@ double ngal(const int ni, const double a)
 // tabulated by hod_tables (its header) and interpolated linearly on its
 // a grid; 0 outside that grid (ngal's header). The large-scale galaxy
 // bias of p_gm and p_gg.
+//
+// Cache invalidation:
+//   the hod_ tables of ngal, so the same keys (ngal's header)
 //
 // Parameters:
 //   ni - lens bin, 0 <= ni < redshift.clustering_nbin (aborts otherwise)
@@ -1577,20 +1631,36 @@ double bgal(const int ni, const double a)
 // (gsl_integration_glfixed_point). High k converges slowest: the
 // profile's ringing is sampled in ln M.
 //
+// The HOD integrals do not share one lower mass limit (the upper limit
+// is limits.halo_m[RANGE_MAX] in all of them):
+//   - hod_tables (ngal, bgal) and hod_bgal_direct: 10^(lg M_min - 2), two
+//     decades below the bin's lg M_min = nuisance.hod[ni][0]
+//   - p_gm: 10^(lg M_min - 1), one decade below it
+//   - p_gg, and ia_tables of halo_model/halo_ia.c: limits.halo_m[RANGE_MIN]
+//
+// So the n_g that divides the 1-halo sums of p_gm and p_gg comes from a
+// different mass range than the sums. Below lg M_min the central
+// occupation N_c is an erf tail.
+//
 // 2. Loop levels: each factor is computed at the outermost level it
 // depends on, so the innermost loop is the NFW kernel alone (nfw_um:
-// three table reads and two sines; no pow, exp or log):
+// three table reads and two sines; no pow, exp or log). Written below
+// for the template; the headers of p_gm, p_gg and ia_tables
+// (halo_model/halo_ia.c) list the arrays each builder fills per level:
 //
 //   per refill, per node q       M_q, w_q;
-//     (mass_node)                w_q (rho_cb/M_q); M_q/rho_m;
+//                                w_q (rho_cb/M_q); M_q/rho_m;
 //                                r_Delta(M_q)
+//
 //   per a row i, threaded        f, b fit parameters; A(a); c(M_min)
-//   per (i, q) (a_node[i])       nu = delta_c/sigma_cb(M,a); c = conc(M, a);
+//
+//   per (i, q)                   nu = delta_c/sigma_cb(M,a); c = conc(M, a);
 //                                ln(1+c); m(c) = ln(1+c) - c/(1+c);
 //                                r_s = r_Delta/c, ln r_s;
 //                                w1h_q = dn (M/rho_m)^2/m(c)^2;
 //                                w2h_q = dn b(nu) (M/rho_m)/m(c), with
 //                                dn = w (rho_cb/M) dlnnu/dlnM f(nu) nu
+//
 //   per (i, k), sum over q       x = k r_s, ln x = ln k + ln r_s,
 //                                um = u m(c)
 //                                   = nfw_um(&nfw_, c, x, ln x, ln(1+c));
@@ -1603,26 +1673,34 @@ double bgal(const int ni, const double a)
 
 
 // ---------------------------------------------------------------------------
-// Warm-up of the spectrum table builders: one single-threaded call to
-// each function with lazily built static state that the threaded loops
-// of p_gm and p_gg read, so that inside the loops
-// those functions only read (the warm-up rule of the cosmo2D.c _work
-// functions). Each call is one table read once its build has run; the
-// values are thrown away, which the (void) casts say. The builds
-// themselves thread (sigma2, dlognudlogm, bias_norm, hod_tables,
-// tinker_alpha and nfw_table each own a parallel loop): one more
-// reason they must start outside a parallel region.
+// Warm-up of the table builders p_gm, p_gg and ia_tables
+// (halo_model/halo_ia.c): one single-threaded call to each function with
+// lazily built static state that their threaded loops read, so that
+// inside the loops those functions only read (the warm-up rule of the
+// cosmo2D.c _work functions).
 //
-//   sigma2, dlognudlogm   the ln M tables (cosmo3D.c; above); keys
+// Each call is one table read once its build has run; the values are
+// thrown away, which the (void) casts say. The builds themselves thread
+// (sigma2, dlognudlogm, hod_tables, tinker_alpha and nfw_table each own
+// a parallel loop): one more reason they must start outside a parallel
+// region.
+//
+//   sigma2, dlognudlogm   the ln M tables of cosmo3D.c (dlognudlogm,
+//                         above, reads their slope); keys
 //                         cosmology.random, Ntable.random
-//   fnu_params_at         the tinker_alpha table (HMF_TINKER_2010); keys
-//                         like.halo_model[0..1], Ntable.random
+//
+//   fnu_params_at         the tinker_alpha table (HMF_TINKER_2010;
+//                         fnu_params_at is in halo_model/halo_shared.h);
+//                         keys like.halo_model[0..1], Ntable.random
+//
 //   nfw_table             the NFW f, G table nfw_, read by the rows
 //                         through nfw_um; key Ntable.random
+//
 //   ngal                  the hod_ tables of ngal and bgal (galaxies);
 //                         keys cosmology, Ntable, the HOD tag, the
 //                         clustering n(z), lens photo-z and source n(z)
 //                         tags
+//
 //   Pdelta                its run-mode latch, a static set on the
 //                         first call (galaxies: the 2-halo term)
 //
@@ -1698,23 +1776,27 @@ void ln_k_spline_multipliers(
 
 // ---------------------------------------------------------------------------
 // Dense ln k values of a smooth function known exactly on a coarse ln k
-// grid: the 1-halo sums of p_gm and p_gg are evaluated at every
-// k_step-th ln k node only (plus pad nodes beyond each end, which keep
-// the natural spline's end conditions away from the table's range) and
-// filled in between by a natural cubic spline of their logarithm.
+// grid. The 1-halo sums of p_gm, p_gg and ia_tables
+// (halo_model/halo_ia.c) are evaluated at every k_step-th ln k node only,
+// plus pad nodes beyond each end, which keep the natural spline's end
+// conditions away from the table's range.
 //
-//   with lnk_first the first padded coarse node (the callers set it to
-//   lim[0] - pad k_step dlnk, lim[0] the first dense node):
+// A natural cubic spline of their logarithm fills in the dense nodes.
+// With lnk_first the first padded coarse node (the callers set it to
+// lim[0] - pad k_step dlnk, lim[0] the first dense node):
+//
 //   coarse node c sits at ln k = lnk_first + c k_step dlnk,
 //   dense node j at ln k = lim[0] + j dlnk
 //
 // The spline follows spline_coeffs_uniform (basics.h): curvatures from
 // the tridiagonal system [1 4 1] c = (3/h^2) (second differences),
 // c = 0 at both ends, solved by the Thomas algorithm; each interval is
-// then y_q + b t + c_q t^2 + d t^3 in Horner form. The Thomas
-// multipliers depend only on the node count, so the caller computes
-// them once per rebuild (ln_k_spline_multipliers); all other storage is
-// the caller's thread-private scratch, so nothing is allocated here.
+// then y_q + b t + c_q t^2 + d t^3 in Horner form.
+//
+// The Thomas multipliers depend only on the node count, so the caller
+// computes them once per rebuild (ln_k_spline_multipliers); all other
+// storage is the caller's thread-private scratch, so nothing is
+// allocated here.
 //
 // Parameters:
 //   ln_coarse - [n_coarse] the log of the exact coarse values
@@ -1784,23 +1866,25 @@ void ln_k_spline_upsample(
 // P_gm(k, a, ni), the halo-model galaxy-matter power spectrum of lens bin
 // ni, from a table of ln P per bin on na x Ntable.N_k_nlin nodes, na =
 // Ntable.halo_na_lens, uniform in a over the bin's range [amin_lens,
-// amax_lens]
-// and in ln k, read bilinearly (interpol2d) and exponentiated:
+// amax_lens] and in ln k, read bilinearly (interpol2d) and exponentiated:
 //
 //   P_gm = P_delta b_gal + GM02/n_gal
 //   GM02 = int dlnM dn/dlnM (M/rho_m) u_m(k|M) [N_s u_g(k|M) + f_c N_c]
 //
 // 2-halo: the nonlinear matter spectrum (Pdelta) times the mean galaxy
-// bias (bgal). 1-halo: the satellite-matter and central-matter pairs of
-// one halo per galaxy (ngal): satellites follow u_g, the NFW profile at
-// c_g = gc c, gc = nuisance.gc[ni] (file glossary); the central sits at the
-// center (window 1). dn/dlnM, (M/rho_m) u_m as in the section banner;
-// N_c, N_s, f_c the occupation of the GALAXY PROFILES banner.
+// bias (bgal).
+//
+// 1-halo: the satellite-matter and central-matter pairs of one halo per
+// galaxy (ngal). Satellites follow u_g, the NFW profile at c_g = gc c,
+// gc = nuisance.gc[ni] (file glossary); the central sits at the center
+// (window 1). dn/dlnM, (M/rho_m) u_m as in the section banner; N_c, N_s,
+// f_c the occupation of the GALAXY PROFILES banner.
 //
 // 1. Quadrature: the Gauss-Legendre rule of the section banner
 // (item 1) over ln M from ln 10^(lg M_min - 1) of the bin to
-// ln limits.halo_m[RANGE_MAX]: nodes x_q, weights w_q on [-1, 1] (gl) are
-// mapped per bin in the refill, ln M_q = mid + half_width x_q, weight
+// ln limits.halo_m[RANGE_MAX] (item 1 compares the lower limits of the
+// HOD integrals): nodes x_q, weights w_q on [-1, 1] (gl) are mapped per
+// bin in the refill, ln M_q = mid + half_width x_q, weight
 // half_width w_q.
 //
 // 2. Loop levels as in the section banner (item 2): the innermost loop is
@@ -1809,21 +1893,26 @@ void ln_k_spline_upsample(
 //
 //   per refill, per (bin, node) -> bin_tab:
 //     M, half_width w (rho_cb/M), r_Delta, N_s, f_c N_c
+//
 //   per bin, per a row, threaded:
 //     a; Tinker f parameters; ngal, bgal
+//
 //   per (a, node) -> a_tab:
 //     c = conc(M, a) and c_g = gc c, each with ln(1+c), m(c), r_s, ln r_s;
 //     w_matter = dn_halo (M/rho_m)/m(c);
 //     W1 = w_matter N_s/m(c_g), W0 = w_matter f_c N_c
+//
 //   per (a, k), sum over nodes:
 //     um = u_m m(c), ug = u_g m(c_g); GM02 = sum um (W1 ug + W0); ln P
 //
 // w_matter carries the 1/m(c) of the matter leg, W1 the 1/m(c_g) of the
 // satellite leg (the central has no profile). gc = 1 makes c_g = c
 // exactly, so ug = um bitwise and one kernel call serves both legs (the
-// same_conc branch): half the kernel calls. like.halo_model[3] must be
-// HALO_PROFILE_NFW (the rows read nfw_um directly) and nuisance.gc[l] > 0
-// in every bin (u_g's condition, checked in the refill); else abort.
+// same_conc branch): half the kernel calls.
+//
+// like.halo_model[3] must be HALO_PROFILE_NFW (the rows read nfw_um
+// directly) and nuisance.gc[l] > 0 in every bin (the satellite profile
+// u_g needs c_g > 0; checked in the refill); else abort.
 //
 // Thread safety: the single-threaded halo_warmup call before the
 // threaded loops builds every lazy table the rows read (its header).
@@ -1831,16 +1920,22 @@ void ln_k_spline_upsample(
 //
 // Cache invalidation:
 //   rebuild block (table, lim, gl, bin_tab, a_tab, k_tab, k_mult; every
-//     allocation lives here, one block each from malloc1d/malloc2d/
-//     malloc3d): Ntable.random or redshift.random_clustering (bin count:
-//     clustering n(z))
-//   refill: cosmology.random, Ntable.random, nuisance.random_galaxy_bias
-//     (HOD, gc, and the magnification bias that widens amax_lens),
-//     redshift.random_clustering, nuisance.random_photoz_clustering,
-//     redshift.random_shear (the source n(z) edge amax_lens widens to),
-//     or the OpenMP max thread count (it sizes the thread-private
-//     scratch); the per-bin a ranges (amin_lens, amax_lens: they move
-//     with the lens photo-z shift and stretch) are set at every refill
+//   allocation lives here, one block each from malloc1d/malloc2d/
+//   malloc3d):
+//     - Ntable.random
+//     - redshift.random_clustering (the bin count of the clustering n(z))
+//     - the OpenMP max thread count (one scratch block per thread)
+//
+//   refill:
+//     - cosmology.random, Ntable.random
+//     - nuisance.random_galaxy_bias (HOD, gc, and the magnification bias
+//       that widens amax_lens)
+//     - redshift.random_clustering, nuisance.random_photoz_clustering
+//     - redshift.random_shear (the source n(z) edge amax_lens widens to)
+//     - the OpenMP max thread count (it sizes the thread-private scratch)
+//
+//   The per-bin a ranges (amin_lens, amax_lens: they move with the lens
+//   photo-z shift and stretch) are set at every refill.
 //
 // Parameters:
 //   k  - wavenumber in (c/H0)^-1
@@ -1875,11 +1970,14 @@ double p_gm(
                                    // a-row) iteration's scratch: c,
                                    // ln(1+c), r_s, ln r_s and the same
                                    // for c_g = gc c, then W1, W0
-  static double*** k_tab   = NULL; // [n_threads][3][n_dense + n_coarse]
-                                   // (Ntable.N_k_nlin + n_coarse):
-                                   // the coarse ln k scratch (coarse
-                                   // ln GM02, curvatures,
-                                   // dense ln GM02)
+  static double*** k_tab   = NULL; // [n_threads][3][N_k_nlin + n_coarse]:
+                                   // the ln k scratch, three rows per
+                                   // thread: coarse ln GM02 (n_coarse
+                                   // used), curvatures (n_coarse used),
+                                   // dense ln GM02 (N_k_nlin used). The
+                                   // row length N_k_nlin + n_coarse is
+                                   // an upper bound on the longer of the
+                                   // two; the rows are not concatenated
   static int       k_step  = 0;    // dense ln k nodes per coarse one
   static double*   k_mult  = NULL; // [n_coarse] Thomas multipliers
   static int       n_coarse = 0;   // coarse ln k nodes, pads included
@@ -2005,14 +2103,14 @@ double p_gm(
     // thread (header, Thread safety)
     halo_warmup(lim[0][0], exp(lim[nbin][0]), 0, 1);
 
-    /* PHYSICAL DERIVATION & LOGIC FLOW (P_gm and GM02: header above)
-       1. bin_tab, per (bin, mass node): M, weighted dn/dlnM factors,
-          r_Delta, occupation N_s and f_c N_c
-       2. per a row, threaded: sigma_cb(M,a), its mass slope, the
-          nu-independent f(nu) half, n_gal, b_gal
-       3. thread scratch a_tab, per node of one a row: c, c_g = gc c,
-          scale radii, logs, leg weights W1 (satellite), W0 (central)
-       4. per k: GM02 = sum_q um (W1 ug + W0); table = ln P_gm */
+    // PHYSICAL DERIVATION & LOGIC FLOW (P_gm and GM02: header above)
+    //   1. bin_tab, per (bin, mass node): M, weighted dn/dlnM factors,
+    //      r_Delta, occupation N_s and f_c N_c
+    //   2. per a row, threaded: sigma_cb(M,a), its mass slope, the
+    //      nu-independent f(nu) half, n_gal, b_gal
+    //   3. thread scratch a_tab, per node of one a row: c, c_g = gc c,
+    //      scale radii, logs, leg weights W1 (satellite), W0 (central)
+    //   4. per k: GM02 = sum_q um (W1 ug + W0); table = ln P_gm
 
     // --- 2b. PER (BIN, MASS NODE), SERIAL ---
 
@@ -2024,7 +2122,8 @@ double p_gm(
     const double rho_hmf   = cosmology.rho_crit * omega_halo_field();
 
     for (int l=0; l<nbin; l++) {
-      // u_g's condition, checked for every bin at once
+      // gc > 0: the satellite profile u_g needs c_g = gc c > 0; checked
+      // for every bin at once
       if (!(nuisance.gc[l] > 0)) {
         log_fatal("galaxy concentration factor gc[%d] = %g must be > 0",
                   l, nuisance.gc[l]);
@@ -2054,6 +2153,10 @@ double p_gm(
     }
 
     // --- 2c. (BIN, a ROW) PAIRS COLLAPSED AND THREADED ---
+    // Each (bin, a row) pair is one iteration: it fills its thread's
+    // a_tab and k_tab scratch, sums the 1-halo terms over the mass nodes
+    // serially and writes table[l][i][*] only, so the table does not
+    // depend on the thread count.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int l=0; l<nbin; l++) {
       for (int i=0; i<na; i++) {
@@ -2336,17 +2439,18 @@ double p_gm(
 //   G02  = int dlnM dn/dlnM [N_s^2 u_g(k|M)^2 + 2 f_c N_c N_s u_g(k|M)]
 //
 // 2-halo: the nonlinear matter spectrum (Pdelta) times the mean galaxy
-// bias (bgal) squared. 1-halo: the satellite-satellite and
-// central-satellite pairs of one halo per galaxy pair (ngal^2);
-// satellites follow u_g, the NFW profile at c_g = gc c (file glossary), the
-// central sits at the center (window 1). dn/dlnM as in the section
-// banner; N_c(M), N_s(M), f_c the occupation of the GALAXY PROFILES
-// banner.
+// bias (bgal) squared.
+//
+// 1-halo: the satellite-satellite and central-satellite pairs of one
+// halo per galaxy pair (ngal^2). Satellites follow u_g, the NFW profile
+// at c_g = gc c (file glossary); the central sits at the center
+// (window 1). dn/dlnM as in the section banner; N_c(M), N_s(M), f_c the
+// occupation of the GALAXY PROFILES banner.
 //
 // 1. Quadrature: the Gauss-Legendre rule of the section banner
 // (item 1) over [ln limits.halo_m[RANGE_MIN], ln limits.halo_m[RANGE_MAX]],
-// the same for every bin: nodes and weights are mapped once, in the
-// rebuild block.
+// the same for every bin (item 1 compares the lower limits of the HOD
+// integrals): nodes and weights are mapped once, in the rebuild block.
 //
 // 2. Loop levels as in the section banner (item 2): the innermost loop is
 // the NFW kernel nfw_um alone. The occupation does not depend on a
@@ -2354,21 +2458,25 @@ double p_gm(
 //
 //   per refill, per node -> mass_tab:
 //     M, w, r_Delta, w (rho_cb/M)
+//
 //   per refill, per (bin, node) -> occ_tab:
 //     N_s, f_c N_c
+//
 //   per bin, per a row, threaded:
 //     a; Tinker f parameters; ngal, bgal
+//
 //   per (a, node) -> a_tab:
 //     c_g = gc conc(M, a), ln(1+c_g), m(c_g), r_s,g = r_Delta/c_g,
 //     ln r_s,g; W2 = dn_halo (N_s/m(c_g))^2,
 //     W1 = 2 dn_halo (N_s/m(c_g)) f_c N_c
+//
 //   per (a, k), sum over nodes:
 //     ug = u_g m(c_g) (nfw_um); G02 = sum ug (W2 ug + W1); ln P
 //
 // W2 and W1 carry the 1/m(c_g) of each u_g (the central has no profile).
 // like.halo_model[3] must be HALO_PROFILE_NFW (the rows read nfw_um
-// directly) and nuisance.gc[l] > 0 in every bin (u_g's condition,
-// checked in the refill); else abort.
+// directly) and nuisance.gc[l] > 0 in every bin (the satellite profile
+// u_g needs c_g > 0; checked in the refill); else abort.
 //
 // Thread safety: as p_gm (its header).
 //
@@ -2412,11 +2520,12 @@ double p_gg(
                                     // (bin, a-row) iteration's scratch:
                                     // c_g, ln(1+c_g), r_s,g, ln r_s,g,
                                     // W2, W1
-  static double*** k_tab    = NULL; // [n_threads][3][n_dense + n_coarse]
-                                    // (Ntable.N_k_nlin + n_coarse):
-                                    // the coarse ln k scratch (coarse
-                                    // ln G02, curvatures,
-                                    // dense ln G02)
+  static double*** k_tab    = NULL; // [n_threads][3][N_k_nlin +
+                                    // n_coarse]: the ln k scratch, three
+                                    // rows per thread as in p_gm (coarse
+                                    // ln G02, curvatures, dense ln G02);
+                                    // the row length bounds the longer
+                                    // of n_coarse and N_k_nlin
   static int       k_step   = 0;    // dense ln k nodes per coarse one
   static double*   k_mult   = NULL; // [n_coarse] Thomas multipliers
   static int       n_coarse = 0;    // coarse ln k nodes, pads included
@@ -2548,15 +2657,15 @@ double p_gg(
     // thread (header, Thread safety)
     halo_warmup(lim[0][0], exp(lim[nbin][0]), 0, 1);
 
-    /* PHYSICAL DERIVATION & LOGIC FLOW (P_gg and G02: header above)
-       1. mass_tab, per mass node: M, weight, r_Delta,
-          weighted dn/dlnM factor
-       2. occ_tab, per (bin, mass node): occupation N_s and f_c N_c
-       3. per a row, threaded: sigma_cb(M,a), its mass slope, the
-          nu-independent f(nu) half, n_gal, b_gal
-       4. thread scratch a_tab, per node of one a row: c_g, r_s,g,
-          logs, weights W2, W1
-       5. per k: G02 = sum_q ug (W2 ug + W1); table = ln P_gg */
+    // PHYSICAL DERIVATION & LOGIC FLOW (P_gg and G02: header above)
+    //   1. mass_tab, per mass node: M, weight, r_Delta,
+    //      weighted dn/dlnM factor
+    //   2. occ_tab, per (bin, mass node): occupation N_s and f_c N_c
+    //   3. per a row, threaded: sigma_cb(M,a), its mass slope, the
+    //      nu-independent f(nu) half, n_gal, b_gal
+    //   4. thread scratch a_tab, per node of one a row: c_g, r_s,g,
+    //      logs, weights W2, W1
+    //   5. per k: G02 = sum_q ug (W2 ug + W1); table = ln P_gg
 
     // --- 2b. PER MASS NODE, SERIAL ---
 
@@ -2579,7 +2688,8 @@ double p_gg(
     // the occupation at the placeholder a = amin (HOD_nc, HOD_ns only
     // range-check it)
     for (int l=0; l<nbin; l++) {
-      // u_g's condition, checked for every bin at once
+      // gc > 0: the satellite profile u_g needs c_g = gc c > 0; checked
+      // for every bin at once
       if (!(nuisance.gc[l] > 0)) {
         log_fatal("galaxy concentration factor gc[%d] = %g must be > 0",
                   l, nuisance.gc[l]);
@@ -2596,6 +2706,9 @@ double p_gg(
     }
 
     // --- 2d. (BIN, a ROW) PAIRS COLLAPSED AND THREADED ---
+    // Each (bin, a row) pair is one iteration, as in p_gm: it fills its
+    // thread's scratch, sums the 1-halo terms over the mass nodes
+    // serially and writes table[l][i][*] only.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int l=0; l<nbin; l++) {
       for (int i=0; i<na; i++) {
@@ -2798,14 +2911,14 @@ static double hod_bgal_direct(
     const double a  // scale factor, 0 < a < 1
   )
 {
-  /* PHYSICAL DERIVATION & LOGIC FLOW
-     b_gal = (1/n_gal) int dlnM dn/dlnM b(nu) <N|M>, one Gauss-Legendre
-     sum over ln M:
-     1. nu = delta_c/sigma_cb(M,a); occupation <N|M> = f_c N_c + N_s
-     2. dn_gal = weight (rho_hmf/M) dlnnu/dlnM <N|M> f(nu) nu, the node's
-        share of the galaxy number density (Tinker dn/dlnM)
-     3. n_gal = sum_q dn_gal; bn_gal = sum_q b(nu) dn_gal
-     4. return b_gal = bn_gal/n_gal */
+  // PHYSICAL DERIVATION & LOGIC FLOW
+  //   b_gal = (1/n_gal) int dlnM dn/dlnM b(nu) <N|M>, one Gauss-Legendre
+  //   sum over ln M:
+  //   1. nu = delta_c/sigma_cb(M,a); occupation <N|M> = f_c N_c + N_s
+  //   2. dn_gal = weight (rho_hmf/M) dlnnu/dlnM <N|M> f(nu) nu, the node's
+  //      share of the galaxy number density (Tinker dn/dlnM)
+  //   3. n_gal = sum_q dn_gal; bn_gal = sum_q b(nu) dn_gal
+  //   4. return b_gal = bn_gal/n_gal
 
   // --- 1. CONFIGURATION: NODE COUNT AND MASS RANGE ---
 
@@ -2881,8 +2994,29 @@ static double hod_bgal_direct(
 }
 
 
-// HOD parameters of lens bin ni, fixed to the Coupon et al. 2012 fits
-// below, and the bin's mean galaxy bias <b_g> at its mean redshift
+// ---------------------------------------------------------------------------
+// Built-in HOD of lens bin ni: writes the Coupon et al. 2012 fits below
+// into nuisance.hod[ni][0..5], sets nuisance.gc[ni] = 1 and stores the
+// bin's mean galaxy bias b_g at its mean redshift zmean(ni) in
+// nuisance.gb[0][ni].
+//
+// b_g comes from hod_bgal_direct, a direct integral at one scale factor:
+// set_HOD runs bin by bin, so it cannot read the all-bin hod_ tables.
+//
+// Cache invalidation:
+//   set_HOD draws no key. A C caller must draw a new
+//   nuisance.random_galaxy_bias, or the HOD-keyed tables (hod_tables,
+//   p_gm, p_gg) and the galaxy-bias caches of cosmo2D.c keep their old
+//   values. The Python binding set_HOD_cpp (halo_model/halo_wrapper.cpp)
+//   draws it before the call.
+//
+// Parameters:
+//   ni - lens bin, 0 <= ni <= 4 (the five redshift slices of the table);
+//        other values abort
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void set_HOD(const int ni)
 {
   const double z = zmean(ni);
@@ -2962,8 +3096,9 @@ void set_HOD(const int ni)
     }
   }
 
-  // galaxies trace the halo concentration by default: u_g evaluates the
-  // NFW transform at c_g = gc[ni] * c(M) and aborts unless gc[ni] > 0
+  // galaxies trace the halo concentration by default: the satellite
+  // profile u_g is the NFW transform at c_g = gc[ni] c(M), and p_gm and
+  // p_gg abort unless gc[ni] > 0
   nuisance.gc[ni] = 1.0;
 
   log_debug("HOD: bin %d; <z> %.2f; <b_g> %.2f", ni, z, nuisance.gb[0][ni]);

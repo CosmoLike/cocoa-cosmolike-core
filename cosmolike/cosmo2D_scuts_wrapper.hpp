@@ -13,13 +13,13 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Scale-cut tools, implemented in cosmo2D_scuts_wrapper.cpp. The
 // response-fraction diagnostics (2011.06469 eq 17), per observable X
-// in {xi_pm, w_ks (real space); C_ss, C_ks (fourier space)}:
+// in {xi_pm (real space); C_ss (Fourier space)}:
 //
 //   dlnX/dlnk  = (dX/dlnk)/X, the log-response of X to the power at
 //                wavenumber k - where the signal comes from
+//
 //   RF(kmax)   = S(kmax)/S(k_hi), with S(K) the integral of
 //                |dlnX/dlnk| dlnk from the bottom of the tabulated
 //                k range up to K and k_hi that range's upper end
@@ -33,8 +33,8 @@ namespace cosmolike_interface
 // The file also exports the UV-fraction scale-cut family
 // (arXiv:2603.13031): the k-window spectra and scale-cut dictionaries
 // of C_gg, C_ss, C_gs and w_gg, declared from C_gg_kwindow_tomo_cpp
-// on.
-// ---------------------------------------------------------------------------
+// on. The CMB-lensing tools (w_ks, C_ks) are declared in
+// cmb_data_vector/cosmo2D_scuts_wrapper_cmb.hpp.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -42,11 +42,6 @@ namespace cosmolike_interface
 py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const double k);
 
 py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const arma::Col<double> k);
-
-// -----------------------------------------------------------------------------
-
-// dlnw_ks/dlnk at one k / at many k (real space, all source bins)
-
 
 // -----------------------------------------------------------------------------
 
@@ -59,11 +54,6 @@ py::tuple RF_xi_tomo_limber_cpp(
   );
 
 py::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
-
-// -----------------------------------------------------------------------------
-
-// RF of w_ks at one (kmax, theta, source bin) / on a kmax grid
-
 
 // -----------------------------------------------------------------------------
 
@@ -82,11 +72,6 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
 
 // -----------------------------------------------------------------------------
 
-// dlnC_ks/dlnk at one (k, l, source bin) / on a (k, l) grid
-
-
-// -----------------------------------------------------------------------------
-
 // RF of C_ss at one (kmax, l, pair) / on a (kmax, l) grid (EE, BB)
 py::tuple RF_C_ss_tomo_limber_cpp(
     const double k,
@@ -100,11 +85,6 @@ py::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
 
 // -----------------------------------------------------------------------------
 
-// RF of C_ks at one (kmax, l, source bin) / on a (kmax, l) grid
-
-
-// -----------------------------------------------------------------------------
-
 // the Fourier gg spectra (autos, pairs) at the data-vector band centers
 // with the k window of the UV-fraction scale cuts (arXiv:2603.13031):
 // IR (keep_ir = 1) or UV part at kmax (h/Mpc at z = 0), the full
@@ -115,7 +95,9 @@ py::tuple C_gg_kwindow_tomo_cpp(
   );
 
 // the white-noise correction the low-rank IR spectra receive at kmax,
-// returned alone (a diagnostic; C_gg_kwindow_tomo_cpp applies it)
+// returned alone (a diagnostic; C_gg_kwindow_tomo_cpp applies it; the
+// engine is C_gg_kwindow_white_noise_ells in
+// nonlimber/cosmo2D_nonlimber_svd.c)
 py::tuple C_gg_kwindow_white_noise_cpp(
     const double kmax
   );

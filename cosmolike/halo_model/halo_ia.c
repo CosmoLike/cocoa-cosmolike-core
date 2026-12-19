@@ -76,9 +76,10 @@
 // j_l the spherical Bessel function and A_l the angular integral of
 // sin^-2(theta) e^(2 i phi) against P_l: F21's alignment depends on the
 // projected radius, (r sin theta/r_vir)^-2 = (r/r_vir)^-2 sin^-2 theta,
-// and e^(2 i phi) is the spin-2 phase of the shear. One angular set
-// serves every radius: A_2 = 3 pi/2, A_4 = -5 pi/6, A_6 = 21 pi/32, so
-// P_2 = P_4 = -15/8 and P_6 = -273/128.
+// and e^(2 i phi) is the spin-2 phase of the shear.
+//
+// One angular set serves every radius: A_2 = 3 pi/2, A_4 = -5 pi/6,
+// A_6 = 21 pi/32, so P_2 = P_4 = -15/8 and P_6 = -273/128.
 // Ntable.halo_ia_lmax (2, 4 or 6) truncates the multipole sum; F21 use
 // l <= 6. gamma_hat -> 0 as k^2 at k -> 0 (j_l ~ (tx)^l).
 //
@@ -113,10 +114,12 @@
 //   ia_a1h            = a_1h(a), the satellite alignment amplitude
 //   ia_window_1h,
 //   ia_window_2h      = f_1h(k), f_2h(k)
+//
 //   ia_fg_read        = f(t), g(t) of the nfw_ table, cubic Hermite read
 //   ia_moments        = M_p(x) = int_0^x y^p (1 + y)^-2 dy
 //   ia_edge_setup     = the per-halo constants of one integration edge
 //   ia_gamma_hat_m    = m(c) gamma_hat(k|M), the satellite kernel
+//
 //   ia_tables         = the owner of the S_dI, S_II and f_rc tables
 //   ia_f_red_central  = f_rc(a)
 //   ia_p1h_dI,
@@ -131,7 +134,8 @@ static const double IA_GAMMA_MAX    = 0.3;
 static const double IA_K1H_HMPC = 4.0;
 static const double IA_K2H_HMPC = 6.0;
 
-// P_l = i^l (2l + 1) A_l/(4 pi) for l = 2, 4, 6 (section banner)
+// P_l = i^l (2l + 1) A_l/(4 pi) for l = 2, 4, 6 (section banner): the
+// exact fractions -15/8, -15/8 and -273/128
 #define IA_NL 3
 static const double IA_MULTIPOLE_WEIGHT[IA_NL] = {-1.875, -1.875, -2.1328125};
 
@@ -213,6 +217,11 @@ static const double IA_SERIES_K1           = 1.2;
 //   R_s = (1/t) sum_j r_s,j t^-2j,   R_c = sum_j r_c,j t^-2j, with
 //   r_s,j = [sum_i IA_R_S_NUM[j][i] x^i] / [x^IA_R_S_XPOW[j] (1 + x)]
 //   (same for r_c,j with IA_R_C_NUM, IA_R_C_XPOW)
+//
+// Origin: the closed form (item 1 of the satellite-kernel header above),
+// worked out for each l and beta by partial fractions and integration
+// by parts of y^beta (1 + y)^-2 j_l(t y). Every entry is a rational number, or in
+// IA_G0_C a rational multiple of pi, written to double precision.
 static const double IA_S_U[IA_NL][2][IA_NHALF] = {
   { // l = 2
     {0.0, -6.0, 0.0, 0.0},  // beta = +1
@@ -986,13 +995,14 @@ static inline double ia_gamma_hat_m(
 //   dn/dlnM = (rho_cb/M) nu f(nu) dlnnu/dlnM,  nu = delta_c/sigma_cb(M,a)
 //
 // with the occupations of the section banner (nuisance.ia_hod, the
-// Zheng et al. form of HOD_nc, HOD_ns with the IA population's own
-// parameters; nuisance.ia_red, the red fractions
+// Zheng et al. form of HOD_nc, HOD_ns of halo_model/halo.c with the IA
+// population's own parameters; nuisance.ia_red, the red fractions
 // f_red = (1/2) [1 + tanh((log10 M - log10 M_red)/width)]), u(k|M) the
 // NFW transform and gamma_hat the satellite kernel (ia_gamma_hat_m).
 //
-// 1. Quadrature: the Gauss-Legendre rule of the POWER SPECTRA banner
-// (item 1: the Ntable.halo_nm ladder on Ntable.high_def_integration)
+// 1. Quadrature: the Gauss-Legendre rule of the POWER SPECTRA banner of
+// halo_model/halo.c (item 1: the Ntable.halo_nm ladder on
+// Ntable.high_def_integration)
 // over [ln limits.halo_m[RANGE_MIN], ln limits.halo_m[RANGE_MAX]]. Only
 // the nodes with red satellites (N_rs > 0: above the satellite cutoff
 // M_0) enter the S sums ("active" nodes); every node enters n_g and
@@ -1001,10 +1011,11 @@ static inline double ia_gamma_hat_m(
 // 2. Grids: Ntable.halo_ia_na nodes uniform in a over the source range
 // [min_i amin_source(i), max_i amax_source(i)], set at every refill
 // (it moves with the source photo-z parameters); the ln k grid of the
-// spectra (Ntable.N_k_nlin nodes on [ln k_min, ln k_max]). The S sums are
-// computed exactly on the coarse ln k grid of p_gm (every k_step-th
-// node, plus pads) and their logs splined to the dense grid
-// (ln_k_spline_upsample).
+// spectra (Ntable.N_k_nlin nodes on [ln k_min, ln k_max]).
+//
+// The S sums are computed exactly on the coarse ln k grid of p_gm
+// (halo_model/halo.c: every k_step-th node, plus pads) and their logs
+// splined to the dense grid (ln_k_spline_upsample).
 //
 // 3. Loop nests (each a separate OpenMP loop, so every expensive
 // per-halo or per-k quantity is spread over all threads):
@@ -1012,15 +1023,19 @@ static inline double ia_gamma_hat_m(
 //   per refill, per mass node q (serial)
 //     -> mass_node: M, w (rho_cb/M),
 //        r_Delta, M/rho_m, N_tot, N_rc, N_rs; the active node list
+//
 //   per a row i (threaded)
 //     -> row: a_1h(a); fnu_pars; dn[i][q] = w (rho_cb/M)
 //        dlnnu/dlnM f(nu) nu; n_g(a_i); f_red_cen[i]
+//
 //   per row block, collapse(2) over (row, active node) (threaded)
 //     -> halo: c = conc(M, a), ln(1+c), r_s, ln r_s, x_e, the weights
 //        w_dI, w_II and the kernel's edge constants (ia_edge_setup)
+//
 //   per row block, collapse(2) over (row, coarse k) (threaded)
 //     -> ln_coarse: ln sum_q w_dI um |gamma_m|, ln sum_q w_II gamma_m^2,
 //        um = u m(c) (nfw_um), gamma_m = m(c) gamma_hat (ia_gamma_hat_m)
+//
 //   per a row i (threaded)
 //     -> tab: the two coarse ln k rows splined to the dense ln k grid
 //
@@ -1036,7 +1051,8 @@ static inline double ia_gamma_hat_m(
 // the tables keep the smooth k^2 (S_dI) and k^4 (S_II) rise at low k.
 //
 // Thread safety: the single-threaded halo_warmup call before the
-// threaded loops builds every lazy table the rows read (its header);
+// threaded loops builds every lazy table the rows read (its header in
+// halo_model/halo.c);
 // the Hermite slopes of the nfw_ table are built in the rebuild block.
 // Every table value is one serial sum over mass nodes; threads only
 // split the table nodes, so no table depends on the thread count.
@@ -1076,7 +1092,8 @@ static void ia_tables(void)
 
     const int accuracy = abs(Ntable.high_def_integration);
 
-    // mass-node ladder of the spectra (POWER SPECTRA banner, item 1)
+    // mass-node ladder of the spectra (halo_model/halo.c POWER SPECTRA
+    // banner, item 1)
     if (0 == accuracy) {
       ia_.n_nodes = Ntable.halo_nm;
     }
@@ -1090,7 +1107,7 @@ static void ia_tables(void)
       ia_.n_nodes = 1024;
     }
 
-    // coarse ln k step of the S sums: the p_gm ladder
+    // coarse ln k step of the S sums: the p_gm ladder of halo_model/halo.c
     if (0 == accuracy) {
       ia_.k_step = Ntable.halo_nk_step;
     }
@@ -1169,7 +1186,8 @@ static void ia_tables(void)
   {
     // --- 2a. GUARDS, THE a GRID AND THE WARM-UP ---
 
-    // the rows read the NFW kernel directly (POWER SPECTRA banner, item 2)
+    // the rows read the NFW kernel directly (halo_model/halo.c POWER
+    // SPECTRA banner, item 2)
     if (like.halo_model[3] != HALO_PROFILE_NFW) {
       log_fatal("like.halo_model[3] = %d not supported", like.halo_model[3]);
       exit(1);
@@ -1221,7 +1239,8 @@ static void ia_tables(void)
     ia_.lim[0][2] = (amax - amin)/((double) ia_.n_a - 1.0);
 
     // every lazy table the threaded loops read is built here, on one
-    // thread (header, Thread safety)
+    // thread (header, Thread safety); hod = 0: the IA tables read neither
+    // ngal, bgal nor Pdelta
     halo_warmup(ia_.lim[0][0], exp(ia_.lim[1][0]), 0, 0);
 
     // the warm-up's nfw_table may have rebuilt the shared table, which
@@ -1229,19 +1248,19 @@ static void ia_tables(void)
     // below read ia_fg_read (a no-op when they are already built)
     nfw_profile_slopes(&nfw_);
 
-    /* PHYSICAL DERIVATION & LOGIC FLOW (equations: header above)
-       1. node q: M, w (rho_cb/M), r_Delta, occupations
-          N_tot = f_c N_c + N_s, N_rc = f_c N_c f_red,cen,
-          N_rs = N_s f_red,sat                          (section banner)
-       2. row i: a_1h(a), dn = w (rho_hmf/M) dlnnu/dlnM f(nu) nu,
-          n_g = sum dn N_tot, f_rc = sum dn N_rc/n_g
-       3. (row, active node): c(M, a), r_s, r_e = max(r_floor,
-          r_Delta (|a_1h|/gamma_max)^(1/2)), x_e = r_e/r_s,
-          w_dI = dn (M/rho_m)(N_rs/n_g)/m^2, w_II = dn (N_rs/n_g)^2/m^2,
-          edge constants at x_in = min(x_e, c) and c   (F21 Eq. 20)
-       4. (row, coarse k): S_dI = sum w_dI um |gamma_m|     (F21 Eq. 17)
-                           S_II = sum w_II gamma_m^2        (F21 Eq. 18)
-       5. row i: ln S splined from the coarse to the dense ln k grid */
+    // PHYSICAL DERIVATION & LOGIC FLOW (equations: header above)
+    //   1. node q: M, w (rho_cb/M), r_Delta, occupations
+    //      N_tot = f_c N_c + N_s, N_rc = f_c N_c f_red,cen,
+    //      N_rs = N_s f_red,sat                          (section banner)
+    //   2. row i: a_1h(a), dn = w (rho_hmf/M) dlnnu/dlnM f(nu) nu,
+    //      n_g = sum dn N_tot, f_rc = sum dn N_rc/n_g
+    //   3. (row, active node): c(M, a), r_s, r_e = max(r_floor,
+    //      r_Delta (|a_1h|/gamma_max)^(1/2)), x_e = r_e/r_s,
+    //      w_dI = dn (M/rho_m)(N_rs/n_g)/m^2, w_II = dn (N_rs/n_g)^2/m^2,
+    //      edge constants at x_in = min(x_e, c) and c   (F21 Eq. 20)
+    //   4. (row, coarse k): S_dI = sum w_dI um |gamma_m|     (F21 Eq. 17)
+    //                       S_II = sum w_II gamma_m^2        (F21 Eq. 18)
+    //   5. row i: ln S splined from the coarse to the dense ln k grid
 
     const int n_a      = ia_.n_a;
     const int n_nodes  = ia_.n_nodes;
@@ -1250,11 +1269,13 @@ static void ia_tables(void)
 
     const double rho_m     = cosmology.rho_crit*cosmology.Omega_m;
     const double rho_delta = Delta*rho_m;
-    // The cb density normalizes dn/dlnM (POWER SPECTRA banner).
+    // The cb density normalizes dn/dlnM (halo_model/halo.c POWER SPECTRA
+    // banner).
     const double rho_hmf   = cosmology.rho_crit*omega_halo_field();
 
     // --- 2b. PER MASS NODE, SERIAL: WEIGHTS AND OCCUPATIONS ---
-    double f_c = nuisance.ia_hod[5];  // 0 = unset: read as 1 (HOD_fc)
+    double f_c = nuisance.ia_hod[5];  // 0 = unset: read as 1 (as HOD_fc
+                                      // of halo_model/halo.c)
     if (0.0 == f_c) {
       f_c = 1.0;
     }
@@ -1300,6 +1321,9 @@ static void ia_tables(void)
     const int n_active = ia_.n_active;
 
     // --- 2c. PER a ROW, THREADED: a_1h, dn, n_g, f_rc ---
+    // One a row per iteration: the row reads the shared mass_node table,
+    // sums its mass nodes serially and writes only its own fnu_pars[i],
+    // dn[i], row[*][i] and f_red_cen[i].
     #pragma omp parallel for schedule(static)
     for (int i=0; i<n_a; i++) {
       const double ai = ia_.lim[0][0] + i*ia_.lim[0][2];
@@ -1340,7 +1364,9 @@ static void ia_tables(void)
         n_rows = n_a - i0;
       }
 
-      // (row, active node): the kernel's per-halo constants
+      // (row, active node): the kernel's per-halo constants. Each pair
+      // writes one ia_halo entry of the block scratch (c, r_s, x_e, the
+      // weights and the edge constants of that halo at that a).
       #pragma omp parallel for collapse(2) schedule(static)
       for (int b=0; b<n_rows; b++) {
         for (int active_idx=0; active_idx<n_active; active_idx++) {
@@ -1388,7 +1414,9 @@ static void ia_tables(void)
         }
       }
 
-      // (row, coarse k): the two sums over the active nodes
+      // (row, coarse k): the two sums over the active nodes. Each pair
+      // reads the block's ia_halo entries of its row, sums them serially
+      // and writes ln_coarse[0..1][i][ck] only.
       #pragma omp parallel for collapse(2) schedule(static)
       for (int b=0; b<n_rows; b++) {
         for (int ck=0; ck<n_coarse; ck++) {
@@ -1424,6 +1452,8 @@ static void ia_tables(void)
     }
 
     // --- 2e. PER a ROW, THREADED: SPLINE TO THE DENSE ln k GRID ---
+    // One a row per iteration: the row splines its two coarse ln S rows
+    // into tab[0..1][i], with curv[i] as its own scratch.
     #pragma omp parallel for schedule(static)
     for (int i=0; i<n_a; i++) {
       for (int spectrum=0; spectrum<2; spectrum++) {
@@ -1562,7 +1592,3 @@ double ia_p1h_II(
 
   return a1h*a1h*ia_window_1h(k)*exp(ln_S);
 }
-
-
-
-// ============================================================================

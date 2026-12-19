@@ -8,7 +8,6 @@ namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL INTRINSIC ALIGNMENT (Fortuna et al. 2021; cached tables over
 // the source a range, 0 outside it)
 //
@@ -16,7 +15,6 @@ namespace cosmolike_interface
 // P_dI^phys = -[f_rc C_1 P_delta f_2h + P_dI^1h]. Scalar overloads return
 // one value; array overloads batch over k at one a. The IA wrappers
 // abort for a outside (0, 1).
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 

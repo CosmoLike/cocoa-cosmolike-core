@@ -1,5 +1,34 @@
 #pragma once
 
+// ---------------------------------------------------------------------------
+// generic_interface: the optical (3x2pt) layer of the C++ interface
+// ---------------------------------------------------------------------------
+// Each project's interface.cpp includes this header, composes the steps
+// below in short lambdas and binds them to Python with pybind11.
+//
+// Declared here, defined in generic_interface.cpp:
+//   - initial_setup, the accuracy boost, the binning, probe and survey
+//     setters, and the shear-calibration and photo-z nuisance setters;
+//   - DataVectorLayout (the block layout of a data vector) and IP (the
+//     loaded measurement: mask, data, inverse covariance, chi2);
+//   - PointMass and the 3x2pt block steps (append, fill, calibrate);
+//   - compute_baryon_pcas, the baryon principal components.
+//
+// Included from other files:
+//   - basics_interface.hpp: the error formats, RandomNumber (the cache
+//     keys), read_table and the single-thread BLAS guards;
+//   - eight physics interfaces, at the end of this file, each with the
+//     setters of the C module of the same name: cosmo3D_interface.hpp,
+//     cosmo2D_interface.hpp, pt_cfastpt_interface.hpp, bias_interface.hpp,
+//     IA_interface.hpp, baryons_interface.hpp,
+//     redshift_spline_interface.hpp and
+//     nonlimber/cosmo2D_nonlimber_interface.hpp.
+//
+// The CMB and cluster interfaces (cmb_data_vector/generic_interface_cmb.hpp,
+// cluster_data_vector/generic_interface_cluster.hpp) append their blocks
+// to the same DataVectorLayout.
+// ---------------------------------------------------------------------------
+
 #include <climits>
 #include <cstdint>
 #include <string>
@@ -56,26 +85,83 @@
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
+// Struct DataVectorBlock and Class DataVectorLayout
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// Blocks stay in file order even when the likelihood disables a probe.
+// What a layout is. A DataVectorLayout is the table of contents of one
+// survey's data vector: a flat map from each probe to its rows. The mask,
+// data and covariance files hold the probes one after the other in one
+// array of Ndata rows. The layouts of the projects:
+//
+//   3x2pt:            [ ss | gs | gg ]
+//   3x2pt x CMB:      [ ss | gs | gg | gk | ks | kk ]
+//   3x2pt + clusters: [ ss | gs | gg | cg | N | cc | cs ]
+//   gg cross pairs:   [ ss | gs | gg | gg_cross ]      (Fourier space)
+//
+// Each DataVectorBlock records one slice [offset, offset + size) of that
+// array. The blocks are contiguous: each offset is the sum of the sizes
+// of the blocks before it.
+//
+// Why disabled probes keep their rows. The files always hold every block
+// of the survey (all 3x2pt rows even in a cosmic-shear-only run), so
+// append reserves the slice even when enabled is false. IP::set_mask then
+// masks every row of a disabled block, and chi2 ignores it without
+// shifting the rows of the later blocks.
+//
 // A forced zero is a local index with identically zero variance, not a
-// scale cut. The divisor applies only to pairs within this one block.
-enum class Space { real, fourier };
+// scale cut. The divisor applies only to pairs within this one block
+// (for example the Hartlap factor of the CMB kk band powers).
+//
+// Why IP::check_layout compares a freshly built layout. At setup the
+// project's loader (init_data_real, init_data_fourier, init_data_cluster,
+// ...) builds a layout from the C globals (Ntable.Ntheta, like.Ncl, the
+// tomo.*_Npowerspectra counts, like.probe[], the gg cross pairs, the CMB
+// and cluster settings), and IP::set stores it with its binning.
+//
+// Every later prediction or chi2 call builds the layout again from the
+// current globals, and IP::check_layout compares the two with operator==.
+// A setting changed after the loader, even a different gs pair selection
+// of the same count, stops the run instead of reading the wrong rows.
+//
+// The three stages of a prediction:
+//   1. build the layout: append_3x2pt_blocks, then any module blocks
+//      (append_cmb_blocks, append_cluster_blocks, or a project block such
+//      as "gg_cross");
+//   2. fill: IP::prediction checks the layout and returns zeros of length
+//      layout.size(); fill_3x2pt_blocks and the module fill functions
+//      evaluate only the rows with mask 1;
+//   3. calibrate and score: calibrate_3x2pt_blocks applies (1 + m) and
+//      the point mass and zeroes the masked rows of its blocks, and each
+//      module calibrates its own blocks; IP::get_chi2 keeps the retained
+//      rows (Ndata -> Ndata_sqzd) and applies the retained inverse
+//      covariance.
+//
+// The two binnings (enum class Space):
+//   - Space::real: angular bins (Ntable.Ntheta) of xi_pm_tomo,
+//     w_gammat_tomo and w_gg_tomo;
+//   - Space::fourier: multipole band centers like.ell[0 .. Ncl-1] of the
+//     C_ss, C_gs and C_gg spectra.
+enum class Space { real, fourier }; // angular bins or multipole bands
 
 struct DataVectorBlock {
-  std::string name;
-  int size;
-  int offset;
-  bool enabled;
-  std::vector<int> forced_zero_indices;
-  double cov_divisor;
+  std::string name;   // probe label: "ss", "gs", "gg", "gk", "cg", ...
+  int size;           // rows reserved in the full file, also when disabled
+  int offset;         // first row in the full file = sum of earlier sizes
+  bool enabled;       // probe flag; false: IP::set_mask masks every row
+  std::vector<int> forced_zero_indices; // rows in [0, size) always masked
+  double cov_divisor; // divides the covariance pairs inside the block
+  // exact equality of all six members (the C++20 default comparison)
   bool operator==(const DataVectorBlock&) const = default;
 };
 
+// The data members are public: a layout is a small value, built step by
+// step by the append_* functions (which also set uses_band_centers and
+// bin_pairs; a project may rename init_name) and then compared as a whole
+// by IP::check_layout.
 class DataVectorLayout {
   public:
+    // no blocks; uses_band_centers = (space == Space::fourier)
     DataVectorLayout(Space space, std::string init_name);
+    // reserve the next contiguous slice (exits on an invalid block)
     void append(
         std::string name,
         int64_t size,
@@ -83,80 +169,105 @@ class DataVectorLayout {
         std::vector<int> forced_zero_indices = {},
         double cov_divisor = 1.0
       );
-    const DataVectorBlock& block(std::string_view name) const;
-    std::vector<int> sizes() const;
-    std::vector<int> starts() const;
-    int size() const;
+    const DataVectorBlock& block(std::string_view name) const; // by name
+    std::vector<int> sizes() const;  // block sizes, in file order
+    std::vector<int> starts() const; // block offsets, in file order
+    int size() const;                // rows of the full data vector, Ndata
+    // exact equality of space, uses_band_centers, init_name, every block
+    // and bin_pairs, in that order (the C++20 default comparison)
     bool operator==(const DataVectorLayout&) const = default;
-    Space space;
+    Space space;                     // real (angles) or fourier (bands)
     // An angular measurement can also contain a spectrum evaluated
     // directly at multipole centers. In that case both grids matter.
+    // Every Fourier layout uses the band centers; append_cmb_blocks also
+    // sets it in real space when the unbinned kk spectrum is enabled.
     bool uses_band_centers;
-    std::string init_name;
-    std::vector<DataVectorBlock> blocks;
+    std::string init_name;           // the Python loader named in errors
+    std::vector<DataVectorBlock> blocks; // contiguous slices, file order
     // Different selections can retain the same number of bin pairs.
     // Store the pair order so such a change also requires new data.
+    // Filled for the pair-selected blocks (gs, gg_cross, cg).
     std::vector<std::array<int,2>> bin_pairs;
 };
 
+// ---------------------------------------------------------------------------
+// Class IP
+// ---------------------------------------------------------------------------
 // A single survey measurement. The files use the full layout. The
-// likelihood uses the retained rows in the same order. Keep only that
-// inverse and expand it on demand for the Python diagnostic getter.
+// likelihood uses the retained rows (mask = 1) in the same order.
+//
+// The likelihood needs only the inverse covariance of the retained rows.
+// IP keeps only that inverse and expands it on demand for the Python
+// diagnostic getter (get_inv_cov_masked).
+//
+// The two spaces, defined once:
+//   - full space, Ndata = layout_.size() = get_ndata() rows: the row
+//     order of the mask, data and covariance files. A name with "masked"
+//     holds a full-space object with zeros at the masked rows (the
+//     covariance keeps its diagonal there);
+//   - squeezed space ("sqzd"), Ndata_sqzd = kept_.n_elem =
+//     get_ndata_sqzd() rows: only the rows with mask 1, in the same
+//     order. set_inv_cov inverts only this Ndata_sqzd x Ndata_sqzd block,
+//     and get_inv_cov_masked expands it, for Python diagnostics only.
 class IP {
   public:
-    static IP& get_instance();
-    void reset();
+    static IP& get_instance();  // the one measurement of the process
+    void reset();               // forget layout, binning and files
+    // load mask, data and covariance for this layout (all or nothing)
     void set(
         const DataVectorLayout& layout,
         const std::string& mask_file,
         const std::string& data_file,
         const std::string& cov_file
       );
+    // exit unless current matches the loaded layout and binning
     void check_layout(const DataVectorLayout& current) const;
-    const DataVectorLayout& layout() const;
+    const DataVectorLayout& layout() const; // the loaded layout
+    // a zero vector of the full length, after check_layout
     arma::Col<double> prediction(const DataVectorLayout& current) const;
+    // chi2 = (t - d)^T C^-1 (t - d) over the retained rows
     double get_chi2(
         const arma::Col<double>& datavector,
         const DataVectorLayout& current
       ) const;
+    // retained rows -> full length, zeros at the masked rows
     arma::Col<double> expand_theory_data_vector_from_sqzd(
         const arma::Col<double>& input
       ) const;
+    // full length -> retained rows
     arma::Col<double> sqzd_theory_data_vector(
         const arma::Col<double>& input
       ) const;
-    int get_mask(int index) const;
-    arma::Col<int> get_mask() const;
-    arma::Col<double> get_dv_masked() const;
-    arma::Mat<double> get_cov_masked() const;
-    arma::Mat<double> get_inv_cov_masked() const;
-    arma::Mat<double> get_cov_masked_sqzd() const;
-    int get_ndata() const;
-    int get_ndata_sqzd() const;
+    int get_mask(int index) const;              // 0 or 1 for one row
+    arma::Col<int> get_mask() const;            // the full mask
+    arma::Col<double> get_dv_masked() const;    // the data, 0 when masked
+    arma::Mat<double> get_cov_masked() const;   // the full covariance
+    arma::Mat<double> get_inv_cov_masked() const; // the full-size inverse
+    arma::Mat<double> get_cov_masked_sqzd() const; // the retained block
+    int get_ndata() const;                      // rows of the full layout
+    int get_ndata_sqzd() const;                 // retained rows
   private:
+    // one instance only: the constructor is private and copies are deleted
     IP() = default;
     IP(const IP&) = delete;
     IP& operator=(const IP&) = delete;
-    void set_mask(const std::string& filename);
-    void set_data(const std::string& filename);
-    void set_inv_cov(const std::string& filename);
-    DataVectorLayout layout_{Space::real, ""};
-    int ntheta_ = 0;
-    std::array<double, 2> theta_range_ = {};
-    std::vector<double> band_centers_;
-    arma::Col<int> mask_;
+    void set_mask(const std::string& filename);    // step 1 of set
+    void set_data(const std::string& filename);    // step 2 of set
+    void set_inv_cov(const std::string& filename); // step 3 of set
+    DataVectorLayout layout_{Space::real, ""};     // the loaded layout
+    int ntheta_ = 0;                          // Ntable.Ntheta at load
+    std::array<double, 2> theta_range_ = {};  // Ntable.vt at load (rad)
+    std::vector<double> band_centers_;        // like.ell at load
+    arma::Col<int> mask_;                     // 0 or 1 per full row
     arma::uvec kept_;                  // retained index -> full file index
-    arma::Col<double> data_masked_;
-    arma::Mat<double> cov_masked_;
-    arma::Mat<double> inv_cov_masked_sqzd_;
+    arma::Col<double> data_masked_;           // full data, 0 when masked
+    arma::Mat<double> cov_masked_;            // full masked covariance
+    arma::Mat<double> inv_cov_masked_sqzd_;   // inverse, retained block
 };
 
 
+// ---------------------------------------------------------------------------
 // Class PointMass
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
 // Point-mass marginalization of gamma_t. Mass near the lens that the
 // model does not track (one-halo and other small-scale contributions)
@@ -171,39 +282,37 @@ class IP {
 // set_pm_vector; sampling the B_zl marginalizes the unmodeled enclosed
 // mass. calibrate_3x2pt_blocks adds the term to the
 // real-space gs block before the shear calibration factor.
-// ---------------------------------------------------------------------------
 class PointMass
 { // Singleton class that evaluates the point-mass marginalization
   public:
-    static PointMass& get_instance() {
+    static PointMass& get_instance() { // the one instance of the process
       static PointMass instance;
       return instance;
     }
     ~PointMass() = default;
 
+    // Store B_zl, one per lens bin (initial_setup stores an empty
+    // vector). pm is a by-value copy of the caller's vector, and
+    // std::move hands that copy to pm_ without a second copy.
     void set_pm_vector(arma::Col<double> pm)  {
       this->pm_ = std::move(pm);
       return;
     }
-    arma::Col<double> get_pm_vector() const {
+    arma::Col<double> get_pm_vector() const { // a copy of B_zl
       return this->pm_;
     }
     double get_pm(const int zl, const int zs, const double theta) const;
   private:
-    arma::Col<double> pm_;
+    arma::Col<double> pm_; // B_zl per lens bin, in units of 10^13 Msun/h
+    // one instance only: the constructor is private, and copy
+    // construction and assignment are deleted
     PointMass() = default;
     PointMass(PointMass const&) = delete;
     PointMass& operator=(const PointMass&) = delete;
 };
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+
 // ---------------------------------------------------------------------------
 // Global Functions
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 
@@ -219,14 +328,18 @@ int get_lensing_efficiency_nodes();
 // accuracy_boost scales the shared table sizes. integration_accuracy
 // picks a Gauss-Legendre order (nodes per panel) from each probe's
 // fixed ladder; only its absolute value is read (the emulator passes
-// -1, which is read as 1). Each integration_accuracy_<probe> factor
-// multiplies that order for one probe, as ceil(order * factor) and
-// never below one node. Probes: ss shear x shear, gs lens x shear, gg
-// lens x lens.
+// -1, which is read as 1).
+//
+// Each integration_accuracy_<probe> factor multiplies that order for one
+// probe, as ceil(order * factor) and never below one node. Probes: ss
+// shear x shear, gs lens x shear, gg lens x lens.
+//
 // The gg factor also divides the chi step of the one-loop white-noise
-// correction of the k window (C_gg_kwindow_white_noise_ells, cosmo2D_nonlimber_svd.c).
-// The lensing-efficiency, halo and FFTLog grids follow only
-// the global controls. Default factor 1 = the rules of the ladder.
+// correction of the k window (C_gg_kwindow_white_noise_ells,
+// nonlimber/cosmo2D_nonlimber_svd.c).
+//
+// The lensing-efficiency, halo and FFTLog grids follow only the global
+// controls. Default factor 1 = the rules of the ladder.
 void init_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy,
@@ -235,6 +348,8 @@ void init_accuracy_boost(
     const double integration_accuracy_gg = 1.0
   );
 
+// Ncl log-spaced band centers between lmin and lmax (like.ell);
+// lmax_shear caps the shear-shear bands
 void init_binning_fourier(
     const int nells,
     const int lmin,
@@ -250,19 +365,23 @@ void init_binning_fourier_ells(
     const int lmax_shear
   );
 
+// Ntheta log-spaced angular bins between theta_min and theta_max (arcmin)
 void init_binning_real_space(
     const int Ntheta, 
     const double theta_min_arcmin, 
     const double theta_max_arcmin
   );
 
-
+// switch ss, gs and gg on or off by name ("xi", "3x2pt", ...; the list
+// is in the init_probes header, generic_interface.cpp)
 void init_probes(
     std::string possible_probes
   );
 
+// reset every struct and singleton; call it before any other setter
 void initial_setup();
 
+// survey name, area (deg^2) and shape-noise dispersion sigma_e
 void init_survey(
     std::string surveyname, 
     double area, 
@@ -271,27 +390,40 @@ void init_survey(
 
   
 
+// lens photo-z shift, one per lens bin
 void set_nuisance_clustering_photoz(
     arma::Col<double> photoz_shift_l
   );
 
+// Lens photo-z stretch, one per lens bin. A non-positive or non-finite
+// width throws std::invalid_argument (a ValueError in Python).
 void set_nuisance_clustering_photoz_stretch(arma::Col<double> photoz_stretch_l);
 
 
+// multiplicative shear bias m, one per source bin
 void set_nuisance_shear_calib(
     arma::Col<double> shear_m
   );
 
+// source photo-z shift, one per source bin
 void set_nuisance_shear_photoz(
     arma::Col<double> photoz_shift_s
   );
 
+// area-weighted centers of the angular bins (rad)
 arma::Col<double> compute_binning_real_space();
 
+// dv + sum_i Q_i PC_i at the retained rows (the baryon PCs)
 arma::Col<double> compute_add_baryons_pcs(
     arma::Col<double> Q, arma::Col<double> dv);
 
 
+// The 3x2pt data vector, step by step (headers in generic_interface.cpp):
+//   - append_3x2pt_blocks adds the ss, gs and gg blocks to a layout;
+//   - layout_3x2pt builds the layout of a 3x2pt-only measurement;
+//   - fill_3x2pt_blocks evaluates the model at the retained rows;
+//   - calibrate_3x2pt_blocks adds the point mass and the factors (1 + m);
+//   - compute_3x2pt runs these steps in order.
 // Physical blocks are assembled in file order. The mask is read only
 // after the current survey layout has been checked against the loaded one.
 void append_3x2pt_blocks(DataVectorLayout& layout, Space space);
@@ -307,6 +439,7 @@ void calibrate_3x2pt_blocks(
     bool point_mass = true
   );
 arma::Col<double> compute_3x2pt(Space space);
+// baryon principal components, one column per scenario (full length)
 arma::Mat<double> compute_baryon_pcas(arma::Col<double> (*predict)());
 
 } // namespace cosmolike_interface
