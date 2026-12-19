@@ -88,6 +88,8 @@ arma::Col<double> covariance_ssc_mask_variance_cpp(
       exit(1);
     }
   }
+  checked_count_cov(distance.n_elem, "radial nodes");
+  checked_count_cov(mask_cl.n_elem, "mask multipoles");
 
   // C reads one contiguous row of mask multipoles per radial shell.
   arma::Col<double> output(distance.n_elem);
@@ -159,6 +161,8 @@ arma::Mat<double> covariance_ssc_shell_response_cpp(
       exit(1);
     }
   }
+  checked_count_cov(nrow, "response rows");
+  checked_count_cov(nnode, "radial nodes");
 
   arma::Mat<double> output(nrow, nnode);
   double*** work = (double***) malloc3d(4, nrow, nnode);
@@ -266,6 +270,9 @@ py::tuple covariance_halo_moments_cpp(
 
   const arma::uword na = a.n_elem;
   const arma::uword nk = k.n_cols;
+  checked_count_cov(na, "states");
+  checked_count_cov(nk, "wavenumbers");
+  checked_count_cov(lnm_edges.n_elem-1, "mass panels");
   // Packed pair moments index the k pairs with an int. nk = 65535 is the
   // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   if (pair_moments && nk > 65535) {
@@ -360,6 +367,8 @@ arma::Mat<double> covariance_power_cpp(
       exit(1);
     }
   }
+  checked_count_cov(k.n_rows, "k rows");
+  checked_count_cov(k.n_cols, "k columns");
 
   // Workspace role 0 holds the wavenumbers and role 1 receives the power;
   // each row is contiguous, as the C reader requires.
@@ -432,6 +441,8 @@ arma::Mat<double> covariance_power_logk_cpp(
   // Two finite addends can still overflow: every shifted log
   // wavenumber log10k + shift must itself be finite.
   require_finite_shift_cov(log10k.memptr(), log10k.n_elem, shift, "covariance_power_logk_cpp");
+  checked_count_cov(log10k.n_rows, "log10k rows");
+  checked_count_cov(log10k.n_cols, "log10k columns");
 
   // Workspace role 0 holds the log wavenumbers and role 1 receives the
   // power; each row is contiguous, as the C reader requires.
@@ -543,6 +554,8 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
   // exploration overhead; the production binding borrows instead.
   const arma::uword npair = k.n_cols;
   const arma::uword nangle = corner.n_elem;
+  checked_count_cov(npair, "k pairs");
+  checked_count_cov(nangle, "angles");
   arma::Mat<double> output(3, npair);
   double** pair_inputs = (double**) malloc2d(4, npair);
   double** logs = (double**) malloc2d(npair, nangle);
@@ -649,6 +662,8 @@ arma::Mat<double> covariance_tree_averages_cpp(
     exit(1);
   }
 
+  checked_count_cov(k.n_cols, "k pairs");
+  checked_count_cov(corner.n_elem, "angles");
   arma::Mat<double> output(3, k.n_cols);
   double*** pair_inputs = (double***) malloc3d(2, 2, k.n_cols);
   double** angular_power = (double**) malloc2d(ps.n_rows, ps.n_cols);
@@ -728,6 +743,7 @@ arma::Mat<double> covariance_halo_trispectrum_cpp(
     exit(1);
   }
 
+  checked_count_cov(npoint, "points");
   arma::Mat<double> output(5, npoint);
   double*** work = (double***) malloc3d(5, 5, npoint);
 
@@ -811,6 +827,7 @@ arma::Mat<double> covariance_halo_response_cpp(
 
   // Workspace plane 0 holds the six input rows; rows 0 and 1 of plane 1
   // receive P_halo and D.
+  checked_count_cov(inputs.n_cols, "points");
   arma::Mat<double> output(2, inputs.n_cols);
   double*** work = (double***) malloc3d(2, 6, inputs.n_cols);
   for (int role=0; role<6; role++) {
@@ -1042,16 +1059,21 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
   module.def("covariance_power",
       [](const double a, const py::object& k,
          const bool linear) -> py::object {
-        if (1 == py::cast<int>(k.attr("ndim"))) {
+        if (py::isinstance(k, py::module_::import("numpy.ma").attr("MaskedArray"))) {
+          critical("notebook_input_cov: masked values are not supported");
+          exit(1);
+        }
+        const py::object array = py::module_::import("numpy").attr("asarray")(k);
+        if (1 == py::cast<int>(array.attr("ndim"))) {
           const arma::Col<double> grid =
-              notebook_input_cov<arma::Col<double>>(k, 1);
+              notebook_input_cov<arma::Col<double>>(array, 1);
           const arma::Col<double> result =
               covariance_power_vector_cpp(a, grid, linear);
           py::object arr = carma::col_to_arr(result);
           return arr.attr("reshape")(-1);
         }
         const arma::Mat<double> grid =
-            notebook_input_cov<arma::Mat<double>>(k, 2);
+            notebook_input_cov<arma::Mat<double>>(array, 2);
         return py::cast(covariance_power_cpp(a, grid, linear));
       },
       "Read a k vector or matrix at one a; preserve its physical axes.",

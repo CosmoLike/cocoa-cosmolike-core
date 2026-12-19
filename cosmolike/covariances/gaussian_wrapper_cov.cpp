@@ -182,6 +182,9 @@ arma::Mat<double> covariance_project_cpp(
       "covariance_project_cpp");
     exit(1);
   }
+  checked_count_cov(left.n_rows, "left rows");
+  checked_count_cov(right.n_rows, "right rows");
+  checked_count_cov(weight.n_elem, "weight");
 
   arma::Mat<double> output(left.n_rows, right.n_rows);
   double** left_c = (double**) malloc2d(left.n_rows, weight.n_elem);
@@ -266,6 +269,7 @@ arma::Col<double> covariance_gaussian_wick_cpp(
       "covariance_gaussian_wick_cpp");
     exit(1);
   }
+  checked_count_cov(cross_spectra.n_cols, "multipoles");
 
   arma::Col<double> output(cross_spectra.n_cols);
   double** spectra = (double**) malloc2d(4, output.n_elem);
@@ -382,6 +386,7 @@ arma::Mat<double> covariance_bandpower_operator_cpp(
       exit(1);
     }
   }
+  checked_count_cov(first.n_elem, "bands");
 
   arma::Mat<double> output(first.n_elem, nell);
   double** kernels = (double**) malloc2d(first.n_elem, nell);
@@ -502,6 +507,8 @@ arma::Col<double> covariance_mask_pair_area_cpp(
       "covariance_mask_pair_area_cpp");
     exit(1);
   }
+  checked_count_cov(edges_rad.n_elem-1, "angular bins");
+  checked_count_cov(mask_cl.n_elem, "mask multipoles");
 
   // C reads one contiguous row of mask multipoles per angular bin.
   arma::Col<double> output(edges_rad.n_elem-1);

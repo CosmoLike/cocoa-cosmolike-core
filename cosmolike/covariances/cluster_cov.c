@@ -402,6 +402,13 @@ void halo_samples_cluster_cov(
 {
   // --- 1. SERIAL READER WARMUP AND SHARED MASS QUANTITIES ---
 
+  if (na < 1 || na > INT_MAX-2 || nk < 1 || nmass < 1
+      || NULL == a || NULL == k || NULL == lnm || NULL == dlnm
+      || NULL == weight || NULL == bias || NULL == profile) {
+    log_fatal("halo_samples_cluster_cov needs positive axes and input arrays");
+    exit(1);
+  }
+
   // rho_m = rho_crit Omega_m, in (Msun/h) per (c/H0)^3; massless
   // neutrinos make it the rho_cb of the mass function as well. first_mass
   // is only a valid sample point for the warm calls below.
@@ -436,10 +443,6 @@ void halo_samples_cluster_cov(
   // The first two rows hold M and M/rho_m; row 2+state holds c(M,a) of
   // that state, filled in stage 2. One allocation owns their common mass
   // axis and call lifetime.
-  if (na > INT_MAX-2) {
-    log_fatal("halo_samples_cluster_cov work rows exceed int range");
-    exit(1);
-  }
   double** work = (double**) malloc2d(2+na, nmass);
   for (int node=0; node<nmass; node++) {
     work[0][node] = exp(lnm[node]);
@@ -1590,9 +1593,15 @@ void cluster_nonlimber_cov(
   // the cluster setup:
   // initialized bins, no cluster magnification (the forecast's cluster
   // fields carry none) and a snapshot without the alignment window.
-  const int intervals = nchi-1;
+  if (NULL == radial || radial->nnode < 1) {
+    log_fatal("cluster_nonlimber_cov needs a nonempty radial snapshot");
+    exit(1);
+  }
+  const int intervals = nchi > 0 ? nchi-1 : 0;
   if (lmax < 2
+      || lmax > INT_MAX-16
       || intervals < 64
+      || intervals > INT_MAX/4
       || 0 != (intervals & (intervals-1))
       || !isfinite(chi_min)
       || chi_min <= 0.0

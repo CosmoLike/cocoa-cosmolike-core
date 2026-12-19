@@ -316,8 +316,13 @@ py::dict covariance_cluster_spectra_cpp(
       std::uint64_t(ncluster)*nbase, "cluster cross pairs");
   const int npair = checked_count_cov(
       std::uint64_t(ncross)
-          +std::uint64_t(ncluster)*(ncluster+1)/2,
+          +std::uint64_t(ncluster)*(std::uint64_t(ncluster)+1)/2,
       "cluster pairs");
+  if (npair == INT_MAX) {
+    critical("{}: cluster pair count exceeds C loop range",
+      "covariance_cluster_spectra_cpp");
+    exit(1);
+  }
   arma::Cube<double> cross(nell, ncluster, nbase);
   arma::Cube<double> auto_spectra(nell, ncluster, ncluster);
   double** base_c = (double**) malloc2d(nbase, nnode);
@@ -453,7 +458,9 @@ py::dict covariance_cluster_nonlimber_cpp(
   // The correction starts at ell = 2, and FFTLog needs a power-of-two
   // number of log-distance intervals, nchi-1 = 2^n >= 64.
   if (nonlimber_lmax < 2
+      || nonlimber_lmax > INT_MAX-16
       || nonlimber_nchi < 65
+      || nonlimber_nchi-1 > INT_MAX/4
       || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
       || !std::isfinite(nonlimber_chi_min)
       || nonlimber_chi_min <= 0.0) {

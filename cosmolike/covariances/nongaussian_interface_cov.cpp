@@ -409,7 +409,8 @@ static cov_array covariance_power(
 
   // request() describes k's buffer; its shape vector gives output the
   // same dimensions in a new C-order array.
-  const int nvalue = checked_count_cov(k.size(), "k values");
+  const int nvalue = 1 == k.ndim()
+      ? checked_count_cov(k.size(), "k values") : 0;
   const int nrow = 2 == k.ndim()
       ? checked_count_cov(k.shape(0), "k rows") : 0;
   const int ncol = 2 == k.ndim()

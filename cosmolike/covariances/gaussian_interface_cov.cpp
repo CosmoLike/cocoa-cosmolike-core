@@ -911,44 +911,33 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
          const int ell_min, const double area_sr,
          const py::object& raw_pair_area_sr2,
          const py::object& b_spectra) {
-  const auto spectra = original_array_cov<double>(raw_spectra);
-  const auto noise = original_array_cov<double>(raw_noise);
-  const auto rows = original_array_cov<int>(raw_rows);
-  const auto operators = original_array_cov<double>(raw_operators);
-  const auto pair_area_sr2 = original_array_cov<double>(raw_pair_area_sr2);
-  storage_cov(spectra, "spectra");
-  storage_cov(noise, "noise");
-  storage_cov(rows, "rows");
-  storage_cov(operators, "operators");
-  storage_cov(pair_area_sr2, "pair_area_sr2");
+        const auto spectra = original_array_cov<double>(raw_spectra);
+        const auto noise = original_array_cov<double>(raw_noise);
+        const auto rows = original_array_cov<int>(raw_rows);
+        const auto operators = original_array_cov<double>(raw_operators);
+        const auto pair_area_sr2 = original_array_cov<double>(raw_pair_area_sr2);
+        storage_cov(spectra, "spectra");
+        storage_cov(noise, "noise");
+        storage_cov(rows, "rows");
+        storage_cov(operators, "operators");
+        storage_cov(pair_area_sr2, "pair_area_sr2");
 
-        // Borrow a supplied BB spectrum without copying or casting it.
-        // cov_array::check_ is the noconvert() test: an existing float64
-        // NumPy array in C order. pybind11 turns the thrown py::type_error
-        // into a Python TypeError.
-        if (!b_spectra.is_none()
-            && !cov_array::check_(b_spectra)) {
+        if (!b_spectra.is_none() && !cov_array::check_(b_spectra)) {
           throw py::type_error(
-            "b_spectra must be None or a C-contiguous float64 array");
+              "b_spectra must be None or a C-contiguous float64 array");
         }
-        // None is the only way to omit B: gaussian_matrix_cpp reads an
-        // empty array as absent, so a supplied empty array would drop the
-        // B term without notice.
-        if (!b_spectra.is_none()) {
-          const cov_array b_array = py::cast<cov_array>(b_spectra);
-          if (0 == b_array.size()) {
-            critical("{}: b_spectra cannot be empty", "gaussian_matrix");
-            exit(1);
-          }
-        }
-        // reinterpret_borrow views the checked object as a cov_array and
-        // adds a reference, with no test or copy. cov_array(0) is an empty
-        // 1D array, which gaussian_matrix_cpp reads as no B modes.
+        // Borrow the original object so storage_cov can see a NumPy mask
+        // before an empty array can be interpreted as omitted B modes.
+        // cov_array(0) represents the only supported omission, None.
         const cov_array bb = b_spectra.is_none()
             ? cov_array(0)
             : py::reinterpret_borrow<cov_array>(b_spectra);
         if (!b_spectra.is_none()) {
           storage_cov(bb, "b_spectra");
+          if (0 == bb.size()) {
+            critical("{}: b_spectra cannot be empty", "gaussian_matrix");
+            exit(1);
+          }
         }
         return gaussian_matrix_cpp(spectra, noise, rows, operators, ell_min,
                                    area_sr, pair_area_sr2, true, bb);

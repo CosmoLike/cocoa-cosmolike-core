@@ -552,7 +552,7 @@ void halo_moments_cov(
   #endif
 
   const int nprofile = (int) profile_count; // independent rows
-  const int nchunk = (threads+nprofile-1)/nprofile; // chunks per profile row
+  const int nchunk = 1+(threads-1)/nprofile; // chunks per profile row
 
   // For example, two profile rows and eight workers give four chunks
   // per row: all eight workers can evaluate different masses. With at
@@ -2045,8 +2045,9 @@ void ssc_mask_variance_cov(
   if (nnode < 1
       || nmask < 1
       || !isfinite(area_sr)
-      || area_sr <= 0.0) {
-    log_fatal("ssc_mask_variance_cov needs positive sizes and mask area");
+      || area_sr <= 0.0
+      || area_sr > 4.0*M_PI) {
+    log_fatal("ssc_mask_variance_cov needs positive sizes and 0 < area <= 4 pi");
     exit(1);
   }
   // The monopole checks the mask convention before any background sum.

@@ -2207,9 +2207,11 @@ void nonlimber_spectra_cov(
   //     the old nodes, the FFT length 4*intervals has only the factor 2,
   //     and the reciprocal extension intervals/4 is a whole number of
   //     samples.
-  const int intervals = nchi-1;
+  const int intervals = nchi > 0 ? nchi-1 : 0;
   if (lmax < 2
+      || lmax > INT_MAX-16
       || intervals < 64
+      || intervals > INT_MAX/4
       || 0 != (intervals & (intervals-1))
       || !isfinite(chi_min)
       || chi_min <= 0.0
@@ -2315,7 +2317,7 @@ void nonlimber_pairs_cov(
     double* const* matched                // matched-Limber triangular rows
   )
 {
-  const int intervals = nchi-1;
+  const int intervals = nchi > 0 ? nchi-1 : 0;
   if (logarithmic->nnode != nchi
       || logarithmic->nlens != radial->nlens
       || logarithmic->nsource != radial->nsource) {
@@ -2930,10 +2932,12 @@ void apply_svd_gg_cov(
 {
   const int nlens = radial->nlens;
   const int nfield = nlens+radial->nsource;
-  const int intervals = nchi-1;
+  const int intervals = nchi > 0 ? nchi-1 : 0;
   if (rank < 1
       || rank > 16
       || lmax < 2
+      || lmax > INT_MAX-16
+      || intervals > INT_MAX/4
       || nlens < 1
       || intervals < 64
       || 0 != (intervals & (intervals-1))
@@ -3510,6 +3514,12 @@ void fftlog_execute_cov(
   // Distributing frequencies as well as parity lets the table use the
   // whole team: 2*nfreq tasks, whatever the field count. Workers store
   // disjoint kernels; no Fourier sum is split among them.
+  int* gamma_status = malloc(2*(size_t) nfreq*sizeof(int));
+  if (NULL == gamma_status) {
+    log_fatal("fftlog_execute_cov cannot allocate gamma status rows");
+    exit(1);
+  }
+  gsl_error_handler_t* previous_handler = gsl_set_error_handler_off();
   #pragma omp parallel for collapse(2) schedule(static)
   for (int parity=0; parity<2; parity++) {
     for (int node=0; node<nfreq; node++) {
@@ -3526,10 +3536,17 @@ void fftlog_execute_cov(
       gsl_sf_result numerator_phase; // gamma phase in radians
       gsl_sf_result denominator;     // logarithmic gamma amplitude
       gsl_sf_result denominator_phase; // gamma phase in radians
-      gsl_sf_lngamma_complex_e((first+parity+1.0)/2.0, eta/2.0,
+      const int numerator_status = gsl_sf_lngamma_complex_e(
+          (first+parity+1.0)/2.0, eta/2.0,
           &numerator, &numerator_phase);
-      gsl_sf_lngamma_complex_e((first+parity+2.0)/2.0, -eta/2.0,
+      const int denominator_status = gsl_sf_lngamma_complex_e(
+          (first+parity+2.0)/2.0, -eta/2.0,
           &denominator, &denominator_phase);
+      gamma_status[(size_t) parity*nfreq+node] =
+          GSL_SUCCESS != numerator_status ? numerator_status : denominator_status;
+      if (GSL_SUCCESS != gamma_status[(size_t) parity*nfreq+node]) {
+        continue;
+      }
 
       // M_l(s) = sqrt(pi) 2^(s-2) Gamma((l+s)/2)/Gamma((l+3-s)/2), with
       // 2^(s-2) = (1/2) exp(i eta ln 2): sqrt(pi)/2 is the real prefactor,
@@ -3549,6 +3566,16 @@ void fftlog_execute_cov(
       }
     }
   }
+  gsl_set_error_handler(previous_handler);
+  for (size_t task=0; task<2*(size_t) nfreq; task++) {
+    if (GSL_SUCCESS != gamma_status[task]) {
+      log_fatal("fftlog_execute_cov gamma seed failed at parity %zu, "
+                "frequency %zu: %s", task/nfreq, task%nfreq,
+                gsl_strerror(gamma_status[task]));
+      exit(1);
+    }
+  }
+  free(gamma_status);
 
   // The reciprocal grid of each multipole. FFTLog's output has the same
   // logarithmic step as its input: k_q = k0*exp((q-extra)*dlnchi). Node

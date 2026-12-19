@@ -241,7 +241,9 @@ static py::dict covariance_limber_spectra(
   // m&(m-1) is zero exactly when m is a power of two.
   if (nonlimber_lmax < 0
       || 1 == nonlimber_lmax
+      || nonlimber_lmax > INT_MAX-16
       || nonlimber_nchi < 65
+      || nonlimber_nchi-1 > INT_MAX/4
       || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
       || !std::isfinite(nonlimber_chi_min)
       || nonlimber_chi_min <= 0.0) {

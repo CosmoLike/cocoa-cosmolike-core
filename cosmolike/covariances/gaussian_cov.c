@@ -748,9 +748,67 @@ void gaussian_matrix_cov(
   if (nell < 1
       || nfield < 1
       || nobs < 1
-      || nbin < 1) {
-    log_fatal("gaussian_matrix_cov needs positive axis lengths");
+      || nbin < 1
+      || ell_min < 0
+      || !isfinite(area_sr)
+      || area_sr <= 0.0
+      || area_sr > 4.0*M_PI
+      || (realspace != 0 && realspace != 1)
+      || NULL == rows || NULL == spectra || NULL == noise
+      || NULL == kernels || NULL == output
+      || (realspace && NULL == pair_area)
+      || (uint64_t) nfield*nfield > INT_MAX
+      || (uint64_t) nobs*nbin > INT_MAX
+      || nobs > INT_MAX/3
+      || nbin > INT_MAX/4) {
+    log_fatal("gaussian_matrix_cov needs valid axes, area and input arrays");
     exit(1);
+  }
+  // Any rejection in the Wick or exact-pair-noise helpers must happen
+  // before the outer OpenMP team. The signal and operator values retain
+  // their signed inputs and established summation order.
+  for (int field=0; field<nfield; field++) {
+    if (!isfinite(noise[field]) || noise[field] < 0.0) {
+      log_fatal("gaussian_matrix_cov needs finite nonnegative noise");
+      exit(1);
+    }
+  }
+  for (int pair=0; pair<nfield*nfield; pair++) {
+    if (NULL == spectra[pair]
+        || (NULL != b_spectra && NULL == b_spectra[pair])) {
+      log_fatal("gaussian_matrix_cov needs populated spectrum rows");
+      exit(1);
+    }
+  }
+  const int noperator = realspace ? 4*nbin : nbin;
+  for (int row=0; row<noperator; row++) {
+    if (NULL == kernels[row]) {
+      log_fatal("gaussian_matrix_cov needs populated operator rows");
+      exit(1);
+    }
+  }
+  for (int row=0; row<nobs; row++) {
+    const int probe = rows[3*row];
+    const int first = rows[3*row+1];
+    const int second = rows[3*row+2];
+    if ((realspace && (probe < XI_PLUS_COV || probe > W_THETA_COV))
+        || first < 0 || first >= nfield
+        || second < 0 || second >= nfield) {
+      log_fatal("gaussian_matrix_cov has an invalid probe or field ID");
+      exit(1);
+    }
+  }
+  for (int bin=0; bin<nbin; bin++) {
+    if (realspace && (!isfinite(pair_area[bin]) || pair_area[bin] <= 0.0)) {
+      log_fatal("gaussian_matrix_cov needs positive finite pair areas");
+      exit(1);
+    }
+  }
+  for (int row=0; row<nobs*nbin; row++) {
+    if (NULL == output[row]) {
+      log_fatal("gaussian_matrix_cov needs populated output rows");
+      exit(1);
+    }
   }
 
   // --- 1. ENUMERATE DISTINCT OBSERVABLE BLOCKS ---
@@ -759,7 +817,7 @@ void gaussian_matrix_cov(
   // computed. The flat list holds (first, second) in tasks[2*task] and
   // tasks[2*task+1]. A flat triangle gives each worker similar numbers of
   // blocks; a loop over triangular rows would be unbalanced.
-  if ((size_t) nobs*((size_t) nobs+1)/2 > INT_MAX) {
+  if ((size_t) nobs*((size_t) nobs+1)/2 > INT_MAX/2) {
     log_fatal("Gaussian covariance: observable pair count exceeds int range");
     exit(1);
   }
@@ -1009,9 +1067,25 @@ void connected_matrix_cov(
 {
   if (nobs < 1
       || nbin < 1
-      || nnode < 1) {
-    log_fatal("connected_matrix_cov needs positive axis lengths");
+      || nnode < 1
+      || NULL == probes || NULL == pair_window || NULL == projected
+      || NULL == measure || NULL == output
+      || (uint64_t) nobs*nbin > INT_MAX
+      || nobs > INT_MAX/4) {
+    log_fatal("connected_matrix_cov needs valid axes and input arrays");
     exit(1);
+  }
+  for (int row=0; row<nobs; row++) {
+    if (NULL == pair_window[row]) {
+      log_fatal("connected_matrix_cov needs populated pair windows");
+      exit(1);
+    }
+  }
+  for (int row=0; row<nobs*nbin; row++) {
+    if (NULL == output[row]) {
+      log_fatal("connected_matrix_cov needs populated output rows");
+      exit(1);
+    }
   }
 
   // --- 1. GROUP CATALOG PAIRS BY THEIR MEASUREMENT OPERATOR ---
@@ -1073,6 +1147,12 @@ void connected_matrix_cov(
       for (int first=0; first<nbin; first++) {
         const int start = left == right ? first : 0; // first distinct bin
         for (int second=start; second<nbin; second++) {
+          const int first_index = left*nbin+first;
+          const int second_index = right*nbin+second;
+          if (NULL == projected[first_index*(4*nbin)+second_index]) {
+            log_fatal("connected_matrix_cov needs populated matter rows");
+            exit(1);
+          }
           tasks[4*ntask] = left;
           tasks[4*ntask+1] = right;
           tasks[4*ntask+2] = first;

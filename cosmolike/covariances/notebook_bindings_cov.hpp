@@ -126,9 +126,18 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
     }
     const py::object lower = py::int_(INT_MIN);
     const py::object upper = py::int_(INT_MAX);
-    for (const py::handle value : input.attr("flat")) {
-      if (1 == PyObject_RichCompareBool(value.ptr(), lower.ptr(), Py_LT)
-          || 1 == PyObject_RichCompareBool(value.ptr(), upper.ptr(), Py_GT)) {
+    for (const py::handle element : input.attr("flat")) {
+      const int below = PyObject_RichCompareBool(
+          element.ptr(), lower.ptr(), Py_LT);
+      if (below < 0) {
+        throw py::error_already_set();
+      }
+      const int above = PyObject_RichCompareBool(
+          element.ptr(), upper.ptr(), Py_GT);
+      if (above < 0) {
+        throw py::error_already_set();
+      }
+      if (below || above) {
         spdlog::critical("notebook_input_cov: integer index exceeds int32 range");
         std::exit(1);
       }
