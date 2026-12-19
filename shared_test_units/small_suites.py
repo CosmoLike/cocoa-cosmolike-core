@@ -806,6 +806,56 @@ def check_fiducial_likelihood_matches_its_vector(likelihood, u):
     )
 
 
+def check_cb_power_option(u, example):
+    """Compare a frozen optical prediction with and without the cold table.
+
+    Arguments:
+      u = the project's test utilities, including its frozen model builder.
+      example = key of an optical example without halo terms.
+
+    Returns:
+      None. The checks compare every row of the masked prediction, its log
+      likelihood and the massive-neutrino density at the same point.
+    """
+    u.require_cocoa_environment()
+    u.verify_frozen()
+    name = u.EXAMPLES[example]["likelihood"]
+    predictions = []
+
+    for omit in (False, True):
+        info = u.load_frozen_info(example, tatt=False)
+        settings = info["likelihood"][name]
+        settings["print_datavector"] = False
+        if omit:
+            settings["skip_unused_cb_power"] = True
+
+        with u.make_model(info) as model:
+            like = model.likelihood[name]
+            pairs = like.get_requirements()["Pk_interpolator"]["vars_pairs"]
+            assert ("delta_tot", "delta_tot") in pairs
+            assert (("delta_nonu", "delta_nonu") in pairs) == (not omit)
+
+            point = u.build_point(model, example, tatt=False)
+            result = model.logposterior(point, cached=False)
+            assert np.isfinite(result.loglike)
+
+            # Cobaya converts the sampled coordinates into likelihood inputs.
+            ordered = model.parameterization.check_sampled(point)
+            inputs = model.parameterization.to_input(sampled_params_values=ordered)
+            vector = np.asarray(like.get_datavector(**inputs), dtype=np.float64)
+            assert vector.size > 0 and np.all(np.isfinite(vector))
+
+            # The optional spectrum is independent of Omega_nu h^2. It
+            # must vanish from the transfer without losing this density.
+            h = like.provider.get_param("H0") / 100.0
+            density, cold = like.get_neutrino_inputs(lnPL=np.empty(0), h=h)
+            nodes = len(like.z_interp_2D) * len(like.log10k_interp_2D)
+            assert cold.size == (0 if omit else nodes)
+            predictions.append((vector.tobytes(), float(result.loglike), density))
+
+    assert predictions[0] == predictions[1]
+
+
 # Cluster counts, correlations and lensing have one native implementation
 # for the surveys that enable them. Check the measurement and the numerical
 # kernels separately so a bad mask cannot hide a projection error.
