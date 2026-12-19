@@ -1018,7 +1018,8 @@ class transform_owner_3pcf {
       for (int i=0; i<this->ntheta_; i++) {
         for (int j=0; j<this->ntheta_; j++) {
           if (!keep[i] || !keep[j]) {
-            const size_t offset = f*triangles+(static_cast<size_t>(i)*this->ntheta_+j)*this->nphi_;
+            const size_t pair = static_cast<size_t>(i)*this->ntheta_ + j;
+            const size_t offset = f*triangles + pair*this->nphi_;
             std::fill_n(aperture_real.data()+offset, this->nphi_, 0.0);
             std::fill_n(aperture_imag.data()+offset, this->nphi_, 0.0);
           }
@@ -1112,7 +1113,8 @@ class transform_owner_3pcf {
       for (int row=0; row<nrow; row++) {
         double factor = 1.0;
         for (int leg=0; leg<3; leg++) {
-          const int source = this->aperture_bins_[static_cast<size_t>(row)*3+leg];
+          const size_t index = static_cast<size_t>(row)*3 + leg;
+          const int source = this->aperture_bins_[index];
           if (source >= shear.size()) {
             throw py::value_error("Calibration omits an aperture source bin.");
           }

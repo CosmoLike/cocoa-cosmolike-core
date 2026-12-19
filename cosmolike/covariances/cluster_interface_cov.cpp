@@ -1113,7 +1113,8 @@ Model:
             "covariance_cluster_nonlimber");
           exit(1);
         }
-        require_scale_edges_cov(a_edges.data(), a_edges.size(), limits.a_min, "covariance_cluster_nonlimber");
+        require_scale_edges_cov(a_edges.data(), a_edges.size(), limits.a_min,
+          "covariance_cluster_nonlimber");
 
         // The correction starts at ell = 2, and FFTLog needs a power-of-two
         // number of log-distance intervals, nchi-1 = 2^n >= 64.
@@ -1160,9 +1161,12 @@ Model:
             radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
                               nwindow, 0), &free_radial_cov);
         // Counts formed in 64 bits must fit an int (checked_count_cov).
-        const int ncount = checked_count_cov(std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
-        const int nfield = checked_count_cov(std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
-        const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
+        const int ncount = checked_count_cov(
+          std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
+        const int nfield = checked_count_cov(
+          std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
+        const int npair = checked_count_cov(
+          std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
         const int nell = nonlimber_lmax-1;
         cluster_cov_array triangular({npair, nell});
         std::vector<double*> rows(npair);

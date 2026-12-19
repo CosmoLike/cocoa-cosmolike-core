@@ -275,10 +275,12 @@ int check_LF(void)
   const double M_lim = M_abs(survey.m_lim, a);
 
   const double Mstar_all =
-    LF_coefficients[LF_ALL][LF_M_STAR] - (LF_coefficients[LF_ALL][LF_Q_INDEX] + LF_Q)*(1./a-1. - 0.1);
+    LF_coefficients[LF_ALL][LF_M_STAR]
+      - (LF_coefficients[LF_ALL][LF_Q_INDEX] + LF_Q)*(1./a-1. - 0.1);
 
   const double Mstar_red =
-    LF_coefficients[LF_RED][LF_M_STAR] - (LF_coefficients[LF_RED][LF_Q_INDEX] + LF_red_Q)*(1./a-1. - 0.1);
+    LF_coefficients[LF_RED][LF_M_STAR]
+      - (LF_coefficients[LF_RED][LF_Q_INDEX] + LF_red_Q)*(1./a-1. - 0.1);
 
   if (a < 1. && (M_lim < Mstar_all || M_lim < Mstar_red)) {
     return 1;

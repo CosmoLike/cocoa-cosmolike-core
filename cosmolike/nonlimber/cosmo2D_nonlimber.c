@@ -394,6 +394,153 @@ static gamma_history* gamma_slot(
   return h;
 }
 
+// Lanczos approximation to lnGamma, the standard g = 7, n = 9
+// coefficient set: with t = a + 6.5, i.e. t = (a-1) + g + 1/2,
+//
+//   lnGamma(a) = ln sqrt(2 pi) + (a - 1/2)*ln(t) - t
+//                + ln[ pfac[0] + sum_{w=1..8} pfac[w]/((a-1) + w) ]
+//
+// For Re(a) < 1/2, reflect the argument into the right half-plane.
+// lnGamma(a) = ln(pi) - ln(sin(pi*a)) - lnGamma(1-a).
+// At argument 1-a, (a-1) becomes -a and t becomes -a + 7.5.
+// The caller computes clogpi = ln(pi) and ln2pio2 = ln(sqrt(2 pi)) once.
+static inline double complex lanczos_lngamma(
+    const double complex a,
+    const double complex clogpi,
+    const double ln2pio2
+  )
+{
+  static const double pfac[] = {
+    0.99999999999980993227684700473478,
+    676.520368121885098567009190444019,
+    -1259.13921672240287047156078755283,
+    771.3234287776530788486528258894,
+    -176.61502916214059906584551354,
+    12.507343278686904814458936853,
+    -0.13857109526572011689554707,
+    9.984369578019570859563e-6,
+    1.50563273514931155834e-7
+  };
+  if (creal(a) < 0.5) {
+    double complex tmp = pfac[0];
+    for (int w=1; w<9; w++) {
+      tmp += pfac[w] / ((-a) + w);
+    }
+    const double complex t = (-a) + 7.5;
+    return clogpi - clog(csin(M_PI*a)) -
+      (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
+  }
+  else {
+    double complex tmp = pfac[0];
+    for (int w=1; w<9; w++) {
+      tmp += pfac[w] / ((a-1) + w);
+    }
+    const double complex t = (a-1) + 7.5;
+    return ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
+  }
+}
+
+// Ordinary and low-rank transforms use the same spherical Bessel kernel.
+// Compute the first even and odd multipoles in [ks, ke) directly at each
+// frequency eta[q]. The remaining rows follow by stepping two multipoles
+// at a time. Each OpenMP worker owns a frequency during that recurrence.
+static void fill_gamma_kernel(
+    double complex** gl_j,
+    const config* cfg_j,
+    const double* eta,
+    const int fft_size,
+    const int ks,
+    const int ke,
+    const double ln2,
+    const double complex clogpi,
+    const double ln2pio2
+  )
+{
+  const double nu = cfg_j->nu;
+  const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
+  switch (cfg_j->derivative)
+  {
+    case 0:
+    {
+
+      #pragma omp parallel for collapse(2) schedule(static)
+      for (int k=ks; k<ks2; k++) {
+        for (int q=0; q<fft_size/2+1; q++)
+        {
+          const double complex z = nu + I*eta[q];
+          const double complex part1 = lanczos_lngamma(
+            0.5*(k + z), clogpi, ln2pio2);
+          const double complex part2 = lanczos_lngamma(
+            0.5*(3 + k - z), clogpi, ln2pio2);
+          gl_j[k-ks][q] = cexp(z*ln2 + part1 - part2);
+        }
+      }
+      #pragma omp parallel for schedule(static)
+      for (int q = 0; q < fft_size/2+1; q++) {
+        const double complex z = nu + I * eta[q];
+        for (int k=ks+2; k < ke; k++) {
+          gl_j[k-ks][q] = gl_j[k-ks-2][q] * (k-2+z) / (k + 1 - z);
+        }
+      }
+      break;
+    }
+    case 1:
+    {
+      #pragma omp parallel for collapse(2) schedule(static)
+      for (int k = ks; k < ks2; k++) {
+        for (int q=0; q<fft_size/2+1; q++) {
+          const double complex z = nu + I*eta[q];
+          const double complex part1 = lanczos_lngamma(
+            0.5*(k + z - 1.), clogpi, ln2pio2);
+          const double complex part2 = lanczos_lngamma(
+            0.5*(4 + k - z), clogpi, ln2pio2);
+          gl_j[k-ks][q] = -(z-1)*cexp((z-1)*ln2 + part1 - part2);
+        }
+      }
+      // the case-0 kernel with z -> z-1, so Gamma(a+1) = a*Gamma(a)
+      // gives gl[k]/gl[k-2] = (k-3+z)/(k+2-z)
+      #pragma omp parallel for schedule(static)
+      for (int q = 0; q < fft_size/2+1; q++) {
+        for (int k = ks + 2; k < ke; k++) {
+          const double complex z = nu + I * eta[q];
+          gl_j[k-ks][q] = gl_j[k-ks-2][q] * (k - 3 + z) / (k + 2 - z);
+        }
+      }
+      break;
+    }
+    case 2:
+    {
+      #pragma omp parallel for collapse(2) schedule(static)
+      for (int k=ks; k<ks2; k++) {
+        for (int q=0; q<fft_size/2+1; q++) {
+          const double complex z = nu + I*eta[q];
+          const double complex part1 = lanczos_lngamma(
+            0.5*(k + z - 2), clogpi, ln2pio2);
+          const double complex part2 = lanczos_lngamma(
+            0.5*(5 + k - z), clogpi, ln2pio2);
+          gl_j[k-ks][q] = (z-1)*(z-2)*cexp((z-2)*ln2+part1-part2);
+        }
+      }
+      // the case-0 kernel with z -> z-2, so Gamma(a+1) = a*Gamma(a)
+      // gives gl[k]/gl[k-2] = (k-4+z)/(k+3-z)
+      #pragma omp parallel for schedule(static)
+      for (int q = 0; q < fft_size/2+1; q++) {
+        for (int k = ks + 2; k < ke; k++) {
+          const double complex z = nu + I * eta[q];
+          gl_j[k-ks][q] = gl_j[k-ks-2][q] * (k - 4 + z) / (k + 3 - z);
+        }
+      }
+      break;
+    }
+    default:
+    {
+      log_fatal("unsupported derivative = %d", cfg_j->derivative);
+      exit(1);
+    }
+  }
+}
+
+
 // ---------------------------------------------------------------------------
 // Non-Limber projection via FFTLog: Phase 2 (ell-dependent inverse
 // transform). Shared by C_cl_tomo (gg) and C_gs_tomo (gs).
@@ -517,24 +664,6 @@ void cfftlog_ells_p2(
   static double complex*** gl = NULL;
   static fftw_plan* planb = NULL;
   static double* base_j = NULL;
-  // Lanczos approximation to lnGamma, the standard g = 7, n = 9
-  // coefficient set: with t = a + 6.5, i.e. t = (a-1) + g + 1/2,
-  //
-  //   lnGamma(a) = ln sqrt(2 pi) + (a - 1/2)*ln(t) - t
-  //                + ln[ pfac[0] + sum_{w=1..8} pfac[w]/((a-1) + w) ]
-  //
-  // accurate to ~1e-15 for Re(a) >= 1/2; arguments left of that strip
-  // go through the reflection formula instead (see the branch pair in
-  // the cases below).
-  static double pfac[] = {0.99999999999980993227684700473478,
-                           676.520368121885098567009190444019,
-                          -1259.13921672240287047156078755283,
-                           771.3234287776530788486528258894,
-                          -176.61502916214059906584551354,
-                           12.507343278686904814458936853,
-                          -0.13857109526572011689554707,
-                           9.984369578019570859563e-6,
-                           1.50563273514931155834e-7};
 
   if (SIZE1 < 1 || SIZE2 < 1) {
     log_fatal("SIZE1 and SIZE2 must be >= 1"); exit(1);
@@ -663,190 +792,8 @@ void cfftlog_ells_p2(
       }
       continue;
     }
-    const double nu = cfg[j].nu;
-    switch(cfg[j].derivative)
-    {
-      case 0:
-      {
-        const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
-
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int k=ks; k<ks2; k++) {
-          for(int q=0; q<N[j][2]/2+1; q++)
-          {
-            const double complex z = nu + I*eta_m[j][q];
-            double complex part1; // lnGamma((k+z)/2)
-            {
-              const double complex a = 0.5*(k + z);
-              // Re(a) < 1/2: reflection Gamma(a)*Gamma(1-a) =
-              // pi/sin(pi a) in log form,
-              //   lnGamma(a) = ln(pi) - ln(sin(pi a)) - lnGamma(1-a),
-              // with lnGamma(1-a) from the direct Lanczos expression
-              // below at argument 1-a (so (a-1) -> -a, t = -a + 7.5).
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part1 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              // Re(a) >= 1/2: direct Lanczos,
-              //   lnGamma(a) = ln sqrt(2 pi) + (a-1/2)*ln(t) - t
-              //                + ln(series), t = (a-1) + 7.5
-              // (coefficients at pfac; every part1/part2 pair in the
-              // cases below repeats these two branches).
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part1 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            double complex part2; // lnGamma((3+k-z)/2), same branches
-            {
-              const double complex a = 0.5*(3 + k - z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part2 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part2 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            gl[j][k-ks][q] = cexp(z*ln2 + part1 - part2);
-          }
-        }
-        #pragma omp parallel for schedule(static)
-        for (int q = 0; q < N[j][2]/2+1; q++) {
-          const double complex z = nu + I * eta_m[j][q];
-          for (int k=ks+2; k < ke; k++) {
-            gl[j][k-ks][q] = gl[j][k-ks-2][q] * (k-2+z) / (k + 1 - z);
-          }
-        }
-        break;
-      }
-      case 1:
-      {
-        const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int k = ks; k < ks2; k++) {
-          for(int q=0; q<N[j][2]/2+1; q++) {
-            const double complex z = nu + I*eta_m[j][q];
-            double complex part1;
-            {
-              const double complex a = 0.5*(k + z - 1.);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part1 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part1 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            double complex part2;
-            {
-              const double complex a = 0.5*(4 + k - z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part2 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part2 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            gl[j][k-ks][q] = -(z-1)*cexp((z-1)*ln2 + part1 - part2);
-          }
-        }
-        // the case-0 kernel with z -> z-1, so Gamma(a+1) = a*Gamma(a)
-        // gives gl[k]/gl[k-2] = (k-3+z)/(k+2-z)
-        #pragma omp parallel for schedule(static)
-        for (int q = 0; q < N[j][2]/2+1; q++) {
-          for (int k = ks + 2; k < ke; k++) {
-            const double complex z = nu + I * eta_m[j][q];
-            gl[j][k-ks][q] = gl[j][k-ks-2][q] * (k - 3 + z) / (k + 2 - z);
-          }
-        }
-        break;
-      }
-      case 2:
-      {
-        const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int k=ks; k<ks2; k++) {
-          for(int q=0; q<N[j][2]/2+1; q++) {
-            const double complex z = nu + I*eta_m[j][q];
-            double complex part1;
-            {
-              const double complex a = 0.5*(k + z - 2);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part1 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part1 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            double complex part2;
-            {
-              const double complex a = 0.5*(5 + k - z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part2 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part2 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            gl[j][k-ks][q] = (z-1)*(z-2)*cexp((z-2)*ln2+part1-part2);
-          }
-        }
-        // the case-0 kernel with z -> z-2, so Gamma(a+1) = a*Gamma(a)
-        // gives gl[k]/gl[k-2] = (k-4+z)/(k+3-z)
-        #pragma omp parallel for schedule(static)
-        for (int q = 0; q < N[j][2]/2+1; q++) {
-          for (int k = ks + 2; k < ke; k++) {
-            const double complex z = nu + I * eta_m[j][q];
-            gl[j][k-ks][q] = gl[j][k-ks-2][q] * (k - 4 + z) / (k + 3 - z);
-          }
-        }
-        break;
-      }
-      default:
-      {
-        log_fatal("unsupported derivative = %d", cfg[j].derivative);
-        exit(1);
-      }
-    }
+    fill_gamma_kernel(gl[j], &cfg[j], eta_m[j], N[j][2], ks, ke,
+      ln2, clogpi, ln2pio2);
     if (NULL != h) {
       // Different recurrence origins are not interchangeable.
       for (int m=0; m<ke; m++) {
@@ -1137,15 +1084,6 @@ void cfftlog_ells_p2_lowrank(
   static double complex*** gl = NULL;
   static fftw_plan* planb = NULL;
   static double* base_j = NULL;
-  static double pfac[] = {0.99999999999980993227684700473478,
-                           676.520368121885098567009190444019,
-                          -1259.13921672240287047156078755283,
-                           771.3234287776530788486528258894,
-                          -176.61502916214059906584551354,
-                           12.507343278686904814458936853,
-                          -0.13857109526572011689554707,
-                           9.984369578019570859563e-6,
-                           1.50563273514931155834e-7};
 
   if (SIZE1 < 1 || SIZE2 < 1) {
     log_fatal("SIZE1 and SIZE2 must be >= 1"); exit(1);
@@ -1241,176 +1179,8 @@ void cfftlog_ells_p2_lowrank(
   }
 
   for(int j=0; j<SIZE2; j++) {
-    const double nu = cfg[j].nu;
-    switch(cfg[j].derivative)
-    {
-      case 0:
-      {
-        const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
-
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int k=ks; k<ks2; k++) {
-          for(int q=0; q<N[j][2]/2+1; q++)
-          {
-            const double complex z = nu + I*eta_m[j][q];
-            double complex part1; // lnGamma((k+z)/2)
-            {
-              const double complex a = 0.5*(k + z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part1 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part1 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            double complex part2; // lnGamma((3+k-z)/2), same branches
-            {
-              const double complex a = 0.5*(3 + k - z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part2 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part2 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            gl[j][k-ks][q] = cexp(z*ln2 + part1 - part2);
-          }
-        }
-        #pragma omp parallel for schedule(static)
-        for (int q = 0; q < N[j][2]/2+1; q++) {
-          const double complex z = nu + I * eta_m[j][q];
-          for (int k=ks+2; k < ke; k++) {
-            gl[j][k-ks][q] = gl[j][k-ks-2][q] * (k-2+z) / (k + 1 - z);
-          }
-        }
-        break;
-      }
-      case 1:
-      {
-        const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int k = ks; k < ks2; k++) {
-          for(int q=0; q<N[j][2]/2+1; q++) {
-            const double complex z = nu + I*eta_m[j][q];
-            double complex part1;
-            {
-              const double complex a = 0.5*(k + z - 1.);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part1 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part1 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            double complex part2;
-            {
-              const double complex a = 0.5*(4 + k - z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part2 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part2 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            gl[j][k-ks][q] = -(z-1)*cexp((z-1)*ln2 + part1 - part2);
-          }
-        }
-        #pragma omp parallel for schedule(static)
-        for (int q = 0; q < N[j][2]/2+1; q++) {
-          for (int k = ks + 2; k < ke; k++) {
-            const double complex z = nu + I * eta_m[j][q];
-            gl[j][k-ks][q] = gl[j][k-ks-2][q] * (k - 3 + z) / (k + 2 - z);
-          }
-        }
-        break;
-      }
-      case 2:
-      {
-        const int ks2 = (ks + 2 < ke) ? ks + 2 : ke;
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int k=ks; k<ks2; k++) {
-          for(int q=0; q<N[j][2]/2+1; q++) {
-            const double complex z = nu + I*eta_m[j][q];
-            double complex part1;
-            {
-              const double complex a = 0.5*(k + z - 2);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part1 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part1 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            double complex part2;
-            {
-              const double complex a = 0.5*(5 + k - z);
-              if(creal(a) < 0.5) {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((-a) + w);
-                const double complex t = (-a) + 7.5;
-                part2 = clogpi - clog(csin(M_PI*a)) -
-                        (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
-              }
-              else {
-                double complex tmp = pfac[0];
-                for(int w=1; w<9; w++) tmp += pfac[w] / ((a-1) + w);
-                const double complex t = (a-1) + 7.5;
-                part2 = ln2pio2 + ((a-1) + 0.5)*clog(t) - t + clog(tmp);
-              }
-            }
-            gl[j][k-ks][q] = (z-1)*(z-2)*cexp((z-2)*ln2+part1-part2);
-          }
-        }
-        #pragma omp parallel for schedule(static)
-        for (int q = 0; q < N[j][2]/2+1; q++) {
-          for (int k = ks + 2; k < ke; k++) {
-            const double complex z = nu + I * eta_m[j][q];
-            gl[j][k-ks][q] = gl[j][k-ks-2][q] * (k - 4 + z) / (k + 3 - z);
-          }
-        }
-        break;
-      }
-      default:
-      {
-        log_fatal("unsupported derivative = %d", cfg[j].derivative);
-        exit(1);
-      }
-    }
+    fill_gamma_kernel(gl[j], &cfg[j], eta_m[j], N[j][2], ks, ke,
+      ln2, clogpi, ln2pio2);
   }
   double** x_pow_nu = (double**) malloc2d(SIZE2, Nx);
   #pragma omp parallel for collapse(2) schedule(static)

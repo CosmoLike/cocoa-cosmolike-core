@@ -1352,10 +1352,9 @@ static struct sigma_fields_cache {
 // at N/2; the even requirement is this implementation's convention, not
 // an FFTW limit.
 //
-// Algorithm:
-//   Start at the first even integer >= length. Divide out every factor
-//   of 2, then 3, 5 and 7. A remainder of 1 means all prime factors were
-//   in that list. Otherwise test the next even integer.
+// The shared next_even_fft_size_radix7 helper selects the first even
+// length with no prime factor above 7. This wrapper keeps the FFT length
+// within the int range used by the sigma^2 tables.
 //
 // Parameters:
 //   length - number of physical input samples; must be at least two
@@ -1374,27 +1373,12 @@ static int sigma2_fft_size(
     exit(1);
   }
 
-  if (length % 2 != 0) {
-    length++;
+  const long found = next_even_fft_size_radix7((long) length);
+  if (found > INT_MAX) {
+    log_fatal("sigma2_fft_size: no representable transform length");
+    exit(1);
   }
-  // Try successive even lengths without changing the spacing in lnk.
-  for (;;) {
-    int remaining = length;
-    const int primes[4] = {2, 3, 5, 7};
-    for (int prime=0; prime<4; prime++) {
-      while (remaining % primes[prime] == 0) {
-        remaining /= primes[prime];
-      }
-    }
-    if (remaining == 1) {
-      return length;
-    }
-    if (length > INT_MAX - 2) {
-      log_fatal("sigma2_fft_size: no representable transform length");
-      exit(1);
-    }
-    length += 2;
-  }
+  return (int) found;
 }
 
 

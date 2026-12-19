@@ -1499,14 +1499,14 @@ static std::vector<double> read_npy_packed_upper_cov(
   // fields and rest below are views: they point into the literals, shape
   // and compact, which all outlive the walk.
   const std::string shape = fmt::format("'shape':({},)", npacked);
-  std::array<std::string_view, 3> fields = {
+  const std::array<std::string_view, 3> fields = {
     "'descr':'<f8'", "'fortran_order':False", shape
   };
   // Walk the compact header: '{', then three fields separated by ',',
   // then '}' or ',}'. Each step drops one separator ('{' or ',') and
-  // matches the next text against the fields not yet seen; a matched
-  // field is emptied, so it cannot match a second time.
+  // matches a field that has not appeared yet.
   std::string_view rest(compact);
+  bool matched[3] = {false, false, false};
   bool valid = rest.starts_with("{");
   for (size_t i = 0; valid && i < fields.size(); ++i) {
     if (i > 0 && !rest.starts_with(",")) {
@@ -1515,10 +1515,10 @@ static std::vector<double> read_npy_packed_upper_cov(
     }
     rest.remove_prefix(1);
     valid = false;
-    for (auto& field : fields) {
-      if (!field.empty() && rest.starts_with(field)) {
-        rest.remove_prefix(field.size());
-        field = {};
+    for (size_t field_index = 0; field_index < fields.size(); ++field_index) {
+      if (!matched[field_index] && rest.starts_with(fields[field_index])) {
+        rest.remove_prefix(fields[field_index].size());
+        matched[field_index] = true;
         valid = true;
         break;
       }

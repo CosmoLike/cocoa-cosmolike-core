@@ -427,7 +427,8 @@ py::dict covariance_cluster_nonlimber_cpp(
 
   // Each consecutive pair of edges is one Gauss-Legendre panel in scale
   // factor, of positive width between the far boundary and a=1.
-  require_scale_edges_cov(a_edges.memptr(), a_edges.n_elem, limits.a_min, "covariance_cluster_nonlimber_cpp");
+  require_scale_edges_cov(a_edges.memptr(), a_edges.n_elem, limits.a_min,
+    "covariance_cluster_nonlimber_cpp");
 
   // radial_inputs_cov places nquad nodes in each panel, and that node
   // count must fit an int; nquad > 0 guards the division. Then only the
@@ -483,8 +484,10 @@ py::dict covariance_cluster_nonlimber_cpp(
 
   // Joint fields: lenses, clusters (redshift bin major), sources. The
   // counts are formed in 64 bits and must fit an int (checked_count_cov).
-  const int ncount = checked_count_cov(std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
-  const int nfield = checked_count_cov(std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
+  const int ncount = checked_count_cov(
+    std::uint64_t(cluster.zdist_nbin)*cluster.richness_nbin, "ncount");
+  const int nfield = checked_count_cov(
+    std::uint64_t(radial->nlens)+ncount+radial->nsource, "nfield");
   const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = nonlimber_lmax-1;
   arma::Col<double> ell(nell);

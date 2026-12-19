@@ -2175,7 +2175,8 @@ static double amax_lens_nz(const int ni)
 
   const double zmin =
     (redshift.clustering_zdist_z[RANGE_MIN][ni]
-      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
+      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
+      *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
   return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]), z_floor));
 }

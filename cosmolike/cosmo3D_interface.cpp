@@ -24,6 +24,23 @@ namespace cosmolike_interface
 // whose spacings agree to 1e-9 belong to one uniform segment.
 static constexpr double GRID_SEGMENT_TOLERANCE = 1e-9;
 
+// All three setters read the same axes and a flattened power table.
+// Each span borrows the caller's numbers until the validation returns.
+// Reject a nonfinite value before replacing any part of the installed grid.
+static bool power_grid_is_finite(
+    std::span<const double> log10k,
+    std::span<const double> redshifts,
+    std::span<const double> ln_power
+  )
+{
+  const auto is_finite = [](double value) {
+    return std::isfinite(value);
+  };
+  return std::all_of(log10k.begin(), log10k.end(), is_finite) &&
+    std::all_of(redshifts.begin(), redshifts.end(), is_finite) &&
+    std::all_of(ln_power.begin(), ln_power.end(), is_finite);
+}
+
 // ---------------------------------------------------------------------------
 // Select the matter power spectrum consumed downstream:
 // pdeltaparams.runmode = "linear" or "Halofit" (string parsed in cosmo3D.c).
@@ -491,14 +508,7 @@ void set_linear_power_spectrum(
     exit(1);
   }
 
-  const auto is_finite = [](double value) {
-    return std::isfinite(value);
-  };
-  const bool valid_grid =
-      std::all_of(io_log10k.begin(), io_log10k.end(), is_finite) &&
-      std::all_of(io_z.begin(), io_z.end(), is_finite);
-  if (!valid_grid ||
-      !std::all_of(io_lnP.begin(), io_lnP.end(), is_finite)) [[unlikely]] {
+  if (!power_grid_is_finite(io_log10k, io_z, io_lnP)) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -686,14 +696,7 @@ void set_linear_power_spectrum_cb(
     critical("{}: invalid power grid dimensions or data length", fname);
     exit(1);
   }
-  const auto is_finite = [](double value) {
-    return std::isfinite(value);
-  };
-  const bool valid_grid =
-      std::all_of(io_log10k.begin(), io_log10k.end(), is_finite) &&
-      std::all_of(io_z.begin(), io_z.end(), is_finite);
-  if (!valid_grid ||
-      !std::all_of(io_lnP.begin(), io_lnP.end(), is_finite)) [[unlikely]] {
+  if (!power_grid_is_finite(io_log10k, io_z, io_lnP)) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -813,14 +816,7 @@ void set_non_linear_power_spectrum(
     exit(1);
   }
 
-  const auto is_finite = [](double value) {
-    return std::isfinite(value);
-  };
-  const bool valid_grid =
-      std::all_of(io_log10k.begin(), io_log10k.end(), is_finite) &&
-      std::all_of(io_z.begin(), io_z.end(), is_finite);
-  if (!valid_grid ||
-      !std::all_of(io_lnP.begin(), io_lnP.end(), is_finite)) [[unlikely]] {
+  if (!power_grid_is_finite(io_log10k, io_z, io_lnP)) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }

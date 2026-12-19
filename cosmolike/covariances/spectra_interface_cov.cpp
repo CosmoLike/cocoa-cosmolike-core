@@ -218,7 +218,8 @@ static py::dict covariance_limber_spectra(
   // Each consecutive pair of edges is one Gauss-Legendre panel in scale
   // factor. Strictly increasing edges inside (0,1) give panels of positive
   // width between the far boundary and the observer at a=1.
-  require_scale_edges_cov(a_edges.data(), a_edges.size(), limits.a_min, "covariance_limber_spectra");
+  require_scale_edges_cov(a_edges.data(), a_edges.size(), limits.a_min,
+    "covariance_limber_spectra");
 
   // radial_inputs_cov places nquad nodes in each of the npanel panels,
   // and the node count npanel*nquad must fit an int; nquad > 0 guards
@@ -317,7 +318,8 @@ static py::dict covariance_limber_spectra(
 
   // The field and pair counts are formed in 64 bits and must fit an int
   // (checked_count_cov, covariances/dimensions_cov.hpp).
-  const int nfield = checked_count_cov(std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
+  const int nfield = checked_count_cov(
+    std::uint64_t(redshift.clustering_nbin)+redshift.shear_nbin, "nfield");
   const int npair = checked_count_cov(std::uint64_t(nfield)*(std::uint64_t(nfield)+1)/2, "npair");
   const int nell = checked_count_cov(ell.size(), "ell");
 

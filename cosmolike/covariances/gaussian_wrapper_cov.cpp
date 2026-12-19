@@ -321,7 +321,9 @@ arma::Cube<double> covariance_realspace_operator_cpp(
   }
   const arma::uword nbin = edges_rad.n_elem-1;
   arma::Cube<double> output(4, nbin, ell_max+1);
-  double** kernels = (double**) malloc2d(checked_count_cov(std::uint64_t(4)*nbin, "malloc2d"), ell_max+1);
+  double** kernels = (double**) malloc2d(
+    checked_count_cov(std::uint64_t(4)*nbin, "malloc2d"),
+    ell_max+1);
   realspace_operator_cov(nbin, edges_rad.memptr(), ell_max, nquad, kernels);
 
   // The C batch combines probe and angular bin into one row index.
@@ -701,7 +703,9 @@ static arma::Mat<double> gaussian_matrix_cpp(
   if (!b_spectra.is_empty()) {
     b_power = (double**) malloc2d(nfield2, nell);
   }
-  double** kernels = (double**) malloc2d(checked_count_cov(std::uint64_t(nprobe)*nbin, "malloc2d"), nell);
+  double** kernels = (double**) malloc2d(
+    checked_count_cov(std::uint64_t(nprobe)*nbin, "malloc2d"),
+    nell);
   double** result = (double**) malloc2d(ndata, ndata);
 
   // Row A*nfield+B of power holds C_AB at every multipole; the optional

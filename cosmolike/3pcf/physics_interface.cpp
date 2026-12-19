@@ -887,7 +887,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // overflow the C int fields.
   if (!baseline.empty()) {
     const char* names[5] = {"z", "logk", "logu", "v", "log_bispectrum"};
-    if (!(7 == baseline.size())) {
+    if (7 != baseline.size()) {
       spdlog::critical(
         "3pcf: baseline requires five arrays, boost and clamp");
       std::exit(1);
@@ -1235,35 +1235,33 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   // The notebook baseline dictionary repeats the production contract:
   // exactly the five arrays plus boost and clamp. The axis-count and
   // size checks run after these copies, inside physics_model_cpp_3pcf.
-  if (!baseline.empty()) {
-    const char* names[7] = {"z", "logk", "logu", "v", "log_bispectrum",
-      "boost", "clamp"};
-    if (!(7 == baseline.size())) {
+  const char* names[7] = {"z", "logk", "logu", "v", "log_bispectrum",
+    "boost", "clamp"};
+  if (7 != baseline.size()) {
+    spdlog::critical(
+      "3pcf: baseline requires five arrays, boost and clamp");
+    std::exit(1);
+  }
+  for (const char* name : names) {
+    if (!baseline.contains(name)) {
       spdlog::critical(
-        "3pcf: baseline requires five arrays, boost and clamp");
+        "3pcf: missing notebook baseline field");
       std::exit(1);
     }
-    for (const char* name : names) {
-      if (!(baseline.contains(name))) {
-        spdlog::critical(
-          "3pcf: missing notebook baseline field");
-        std::exit(1);
-      }
-    }
-
-    supplied.z = copy_column_physics(
-      py::cast<physics_notebook_array>(baseline["z"]));
-    supplied.logk = copy_column_physics(
-      py::cast<physics_notebook_array>(baseline["logk"]));
-    supplied.logu = copy_column_physics(
-      py::cast<physics_notebook_array>(baseline["logu"]));
-    supplied.v = copy_column_physics(
-      py::cast<physics_notebook_array>(baseline["v"]));
-    supplied.log_bispectrum = copy_column_physics(
-      py::cast<physics_notebook_array>(baseline["log_bispectrum"]));
-    supplied.boost = py::cast<int>(baseline["boost"]);
-    supplied.clamp = py::cast<int>(baseline["clamp"]);
   }
+
+  supplied.z = copy_column_physics(
+    py::cast<physics_notebook_array>(baseline["z"]));
+  supplied.logk = copy_column_physics(
+    py::cast<physics_notebook_array>(baseline["logk"]));
+  supplied.logu = copy_column_physics(
+    py::cast<physics_notebook_array>(baseline["logu"]));
+  supplied.v = copy_column_physics(
+    py::cast<physics_notebook_array>(baseline["v"]));
+  supplied.log_bispectrum = copy_column_physics(
+    py::cast<physics_notebook_array>(baseline["log_bispectrum"]));
+  supplied.boost = py::cast<int>(baseline["boost"]);
+  supplied.clamp = py::cast<int>(baseline["clamp"]);
 
   // The compatibility variance snapshots copy like every other
   // notebook column (model_physics_common defines them); the C model
@@ -1296,7 +1294,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
     source_axis,
     feedback.empty() ? nullptr : &response,
     pixel_window.is_none() ? nullptr : &window,
-    baseline.empty() ? nullptr : &supplied,
+    &supplied,
     omega_m_z.is_none() ? nullptr : &matter_fraction,
     variance.empty() ? nullptr : &fit,
     omega_m_redshift.is_none() ? nullptr : &matter_axis);
@@ -1499,7 +1497,7 @@ static physics_array points_physics(
     }
     if (operation != 2 && !(*redshifts.data(row) >= 0.0
           && *redshifts.data(row) <= physics_model_zmax_3pcf(owner.get()))) {
-      throw py::value_error("3pcf redshifts must be nonnegative.");
+      throw py::value_error("3pcf redshifts must lie in [0, zmax].");
     }
   }
 

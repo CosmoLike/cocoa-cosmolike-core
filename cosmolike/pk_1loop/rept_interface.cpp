@@ -328,9 +328,9 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     throw std::logic_error(
         "Install the shared total and cb spectra before REPT");
   }
-  if (!std::isfinite(min_dilation) || !std::isfinite(max_dilation)
-      || min_dilation <= 0. || max_dilation <= 0.
-      || min_dilation > max_dilation) {
+  if (!std::isfinite(min_dilation) || !std::isfinite(max_dilation) ||
+      min_dilation <= 0. || max_dilation <= 0. ||
+      min_dilation > max_dilation) {
     throw std::invalid_argument(
         "REPT requires finite positive AP dilation bounds in order");
   }
@@ -340,32 +340,51 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
   const double omega_cb = cosmology.Omega_m - cosmology.Omega_nu;
   const double omega_b = cosmology.Omega_b;
   const arma::uword nz = redshifts.n_elem;
-  if (!nz || !redshifts.is_finite() || !redshifts.is_sorted("strictascend") ||
-      redshifts[0] < 0. || !std::isfinite(spectral_index) ||
-      !std::isfinite(rdrag_mpc) || !(rdrag_mpc > 0) || !std::isfinite(h) ||
-      !std::isfinite(omega_cb) || !std::isfinite(omega_b) ||
-      !(h > 0 && omega_b > 0 && omega_cb > omega_b)) {
+  if (0 == nz || !redshifts.is_finite() ||
+      !redshifts.is_sorted("strictascend") || redshifts[0] < 0.) {
     throw std::invalid_argument(
-        "REPT requires ordered tracer redshifts, positive densities "
-        "and sound horizon");
+        "REPT requires nonnegative, strictly increasing tracer redshifts");
+  }
+  if (!std::isfinite(spectral_index) || !std::isfinite(rdrag_mpc) ||
+      !(rdrag_mpc > 0.)) {
+    throw std::invalid_argument(
+        "REPT requires a finite spectral index and positive sound horizon");
+  }
+  if (!std::isfinite(h) || !std::isfinite(omega_cb) ||
+      !std::isfinite(omega_b) ||
+      !(h > 0. && omega_b > 0. && omega_cb > omega_b)) {
+    throw std::invalid_argument(
+        "REPT requires positive h and physical baryon and cb densities");
   }
 
   // Observed and velocity k: positive and strictly increasing, with one
   // velocity spectrum per tracer.
-  if (k_observed_h.n_elem < 2 || !k_observed_h.is_finite()
-      || !(k_observed_h[0] > 0.) || !k_observed_h.is_sorted("strictascend")
-      || k_velocity_h.n_elem < 4 || !k_velocity_h.is_finite()
-      || !(k_velocity_h[0] > 0.) || !k_velocity_h.is_sorted("strictascend")
-      || p_velocity.n_cols != k_velocity_h.n_elem || p_velocity.n_rows != nz) {
-    throw std::invalid_argument("REPT requires increasing positive k "
-                                "and velocity power [nz,nk_velocity]");
+  if (k_observed_h.n_elem < 2 || !k_observed_h.is_finite() ||
+      !(k_observed_h[0] > 0.) ||
+      !k_observed_h.is_sorted("strictascend")) {
+    throw std::invalid_argument(
+        "REPT requires at least two increasing positive observed k nodes");
+  }
+  if (k_velocity_h.n_elem < 4 || !k_velocity_h.is_finite() ||
+      !(k_velocity_h[0] > 0.) ||
+      !k_velocity_h.is_sorted("strictascend")) {
+    throw std::invalid_argument(
+        "REPT requires at least four increasing positive velocity k nodes");
+  }
+  if (p_velocity.n_cols != k_velocity_h.n_elem ||
+      p_velocity.n_rows != nz) {
+    throw std::invalid_argument(
+        "REPT requires velocity power with shape [nz, nk_velocity]");
   }
   const arma::vec observed_lnk = arma::log(k_observed_h);
   const arma::vec velocity_lnk = arma::log(k_velocity_h);
-  if (!observed_lnk.is_finite() || !velocity_lnk.is_finite() ||
-      !observed_lnk.is_sorted("strictascend") ||
+  if (!observed_lnk.is_finite() ||
+      !observed_lnk.is_sorted("strictascend")) {
+    throw std::invalid_argument("REPT requires distinct observed log k nodes");
+  }
+  if (!velocity_lnk.is_finite() ||
       !velocity_lnk.is_sorted("strictascend")) {
-    throw std::invalid_argument("REPT requires distinct log k nodes");
+    throw std::invalid_argument("REPT requires distinct velocity log k nodes");
   }
   // Both installed matter spectra share the log10(k) and z axes. Read
   // P_cb through the same core function used by the other Cocoa projects.

@@ -1461,15 +1461,32 @@ public:
   }
 
   // Copy of the selected (and compressed) data vector.
-  arma::vec data() const { this->require_data(); return this->data_; }
+  arma::vec data() const
+  {
+    this->require_data();
+    return this->data_;
+  }
+
   // Copy of the selected (and compressed) covariance matrix.
-  arma::mat covariance() const { this->require_data(); return
-      this->covariance_; }
+  arma::mat covariance() const
+  {
+    this->require_data();
+    return this->covariance_;
+  }
+
   // Percival exponent m; zero for an analytic covariance.
-  double exponent() const { this->require_data(); return this->exponent_; }
+  double exponent() const
+  {
+    this->require_data();
+    return this->exponent_;
+  }
+
   // Log normalization constant of the likelihood.
-  double normalization() const { this->require_data(); return
-      this->log_normalization_; }
+  double normalization() const
+  {
+    this->require_data();
+    return this->log_normalization_;
+  }
 
 private:
   // Singleton: the constructor is private and copying is deleted, so
@@ -1572,7 +1589,9 @@ py::dict init_accuracy_3pcf(
     "covariance_mass_boost"};
 
   // Every recognized control starts at 1.0; None keeps the defaults.
-  for (const char* name : names) { result[name] = 1.0; }
+  for (const char* name : names) {
+    result[name] = 1.0;
+  }
   if (value.is_none()) {
     return result;
   }
@@ -1753,7 +1772,9 @@ static py::dict accuracy_variance_3pcf(
 
     // Smallest power of two at or above the factor.
     int multiplier = 1;
-    while (multiplier < factor) { multiplier *= 2; }
+    while (multiplier < factor) {
+      multiplier *= 2;
+    }
     const double resolved = (count-1)*multiplier + 1;
     if (resolved > INT_MAX) {
       throw py::value_error("Resolved variance count exceeds the C range.");
@@ -1799,7 +1820,9 @@ py::dict accuracy_projection_3pcf(
   for (int i=0; i<13; i++) {
     const double count = result.contains(names[i]) ?
       py::cast<double>(result[names[i]]) : defaults[i];
-    if (i == 8 && count == 0.0) { continue; }
+    if (i == 8 && count == 0.0) {
+      continue;
+    }
     const char* stage = "angular_boost";
     if (i < 7) {
       stage = "triangle_boost";

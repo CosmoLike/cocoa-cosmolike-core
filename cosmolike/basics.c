@@ -574,7 +574,7 @@ void** malloc2d_int(
   for (int i = 0; i < nx; ++i) {
     // with padding, the copy needs the byte-level cast
     // (char*) raw_block + nxp*sizeof(int*) to get the exact padded offset
-    tab[i] = (int*) ((char*) raw_block + nxp*sizeof(int*)) + (size_t)(size_t)i * nyp;
+    tab[i] = (int*) ((char*) raw_block + nxp*sizeof(int*)) + (size_t)i * nyp;
   }
   return (void**) tab;
 }
@@ -621,7 +621,8 @@ void** malloc2d(
   for (int i = 0; i < nx; ++i) {
     // with padding, the byte-level cast (char*) raw_block plus
     // nxp*sizeof(double*) bytes gives the exact padded start of the data
-    tab[i] = (double*) ((char*) raw_block + nxp*sizeof(double*)) + (size_t)(size_t)i * nyp;
+    tab[i] = (double*) ((char*) raw_block + nxp*sizeof(double*))
+      + (size_t)i * nyp;
   }
   return (void**) tab;
 }
@@ -830,7 +831,7 @@ void** malloc2d_fftwc(
     ((char*) raw_block + sizeof(fftw_complex*) * nxp);
 
   for (int i = 0; i < nx; i++) {
-    tab[i] = data + (size_t)(size_t)i * nyp;
+    tab[i] = data + (size_t)i * nyp;
   }
   return (void**) tab;
 }

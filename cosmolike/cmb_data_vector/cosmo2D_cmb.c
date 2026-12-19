@@ -223,7 +223,10 @@ double w_gk_tomo(
   //     to l = LMAX stay in int range;
   //   - two or more dense nodes: the log-l spacing divides by N_ell - 1.
   selection_unsupported("w_gk_tomo");
-  if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
+  if (get_include_HOD_GX()) {
+    log_fatal("HOD not implemented in gk");
+    exit(1);
+  }
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
@@ -402,22 +405,16 @@ double w_gk_tomo(
     }
     // Initialize static tables before the parallel loop.
     (void) C_gk_tomo_limber((double) limits.LMIN_tab + 1, 0);
-    if (1 == limber) {
-      C_gk_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
-      #pragma omp parallel for schedule(static)
-      for (int nz=0; nz<NSIZE; nz++) {
-        C_gk_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
-      }
-      #pragma omp parallel for collapse(2) schedule(static)
-      for (int nz=0; nz<NSIZE; nz++) {
-        for (int l=lmin; l<Ntable.LMAX; l++) {
-          Cl[nz][l] *= cmbf[l]; // multiply by CMB beam filter
-        }
-      }
+    C_gk_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+    #pragma omp parallel for schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      C_gk_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
     }
-    else {
-      log_fatal("NonLimber not implemented");
-      exit(1);
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      for (int l=lmin; l<Ntable.LMAX; l++) {
+        Cl[nz][l] *= cmbf[l]; // multiply by CMB beam filter
+      }
     }
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
@@ -672,22 +669,16 @@ double w_ks_tomo(
     }
     // Initialize static tables before the parallel loop.
     (void) C_ks_tomo_limber((double) limits.LMIN_tab + 1, 0);
-    if (1 == limber) {
-      C_ks_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
-      #pragma omp parallel for schedule(static)
-      for (int nz=0; nz<NSIZE; nz++) {
-        C_ks_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
-      }
-      #pragma omp parallel for collapse(2) schedule(static)
-      for (int nz=0; nz<NSIZE; nz++) {
-        for (int l=lmin; l<Ntable.LMAX; l++) {
-          Cl[nz][l] *= cmbf[l]; // multiply by CMB beam filter
-        }
-      }
+    C_ks_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+    #pragma omp parallel for schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      C_ks_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
     }
-    else {
-      log_fatal("NonLimber not implemented");
-      exit(1);
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int nz=0; nz<NSIZE; nz++) {
+      for (int l=lmin; l<Ntable.LMAX; l++) {
+        Cl[nz][l] *= cmbf[l]; // multiply by CMB beam filter
+      }
     }
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
@@ -1091,7 +1082,9 @@ void C_gk_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (gl_table != NULL) gsl_integration_glfixed_table_free(gl_table);
+    if (gl_table != NULL) {
+      gsl_integration_glfixed_table_free(gl_table);
+    }
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_gk,
         2, "integration_accuracy_gk");
     cache[0] = Ntable.random;
@@ -1100,10 +1093,6 @@ void C_gk_tomo_limber_nointerp_ells(
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
     log_fatal("NSIZE = %d != clustering_nbin = %d", NSIZE,
               redshift.clustering_nbin);
-    exit(1);
-  }
-  if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell);
     exit(1);
   }
 
@@ -1164,10 +1153,6 @@ void C_gk_tomo_limber_nointerp_batch(
     exit(1);
   }
   const int nell = lmax - lmin;
-  if (nell <= 0) {
-    log_fatal("lmax = %d <= lmin = %d", lmax, lmin);
-    exit(1);
-  }
   double* lx = (double*) malloc1d(nell);
   for (int i=0; i<nell; i++) {
     lx[i] = (double)(lmin + i);
@@ -1241,7 +1226,11 @@ double C_gk_tomo_limber_nointerp(
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
-static struct { double** tab; double lim[3]; int nell; } gk_ = {0};
+static struct {
+  double** tab;
+  double lim[3];
+  int nell;
+} gk_ = {0};
 
 // ---------------------------------------------------------------------------
 // Galaxy x CMB-lensing angular power spectrum C_l^gk with interpolation.
@@ -1305,7 +1294,10 @@ double C_gk_tomo_limber(const double l, const int ni)
 {
   // Validation: as w_gk_tomo (no selection term or HOD, usable multipole grid).
   selection_unsupported("C_gk_tomo_limber");
-  if (get_include_HOD_GX()) { log_fatal("HOD not implemented in gk"); exit(1); }
+  if (get_include_HOD_GX()) {
+    log_fatal("HOD not implemented in gk");
+    exit(1);
+  }
   if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
@@ -1880,7 +1872,9 @@ void C_ks_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (gl_table != NULL) gsl_integration_glfixed_table_free(gl_table);
+    if (gl_table != NULL) {
+      gsl_integration_glfixed_table_free(gl_table);
+    }
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
         1, "integration_accuracy_ks");
     cache[0] = Ntable.random;
@@ -1888,10 +1882,6 @@ void C_ks_tomo_limber_nointerp_ells(
 
   if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
     log_fatal("NSIZE = %d != shear_nbin = %d", NSIZE, redshift.shear_nbin);
-    exit(1);
-  }
-  if (nell <= 0) {
-    log_fatal("nell = %d <= 0", nell);
     exit(1);
   }
 
@@ -1952,10 +1942,6 @@ void C_ks_tomo_limber_nointerp_batch(
     exit(1);
   }
   const int nell = lmax - lmin;
-  if (nell <= 0) {
-    log_fatal("lmax = %d <= lmin = %d", lmax, lmin);
-    exit(1);
-  }
   double* lx = (double*) malloc1d(nell);
   for (int i=0; i<nell; i++) {
     lx[i] = (double)(lmin + i);
@@ -2354,7 +2340,11 @@ void dC_ks_dlnk_tomo_limber_work(
 //   lim[2]  - uniform spacing in log(l): (lim[1] - lim[0]) / (nell - 1)
 //   nell    - number of grid points in the interpolation table
 // ---------------------------------------------------------------------------
-static struct { double** tab; double lim[3]; int nell; } ks_ = {0};
+static struct {
+  double** tab;
+  double lim[3];
+  int nell;
+} ks_ = {0};
 
 // ---------------------------------------------------------------------------
 // CMB-lensing x shear angular power spectrum C_l with interpolation.

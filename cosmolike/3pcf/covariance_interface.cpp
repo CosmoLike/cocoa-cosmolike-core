@@ -375,8 +375,9 @@ class covariance_arguments {
           || variance_vectors.count(name)
           || variance_matrices.count(name)
           || name == "theta_edges") {
-        const int rank = real_vectors.count(name)
-          || variance_vectors.count(name) ? 1 : 2;
+        const bool is_vector = real_vectors.count(name)
+          || variance_vectors.count(name);
+        const int rank = is_vector ? 1 : 2;
         py::array_t<double, py::array::c_style> array =
             input_array_3pcf<double>(item.second, rank, notebook);
         covariance_finite(array);
@@ -1485,9 +1486,11 @@ static py::dict covariance_inputs_3pcf(
 
     // A map3 row reads three legs at their aperture radii; a xi row
     // reads two legs at radius zero.
-    for (int leg=0; leg<(aperture ? 3 : 2); leg++) {
-      const int source = indices.data()[static_cast<size_t>(row)*3+leg];
-      const double radius = aperture ? radii.data()[static_cast<size_t>(row)*3+leg] : 0.0;
+    const int legs = aperture ? 3 : 2;
+    for (int leg=0; leg<legs; leg++) {
+      const size_t index = static_cast<size_t>(row)*3 + leg;
+      const int source = indices.data()[index];
+      const double radius = aperture ? radii.data()[index] : 0.0;
       if (source < 0 || !std::isfinite(radius) || radius < 0.0) {
         throw py::value_error(
             "Covariance fields require nonnegative bins and finite radii.");
@@ -1554,8 +1557,9 @@ static py::dict covariance_inputs_3pcf(
     std::fill_n(edges.mutable_data(), edges.size(), 0.0);
     for (int row=0; row<nrow; row++) {
       if (kind[row] != "map3") {
-        edges.mutable_data()[2*row] = radii.data()[static_cast<size_t>(row)*3];
-        edges.mutable_data()[2*row+1] = radii.data()[static_cast<size_t>(row)*3+1];
+        const size_t first = static_cast<size_t>(row)*3;
+        edges.mutable_data()[2*row] = radii.data()[first];
+        edges.mutable_data()[2*row+1] = radii.data()[first+1];
       }
     }
     result["theta_edges"] = edges;

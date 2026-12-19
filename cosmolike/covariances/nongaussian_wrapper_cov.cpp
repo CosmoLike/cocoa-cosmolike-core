@@ -536,7 +536,8 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
 
   // Two finite addends can still overflow: every shifted log
   // wavenumber log10s + shift must itself be finite.
-  require_finite_shift_cov(log10s.memptr(), log10s.n_elem, shift, "covariance_tree_averages_logk_cpp");
+  require_finite_shift_cov(log10s.memptr(), log10s.n_elem, shift,
+    "covariance_tree_averages_logk_cpp");
 
   // Contiguous copies for the C driver: pair inputs, the log table and
   // the three output rows. The copies are the notebook wrapper's known

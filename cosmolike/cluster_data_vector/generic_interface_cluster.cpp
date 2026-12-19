@@ -1714,11 +1714,6 @@ void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
     transform = compute_cluster_ytransform_matrix();
   }
 
-  // every cs row holds angles entries (gammat and sigma below)
-  if (cs.enabled && angles <= 0) {
-    critical("Cluster shear calibration requires angular bins");
-    exit(1);
-  }
   vector sigma(angles);
   for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
     const int ni = ZC_cs(pair);

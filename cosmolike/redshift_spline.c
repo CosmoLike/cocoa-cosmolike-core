@@ -378,7 +378,8 @@ double amin_lens(int ni)
   }
   const double zmax = 
     (redshift.clustering_zdist_z[RANGE_MAX][ni] 
-      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
+      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
+      *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
   return 1. / (1 + zmax + 2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]));
 }
@@ -417,7 +418,8 @@ double amax_lens(int ni)
 
   const double zmin = 
     (redshift.clustering_zdist_z[RANGE_MIN][ni] 
-      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])*nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
+      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
+      *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
 
   if (gbmag(0.0, ni) != 0) {
@@ -1606,7 +1608,9 @@ double nz_source_photoz(double zz, const int nj)
   // require rebuilding n(z).
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_shear) ||
-      cache[1] != (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
+      cache[1] != (uint64_t)
+        (1 + (Ntable.photoz_interpolation_type >= 2
+          ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor) {
     const int ntomo  = redshift.shear_nbin;
@@ -1800,7 +1804,9 @@ double nz_source_photoz(double zz, const int nj)
     }
     cache[0] = redshift.random_shear;
     // same packed encoding as the rebuild condition above
-    cache[1] = (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
+    cache[1] = (uint64_t)
+      (1 + (Ntable.photoz_interpolation_type >= 2
+        ? 2 : Ntable.photoz_interpolation_type)
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
   }
@@ -2168,7 +2174,9 @@ double nz_lens_photoz(double zz, int nj)
   // require rebuilding n(z).
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_clustering) ||
-      cache[1] != (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
+      cache[1] != (uint64_t)
+        (1 + (Ntable.photoz_interpolation_type >= 2
+          ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor)
   {
@@ -2348,7 +2356,9 @@ double nz_lens_photoz(double zz, int nj)
     }
     cache[0] = redshift.random_clustering;
     // same packed encoding as the rebuild condition above
-    cache[1] = (uint64_t) (1 + (Ntable.photoz_interpolation_type >= 2 ? 2 : Ntable.photoz_interpolation_type)
+    cache[1] = (uint64_t)
+      (1 + (Ntable.photoz_interpolation_type >= 2
+        ? 2 : Ntable.photoz_interpolation_type)
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
   }
@@ -2371,7 +2381,8 @@ double nz_lens_photoz(double zz, int nj)
     exit(1);
   }
   zz = (zz - nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj]
-           - redshift.clustering_zdist_z[ZDIST_MEAN][nj]) / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj]
+           - redshift.clustering_zdist_z[ZDIST_MEAN][nj])
+           / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj]
        + redshift.clustering_zdist_z[ZDIST_MEAN][nj];
 
   // -----------------------------------------------------------------------

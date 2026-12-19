@@ -1200,7 +1200,8 @@ void covariance_halos_3pcf(
   }
 
   if (invalid_variance) {
-    log_fatal("physical 3pcf covariance: halo variance/slope is invalid; refine the k interval and rule");
+    log_fatal("physical 3pcf covariance: halo variance/slope "
+              "is invalid; refine the k interval and rule");
     exit(1);
   }
   free(power);

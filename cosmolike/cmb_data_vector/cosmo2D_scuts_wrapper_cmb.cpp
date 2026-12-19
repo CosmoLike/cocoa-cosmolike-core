@@ -80,14 +80,17 @@ static py::array_t<double,py::array::f_style> to_np3d(
     const int m1 = static_cast<int>(mk.n_rows);
     const int m2 = static_cast<int>(mk.n_cols);
     if (m1 != n1 || m2 != n2) {
-      spdlog::critical("{}: incompatible array structure", "to_np3d"); exit(1);
+      spdlog::critical("{}: incompatible array structure", "to_np3d");
+      exit(1);
     }
   }
 
   // Axis order of the result: axis 0 = field element k, axes 1 and 2 =
   // the (rows, cols) of each matrix; numpy.stack along axis 0 builds it.
   py::list t;
-  for (int k=0; k<n3; ++k) t.append(carma::mat_to_arr(f(k)));
+  for (int k=0; k<n3; ++k) {
+    t.append(carma::mat_to_arr(f(k)));
+  }
 
   py::module_ np = py::module_::import("numpy");
   py::array tmp = np.attr("stack")(t, py::arg("axis") = 0).cast<py::array>();

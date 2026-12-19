@@ -689,6 +689,34 @@ static double* physical_psi_axis(
 }
 
 
+// Production uses a different opening-angle grid. Check the reference
+// settings in both modes so switching modes cannot expose a bad axis.
+// The logarithmic part disappears if the lower bound reaches the join.
+static inline int loglinear_count(
+  const double lower, // first node
+  const double join, // first linear node when lower < join
+  const double upper, // last node
+  const int nlog, // requested logarithmic nodes
+  const int nlinear // requested linear nodes
+)
+{
+  if (!(lower > 0.0
+        && upper > lower
+        && nlog >= 0
+        && nlinear >= 2)) {
+    log_fatal("physics_grid_3pcf: invalid mixed logarithmic/linear axis");
+    exit(1);
+  }
+
+  const int logarithmic = lower < join ? nlog : 0;
+  if (!(logarithmic <= INT_MAX - nlinear)) {
+    log_fatal("physics_grid_3pcf: mixed axis is too large");
+    exit(1);
+  }
+
+  return logarithmic + nlinear;
+}
+
 // Build the fastnc mixed axis: a logarithmic block from lower to the
 // join, continued by a linear block from the join to upper. The log
 // block stops one node short of the join, which the linear block then
@@ -706,21 +734,8 @@ static double* loglinear_axis(
   int* count // out: total node count
 )
 {
-  if (!(lower > 0.0
-        && upper > lower
-        && nlog >= 0
-        && nlinear >= 2)) {
-    log_fatal("physics_grid_3pcf: invalid mixed logarithmic/linear axis");
-    exit(1);
-  }
-
-  const int logarithmic = lower < join ? nlog : 0;
-  if (!(logarithmic <= INT_MAX - nlinear)) {
-    log_fatal("physics_grid_3pcf: mixed axis is too large");
-    exit(1);
-  }
-
-  *count = logarithmic + nlinear;
+  *count = loglinear_count(lower, join, upper, nlog, nlinear);
+  const int logarithmic = *count - nlinear;
   double* result = calloc1d(*count);
   for (int index=0; index<logarithmic; index++) {
     result[index] = exp(log(lower) + log(join/lower)*index/logarithmic);
@@ -1592,31 +1607,29 @@ static physics_grid_3pcf* allocate_grid(
   grid->v = linear_axis(0.0, 1.0, settings->nv);
   grid->log_p = linear_axis(log(rmin), log(3.0*rmax), settings->np);
 
-  grid->npu = 2*settings->npu_log + settings->npu_linear + 2;
-  grid->pu = calloc1d(grid->npu);
-  // The fastnc floor node of the shape fraction.
-  grid->pu[0] = 1.0e-6;
-  // The log block of the fastnc layout, from 1e-4 to 1e-4*300 = 3e-2,
-  // and its mirror approaching the equal-split value 0.5 from below.
-  for (int index=0; index<settings->npu_log; index++) {
-    const double small = exp(log(1.0e-4) + log(300.0)
-      *index/(settings->npu_log - 1));
-    grid->pu[1 + index] = small;
-    grid->pu[grid->npu - 2 - index] = 0.5 - small;
-  }
-  // The uniform central block of the fastnc layout.
-  for (int index=0; index<settings->npu_linear; index++) {
-    grid->pu[1 + settings->npu_log + index] = 0.047 + (0.453 - 0.047)
-      *index/(settings->npu_linear - 1);
-  }
-  // The equal-split endpoint.
-  grid->pu[grid->npu - 1] = 0.5;
-
   if (settings->reference_mode) {
+    grid->npu = 2*settings->npu_log + settings->npu_linear + 2;
+    grid->pu = calloc1d(grid->npu);
+    // The fastnc floor node of the shape fraction.
+    grid->pu[0] = 1.0e-6;
+    // The log block of the fastnc layout, from 1e-4 to 1e-4*300 = 3e-2,
+    // and its mirror approaching the equal-split value 0.5 from below.
+    for (int index=0; index<settings->npu_log; index++) {
+      const double small = exp(log(1.0e-4) + log(300.0)
+        *index/(settings->npu_log - 1));
+      grid->pu[1 + index] = small;
+      grid->pu[grid->npu - 2 - index] = 0.5 - small;
+    }
+    // The uniform central block of the fastnc layout.
+    for (int index=0; index<settings->npu_linear; index++) {
+      grid->pu[1 + settings->npu_log + index] = 0.047 + (0.453 - 0.047)
+        *index/(settings->npu_linear - 1);
+    }
+    // The equal-split endpoint.
+    grid->pu[grid->npu - 1] = 0.5;
     grid->shape_coordinate = calloc1d(grid->npu);
     memcpy(grid->shape_coordinate, grid->pu, (size_t)grid->npu*sizeof(double));
   } else {
-    free(grid->pu);
     grid->npu = settings->nshape;
     grid->pu = calloc1d(grid->npu);
     grid->shape_coordinate = linear_axis(-1.0, 1.0, grid->npu);
@@ -1629,19 +1642,25 @@ static physics_grid_3pcf* allocate_grid(
   grid->log_ell = linear_axis(log(magnitude_min), log(magnitude_max),
     settings->nell);
 
-  // The upper bound pi/4 is the fold point of the opening-angle
-  // chart; 1e-3 radians is the fastnc join between the logarithmic and
-  // linear blocks.
-  double* psi = loglinear_axis(psi_min, 1.0e-3, M_PI_4,
-    settings->npsi_log, settings->npsi_linear, &grid->npsi);
-  grid->log_psi = calloc1d(grid->npsi);
-  for (int index=0; index<grid->npsi; index++) {
-    grid->log_psi[index] = log(psi[index]);
-  }
-  free(psi);
-
-  if (!settings->reference_mode) {
-    free(grid->log_psi);
+  if (settings->reference_mode) {
+    // The upper bound pi/4 is the fold point of the opening-angle
+    // chart; 1e-3 radians is the fastnc join between the logarithmic and
+    // linear blocks.
+    double* psi = loglinear_axis(psi_min, 1.0e-3, M_PI_4,
+      settings->npsi_log, settings->npsi_linear, &grid->npsi);
+    grid->log_psi = calloc1d(grid->npsi);
+    for (int index=0; index<grid->npsi; index++) {
+      grid->log_psi[index] = log(psi[index]);
+    }
+    free(psi);
+    // Reference sampling keeps fastnc's irregular log-PSI intervals,
+    // and setting psi_scale does not change its coordinate definition.
+    grid->psi_coordinate = calloc1d(grid->npsi);
+    memcpy(grid->psi_coordinate, grid->log_psi,
+      (size_t)grid->npsi*sizeof(double));
+  } else {
+    (void) loglinear_count(psi_min, 1.0e-3, M_PI_4,
+      settings->npsi_log, settings->npsi_linear);
     grid->npsi = settings->npsi;
     const double scale = settings->psi_scale;
     // pi/4 again: the production chart spans the same physical angles
@@ -1652,12 +1671,6 @@ static physics_grid_3pcf* allocate_grid(
       psi_grid_coordinate(maximum, scale), grid->npsi);
     grid->log_psi = physical_psi_axis(grid->psi_coordinate, grid->npsi,
       log(psi_min), log(maximum), scale);
-  } else {
-    // Reference sampling keeps fastnc's irregular log-PSI intervals,
-    // and setting psi_scale does not change its coordinate definition.
-    grid->psi_coordinate = calloc1d(grid->npsi);
-    memcpy(grid->psi_coordinate, grid->log_psi,
-      (size_t)grid->npsi*sizeof(double));
   }
 
   // Build 1 - mu with the fastnc joins - logarithmic from epmu up to

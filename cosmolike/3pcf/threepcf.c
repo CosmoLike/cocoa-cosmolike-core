@@ -2580,7 +2580,8 @@ void aperture_weights_3pcf(
     }
   }
   if (failed) {
-    log_fatal("aperture_weights_3pcf: geometry is not representable at side-to-radius ratios or centroid distances");
+    log_fatal("aperture_weights_3pcf: geometry is not representable "
+              "at side-to-radius ratios or centroid distances");
     exit(1);
   }
 }

@@ -84,9 +84,10 @@ void set_blas_single_threaded()
   // integer (the thread limit) and returning no value. set_threads is a
   // function-local static, so the lookup runs only at the first call.
   using blas_thread_setter = void (*)(int);
+  static void* const symbol =
+      dlsym(RTLD_DEFAULT, "openblas_set_num_threads");
   static const blas_thread_setter set_threads =
-    reinterpret_cast<blas_thread_setter>(
-      dlsym(RTLD_DEFAULT, "openblas_set_num_threads"));
+      reinterpret_cast<blas_thread_setter>(symbol);
 
   // A different BLAS backend need not provide this OpenBLAS entry point.
   if (set_threads != nullptr) {

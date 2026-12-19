@@ -253,7 +253,7 @@ typedef struct {
   double SMT_INV; // 1/(sqrt(a) delta_c), the overall bracket factor
 } hb1nu_params;
 
-#if Delta != 200
+#if 200 != Delta
 #error "hb1nu_params_at: the Tinker bias literals assume Delta = 200"
 #endif
 static inline hb1nu_params hb1nu_params_at(

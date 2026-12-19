@@ -1339,14 +1339,24 @@ void pt_rept_moments(int n,
   const int workers = 1;
   const int inside_parallel = 0;
 #endif
-  if (inside_parallel || n < 4 || nk < 1 || !isfinite(kmin) || !isfinite(kmax)
-      || !(kmin > 0.0 && kmin < kmax) || !isfinite(1.0 / kmin)
-      || !isfinite(cutoff) || cutoff <= 0.0
-      || !(rbao >= 1.0 / kmax && rbao <= 1.0 / kmin) || !p_full || !p_smooth
-      || !kout || !out_full || !out_smooth || !sigma2_bao || !plin_full_out
-      || !plin_smooth_out) {
-    log_fatal("pt_rept: invalid grid, cutoff, BAO radius, buffers or parallel "
-              "caller");
+  if (inside_parallel) {
+    log_fatal("pt_rept: parallel caller is unsupported");
+    exit(EXIT_FAILURE);
+  }
+  if (n < 4 || nk < 1 || !isfinite(kmin) || !isfinite(kmax) ||
+      !(kmin > 0.0 && kmin < kmax) || !isfinite(1.0 / kmin)) {
+    log_fatal("pt_rept: invalid input or output grid");
+    exit(EXIT_FAILURE);
+  }
+  if (!isfinite(cutoff) || cutoff <= 0.0 ||
+      !(rbao >= 1.0 / kmax && rbao <= 1.0 / kmin)) {
+    log_fatal("pt_rept: invalid cutoff or BAO radius");
+    exit(EXIT_FAILURE);
+  }
+  if (NULL == p_full || NULL == p_smooth || NULL == kout ||
+      NULL == out_full || NULL == out_smooth || NULL == sigma2_bao ||
+      NULL == plin_full_out || NULL == plin_smooth_out) {
+    log_fatal("pt_rept: missing input or output buffer");
     exit(EXIT_FAILURE);
   }
   for (int i = 0; i < n; i++) {
@@ -1786,17 +1796,26 @@ void multipoles_rept_grid(
   // Limit the full Gauss-Legendre table to 8192 nodes. Only half
   // need storage because the projected multipoles are even.
   const int max_hemisphere_nodes = 4096;
-  if (nproject < 4 || nproject > nk || first < 0 || first > nk - nproject
-      || nk < 4 || nout < 1 || nmu < 1 || nmu > max_hemisphere_nodes
-      || k == NULL || kout == NULL
-      || loop_full == NULL || loop_smooth == NULL || pcb == NULL || pnw == NULL
-      || growth_rate == NULL || poles == NULL
-      || !isfinite(growth_squared) || growth_squared <= 0
-      || !isfinite(sigma2_bao) || sigma2_bao < 0
-      || !isfinite(qparallel) || qparallel <= 0
-      || !isfinite(qperp) || qperp <= 0) {
-    log_fatal("multipoles_rept: invalid grids, moment buffers, growth, "
-              "displacement or AP dilations");
+  if (nk < 4 || nproject < 4 || nproject > nk ||
+      first < 0 || first > nk - nproject || nout < 1 ||
+      nmu < 1 || nmu > max_hemisphere_nodes) {
+    log_fatal("multipoles_rept: invalid grid or projection dimensions");
+    exit(EXIT_FAILURE);
+  }
+  if (NULL == k || NULL == kout || NULL == loop_full ||
+      NULL == loop_smooth || NULL == pcb || NULL == pnw ||
+      NULL == growth_rate || NULL == poles) {
+    log_fatal("multipoles_rept: missing input or output buffer");
+    exit(EXIT_FAILURE);
+  }
+  if (!isfinite(growth_squared) || growth_squared <= 0 ||
+      !isfinite(sigma2_bao) || sigma2_bao < 0) {
+    log_fatal("multipoles_rept: invalid growth or BAO displacement");
+    exit(EXIT_FAILURE);
+  }
+  if (!isfinite(qparallel) || qparallel <= 0 ||
+      !isfinite(qperp) || qperp <= 0) {
+    log_fatal("multipoles_rept: invalid AP dilations");
     exit(EXIT_FAILURE);
   }
   for (int index=0; index<nk; index++) {
