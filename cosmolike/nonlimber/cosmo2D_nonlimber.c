@@ -334,74 +334,92 @@ void cfftlog_ells_p1(
 }
 
 // ---------------------------------------------------------------------------
-// A stored block is valid only for its original frequency grid,
-// transform order and recurrence origin. end[ks] records its exclusive
-// upper limit. Disjoint blocks can coexist in one slot.
+// A Fourier band usually needs just its two neighboring integer multipoles.
+// Store those rows together. A real-space caller can store a longer run.
+// Keeping both ends of the interval preserves the two Lanczos seeds and
+// the order of every recurrence, even when intervals overlap.
 typedef struct {
-  int nf;                  // Fourier frequencies per multipole
-  int lmax;                // allocated multipole cap
-  int derivative;          // FFTLog radial derivative
+  int first;               // first multipole, inclusive
+  int end;                 // last multipole, exclusive
+  int nf;                  // frequency count per row
+  int derivative;          // order of the spherical Bessel derivative
   double nu;               // FFTLog bias
-  double* eta;             // frequency grid [nf]
-  int* end;                // cached interval end for each origin [lmax]
-  double complex* values;  // Gamma rows [lmax][nf]
-} gamma_history;
+  double* eta;             // owned copy of the frequencies
+  double complex* values;  // contiguous rows, indexed from first
+  size_t bytes;            // storage charge, including alignment
+} gamma_run;
 
-// A survey can alternate optical and cluster grids. Keep two histories
-// per component. The caller runs serially and copies any matching Gamma
-// rows before the inverse transforms start. No cosmology enters the key.
-static gamma_history* gamma_slot(
-    const int component,
-    const int nf,
-    const int lmax,
-    const config* cfg,
-    const double* eta
+// ---------------------------------------------------------------------------
+// Find a computed run or reserve space for one. Both inverse transforms
+// call this on the serial thread. They copy the rows before the next lookup,
+// so an eviction cannot invalidate any pointer used by an OpenMP worker.
+//
+// Cache invalidation:
+// Compare the interval, bias, derivative and every frequency exactly.
+// The survey cap selects which runs are requested. It never enters the
+// kernel, so two caps can share a run. An oversized run is computed as
+// usual in the caller's scratch space and is not retained.
+//
+// Returns:
+//   a cached run, or NULL to bypass storage. A new slot has values == NULL.
+// ---------------------------------------------------------------------------
+static gamma_run* gamma_slot(
+    const int first,    // inclusive start of this recurrence
+    const int end,      // exclusive end
+    const int nf,       // number of Fourier frequencies
+    const config* cfg,  // bias and derivative for one radial component
+    const double* eta   // frequency grid [nf]
   )
 {
-  static gamma_history history[3][2];
-  static int victim[3];
-
-  // Divide 32 MiB among the six slots. Each of the three buffers can
-  // need up to 63 bytes of padding. Divide before multiplying so even
-  // a much larger grid simply bypasses this cache.
-  const size_t budget = (32u << 20)/6 - 3*63;
-  if (component >= 3 || nf <= 0 || (size_t)nf > budget/sizeof(double) ||
-      (size_t)lmax > (budget - (size_t)nf*sizeof(double)) /
-                     (sizeof(int) + (size_t)nf*sizeof(double complex))) {
+  // The byte limit bounds large grids. The entry limit bounds lookup
+  // time even when a caller requests thousands of very short runs.
+  enum { MAX_RUNS = 128 };
+  static gamma_run runs[MAX_RUNS];
+  static int count = 0;
+  static size_t used = 0;
+  const size_t budget = (32u << 20) - sizeof(runs) - 64;
+  const size_t padding = 2*63; // two allocations, rounded to 64 bytes
+  if (nf <= 0 || (size_t)nf > (budget - padding)/sizeof(double)) {
     return NULL;
   }
   const size_t eta_bytes = (size_t)nf*sizeof(double);
-  for (int slot=0; slot<2; slot++) {
-    gamma_history* h = &history[component][slot];
-    if (h->nf == nf && h->lmax == lmax && h->nu == cfg->nu &&
-        h->derivative == cfg->derivative &&
-        0 == memcmp(h->eta, eta, eta_bytes)) {
-      victim[component] = 1-slot;
-      return h;
+  const size_t row_bytes = (size_t)nf*sizeof(double complex);
+  const size_t length = (size_t)(end - first);
+  if (length > (budget - padding - eta_bytes)/row_bytes) {
+    return NULL;
+  }
+  const size_t bytes = padding + eta_bytes + length*row_bytes;
+
+  // Slot zero holds the most recently used run. Moving a descriptor
+  // moves only its two pointers and the key, never the arrays themselves.
+  for (int i=0; i<count; i++) {
+    const gamma_run* run = &runs[i];
+    if (run->first == first && run->end == end && run->nf == nf &&
+        run->derivative == cfg->derivative &&
+        0 == memcmp(&run->nu, &cfg->nu, sizeof(double)) &&
+        0 == memcmp(run->eta, eta, eta_bytes)) {
+      const gamma_run hit = *run;
+      memmove(runs + 1, runs, (size_t)i*sizeof(*runs));
+      runs[0] = hit;
+      return runs;
     }
   }
-
-  // Replace the least recently used grid. A change of frequency values
-  // alone invalidates the block boundaries but can reuse the storage.
-  const int slot = victim[component];
-  victim[component] = 1-slot;
-  gamma_history* h = &history[component][slot];
-  if (h->nf != nf || h->lmax != lmax) {
-    free(h->eta);
-    free(h->end);
-    free(h->values);
-    h->eta = (double*) malloc1d(nf);
-    h->end = (int*) malloc1d_int(lmax);
-    h->values = (double complex*) malloc1d_generic(
-        (size_t)nf*lmax, sizeof(double complex));
-    h->nf = nf;
-    h->lmax = lmax;
+  while (MAX_RUNS == count || used > budget - bytes) {
+    count--;
+    free(runs[count].eta);
+    free(runs[count].values);
+    used -= runs[count].bytes;
   }
-  h->nu = cfg->nu;
-  h->derivative = cfg->derivative;
-  memcpy(h->eta, eta, eta_bytes);
-  memset(h->end, 0, sizeof(int)*(size_t)lmax);
-  return h;
+  memmove(runs + 1, runs, (size_t)count*sizeof(*runs));
+  runs[0] = (gamma_run){
+    .first = first, .end = end, .nf = nf,
+    .derivative = cfg->derivative, .nu = cfg->nu,
+    .eta = (double*) malloc1d(nf), .values = NULL, .bytes = bytes
+  };
+  memcpy(runs[0].eta, eta, eta_bytes);
+  used += bytes;
+  count++;
+  return runs;
 }
 
 // Lanczos approximation to lnGamma, the standard g = 7, n = 9
@@ -550,6 +568,110 @@ static void fill_gamma_kernel(
   }
 }
 
+
+// The radial grid stays fixed while we project successive multipole runs.
+// Compare all samples and exponents. Matching endpoints alone would not
+// detect a change to the interior of a caller-supplied grid.
+static double** radial_powers(
+    const double* x,   // radial samples in increasing order
+    const int nx,      // length of x
+    const config* cfg, // exponent nu of each radial component
+    const int ncomp    // number of components
+  )
+{
+  static double** powers = NULL;
+  static double* grid = NULL;
+  static double exponent[MAX_SIZE_ARRAYS];
+  static int samples = 0;
+  static int components = 0;
+  if (NULL == powers || samples != nx || components != ncomp) {
+    free(powers);
+    free(grid);
+    powers = (double**) malloc2d(ncomp, nx);
+    grid = (double*) malloc1d(nx);
+    samples = nx;
+    components = ncomp;
+  } else {
+    int same = 0 == memcmp(grid, x, (size_t)nx*sizeof(double));
+    for (int j=0; j<ncomp && same; j++) {
+      same = 0 == memcmp(exponent+j, &cfg[j].nu, sizeof(double));
+    }
+    if (same) {
+      return powers;
+    }
+  }
+  memcpy(grid, x, (size_t)nx*sizeof(double));
+  for (int j=0; j<ncomp; j++) {
+    exponent[j] = cfg[j].nu;
+  }
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int j=0; j<ncomp; j++) {
+    for (int q=0; q<nx; q++) {
+      const double xr = x[nx - 1 - q];
+      powers[j][q] = (1.0 == cfg[j].nu) ? xr : pow(xr, cfg[j].nu);
+    }
+  }
+  return powers;
+}
+
+// The two transforms share the same kernel. gl has padded rows, while a
+// stored run has no padding between multipoles. Copy only the nf values
+// of each row, in the same order as the direct calculation.
+static void prepare_gamma_rows(
+    double complex*** gl,      // output [component][multipole][frequency]
+    const config* cfg,         // FFTLog settings per component
+    double* const* eta,        // frequency grid per component
+    int lengths[][3],          // padding, input length and FFT length
+    const int first,           // first multipole of this block
+    const int end,             // exclusive multipole bound
+    const int* converged,      // bins no longer projected
+    const int* const* active,  // NULL enables every component
+    const int rows,            // number of radial rows
+    const int components,      // number of radial components
+    const double ln2,          // ln 2
+    const double complex clogpi, // complex ln pi
+    const double ln2pio2       // ln sqrt(2 pi)
+  )
+{
+  for (int j=0; j<components; j++) {
+    // The inverse FFT reads gl[j] only if a row still needs this
+    // component. The caller zeroes inactive rows separately.
+    int needed = 0;
+    for (int i=0; i<rows; i++) {
+      if (!converged[i] && (NULL == active || active[i][j])) {
+        needed = 1;
+        break;
+      }
+    }
+    if (cfg[j].derivative < 0 || cfg[j].derivative > 2) {
+      log_fatal("unsupported derivative = %d", cfg[j].derivative);
+      exit(1);
+    }
+    if (!needed) {
+      continue;
+    }
+
+    const int nf = lengths[j][2]/2 + 1;
+    gamma_run* run = gamma_slot(first, end, nf, &cfg[j], eta[j]);
+    if (NULL != run && NULL != run->values) {
+      for (int k=0; k<end-first; k++) {
+        memcpy(gl[j][k], run->values + (size_t)k*nf,
+               (size_t)nf*sizeof(double complex));
+      }
+      continue;
+    }
+    fill_gamma_kernel(gl[j], &cfg[j], eta[j], lengths[j][2], first, end,
+                      ln2, clogpi, ln2pio2);
+    if (NULL != run) {
+      run->values = (double complex*) malloc1d_generic(
+          (size_t)(end-first)*nf, sizeof(double complex));
+      for (int k=0; k<end-first; k++) {
+        memcpy(run->values + (size_t)k*nf, gl[j][k],
+               (size_t)nf*sizeof(double complex));
+      }
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Non-Limber projection via FFTLog: Phase 2 (ell-dependent inverse
@@ -808,48 +930,12 @@ void cfftlog_ells_p2(
   //     Gamma((5+k-z)/2) = Gamma((3+k-z)/2 + 1) = (3+k-z)/2 * Gamma((3+k-z)/2)
   //   So:
   //     gl[k+2] / gl[k] = ((k+z)/2) / ((3+k-z)/2) = (k+z) / (k+3-z)
-  // Two exact grid histories per component. Bound all six data slots
-  // together to 32 MiB of aligned allocations, bypassing larger grids.
-  for (int j=0; j<SIZE2; j++) {
-    const int nf = N[j][2]/2+1;
-    gamma_history* h = NULL;
-    if (ke <= LMAX) {
-      h = gamma_slot(j, nf, LMAX, &cfg[j], eta_m[j]);
-    }
-    if (NULL != h && h->end[ks] == ke) {
-      for (int m=ks; m<ke; m++) {
-        memcpy(gl[j][m-ks], h->values+(size_t)m*nf,
-               (size_t)nf*sizeof(double complex));
-      }
-      continue;
-    }
-    fill_gamma_kernel(gl[j], &cfg[j], eta_m[j], N[j][2], ks, ke,
-      ln2, clogpi, ln2pio2);
-    if (NULL != h) {
-      // Different recurrence origins are not interchangeable.
-      for (int m=0; m<ke; m++) {
-        if (h->end[m] > ks) {
-          h->end[m] = 0;
-        }
-      }
-      for (int m=ks; m<ke; m++) {
-        memcpy(h->values+(size_t)m*nf, gl[j][m-ks],
-               (size_t)nf*sizeof(double complex));
-      }
-      h->end[ks] = ke;
-    }
-  }
+  prepare_gamma_rows(gl, cfg, eta_m, N, ks, ke, converged, active,
+                     SIZE1, SIZE2, ln2, clogpi, ln2pio2);
   // Per-component table of x^nu on the reversed grid, precomputed so
   // the SIMD normalization below multiplies instead of calling pow()
   // per element (y^-nu = x^nu / (k+1)^nu on this grid).
-  double** x_pow_nu = (double**) malloc2d(SIZE2, Nx);
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int j=0; j<SIZE2; j++) {
-    for (int q=0; q<Nx; q++) {
-      const double xr = x[Nx - 1 - q];
-      x_pow_nu[j][q] = (1.0 == cfg[j].nu) ? xr : pow(xr, cfg[j].nu);
-    }
-  }
+  double** x_pow_nu = radial_powers(x, Nx, cfg, SIZE2);
 
   // Pack the active bin/component pairs once. A single team handles
   // all of their multipoles. Inactive rows still have to be zeroed.
@@ -969,7 +1055,6 @@ void cfftlog_ells_p2(
     }
   }
   free(work);
-  free(x_pow_nu);
   return;
 }
 
@@ -1067,9 +1152,8 @@ void nl_kaiser_templates_block(
 // and normalize each inverse transform in the same order. They keep
 // separate FFTW plans and arrays because their row counts differ.
 //
-// The ordinary path can reuse Gamma rows for an exact frequency grid
-// and multipole interval. This path computes those rows on each call.
-// It assigns active transforms dynamically so that a worker finishing
+// Both paths reuse Gamma rows for an exact frequency grid and interval.
+// This path assigns transforms dynamically so that a worker finishing
 // a short FFT can take another row while longer FFTs are still running.
 //
 // See cfftlog_ells_p2 for the parameter list and the rules for sharing
@@ -1221,18 +1305,9 @@ void cfftlog_ells_p2_lowrank(
     }
   }
 
-  for(int j=0; j<SIZE2; j++) {
-    fill_gamma_kernel(gl[j], &cfg[j], eta_m[j], N[j][2], ks, ke,
-      ln2, clogpi, ln2pio2);
-  }
-  double** x_pow_nu = (double**) malloc2d(SIZE2, Nx);
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int j=0; j<SIZE2; j++) {
-    for (int q=0; q<Nx; q++) {
-      const double xr = x[Nx - 1 - q];
-      x_pow_nu[j][q] = (1.0 == cfg[j].nu) ? xr : pow(xr, cfg[j].nu);
-    }
-  }
+  prepare_gamma_rows(gl, cfg, eta_m, N, ks, ke, converged, active,
+                     SIZE1, SIZE2, ln2, clogpi, ln2pio2);
+  double** x_pow_nu = radial_powers(x, Nx, cfg, SIZE2);
 
   // Both paths group active (row, slot) pairs into a single list.
   // Low-rank clustering may have hundreds of rows per multipole block,
@@ -1344,7 +1419,6 @@ void cfftlog_ells_p2_lowrank(
   }
   free((void*) work_ij);
   free((void*) zero_ij);
-  free((void*) x_pow_nu);
   return;
 }
 
