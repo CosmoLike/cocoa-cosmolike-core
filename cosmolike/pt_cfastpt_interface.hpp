@@ -5,6 +5,8 @@
 
 namespace cosmolike_interface
 {
+// Internal (convolution) grid of C-FAST-PT as a fraction of the output
+// grid, > 0; 1 keeps the two grids equal. Bumps Ntable.random.
 void init_fpt_internal_boost(
     const double internal_boost
   );
@@ -18,6 +20,10 @@ void init_fastpt_refinement(
 // FAST-PT output grid size, for tests. No side effects.
 int get_fastpt_nodes();
 
+// Install the Python FAST-PT tables (nuisance.IA_code = 1). PS is the
+// flattened row-major table, 12 x N for IA and 8 x N for bias; k, kmin,
+// kmax and cutoff in h/Mpc, the spectra and sigma4 in (Mpc/h)^3. They are
+// stored in code units: k times coverH0, spectra over coverH0^3.
 void set_IA_PS(
     arma::Col<double> PS,
     const double kmin,
@@ -35,7 +41,9 @@ void set_bias_PS(
     const int N
   );
 
-// Set the FAST-PT internal fraction and output grid boost.
+// Set the FAST-PT internal fraction and output grid boost from the global
+// accuracy_boost; the caller bumps Ntable.random (finalize_accuracy_boost).
+// reset_pt_cfastpt_accuracy_baseline forgets the captured baseline.
 void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost);
 void reset_pt_cfastpt_accuracy_baseline();
 

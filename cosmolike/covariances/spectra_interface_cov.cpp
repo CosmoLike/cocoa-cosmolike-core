@@ -42,6 +42,7 @@ void bind_covariance(py::module_& module)
 // A Gaussian covariance pairs the fields of two measured spectra AB and
 // CD as AC*BD + AD*BC. It therefore needs the angular power spectrum of
 // every pair of catalogs, including pairs absent from the data vector.
+//
 // In the Limber approximation each one is a radial integral,
 //
 //   C_AB(ell) = integral dchi W_A W_B P((ell+1/2)/f_K, a) / f_K^2,
@@ -51,7 +52,7 @@ void bind_covariance(py::module_& module)
 // transverse comoving distance. The fields are the lens samples followed
 // by the source samples of the initialized redshift setup.
 //
-// Optional terms:
+// Optional terms of the signal:
 // - include_rsd: redshift-space distortions (RSD), the linear Kaiser term
 //   of each lens;
 // - include_ia: intrinsic alignments (IA) of source shapes, with the NLA
@@ -59,7 +60,9 @@ void bind_covariance(py::module_& module)
 //   model; TATT also gives B-mode spectra;
 // - include_oneloop: the one-loop galaxy-bias terms of the core's b2 and
 //   bs2 on every pair with a lens field (oneloop_bias_spectra_cov);
-//   without it the galaxy windows carry the linear bias b1 alone;
+//   without it the galaxy windows carry the linear bias b1 alone.
+//
+// Optional non-Limber correction:
 // - nonlimber_lmax > 0: the non-Limber correction of galaxy-galaxy (gg)
 //   and galaxy-shear (gs) pairs with FKEM, the method of Fang et al.
 //   (2020), arXiv:1911.11947; nonlimber_lowrank_rank > 0 then replaces gg
@@ -70,7 +73,8 @@ void bind_covariance(py::module_& module)
 // memory in place, and noconvert rejects any array that would need a copy.
 //   ell[nell]            finite multipoles >= 1
 //   a_edges[npanel+1]    scale-factor panel edges, increasing in (0,1)
-// Outputs, a dict of newly allocated arrays owned by Python:
+//
+// Outputs, a dict of arrays allocated here and owned by Python:
 //   spectra[nell,nfield,nfield]    dimensionless signal spectra (E modes
 //                                  for shear) in the core C_ell
 //                                  convention, without noise
@@ -80,15 +84,19 @@ void bind_covariance(py::module_& module)
 //   windows[3,nfield,nnode]        density, lensing/magnification and
 //                                  signed NLA windows, in (c/H0)^-1
 //   nlens, nsource                 field counts; nfield is their sum
+//
 // Here nnode = npanel*nquad is the number of common radial nodes.
 //
 // VALIDATION BEFORE C
+// Inputs and initialized state:
 // - array ranks and sizes; finite ell >= 1; a_edges strictly increasing
 //   inside (0,1); a supported nquad and nwindow >= 2;
 // - distance, growth and linear-power tables set (nonlinear too unless
 //   linear); at least one lens and one source bin;
 // - IA model NLA or TATT when include_ia; TATT spectra (include_ia with
-//   the TATT model) require no RSD;
+//   the TATT model) require no RSD.
+//
+// Method combinations:
 // - non-Limber: lmax 0 or >= 2, nchi = 2^n+1 >= 65 and finite
 //   chi_min > 0. With lmax > 0 the ell in [2,lmax] must be integers, with
 //   massless neutrinos; include_rsd is supported there (the lens
@@ -112,11 +120,12 @@ void bind_covariance(py::module_& module)
 //   with the nonlinear SVD projection; gs keeps the FKEM result.
 //
 // Each routine prepares its lazy core tables on the calling thread before
-// its own OpenMP loops: radial_inputs_cov the distance, window and NLA
-// readers, limber_spectra_cov the power and RSD tables,
-// oneloop_bias_spectra_cov and tatt_spectra_cov FAST-PT (the FFT-based
-// one-loop perturbation-theory integrals), and apply_nonlimber_cov its
-// logarithmic snapshot and power reader.
+// its own OpenMP loops:
+// - radial_inputs_cov: the distance, window and NLA readers;
+// - limber_spectra_cov: the power and RSD tables;
+// - oneloop_bias_spectra_cov and tatt_spectra_cov: FAST-PT (the FFT-based
+//   one-loop perturbation-theory integrals);
+// - apply_nonlimber_cov: its logarithmic snapshot and power reader.
 //
 // Call this binding outside any OpenMP region, as Python does. The C++
 // conversion itself calls no BLAS routine.
@@ -157,10 +166,14 @@ static py::dict covariance_limber_spectra(
       "scale-factor edges", "covariance_limber_spectra");
     exit(1);
   }
+
   if (nwindow < 2) {
     critical("{}: nwindow must be at least 2", "covariance_limber_spectra");
     exit(1);
   }
+
+  // set_cosmology fills the distance, growth and power tables; the
+  // windows need at least one lens and one source bin.
   if (cosmology.chi == nullptr
       || cosmology.G == nullptr
       || cosmology.lnPL == nullptr
@@ -172,6 +185,8 @@ static py::dict covariance_limber_spectra(
       "set_cosmology before spectra", "covariance_limber_spectra");
     exit(1);
   }
+
+  // Only the NLA and TATT alignment models have covariance spectra.
   if (include_ia
       && nuisance.IA_MODEL != IA_MODEL_NLA
       && nuisance.IA_MODEL != IA_MODEL_TATT) {
@@ -205,6 +220,10 @@ static py::dict covariance_limber_spectra(
       exit(1);
     }
   }
+
+  // Only the supported Gauss-Legendre sizes are accepted (GSL stores
+  // the rules through 1024 nodes and generates 2048-8192 when the
+  // descriptor is allocated).
   if (nquad != 64
       && nquad != 96
       && nquad != 128
@@ -257,6 +276,8 @@ static py::dict covariance_limber_spectra(
     }
   }
 
+  // The TATT galaxy-alignment terms use only the lens density and
+  // magnification windows, so they cannot be combined with lens RSD.
   if (include_ia
       && nuisance.IA_MODEL == IA_MODEL_TATT
       && include_rsd) {
@@ -274,6 +295,8 @@ static py::dict covariance_limber_spectra(
     exit(1);
   }
 
+  // Low-rank SVD gg: check the rank, then the setup that the SVD
+  // projection supports (Method combinations in the header above).
   if (nonlimber_lowrank_rank < 0 || nonlimber_lowrank_rank > 16) {
     critical("{}: nonlimber_lowrank_rank must be 0 or an integer from 1 to 16",
       "covariance_limber_spectra");
@@ -286,6 +309,8 @@ static py::dict covariance_limber_spectra(
         "covariance_limber_spectra");
       exit(1);
     }
+
+    // nuisance.gb[4] holds the magnification bias of each lens bin.
     for (int lens=0; lens<redshift.clustering_nbin; lens++) {
       if (nuisance.gb[4][lens] != 0.0) {
         critical("{}: SVD gg requires zero lens magnification bias",
@@ -419,7 +444,7 @@ static py::dict covariance_limber_spectra(
     }
   }
 
-  // All returned arrays now own their values independently of the C state.
+  // Every returned array owns its values independently of the C state.
   py::dict result;
   result["spectra"] = spectra;
   result["b_spectra"] = py::none();
@@ -444,14 +469,17 @@ static py::dict covariance_limber_spectra(
 //
 // Every array argument is noconvert(): only C-contiguous float64 arrays
 // (int32 for index maps) are accepted, and they are borrowed rather than
-// copied. bind_covariance (above) calls this function first, then
-// registers the Armadillo notebook functions with the same names on
-// parent itself.
+// copied.
+//
+// bind_covariance (above) calls this function first, then registers the
+// Armadillo notebook functions with the same names on parent itself.
 // ---------------------------------------------------------------------------
 void bind_covariance_production(py::module_& parent)
 {
   py::module_ module = parent.def_submodule("covariance",
       "Contiguous-array production bindings to the shared covariance C code.");
+
+  // Component and matrix bindings of the Gaussian and non-Gaussian files.
   bind_production_gaussian_cov(module);
   bind_production_nongaussian_cov(module);
   bind_production_gaussian_matrices_cov(module);
@@ -511,6 +539,8 @@ Limber. covariance_spectra and covariance_limber_spectra name the same
 function; covariance_spectra is preferred. This function does not compute
 the super-sample (SSC) or connected non-Gaussian (cNG) covariance.
 )doc",
+      // Argument names and defaults. The two arrays are borrowed, so they
+      // must arrive as C-contiguous float64 (noconvert).
       py::arg("ell").noconvert(),
       py::arg("a_edges").noconvert(),
       py::arg("nquad"),
@@ -523,6 +553,8 @@ the super-sample (SSC) or connected non-Gaussian (cNG) covariance.
       py::arg("nonlimber_chi_min") = 1.e-6,
       py::arg("include_oneloop") = false,
       py::arg("nonlimber_lowrank_rank") = 0);
+
+  // A second name for the same Python function object.
   module.attr("covariance_spectra") = module.attr("covariance_limber_spectra");
 }
 }

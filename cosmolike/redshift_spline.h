@@ -15,15 +15,27 @@ extern "C" {
 double zmax_source_photoz(void);
 // Upper redshift of the shear-shear Limber quadrature only.
 double zmax_ss_limber(void);
+
+// upper edge (in z) of the shifted and stretched lens support
 double zmax_lens_photoz(void);
+
+// Scale-factor bounds of the line-of-sight integrals over bin i. amin is
+// the earliest a with n(z) support, 1/(1 + zmax); amax the latest.
+
+// 1/(1 + zmax_source_photoz()), the same for every source bin
 double amin_source(int i);
 
+// 1/(1 + max(zmin of the source table, 0.001)); i is unused
 double amax_source(int i);
 
+// amax_source with a check of the bin index
 double amax_source_IA(int i);
 
+// stretched upper edge of lens bin i, padded by 2 |photo-z shift|
 double amin_lens(int i);
 
+// stretched lower edge of lens bin i, padded by 2 |photo-z shift|; the
+// source value when magnification bias is on
 double amax_lens(int i);
 
 // ----------------------------------------------------------------------------
@@ -39,24 +51,28 @@ int test_kmax(double l, int zl);
 // the data vector, 0 when tomo.ggl_exclude lists it (no redshift test)
 int test_zoverlap(int zl, int zs); 
 
-int ZL(int Nbin); // find zlens bin of tomo combination (galaxy-galaxy lensing)
+// find zlens bin of tomo combination (galaxy-galaxy lensing)
+int ZL(int Nbin);
 
-int ZS(int Nbin); // find zsource bin of tomo combination (galaxy-galaxy lensing)
+// find zsource bin of tomo combination (galaxy-galaxy lensing)
+int ZS(int Nbin);
 
-int N_ggl(int zl, int zs); // find tomo bin number tomography combination
+// find tomography combination index (galaxy-galaxy lensing); -1 when the
+// pair is excluded
+int N_ggl(int zl, int zs);
 
 int Z1(int Nbin); // find z1 bin of tomo combination (cosmic shear)
 
-int Z2(int Nbin); // find z1 bin of tomo combination (cosmic shear)
+int Z2(int Nbin); // find z2 bin of tomo combination (cosmic shear)
 
-// find tomo bin number tomography combination (cosmic shear)
+// find tomography combination index (cosmic shear)
 int N_shear(int z1, int z2); 
 
 int ZCL1(int Nbin); // find z1 bin of tomo combination (galaxy clustering)
 
 int ZCL2(int Nbin); // find z2 bin of tomo combination (galaxy clustering)
 
-// find tomo bin number tomography combination (galaxy clustering)
+// find tomography combination index (galaxy clustering)
 int N_CL(int z1, int z2);
 
 // ----------------------------------------------------------------------------
@@ -65,6 +81,8 @@ int N_CL(int z1, int z2);
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
+// source n(z) of bin nj at redshift zz, shifted by the photo-z shift of
+// the bin; per unit redshift (the histogram is normalized to unit area)
 double nz_source_photoz(double zz, const int nj); 
 
 // mean true redshift of source galaxies in tomography bin ni
@@ -76,6 +94,8 @@ double zmean_source(int ni);
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
+// lens n(z) of bin j at redshift zz, after the photo-z shift and
+// stretch of the bin (divided by the stretch); per unit redshift
 double nz_lens_photoz(double zz, int j); 
 
 // fiducial mean true redshift of lens bin ni (no photo-z shift or

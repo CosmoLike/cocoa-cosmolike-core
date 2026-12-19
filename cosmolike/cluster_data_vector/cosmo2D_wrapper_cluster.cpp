@@ -40,38 +40,43 @@ namespace py = pybind11;
 //   N  (counts)             (nl, ni)
 //
 // with nl = richness bin, ni = cluster redshift bin, ns = source bin,
-// ng = lens bin. Only the enumerated pairs are filled: every
-// (ZC_cs(n), ZS_cs(n)) for cs, the (ZC_cg(n), ZG_cg(n)) set by
-// init_cluster_pairs for cg, and both orderings of every richness pair
-// for cc (the statistic is symmetric in nl1 <-> nl2) - all other
-// entries stay zero. The scalar overloads are point diagnostics and
-// pay the full batch cost per call (see each header).
+// ng = lens bin.
 //
-// Cluster lensing comes in two forms. w_gammat_cluster_tomo_cpp is
-// the tangential shear gamma_t of the C engine: before the Y transform
-// (eq 15 of arXiv 2503.13631), the selection bias (eq 23) and the
-// shear calibration (1 + m), which generic_interface_cluster.cpp
-// applies on the data vector. w_sigma_cluster_tomo_cpp applies
-// those three steps with the interface's own matrices, so it is what
-// the cs block of the data vector holds (without the mask). w_cc and
-// w_cg are returned before the selection bias too
+// Only the enumerated pairs are filled; all other entries stay zero:
+//   - cs: every (ZC_cs(n), ZS_cs(n));
+//   - cg: the (ZC_cg(n), ZG_cg(n)) set by init_cluster_pairs;
+//   - cc: both orderings of every richness pair (the statistic is
+//     symmetric in nl1 <-> nl2).
+//
+// The scalar overloads are point diagnostics and pay the full batch cost
+// per call (see each header).
+//
+// Cluster lensing comes in two forms:
+//   - w_gammat_cluster_tomo_cpp: the tangential shear gamma_t of the C
+//     engine, before the Y transform (eq 15 of arXiv 2503.13631), the
+//     selection bias (eq 23) and the shear calibration (1 + m), which
+//     generic_interface_cluster.cpp applies on the data vector;
+//   - w_sigma_cluster_tomo_cpp: those three steps applied with the
+//     interface's own matrices, so it is what the cs block of the data
+//     vector holds (without the mask).
+//
+// w_cc and w_cg are returned before the selection bias too
 // (compute_cluster_selection_factor gives the factor).
 //
 // Thread safety: the cluster tables are filled lazily and a refill is
-// not thread-safe (halo_cluster.h, redshift_spline_cluster.h). Every
-// evaluator below first warms the pair maps and calls cluster_warmup()
-// on the calling thread, then loops serially over the engine, whose
-// first call computes and caches the whole block (its OpenMP loops only
-// read the warmed tables).
+// not thread-safe (halo_cluster.h, redshift_spline_cluster.h).
+//
+// So every evaluator below first warms the pair maps and calls
+// cluster_warmup() on the calling thread. It then loops serially over
+// the engine, whose first call computes and caches the whole block (its
+// OpenMP loops only read the warmed tables).
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // STATE CHECKS AND WARM-UP (PRIVATE)
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -105,14 +110,19 @@ static void check_cluster_bins(const char* fname)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Everything an evaluator needs before its first engine call: the bin
-// checks, the pair maps, and the lazily filled cluster tables
-// (cluster_warmup: the n_nl and b_nl tables, the selection kernel, the
-// cluster n(z) and its lensing efficiency, and the P1h table when
-// cluster.probe[CLUSTER_PROBE_CS] = 1), all on the calling thread.
-// Otherwise the C_cs engine builds the P1h table itself, serially,
-// before its threaded loops. The cosmology and the cluster nuisance
-// parameters must be set.
+// Everything an evaluator needs before its first engine call, all on the
+// calling thread:
+//   - the bin checks;
+//   - the pair maps;
+//   - the lazily filled cluster tables of cluster_warmup: the n_nl and
+//     b_nl tables, the selection kernel, the cluster n(z) and its lensing
+//     efficiency, and the P1h table when cluster.probe[CLUSTER_PROBE_CS]
+//     = 1.
+//
+// With cluster.probe[CLUSTER_PROBE_CS] = 0, the C_cs engine builds the
+// P1h table itself, serially, before its threaded loops.
+//
+// The cosmology and the cluster nuisance parameters must be set.
 //
 // Parameters:
 //   fname - name of the calling wrapper, for the message
@@ -231,9 +241,7 @@ static arma::field<arma::Cube<double>> zero_cubes(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // TOMOGRAPHIC PAIR LISTS
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -314,9 +322,7 @@ arma::Mat<double> cc_richness_bins()
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // REAL-SPACE STATISTICS AND NUMBER COUNTS
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -374,9 +380,10 @@ py::array_t<double,py::array::f_style> w_gammat_cluster_tomo_cpp()
 // every angular bin, richness bin and (cluster, source) pair, without
 // the mask.
 //
-// The steps of compute_cs_block_masked (generic_interface_cluster.cpp),
-// row by row (one row = one (pair, richness bin)), with the interface's
-// own matrices (the Y transform is not re-implemented here):
+// The steps of fill_cluster_shear and calibrate_cluster_blocks
+// (generic_interface_cluster.cpp), row by row (one row = one (pair,
+// richness bin)), with the interface's own matrices (the Y transform is
+// not re-implemented here):
 //
 //   gamma_t(theta_k)                          w_gammat_cluster_tomo
 //     -> Sigma_i = sum_k T_ik gamma_t(theta_k)   when cluster.ytransform = 1
@@ -430,7 +437,7 @@ py::array_t<double,py::array::f_style> w_sigma_cluster_tomo_cpp()
       for (int i=0; i<ntheta; i++) {
         gammat(i) = w_gammat_cluster_tomo(i, nl, ni, ns);
       }
-      // same expressions as compute_cs_block_masked, so unmasked entries
+      // same expressions as calibrate_cluster_blocks, so unmasked entries
       // of the data vector are reproduced bit by bit
       if (ytransform) {
         sigma = T*gammat;
@@ -582,17 +589,16 @@ arma::Mat<double> N_cluster_tomo_cpp()
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // FOURIER SPACE: CLUSTER LENSING
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Shared batch engine of the two C_cs_tomo_limber_cpp overloads: a
-// single C_cs_tomo_limber_nointerp_ells call fills every cs pair and
+// Shared batch engine of the two C_cs_tomo_limber_cpp overloads.
+//
+// A single C_cs_tomo_limber_nointerp_ells call fills every cs pair and
 // richness bin at every multipole (out[n][nl][i], pair
-// n = (ZC_cs(n), ZS_cs(n))), and the values are scattered into one
+// n = (ZC_cs(n), ZS_cs(n))). The values are then scattered into one
 // (nl, ni, ns) cube per multipole.
 //
 // Parameters:
@@ -620,9 +626,15 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
   if (0 == npairs) {
     return result;
   }
+
+  // One batched C call fills tmp[n][nl][i]. tmp_owner is a smart pointer
+  // whose deleter is std::free: it frees the single malloc3d block when
+  // the function returns.
   double*** tmp = (double***) malloc3d(npairs, nrichness, nell);
   std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cs_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);
+
+  // Scatter every (cluster, source) pair into the cubes.
   for (int n=0; n<npairs; n++) {
     const int ni = ZC_cs(n);
     const int ns = ZS_cs(n);
@@ -642,8 +654,10 @@ static arma::field<arma::Cube<double>> C_cs_tomo_limber_cubes(
 // Cluster-lensing Limber C_l at many multipoles, filled by
 // C_cs_tomo_limber_cubes (one batched C_cs_tomo_limber_nointerp_ells
 // call: the exact Limber quadrature at each multipole, no table
-// interpolation). The spectrum of the gamma_t above: no selection bias
-// and no shear calibration.
+// interpolation).
+//
+// The spectrum of the gamma_t above: no selection bias and no shear
+// calibration.
 //
 // Parameters:
 //   l - multipole values (need not be integers); an empty array aborts
@@ -701,6 +715,7 @@ double C_cs_tomo_limber_cpp(
                      "C_cs_tomo_limber_cpp", nl, ni, ns);
     exit(1);
   }
+
   arma::Col<double> ell(1);
   ell(0) = l;
   const arma::field<arma::Cube<double>> res =
@@ -710,19 +725,19 @@ double C_cs_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // FOURIER SPACE: CLUSTER CLUSTERING
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Shared batch engine of the two C_cc_tomo_limber_cpp overloads: a
-// single C_cc_tomo_limber_nointerp_ells call fills every cluster bin
+// Shared batch engine of the two C_cc_tomo_limber_cpp overloads.
+//
+// A single C_cc_tomo_limber_nointerp_ells call fills every cluster bin
 // and richness pair at every multipole (out[ni][n][i], richness pair
-// n = (NL1_cc(n), NL2_cc(n)) with nl1 <= nl2), and the values are
-// scattered into one (nl1, nl2, ni) cube per multipole, both orderings
-// of the richness pair filled.
+// n = (NL1_cc(n), NL2_cc(n)) with nl1 <= nl2).
+//
+// The values are then scattered into one (nl1, nl2, ni) cube per
+// multipole, both orderings of the richness pair filled.
 //
 // Parameters:
 //   fname - name of the calling wrapper, for the messages
@@ -749,9 +764,14 @@ static arma::field<arma::Cube<double>> C_cc_tomo_limber_cubes(
   if (0 == nbins) {
     return result;
   }
+
+  // One batched C call fills tmp[ni][n][i]; tmp_owner frees the single
+  // malloc3d block when the function returns (as in C_cs_tomo_limber_cubes).
   double*** tmp = (double***) malloc3d(nbins, npairs, nell);
   std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cc_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);
+
+  // Scatter into the cubes, both orderings of each richness pair.
   for (int ni=0; ni<nbins; ni++) {
     for (int n=0; n<npairs; n++) {
       const int nl1 = NL1_cc(n);
@@ -830,6 +850,7 @@ double C_cc_tomo_limber_cpp(
                      "C_cc_tomo_limber_cpp", nl1, nl2, ni);
     exit(1);
   }
+
   arma::Col<double> ell(1);
   ell(0) = l;
   const arma::field<arma::Cube<double>> res =
@@ -839,19 +860,19 @@ double C_cc_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // FOURIER SPACE: CLUSTER X GALAXY CLUSTERING
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Shared batch engine of the two C_cg_tomo_limber_cpp overloads: a
-// single C_cg_tomo_limber_nointerp_ells call fills every cg pair and
+// Shared batch engine of the two C_cg_tomo_limber_cpp overloads.
+//
+// A single C_cg_tomo_limber_nointerp_ells call fills every cg pair and
 // richness bin at every multipole (out[n][nl][i], pair
-// n = (ZC_cg(n), ZG_cg(n))), and the values are scattered into one
-// (nl, ni, ng) cube per multipole; pairs outside the enumeration stay
-// zero.
+// n = (ZC_cg(n), ZG_cg(n))).
+//
+// The values are then scattered into one (nl, ni, ng) cube per
+// multipole; pairs outside the enumeration stay zero.
 //
 // Parameters:
 //   fname - name of the calling wrapper, for the messages
@@ -879,9 +900,14 @@ static arma::field<arma::Cube<double>> C_cg_tomo_limber_cubes(
   if (0 == npairs) {
     return result;
   }
+
+  // One batched C call fills tmp[n][nl][i]; tmp_owner frees the single
+  // malloc3d block when the function returns (as in C_cs_tomo_limber_cubes).
   double*** tmp = (double***) malloc3d(npairs, nrichness, nell);
   std::unique_ptr<double**, decltype(&std::free)> tmp_owner(tmp, &std::free);
   C_cg_tomo_limber_nointerp_ells(l.memptr(), nell, tmp);
+
+  // Scatter the enumerated pairs; every other (ni, ng) stays zero.
   for (int n=0; n<npairs; n++) {
     const int ni = ZC_cg(n);
     const int ng = ZG_cg(n);
@@ -961,6 +987,7 @@ double C_cg_tomo_limber_cpp(
                      "C_cg_tomo_limber_cpp", nl, ni, ng);
     exit(1);
   }
+
   arma::Col<double> ell(1);
   ell(0) = l;
   const arma::field<arma::Cube<double>> res =
@@ -970,10 +997,8 @@ double C_cg_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 } // end namespace cosmolike_interface
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

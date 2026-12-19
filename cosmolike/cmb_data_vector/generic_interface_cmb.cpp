@@ -252,8 +252,10 @@ int IPCMB::get_lmax_kk_bandpower() const
 // bumps cmb.random so tables keyed on it rebuild.
 //
 // Parameters:
-//   lmin                - lowest multipole of the w_xk sum (cmb.lk_wxk[RANGE_MIN])
-//   lmax                - highest multipole of the w_xk sum (cmb.lk_wxk[RANGE_MAX])
+//   lmin                - lowest multipole of the w_xk sum
+//                         (cmb.lk_wxk[RANGE_MIN])
+//   lmax                - highest multipole of the w_xk sum
+//                         (cmb.lk_wxk[RANGE_MAX])
 //   fwhm                - CMB beam fwhm (arcmin; stored in rad)
 //   healpixwin_filename - table whose column 1 is the HealPix window
 //
@@ -406,6 +408,7 @@ void append_cmb_blocks(DataVectorLayout& layout, Space space)
 //   + i, for lens or source bin nz and angular bin i. Only these two
 //   need angular bins: Space::real and Ntable.Ntheta > 0, else
 //   critical() + exit(1).
+//
 // - kk, unbinned: C_kk at like.ell[i], from the direct quadrature
 //   C_kk_limber_nointerp for l <= limits.LMIN_tab and from the table
 //   C_kk_limber above it.
@@ -426,6 +429,8 @@ void fill_cmb_blocks(
     Space space
   )
 {
+  // Validation: gk and ks are angular correlations, so they need real
+  // space and angular bins.
   const IP& survey = IP::get_instance();
   const auto& gk = layout.block("gk");
   const auto& ks = layout.block("ks");
@@ -438,6 +443,9 @@ void fill_cmb_blocks(
     critical("CMB cross-correlations require angular bins");
     exit(1);
   }
+
+  // gk and ks: one Limber w_xk call per retained row, for lens bin nz
+  // (gk) or source bin nz (ks) at angular bin i.
   if (gk.enabled) {
     for (int nz=0; nz<redshift.clustering_nbin; nz++) {
       for (int i=0; i<Ntable.Ntheta; i++) {
@@ -448,6 +456,7 @@ void fill_cmb_blocks(
       }
     }
   }
+
   if (ks.enabled) {
     for (int nz=0; nz<redshift.shear_nbin; nz++) {
       for (int i=0; i<Ntable.Ntheta; i++) {
@@ -458,6 +467,9 @@ void fill_cmb_blocks(
       }
     }
   }
+
+  // kk: after a failed band load, the bands must be reloaded before kk
+  // can be predicted.
   if (!kk.enabled) {
     return;
   }
@@ -466,6 +478,9 @@ void fill_cmb_blocks(
     critical("Reload the failed CMB band powers before predicting kk");
     exit(1);
   }
+
+  // Unbinned kk: C_kk at the band centers like.ell, from the direct
+  // quadrature up to limits.LMIN_tab and from the table above it.
   if (!bands.is_kk_bandpower()) {
     for (int i=0; i<like.Ncl; i++) {
       const int index = kk.offset + i;
@@ -518,11 +533,16 @@ void fill_cmb_blocks(
 // ---------------------------------------------------------------------------
 void calibrate_cmb_blocks(vector& dv, const DataVectorLayout& layout)
 {
+  // Validation: the source bin of a ks row is i/Ntheta, so Ntheta must be
+  // set.
   const IP& survey = IP::get_instance();
   if (layout.block("ks").enabled && Ntable.Ntheta <= 0) {
     critical("CMB shear calibration requires angular bins");
     exit(1);
   }
+
+  // Masked rows of every enabled block become 0; the retained ks rows
+  // take the one (1 + m) factor of their source bin.
   for (const auto& name : {"gk", "ks", "kk"}) {
     const auto& block = layout.block(name);
     if (!block.enabled) {
@@ -707,6 +727,8 @@ void IPCMB::set_kk_binning_bandpower (
 {
   static constexpr std::string_view fname = "IPCMB::set_kk_binning_bandpower"sv;
   debug("{}: {}", fname, errbegins);
+
+  // Validation, before any state changes.
   if (!(nb > 0)) [[unlikely]] {
     critical(errorns2_cmb, fname, "nbins", nb);
     exit(1);
@@ -719,6 +741,9 @@ void IPCMB::set_kk_binning_bandpower (
     critical(errorns2_cmb, fname, "lmax", lmax);
     exit(1);
   }
+
+  // Store the declaration and raise the band flag; a valid declaration
+  // also clears the failed-load flag.
   debug("{}: {} = {} selected.", fname, "nbins", nb);
   debug("{}: {} = {} selected.", fname, "lmin", lmin);
   debug("{}: {} = {} selected.", fname, "lmax", lmax);
@@ -753,7 +778,10 @@ void reset_cmb()
 // all three are checked before any is stored.
 //
 // Cache invalidation:
-// bumps Ntable.random (the quadrature rules are keyed on it).
+// none here, although the quadrature rules are keyed on Ntable.random.
+// The callers draw the new key: the project's init_accuracy_boost
+// binding through finalize_accuracy_boost, or init_accuracy_boost_cmb
+// below.
 //
 // Parameters:
 //   integration_accuracy_gk - factor of the gk rule (default 1)
@@ -782,6 +810,11 @@ void apply_cmb_accuracy_boost(double integration_accuracy_gk,
   cmb.integration_accuracy_kk = integration_accuracy_kk;
 }
 
+// ---------------------------------------------------------------------------
+// The standalone form of apply_cmb_accuracy_boost: store the three
+// factors, then draw a new Ntable.random so the quadrature rules rebuild.
+// Parameters as in apply_cmb_accuracy_boost.
+// ---------------------------------------------------------------------------
 void init_accuracy_boost_cmb(double integration_accuracy_gk,
                              double integration_accuracy_ks,
                              double integration_accuracy_kk)

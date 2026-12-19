@@ -361,6 +361,9 @@ physics_ia_3pcf parameters_physics(
   physics_ia_3pcf parameters;
   physics_default_ia_3pcf(&parameters);
 
+  // One branch per key. The real-valued keys come first, in the order
+  // of the list above; the integer mode switches and the feedback
+  // amplitude follow.
   for (const auto& item : values) {
     const std::string key = py::cast<std::string>(item.first);
     if (key == "a1") {
@@ -382,6 +385,7 @@ physics_ia_3pcf parameters_physics(
     } else if (key == "fb") {
       parameters.fb = py::cast<double>(item.second);
     } else if (key == "power_mode") {
+      // Integer mode switches; physics_3pcf.h documents each value.
       parameters.power_mode = py::cast<int>(item.second);
     } else if (key == "ct_mode") {
       parameters.ct_mode = py::cast<int>(item.second);
@@ -428,6 +432,9 @@ physics_grid_settings_3pcf settings_physics_grid(
   physics_grid_settings_3pcf settings;
   physics_grid_defaults_3pcf(&settings);
 
+  // Two name tables map each key to the address of its struct field,
+  // so the single loop below writes any field by name. Real-valued
+  // settings first.
   const std::map<std::string, double*> real = {
     {"ell_min", &settings.ell_min},
     {"ell_max", &settings.ell_max},
@@ -435,6 +442,8 @@ physics_grid_settings_3pcf settings_physics_grid(
     {"shape_stretch", &settings.shape_stretch},
     {"psi_scale", &settings.psi_scale}
   };
+
+  // Node counts, boosts and integer switches.
   const std::map<std::string, int*> integer = {
     {"nr", &settings.nr},
     {"nu", &settings.nu},
@@ -468,6 +477,8 @@ physics_grid_settings_3pcf settings_physics_grid(
         std::exit(1);
       }
     } else {
+      // Not a real setting: the key must name an integer field, and the
+      // value must be a Python int.
       if (!(0 != integer.count(name))) {
         spdlog::critical("3pcf physics interface: unknown interpolation "
           "setting");
@@ -627,6 +638,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   finite_physics(growth);
   finite_physics(sources);
 
+  // Fill the C input struct: sizes and preparation controls first.
   physics_input_3pcf input = {};
   input.nk = static_cast<int>(k.size());
   input.nz = static_cast<int>(z.size());
@@ -635,6 +647,9 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   input.kernel_nz = kernel_nz;
   input.source_readers = source_readers ? 1 : 0;
   input.table_boost = table_boost;
+
+  // Borrowed table pointers; physics_create_3pcf copies every table
+  // before the constructor returns.
   input.k = k.data();
   input.p_linear0 = p_linear0.data();
   input.z = z.data();
@@ -647,6 +662,9 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     input.nsource = static_cast<int>(nsource);
     input.source_z = source_axis.data();
   }
+
+  // Scalars. omega_m sets the lensing-kernel and IA amplitudes; the
+  // five compatibility scalars travel along unread (header above).
   input.los_zmin = los_zmin;
   input.omega_m = omega_m;
   input.omega_de = omega_de;
@@ -760,6 +778,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   if (!omega_m_redshift.is_none() && omega_m_z.is_none()) {
     throw py::value_error("omega_m_redshift requires omega_m_z");
   }
+
   if (!omega_m_z.is_none()) {
     if (!physics_array::check_(omega_m_z)) {
       throw py::value_error(
@@ -768,6 +787,9 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     matter_fraction = py::reinterpret_borrow<physics_array>(omega_m_z);
     shape_physics(matter_fraction, 1);
     finite_physics(matter_fraction);
+
+    // count is the length of the axis the fraction lives on: the
+    // background z grid, or the separate axis when one is supplied.
     py::ssize_t count = z.size();
     if (!omega_m_redshift.is_none()) {
       if (!physics_array::check_(omega_m_redshift)) {
@@ -785,6 +807,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
       input.nomega = static_cast<int>(count);
       input.omega_m_redshift = matter_axis.data();
     }
+
     if (count != matter_fraction.size()) {
       throw py::value_error(
         "Omega_m(z) must match its redshift axis");
@@ -818,6 +841,9 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
         "3pcf: baseline clamp is missing");
       std::exit(1);
     }
+
+    // Borrow and check each array. size accumulates the product of the
+    // four axis lengths for the table-size check after the loop.
     size_t size = 1;
     for (int axis=0; 5 > axis; axis++) {
       if (!(baseline.contains(names[axis]))) {
@@ -834,6 +860,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
         baseline[names[axis]]));
       shape_physics(baseline_arrays.back(), 1);
       finite_physics(baseline_arrays.back());
+
+      // The first four entries are the axes; the fifth is the table.
       if (4 > axis) {
         const size_t count = baseline_arrays.back().size();
         if (!(4 <= count)) {
@@ -848,11 +876,15 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
         size *= count;
       }
     }
+
     if (!(size == static_cast<size_t>(baseline_arrays[4].size()))) {
       spdlog::critical(
         "3pcf: B table size disagrees with axes");
       std::exit(1);
     }
+
+    // Hand the borrowed axes and table to the C input; the arrays stay
+    // alive in baseline_arrays until the constructor has copied them.
     supplied.nz = static_cast<int>(baseline_arrays[0].size());
     supplied.nk = static_cast<int>(baseline_arrays[1].size());
     supplied.nu = static_cast<int>(baseline_arrays[2].size());
@@ -867,15 +899,19 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     input.baseline = &supplied;
   }
 
-  // Validate snapshots from callers that still pass them. The theory
-  // producer has already used its smoothing inputs to build the supplied
-  // bispectrum, so the projection needs no pointers to those arrays.
+  // Validate the compatibility snapshots when a caller passes them. The
+  // theory producer has already used its smoothing inputs to build the
+  // supplied bispectrum, so the projection needs no pointers to those
+  // arrays.
   if (!variance.empty()) {
     py::ssize_t anchors = 0;
     const char* names[4] = {"z", "rnl", "neff", "sigma8"};
     if (4 != variance.size()) {
       throw py::value_error("variance requires exactly z, rnl, neff, sigma8");
     }
+
+    // Each snapshot is a finite float64 vector; all four share one
+    // anchor count, which must reach four.
     for (const char* name : names) {
       if (!variance.contains(name)
           || !physics_array::check_(variance[name])) {
@@ -1056,6 +1092,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
     "baseline dictionary and omega_m_z.");
   }
 
+  // Copy the required tables into owning Armadillo storage.
   const arma::Col<double> wave = copy_column_physics(k);
   const arma::Col<double> linear = copy_column_physics(p_linear0);
   const arma::Col<double> redshift = copy_column_physics(z);
@@ -1072,6 +1109,9 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
     source_axis = copy_column_physics(supplied);
   }
 
+  // The optional paired hydro/DMO response: the eight fields of
+  // model_physics_common. physics_model_cpp_3pcf checks the axis sizes
+  // after the copies.
   physics_feedback_tables_cpp_3pcf response;
   if (!feedback.empty()) {
     const char* names[8] = {"z", "logk", "logu", "v", "log_power",
@@ -1149,6 +1189,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
         std::exit(1);
       }
     }
+
     supplied.z = copy_column_physics(
       py::cast<physics_notebook_array>(baseline["z"]));
     supplied.logk = copy_column_physics(
@@ -1177,6 +1218,7 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
         throw py::value_error("missing notebook variance field");
       }
     }
+
     fit.z = copy_column_physics(
       py::cast<physics_notebook_array>(variance["z"]));
     fit.rnl = copy_column_physics(
@@ -1399,6 +1441,10 @@ static physics_array points_physics(
   // reads it without writing. physics_3pcf.h states this thread
   // contract: a projection and its model support simultaneous
   // read-only calls.
+  //
+  // std::unique_ptr with physics_projector_destroy_3pcf as its deleter
+  // calls that function when projection leaves scope, on every exit
+  // path; for operations other than 2 it holds nullptr.
   std::unique_ptr<physics_projection_3pcf,
     decltype(&physics_projector_destroy_3pcf)> projection(
       2 == operation
@@ -1421,6 +1467,9 @@ static physics_array points_physics(
     #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
     for (int point=0; point<count; point++) {
       const double* triangle = triangles + static_cast<size_t>(point)*3;
+
+      // Each branch writes only the output slot of its own point, so
+      // the workers never write to shared memory.
       if (0 == operation) { // matter bispectrum
         result[point] = physics_matter_3pcf(owner.get(), triangle[0],
           triangle[1], triangle[2], redshift_values[point], component,
@@ -2064,7 +2113,12 @@ void bind_threepcf_physics(
     "copies every physical array, so later changes to the inputs "
     "never reach the model: rebuild it instead.");
 
+  // The production constructor. Its keywords come in three groups:
+  // required tables, scalars, then preparation controls and optional
+  // inputs (model_physics_common documents each argument).
   model.def(py::init(&model_physics),
+    // Required tables; .noconvert() refuses any array that is not
+    // already contiguous float64, so the borrow never hides a copy.
     py::arg("k").noconvert(),
     py::arg("p_linear0").noconvert(),
     py::arg("z").noconvert(),
@@ -2073,6 +2127,8 @@ void bind_threepcf_physics(
     py::arg("dz_dchi").noconvert(),
     py::arg("growth").noconvert(),
     py::arg("sources").noconvert(),
+
+    // omega_m, the five compatibility scalars, and the line of sight
     py::arg("omega_m"),
     py::arg("omega_de"),
     py::arg("w0"),
@@ -2081,6 +2137,10 @@ void bind_threepcf_physics(
     py::arg("sigma8"),
     py::arg("los_zmin"),
     py::arg("nlos"),
+
+    // Preparation controls and optional inputs. The empty baseline
+    // default is refused at construction: the supplied bispectrum and
+    // omega_m_z are required in practice.
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2092,7 +2152,10 @@ void bind_threepcf_physics(
     py::arg("baseline") = py::dict(),
     "Build an immutable physics model from contiguous physical tables.");
 
+  // The copying notebook factory: the same keywords and defaults,
+  // without .noconvert(), because this route copies every input.
   module.def("physics_model_notebook", &model_notebook_physics,
+    // required tables
     py::arg("k"),
     py::arg("p_linear0"),
     py::arg("z"),
@@ -2101,6 +2164,8 @@ void bind_threepcf_physics(
     py::arg("dz_dchi"),
     py::arg("growth"),
     py::arg("sources"),
+
+    // omega_m, the five compatibility scalars, and the line of sight
     py::arg("omega_m"),
     py::arg("omega_de"),
     py::arg("w0"),
@@ -2109,6 +2174,8 @@ void bind_threepcf_physics(
     py::arg("sigma8"),
     py::arg("los_zmin"),
     py::arg("nlos"),
+
+    // preparation controls and optional inputs
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2121,8 +2188,13 @@ void bind_threepcf_physics(
     "Build the same model through the copying notebook adapter, "
     "which accepts sliced or Fortran-order arrays.");
 
+  // The explicit supplied-bispectrum factories, production then
+  // notebook. Their keyword order puts the required baseline and
+  // omega_m_z right after the scalars and drops the dark-energy and
+  // tilt scalars (model_physics_with_bispectrum).
   module.def("physics_model_production_with_bispectrum",
     &model_physics_with_bispectrum,
+    // required tables, borrowed without conversion
     py::arg("k").noconvert(),
     py::arg("p_linear0").noconvert(),
     py::arg("z").noconvert(),
@@ -2131,12 +2203,17 @@ void bind_threepcf_physics(
     py::arg("dz_dchi").noconvert(),
     py::arg("growth").noconvert(),
     py::arg("sources").noconvert(),
+
+    // scalars, the supplied bispectrum and its matter fraction, and the
+    // line of sight
     py::arg("omega_m"),
     py::arg("sigma8"),
     py::arg("baseline"),
     py::arg("omega_m_z"),
     py::arg("los_zmin"),
     py::arg("nlos"),
+
+    // preparation controls and optional inputs
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2153,6 +2230,7 @@ void bind_threepcf_physics(
 
   module.def("physics_model_notebook_with_bispectrum",
     &model_notebook_physics_with_bispectrum,
+    // required tables, copied
     py::arg("k"),
     py::arg("p_linear0"),
     py::arg("z"),
@@ -2161,12 +2239,17 @@ void bind_threepcf_physics(
     py::arg("dz_dchi"),
     py::arg("growth"),
     py::arg("sources"),
+
+    // scalars, the supplied bispectrum and its matter fraction, and the
+    // line of sight
     py::arg("omega_m"),
     py::arg("sigma8"),
     py::arg("baseline"),
     py::arg("omega_m_z"),
     py::arg("los_zmin"),
     py::arg("nlos"),
+
+    // preparation controls and optional inputs
     py::arg("kernel_nz") = 101,
     py::arg("source_readers") = false,
     py::arg("table_boost") = 8,
@@ -2335,6 +2418,8 @@ void bind_threepcf_physics(
     // physical-grid bounds, node counts and angular cutoffs
     const py::dict& settings
   ) {
+    // Validate the [ntriplet,3] bins and read both dictionaries while
+    // the GIL is held: Python objects are off limits once it is released.
     shape_physics(bins, 2);
     aligned_physics(bins, alignof(int));
     if (!(3 == bins.shape(1))) {
@@ -2345,6 +2430,11 @@ void bind_threepcf_physics(
     const physics_ia_3pcf ia = parameters_physics(parameters);
     const physics_grid_settings_3pcf configuration
       = settings_physics_grid(settings);
+
+    // One empty handle per triplet. A std::unique_ptr with
+    // physics_grid_destroy_3pcf as its deleter frees the table it owns
+    // when it leaves scope, so an exception before the hand-off below
+    // leaks no table of the batch.
     std::vector<physics_grid_3pcf*> prepared(bins.shape(0), nullptr);
     using grid_handle = std::unique_ptr<physics_grid_3pcf,
       decltype(&physics_grid_destroy_3pcf)>;
@@ -2353,6 +2443,10 @@ void bind_threepcf_physics(
     for (size_t index=0; index<prepared.size(); index++) {
       owned.emplace_back(nullptr, physics_grid_destroy_3pcf);
     }
+
+    // The batch C call shares the triangle and redshift preparation
+    // across all triplets; it runs without the GIL, so the raw pointers
+    // are read first.
     const int batch_count = static_cast<int>(bins.shape(0));
     const int* bin_values = bins.data();
     physics_grid_3pcf** prepared_values = prepared.data();
@@ -2364,6 +2458,10 @@ void bind_threepcf_physics(
     for (size_t index=0; index<prepared.size(); index++) {
       owned[index].reset(prepared[index]);
     }
+
+    // Hand each table to a Python-visible owner: the owner adopts the
+    // pointer first, then release() drops the handle's claim without
+    // destroying the table.
     py::list result;
     for (auto& table : owned) {
       std::shared_ptr<physics_grid_owner_3pcf> table_owner =
@@ -2494,6 +2592,9 @@ void bind_threepcf_physics(
         "have equal length");
       std::exit(1);
     }
+
+    // One table read per (k,z) pair. These calls are cheap, so the
+    // loop runs serially and keeps the GIL.
     physics_array result(k.size());
     for (py::ssize_t index=0; index<k.size(); index++) {
       result.mutable_data()[index] = physics_power_3pcf(owner.get(),
@@ -2522,6 +2623,8 @@ void bind_threepcf_physics(
         "arrays must have equal length");
       std::exit(1);
     }
+
+    // One serial evaluation per (k,z) pair, as in power above.
     physics_array result(k.size());
     for (py::ssize_t index=0; index<k.size(); index++) {
       result.mutable_data()[index] = physics_feedback_power_3pcf(owner.get(),
@@ -2599,6 +2702,9 @@ void bind_threepcf_physics(
       spdlog::critical("3pcf physics interface: two power bins are required");
       std::exit(1);
     }
+
+    // Read the dictionary and every raw pointer before the GIL is
+    // released; the batch C call then fills result in place.
     const physics_ia_3pcf ia = parameters_physics(parameters);
     physics_array result(ell.size());
     const int* bin_values = bins.data();

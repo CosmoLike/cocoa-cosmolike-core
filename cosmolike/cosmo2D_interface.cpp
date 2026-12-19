@@ -38,30 +38,32 @@ void init_ntable_lmax(const int lmax) {
 // ---------------------------------------------------------------------------
 // Set the internal coarse ell grid of the Limber C_l tables.
 //
-// The C_ss, C_gs, C_gk and C_ks tables keep Ntable.N_ell[NODES_DENSE] nodes
-// with
-// linear interpolation (the real-space Legendre sums interpolate
-// ~100k multipoles through the vectorized gather fill), but their
-// construction cost is N_ell x N_pairs Limber quadratures. Those
-// spectra are smooth in ln l, so the exact quadrature runs on this
-// coarse grid and a cubic spline upsamples to the unchanged N_ell
-// nodes at cache-build time. The same knob coarsens the ell axis of
-// the dC_X/dlnk scale-cut tables (their ln k axis has its own knob,
-// init_ntable_dcx_dlnk_nlnk_internal). 0 disables the trick (exact
-// quadrature at every node): the A/B switch for validation. Galaxy
-// clustering never uses it (BAO wiggles; see C_gg_tomo_limber).
+// The C_ss, C_gs, C_gk and C_ks tables keep Ntable.N_ell[NODES_DENSE]
+// nodes with linear interpolation (the real-space Legendre sums
+// interpolate ~100k multipoles through the vectorized gather fill).
+// Building them costs N_ell x N_pairs Limber quadratures.
 //
-// init_accuracy_boost (the catch-all) also scales this knob, from a
-// baseline captured at its first call after initial_setup; calling
-// this setter afterwards overwrites the boosted value.
+// Those spectra are smooth in ln l, so the exact quadrature runs on this
+// coarse grid, and a cubic spline upsamples to the unchanged N_ell nodes
+// at cache-build time. The same knob coarsens the ell axis of the
+// dC_X/dlnk scale-cut tables (their ln k axis has its own knob,
+// init_ntable_dcx_dlnk_nlnk_internal).
+//
+// 0 disables the coarse grid (exact quadrature at every node): the A/B
+// switch for validation. Galaxy clustering never uses it (BAO wiggles;
+// see C_gg_tomo_limber).
+//
+// apply_cosmo2D_accuracy_boost (a step of the project's
+// init_accuracy_boost binding) also scales this knob, from a baseline
+// captured at its first call after reset_cosmo2D_accuracy_baseline.
+// Calling this setter afterwards overwrites the boosted value.
 //
 // Cache invalidation:
 // bumps Ntable.random so every table rebuilds.
 //
 // Parameters:
-// nell_internal - coarse node count (4 <= n <= Ntable.N_ell[NODES_DENSE]),
-// or 0
-//                   for exact
+//   nell_internal - coarse node count (4 <= n <= Ntable.N_ell[NODES_DENSE]),
+//                   or 0 for exact
 //
 // Returns:
 //   void
@@ -85,27 +87,28 @@ void init_ntable_ell_internal(const int nell_internal) {
 // ---------------------------------------------------------------------------
 // Set the internal coarse ln k grid of the dC_X/dlnk scale-cut tables.
 //
-// The (ln k, ln l) tables in cosmo2D_scuts.c cost one exact
-// single-node Limber evaluation per entry. When a coarse axis is
-// active, the exact evaluations run on the coarse nodes and a
-// tensor-product bicubic (spline2d_upsample_uniform, basics.c) fills
-// the unchanged dense table. This knob coarsens the ln k axis; the
-// ell axis follows Ntable.N_ell[NODES_COARSE]. The ln k direction carries
-// the BAO wiggles of P(k); the default (128 of the 256-node grid)
-// keeps the measured response error at or below what the retired
-// fixed quadrature imposed (max |dRF| 5.9e-3, medians ~1e-6) at
-// twice the refill speed. 0 = exact: the A/B switch.
+// The (ln k, ln l) tables in cosmo2D_scuts.c cost one exact single-node
+// Limber evaluation per entry. When a coarse axis is active, the exact
+// evaluations run on the coarse nodes, and a tensor-product bicubic
+// (spline2d_upsample_uniform, basics.c) fills the unchanged dense table.
 //
-// init_accuracy_boost (the catch-all) also scales this knob, from a
-// baseline captured at its first call after initial_setup; calling
-// this setter afterwards overwrites the boosted value.
+// This knob coarsens the ln k axis; the ell axis follows
+// Ntable.N_ell[NODES_COARSE]. The ln k direction carries the BAO wiggles
+// of P(k). The default (structs.c) keeps 128 of the 256 dense nodes.
+// 0 = exact quadrature at every node: the A/B switch.
+//
+// apply_cosmo2D_accuracy_boost (a step of the project's
+// init_accuracy_boost binding) also scales this knob, from a baseline
+// captured at its first call after reset_cosmo2D_accuracy_baseline.
+// Calling this setter afterwards overwrites the boosted value.
 //
 // Cache invalidation:
 // bumps Ntable.random so every table rebuilds.
 //
 // Parameters:
 //   nlnk_internal - coarse ln k node count
-// (4 <= n <= Ntable.dCX_dlnk_nlnk[NODES_DENSE]), or 0 for exact
+//                   (4 <= n <= Ntable.dCX_dlnk_nlnk[NODES_DENSE]), or 0
+//                   for exact
 //
 // Returns:
 //   void
@@ -129,14 +132,19 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
 
 // ---------------------------------------------------------------------------
 // Choose the galaxy-galaxy lensing C_l^gs computation, writing
-// like.adopt_limber[LIMBER_GS]: 1 = Limber at every multipole (the default);
-// 0 =
-// the non-Limber C_gs_tomo below limits.LMAX_NOLIMBER, in gamma_t
-// (w_gammat_tomo) and in the Fourier-space data vectors (C_gs_tomo_ells).
+// like.adopt_limber[LIMBER_GS]:
+//   - 1 = Limber at every multipole (the initial_setup default; each
+//     likelihood passes its own default);
+//   - 0 = the non-Limber C_gs_tomo below limits.LMAX_NOLIMBER, in gamma_t
+//     (w_gammat_tomo) and in the Fourier-space data vectors
+//     (C_gs_tomo_ells).
+//
 // Likelihood yaml key: adopt_limber_gs. Example: adopt_limber_gs: 0 in
-// combo_3x2pt.yaml -> the likelihood calls init_adopt_limber_gs(0) and the
-// next data vector uses the non-Limber path. No cache key is bumped here:
-// w_gammat_tomo keys its cache on the flag itself.
+// combo_3x2pt.yaml -> the likelihood calls init_adopt_limber_gs(0) and
+// the next data vector uses the non-Limber path.
+//
+// No cache key is bumped here: w_gammat_tomo keys its cache on the flag
+// itself.
 //
 // Validation: the value must be 0 or 1, else critical() + exit(1).
 //
@@ -161,14 +169,19 @@ void init_adopt_limber_gs(const int adopt_limber_gs)
 
 // ---------------------------------------------------------------------------
 // Choose the galaxy clustering C_l^gg computation, writing
-// like.adopt_limber[LIMBER_GG]: 0 = the non-Limber C_cl_tomo below
-// limits.LMAX_NOLIMBER (the default here and in every likelihood), in
-// w(theta) (w_gg_tomo) and in the Fourier-space data vectors
-// (C_gg_tomo_ells); 1 = Limber at every multipole. Likelihood yaml
-// key: adopt_limber_gg. Example: adopt_limber_gg: 1 in combo_3x2pt.yaml of
-// lsst_y1 -> the likelihood calls init_adopt_limber_gg(1) and the next
-// data vector uses Limber w(theta). No cache key is bumped here: w_gg_tomo
-// keys its cache on the flag itself.
+// like.adopt_limber[LIMBER_GG]:
+//   - 0 = the non-Limber C_cl_tomo below limits.LMAX_NOLIMBER (the
+//     default here and in every likelihood), in w(theta) (w_gg_tomo) and
+//     in the Fourier-space data vectors (C_gg_tomo_ells);
+//   - 1 = Limber at every multipole.
+//
+// Likelihood yaml key: adopt_limber_gg. Example: setting
+// adopt_limber_gg: 1 in combo_3x2pt.yaml of lsst_y1 makes the likelihood
+// call init_adopt_limber_gg(1), and the next data vector uses Limber
+// w(theta).
+//
+// No cache key is bumped here: w_gg_tomo keys its cache on the flag
+// itself.
 //
 // Validation: the value must be 0 or 1, else critical() + exit(1).
 //
@@ -191,14 +204,48 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
   return;
 }
 
+// ---------------------------------------------------------------------------
+// The unboosted sizes of the four angular grids, captured by the first
+// apply_cosmo2D_accuracy_boost call after reset_cosmo2D_accuracy_baseline.
+// Every later boost scales these values, so boosts never compound. A
+// member at 0 has not been captured yet.
+// ---------------------------------------------------------------------------
 static struct {
-  int ell_dense;
-  int ell_coarse;
-  int dcdlnk_dense;
-  int dcdlnk_coarse;
+  int ell_dense;     // Ntable.N_ell[NODES_DENSE]
+  int ell_coarse;    // Ntable.N_ell[NODES_COARSE]
+  int dcdlnk_dense;  // Ntable.dCX_dlnk_nlnk[NODES_DENSE]
+  int dcdlnk_coarse; // Ntable.dCX_dlnk_nlnk[NODES_COARSE]
 } angular_base = {};
 
-// Check the probe factors before writing the angular grids or orders.
+// ---------------------------------------------------------------------------
+// Apply the accuracy boost to the angular projections: one step of the
+// project's init_accuracy_boost binding, after validate_accuracy_boost.
+//
+// Writes:
+//   - the four angular grids of angular_base, each ceil(baseline *
+//     accuracy_boost);
+//   - Ntable.high_def_integration (the quadrature level) and the
+//     per-probe node factors Ntable.integration_accuracy_ss, _gs, _gg.
+//
+// Validation: every probe factor finite and > 0, else critical() +
+// exit(1), before any grid is written. Errors name the Python binding
+// (init_accuracy_boost).
+//
+// Cache invalidation:
+// none here; finalize_accuracy_boost draws a new Ntable.random after
+// every apply_*_accuracy_boost step.
+//
+// Parameters:
+//   accuracy_boost          - multiplier of the grid sizes (> 0, checked
+//                             by validate_accuracy_boost)
+//   integration_accuracy    - quadrature level (Ntable.high_def_integration)
+//   integration_accuracy_ss - node factor of the shear-shear quadratures
+//   integration_accuracy_gs - node factor of the galaxy-shear quadratures
+//   integration_accuracy_gg - node factor of the clustering quadratures
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void apply_cosmo2D_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy,
@@ -252,6 +299,17 @@ void apply_cosmo2D_accuracy_boost(
   Ntable.integration_accuracy_gg = integration_accuracy_gg;
 }
 
+// ---------------------------------------------------------------------------
+// Forget the unboosted angular grid sizes (angular_base), so the next
+// apply_cosmo2D_accuracy_boost captures the current ones. The project's
+// initial_setup binding calls it after initial_setup.
+//
+// Parameters:
+//   (none)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void reset_cosmo2D_accuracy_baseline()
 {
   angular_base = {};

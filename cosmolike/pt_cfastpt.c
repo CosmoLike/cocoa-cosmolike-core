@@ -15,28 +15,47 @@
 
 #include "log.c/src/log.h"
 
+// One-loop perturbation-theory tables of three models: galaxy bias
+// (get_FPT_bias, FPTbias.tab), intrinsic alignments (get_FPT_IA,
+// FPTIA.tab) and the nonlinear Kaiser terms (get_FPT_kaiser,
+// FPTkaiser.tab).
+//
+// Every table holds k in H0/c units and the spectra in (c/H0)^3 at a = 1.
+//
+// The bias and IA spectra use the FFTLog convolutions of C-FAST-PT
+// (McEwen et al. 2016, arXiv:1603.04826; Fang et al. 2017,
+// arXiv:1609.05978). The bias operators follow Saito et al. 2014
+// (arXiv:1405.1447), the alignment terms Blazek et al. 2019
+// (arXiv:1708.09247).
+
 // ---------------------------------------------------------------------------
 // fpt_regrid: move FFTLog outputs from the internal convolution grid onto
 // the output table.
 //
 // Ntable.FPT_internal_accuracy_boost sets the internal (convolution) grid
 // as a fraction of the output grid. The FFTLog convolutions are smooth in
-// ln k, so their cost can shrink while the output table - whose density is
-// what the likelihood's linear interpolation actually resolves - keeps the
-// validated point count (same split as the python FAST-PT theory block and
-// bfmt: coarse internal grid, dense output table).
+// ln k, so their cost can shrink.
+//
+// The output table, whose density is what the likelihood's linear
+// interpolation actually resolves, keeps the validated point count (same
+// split as the python FAST-PT theory block and bfmt: coarse internal grid,
+// dense output table).
 //
 // Both grids are uniform in ln k with the same lower endpoint
 // (k[i] = kmin * exp(i * dlnk)), so the source interval of an output point
-// is one divide - no binary search: r = j*ddst/dsrc. Natural cubic
-// coefficients come from spline_coeffs_uniform and are evaluated in Horner
-// form, the same scheme as the n(z) fine-grid upsampling in
-// redshift_spline.c. The value itself is splined, not its log: several FPT
-// spectra cross zero. The internal grid stops one internal spacing below
-// k_max, so the few output points past its last node evaluate clamped at
-// that node. That is harmless only while no consumer reads physically
-// meaningful values that close to k_max - a condition on the callers'
-// read ranges, which this helper cannot check itself.
+// is one divide - no binary search: r = j*ddst/dsrc.
+//
+// Natural cubic coefficients come from spline_coeffs_uniform and are
+// evaluated in Horner form, the same scheme as the n(z) fine-grid
+// upsampling in redshift_spline.c. The value itself is splined, not its
+// log: several FPT spectra cross zero.
+//
+// The internal grid stops one internal spacing below k_max, so the few
+// output points past its last node evaluate clamped at that node.
+//
+// That is harmless only while no consumer reads physically meaningful
+// values that close to k_max - a condition on the callers' read ranges,
+// which this helper cannot check itself.
 // ---------------------------------------------------------------------------
 static void fpt_regrid(
     double** restrict src,   // spectra on the internal grid [.][Nsrc]
@@ -52,14 +71,26 @@ static void fpt_regrid(
   const double dsrc = lnk_span / Nsrc;
   const double ddst = lnk_span / Ndst;
 
-  // phase 1, serial: the tridiagonal solves (nrows is at most 10; the
-  // work is microseconds and each row's solve is a sequential recursion)
+  // phase 1, serial: the tridiagonal solves (nrows is at most 10, so the
+  // work is small, and each row's solve is a sequential recursion)
   for (int m = 0; m < nrows; m++) {
     spline_coeffs_uniform(src[rows[m]], (int) Nsrc, dsrc, coeff[m]);
   }
 
-  // phase 2: Horner evaluation. nrows alone (at most 10) underfills the
-  // thread team, so collapse(2) spreads nrows * Ndst iterations.
+  // phase 2: Horner evaluation. On source interval i, with delx the
+  // distance in ln k from node i, the natural cubic spline is
+  //
+  //   S(delx) = y_i + b delx + c_i delx^2 + d delx^3
+  //           = y_i + delx (b + delx (c_i + delx d)),
+  //   b = (y_(i+1) - y_i)/dsrc - dsrc (c_(i+1) + 2 c_i)/3,
+  //   d = (c_(i+1) - c_i)/(3 dsrc),
+  //
+  // with c_i = S''/2 at node i from spline_coeffs_uniform. d makes S''
+  // reach 2 c_(i+1) at the next node, and b makes S reach y_(i+1) there.
+  //
+  // nrows alone (at most 10) underfills the thread team, so collapse(2)
+  // spreads nrows * Ndst iterations.
+  //
   // Local restrict pointers: without them the compiler cannot prove
   // that the rows reached through the double indirection never overlap,
   // so it re-reads y[] and c[] from memory after every write to out[]
@@ -79,6 +110,73 @@ static void fpt_regrid(
       const double d = (c[i+1] - c[i])/(3.0*dsrc);
       out[j] = y[i] + delx*(b + delx*(c[i] + delx*d));
     }
+  }
+}
+
+// Producer flags of the shared FPT tables. With nuisance.IA_code = 1 the
+// data vectors read FAST-PT tables that set_IA_PS / set_bias_PS
+// (pt_cfastpt_interface.cpp) install from Python.
+//
+// A covariance call rebuilds the same storage with C-FAST-PT, and the
+// next data vector would then silently read the C tables as if they
+// were the Python ones.
+//
+// These flags record which origin the storage holds: 1 while an
+// installed Python table is in place, cleared when a C-FAST-PT rebuild
+// replaces it. FPT_IA_tables / FPT_bias_tables below refuse a cleared
+// flag and name the setter to call again.
+static int FPTIA_tab_from_python = 0;
+static int FPTbias_tab_from_python = 0;
+
+void set_FPT_IA_from_python(void)
+{
+  FPTIA_tab_from_python = 1;
+}
+
+void set_FPT_bias_from_python(void)
+{
+  FPTbias_tab_from_python = 1;
+}
+
+// initial_setup (generic_interface.cpp) clears both flags: an installed
+// Python table outlives the reset structs.
+//
+// A second model with nuisance.IA_code = 1 that never called set_IA_PS /
+// set_bias_PS would otherwise read the first model's tables as its own.
+// With the flags cleared, the read paths below stop instead and name the
+// setter.
+void reset_FPT_from_python(void)
+{
+  FPTIA_tab_from_python = 0;
+  FPTbias_tab_from_python = 0;
+}
+
+// The FAST-PT IA (FPT_IA_tables) and bias (FPT_bias_tables) tables a
+// data vector reads. With nuisance.IA_code = 0, build or reuse the
+// C-FAST-PT tables; with IA_code = 1, check that the installed Python
+// table is still in place, else stop and name the setter.
+void FPT_IA_tables(void)
+{
+  if (0 == nuisance.IA_code) {
+    get_FPT_IA();
+  }
+  else if (0 == FPTIA_tab_from_python) {
+    log_fatal("the Python FAST-PT IA table is not installed or was replaced "
+              "(a covariance call rebuilds C-FAST-PT): call set_IA_PS again");
+    exit(1);
+  }
+}
+
+void FPT_bias_tables(void)
+{
+  if (0 == nuisance.IA_code) {
+    get_FPT_bias();
+  }
+  else if (0 == FPTbias_tab_from_python) {
+    log_fatal("the Python FAST-PT bias table is not installed or was "
+              "replaced (a covariance call rebuilds C-FAST-PT): call "
+              "set_bias_PS again");
+    exit(1);
   }
 }
 
@@ -112,77 +210,24 @@ static void fpt_regrid(
 //
 // Caching: rows 0-4 depend only on P_lin(k, a = 1), but they are
 // recomputed whenever cosmology.random changes (each cosmology setter of
-// cosmo3D_interface.cpp draws a new value when its input changes), when
-// Ntable.random changes (grid and accuracy settings), when Python has
-// installed its table (FPTbias_tab_from_python is set), and when
-// FPTbias.tab is not the table this function allocated. Row 5 comes from
-// the fixed table tab_d1d3 of pt_cfastpt.h: it does not change with
-// cosmology.
+// cosmo3D_interface.cpp draws a fresh value when its input changes).
+//
+// They are also recomputed when Ntable.random changes (grid and accuracy
+// settings), when Python has installed its table
+// (FPTbias_tab_from_python is set), and when FPTbias.tab is not the table
+// this function allocated.
+//
+// Row 5 comes from the fixed table tab_d1d3 of pt_cfastpt.h: it does not
+// change with cosmology.
 //
 // Two producers share FPTbias.tab. With nuisance.IA_code = 1, set_bias_PS
 // (pt_cfastpt_interface.cpp) frees this function's table and installs the
 // Python FAST-PT one (its own k grid and size), and cosmo2D.c stops
-// calling this function. When it runs again (IA_code = 0), it finds the
-// foreign table, frees it and rebuilds its own grid and spectra.
+// calling this function.
+//
+// When it runs again (IA_code = 0), it finds the foreign table, frees it
+// and rebuilds its own grid and spectra.
 // ---------------------------------------------------------------------------
-
-// With nuisance.IA_code = 1 the data vectors read FAST-PT tables that
-// set_IA_PS / set_bias_PS (pt_cfastpt_interface.cpp) install from Python.
-// A covariance call rebuilds the same storage with C-FAST-PT, and the
-// next data vector would then silently read the C tables as if they
-// were the Python ones. These flags record which origin the storage
-// holds: 1 while an installed Python table is in place, cleared when a
-// C-FAST-PT rebuild replaces it. FPT_IA_tables / FPT_bias_tables below
-// refuse a cleared flag and name the setter to call again.
-static int FPTIA_tab_from_python = 0;
-static int FPTbias_tab_from_python = 0;
-
-void set_FPT_IA_from_python(void)
-{
-  FPTIA_tab_from_python = 1;
-}
-
-void set_FPT_bias_from_python(void)
-{
-  FPTbias_tab_from_python = 1;
-}
-
-// initial_setup (generic_interface.cpp) clears both flags: an installed
-// Python table outlives the reset structs, and a second model with
-// nuisance.IA_code = 1 that never called set_IA_PS / set_bias_PS would
-// read the first model's tables as its own. With the flags cleared, the
-// read paths below stop instead and name the setter.
-void reset_FPT_from_python(void)
-{
-  FPTIA_tab_from_python = 0;
-  FPTbias_tab_from_python = 0;
-}
-
-void FPT_IA_tables(void)
-{
-  if (0 == nuisance.IA_code) {
-    get_FPT_IA();
-  }
-  else if (0 == FPTIA_tab_from_python) {
-    log_fatal("the Python FAST-PT IA table is not installed or was replaced "
-              "(a covariance call rebuilds C-FAST-PT): call set_IA_PS again");
-    exit(1);
-  }
-}
-
-void FPT_bias_tables(void)
-{
-  if (0 == nuisance.IA_code) {
-    get_FPT_bias();
-  }
-  else if (0 == FPTbias_tab_from_python) {
-    log_fatal("the Python FAST-PT bias table is not installed or was "
-              "replaced (a covariance call rebuilds C-FAST-PT): call "
-              "set_bias_PS again");
-    exit(1);
-  }
-}
-
 void get_FPT_bias(void)
 {
   const int NTAB = 8; // FPTbias.tab rows: 5 spectra, Pd1p3, k, P_lin
@@ -232,9 +277,11 @@ void get_FPT_bias(void)
   // owned_tab is the table this function allocated last. A pointer
   // comparison alone cannot always see the Python table: set_bias_PS
   // frees FPTbias.tab and allocates its own, and the allocator may return
-  // the freed address. The producer flag FPTbias_tab_from_python therefore
-  // requests a rebuild too, even when the address and the cosmology and
-  // grid keys did not change.
+  // the freed address.
+  //
+  // The producer flag FPTbias_tab_from_python therefore requests a rebuild
+  // too, even when the address and the cosmology and grid keys did not
+  // change.
   static double** owned_tab = NULL;
   const int new_tables = (FPTbias_tab_from_python ||
                           fdiff2(cache[1], Ntable.random) ||
@@ -243,6 +290,9 @@ void get_FPT_bias(void)
   if (new_tables)
   {
     FPTbias_tab_from_python = 0; // the table below replaces any Python one
+    // k range in H0/c units: 0.05 to 1e6, about 1.7e-5 to 334 h/Mpc
+    // (c/H0 = 2997.92458 Mpc/h). k_cutoff = 1e4 (about 3.3 h/Mpc) is
+    // recorded in the struct; no table reader uses it.
     FPTbias.krange[RANGE_MIN]    = 0.05;
     FPTbias.krange[RANGE_MAX]    = 1.0e+6;
     FPTbias.k_cutoff = 1.0e+4;
@@ -250,10 +300,15 @@ void get_FPT_bias(void)
     // the fixed k range, so the r = 1 nodes stay nodes of every finer grid
     FPTbias.N        = (1100 + 200 * Ntable.FPTboost) * Ntable.FPT_refinement;
     // internal (convolution) grid, rounded up to even (the FFTLog engine
-    // requires it); == N makes tab_int alias tab (exact legacy path)
+    // requires it); == N makes tab_int alias tab (the exact single-grid
+    // path)
     FPTbias.N_int = ((int) ceil(FPTbias.N
                                 * Ntable.FPT_internal_accuracy_boost) + 1) & ~1;
     FPTbias.sigma4   = 0.0;
+
+    // release the previous tables (the internal one only when it does not
+    // alias tab), then allocate the output, internal and spline-scratch
+    // tables
     if (FPTbias.tab_int != NULL && FPTbias.tab_int != FPTbias.tab)
     {
       free(FPTbias.tab_int);
@@ -271,7 +326,7 @@ void get_FPT_bias(void)
       free(regrid_coeff);
     }
     regrid_coeff = (FPTbias.N_int == FPTbias.N) ? NULL
-        : (double**) malloc2d(5, FPTbias.N_int); // one row per regridded spectrum
+        : (double**) malloc2d(5, FPTbias.N_int); // a row per regridded spectrum
   }
  
   if (new_tables ||
@@ -279,11 +334,12 @@ void get_FPT_bias(void)
       fdiff2(cache[1], Ntable.random))
   {
     // Internal (convolution) grid: FPT_internal_accuracy_boost = 1 keeps
-    // it equal to the output grid, tab_int aliases the output tables and this is
-    // the exact legacy path; any other value runs the convolutions on
-    // ceil(boost * N) points and fpt_regrid moves the results onto the
-    // output grid, whose density is what the likelihood's interpolation
-    // resolves (see fpt_regrid above).
+    // it equal to the output grid, and tab_int aliases the output tables
+    // (the exact single-grid path).
+    //
+    // Any other value runs the convolutions on ceil(boost * N) points, and
+    // fpt_regrid moves the results onto the output grid, whose density is
+    // what the likelihood's interpolation resolves (see fpt_regrid above).
     const long Nout = FPTbias.N;
     const long Nk = FPTbias.N_int;
     double** tab_int = FPTbias.tab_int; // aliases FPTbias.tab when Nk == Nout
@@ -307,22 +363,35 @@ void get_FPT_bias(void)
         free(Fy);
       }
       Fy = (double**) malloc2d(NTERMS, Nk);
+
+      // nu = -2 is the power-law bias of the scalar FFTLog transform:
+      // J_abl divides the padded P(k) by k^nu (multiplies it by k^2)
+      // before the forward FFT, and each term's exponents then enter as
+      // nu1 = 1.5 + nu + alpha and nu2 = 1.5 + nu + beta (cfastpt/cfastpt.c).
       config.nu             = -2.;
       config.c_window_width = 0.65;
       // N_pad and N_extrap are point counts, but what they protect is a
-      // length in ln k (span = count * dlnk). The FFTLog convolution is
-      // circular: N_pad zero-pads so the slowly decaying kernel tails do
-      // not wrap around and alias into the physical k range, and N_extrap
-      // extends P(k) as power laws so the array does not end in a sharp
-      // step whose Gibbs ringing (only partly damped by c_window_width)
-      // would contaminate the spectra near the k-range edges. Scaling the
-      // counts with Nk/Nout keeps all three spans exactly as validated on
-      // the legacy single grid, for any internal-grid density.
+      // length in ln k (span = count * dlnk).
+      //
+      // The FFTLog convolution is circular: N_pad zero-pads so the slowly
+      // decaying kernel tails do not wrap around and alias into the
+      // physical k range.
+      //
+      // N_extrap extends P(k) as power laws so the array does not end in a
+      // sharp step whose Gibbs ringing (only partly damped by
+      // c_window_width) would contaminate the spectra near the k-range
+      // edges.
+      //
+      // Scaling the counts with Nk/Nout keeps all three spans exactly as
+      // validated on the single grid, for any internal-grid density.
       config.N_pad          = (int) ceil(1500. * Nk / (double) Nout);
       config.N_extrap_low   = (int) ceil(500. * Nk / (double) Nout);
       config.N_extrap_high  = (int) ceil(500. * Nk / (double) Nout);
     }
  
+    // the per-term exponents (alpha, beta, ell) of the table above, in the
+    // int arrays J_abl takes; J_abl ignores isP13type (kept for its call
+    // signature), so every entry is 0
     int alpha_ar[13];
     int beta_ar[13];
     int ell_ar[13];
@@ -356,16 +425,21 @@ void get_FPT_bias(void)
     }
  
     // sigma4 is the low-wavenumber constant of the quadratic-bias
-    // spectra: P_d2d2, P_d2s2 and P_s2s2 approach constants as k -> 0,
-    // and their consumers subtract those plateaus (2, 4/3 and 8/9 times
+    // spectra: P_d2d2, P_d2s2 and P_s2s2 approach constants as k -> 0.
+    //
+    // Their consumers subtract those plateaus (2, 4/3 and 8/9 times
     // sigma4; the subtraction is derived at the consumers in cosmo2D.c)
     // so the bias operators add no constant, shot-noise-like power on
-    // large scales. The stored value is P_d2d2(k_min)/2 at a = 1: the
-    // finite-first-node estimate of the formal k -> 0 limit, with
-    // power-spectrum units (c/H0)^3 - despite the variance-like name,
-    // it is neither a density variance nor a velocity dispersion.
+    // large scales.
+    //
+    // The stored value is P_d2d2(k_min)/2 at a = 1: the finite-first-node
+    // estimate of the formal k -> 0 limit, with power-spectrum units
+    // (c/H0)^3 - despite the variance-like name, it is neither a density
+    // variance nor a velocity dispersion.
     FPTbias.sigma4 = tab_int[FPTBIAS_D2D2][0] / 2.; // at k_min
 
+    // separate internal grid: fill k and P_lin on the output grid, then
+    // move the five spectra there
     if (tab_int != FPTbias.tab) {
       const double dl = lnspan / Nout;
       #pragma omp parallel for schedule(static)
@@ -398,9 +472,7 @@ void get_FPT_bias(void)
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // NONLINEAR KAISER: THE ONE-LOOP VELOCITY TEMPLATES
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -417,21 +489,28 @@ void get_FPT_bias(void)
 //
 // Why two series branches: far from r = 1 the polynomial and the
 // logarithm cancel to many digits, and subtracting two large, nearly
-// equal numbers would destroy the accuracy of the small remainder. So
-// below R_LO and above R_HI the series of the logarithm,
+// equal numbers would destroy the accuracy of the small remainder.
+//
+// So below R_LO and above R_HI the series of the logarithm,
 // ln|(1+r)/(1-r)| = 2 sum_n x^(2n+1)/(2n+1) with x = r or 1/r, is summed
-// term by term instead; the cancelling powers are dropped exactly. The
-// branches are a numerical reformulation only - the same B(r), with
+// term by term instead; the cancelling powers are dropped exactly.
+//
+// The branches are a numerical reformulation only - the same B(r), with
 // nothing physical changed.
 // ---------------------------------------------------------------------------
 static double fpt_kaiser_bracket(const double r, const int which)
 {
+  // Row which = 0 holds the density bracket, which = 1 the velocity one:
+  // cpoly[which] = {c_0, c_1, c_2, c_3} and epoly[which] = {e_0, ..., e_4},
+  // the coefficients of r^(2p) in E(r) (header above).
   static const double cpoly[2][4] = {{12.0, -158.0, 100.0, -42.0},
                                      {12.0, -82.0, 4.0, -6.0}};
   static const double epoly[2][5] = {{-2.0, -1.0, 15.0, -19.0, 7.0},
                                      {-2.0, 5.0, -3.0, -1.0, 1.0}};
   const double R_LO = 0.1;  // series in r^2 below
   const double R_HI = 10.0; // series in 1/r^2 above
+  // At the switch points r^2 (or 1/r^2) is 0.01, so each series order
+  // carries another factor 0.01: the 16th term is near 1e-30 of the first.
   const int NSERIES = 16;   // terms: the last one is below 1e-30 of B
   const double* c = cpoly[which];
   const double* e = epoly[which];
@@ -491,18 +570,23 @@ static double fpt_kaiser_bracket(const double r, const int which)
 //
 // What the labels count: delta_n and theta_n are the order-n terms of
 // standard perturbation theory, delta = sum_n D(a)^n delta_n for the
-// matter density contrast delta and likewise for theta, with D the
-// linear growth factor (D = 1 at a = 1) and f = dln D/dln a the growth
-// rate. A "22" spectrum correlates two second-order fields; a "13"
-// spectrum correlates a first-order with a third-order field. At first
-// order theta_1 = delta_1, so the two orderings of the mixed
+// matter density contrast delta and likewise for theta.
+//
+// Here D is the linear growth factor (D = 1 at a = 1) and
+// f = dln D/dln a the growth rate. A "22" spectrum correlates two
+// second-order fields; a "13" spectrum correlates a first-order with a
+// third-order field.
+//
+// At first order theta_1 = delta_1, so the two orderings of the mixed
 // density-velocity 13 term reduce to the pure brackets: third order on
 // the velocity leg gives A_t, third order on the density leg gives A_d.
+//
 // They stay separate rows because their unequal-time growth powers
 // differ - D1 D2^3 against D1^3 D2, with D_a the growth of leg a - even
-// though every loop term scales as D^4 at equal times. The outputs are
-// shapes at a = 1: the projection rows of the gg engines supply the
-// growth powers and one factor of f per velocity leg (see the
+// though every loop term scales as D^4 at equal times.
+//
+// The outputs are shapes at a = 1: the projection rows of the gg engines
+// supply the growth powers and one factor of f per velocity leg (see the
 // unequal-time formulas at get_FPT_kaiser below), so no f is applied
 // here.
 //
@@ -515,16 +599,19 @@ static double fpt_kaiser_bracket(const double r, const int which)
 //   a_d = 3r + 7x - 10 r x^2 = 14 r y^2 F2,  a_t = 7x - r - 6 r x^2,
 //
 // symmetric under q <-> k - q: the half domain y >= r (x <= 1/(2r)),
-// doubled, keeps y >= 1/2, away from the kernels' pole at q = k. Why y
-// stays above 1/2 there: the triangle inequality |q| + |k - q| >= |k|
-// gives r + y >= 1, and y >= r on this half, so 2y >= 1. The factor 2
-// restores the other half exactly through the exchange symmetry - no
-// squeezed configuration is dropped. The x integral uses NX
-// Gauss-Legendre nodes. Only q runs over the finite node grid; the
-// second spectrum P(ky) is read from a cubic spline of ln P in ln k,
-// extrapolated as power laws when ky falls past the table ends
-// (splining ln P requires P > 0 at every node, true of a linear
-// spectrum).
+// doubled, keeps y >= 1/2, away from the kernels' pole at q = k.
+//
+// Why y stays above 1/2 there: the triangle inequality
+// |q| + |k - q| >= |k| gives r + y >= 1, and y >= r on this half, so
+// 2y >= 1. The factor 2 restores the other half exactly through the
+// exchange symmetry - no squeezed configuration is dropped.
+//
+// The x integral uses NX Gauss-Legendre nodes. Only q runs over the
+// finite node grid.
+//
+// The second spectrum P(ky) is read from a cubic spline of ln P in ln k,
+// extrapolated as power laws when ky falls past the table ends (splining
+// ln P requires P > 0 at every node, true of a linear spectrum).
 //
 // P13: P13_X = pref_X k^3 P(k)/(4 pi^2) int dr P(kr) B_X(r), pref 1/252
 // (density) and 1/84 (velocity), B_X of fpt_kaiser_bracket.
@@ -566,6 +653,10 @@ static void fpt_kaiser_compute(
     B13[NR + m] = fpt_kaiser_bracket(r, 1);
   }
 
+  // One iteration per output node k_i. The inner j loop runs over every
+  // table node q = k_j with trapezoid weights in ln q, accumulating the
+  // two P13 brackets and the two P22 x integrals. The threads share only
+  // read-only inputs, and each writes its own column i of out.
   const double PI2 = M_PI*M_PI;
   #pragma omp parallel for schedule(dynamic, 4)
   for (int i=0; i<N; i++) {
@@ -581,7 +672,8 @@ static void fpt_kaiser_compute(
       s13d += wrP*B13[j - i + N - 1];
       s13t += wrP*B13[NR + j - i + N - 1];
 
-      // the x integral on the half domain x <= 1/(2r)
+      // the x integral on the half domain x <= 1/(2r): the nodes xg on
+      // [-1, 1] map linearly onto [-1, xmax], with Jacobian half
       const double xmax = (r <= 0.5) ? 1.0 : 0.5/r;
       const double half = 0.5*(xmax + 1.0);
       double idt = 0.0;
@@ -589,7 +681,8 @@ static void fpt_kaiser_compute(
       for (int g=0; g<NX; g++) {
         const double x  = -1.0 + half*(xg[g] + 1.0);
         const double y2 = 1.0 + r*r - 2.0*r*x;
-        // P(k y) from the spline of ln P
+        // P(k y) from the spline of ln P: power-law extrapolation below
+        // and above the table, the Horner form of fpt_regrid inside
         const double lnky = lnk + 0.5*log(y2);
         const double t = (lnky - lnk0)/dlnk;
         double lnPky;
@@ -607,6 +700,8 @@ static void fpt_kaiser_compute(
           const double d  = (cP[n+1] - cP[n])/(3.0*dlnk);
           lnPky = lnP[n] + dx*(b + dx*(cP[n] + dx*d));
         }
+        // the P22 kernels a_d and a_t of the header, weighted by
+        // P(k y)/y^4 and the mapped Gauss-Legendre weight
         const double ad = 3.0*r + 7.0*x - 10.0*r*x*x;
         const double at = 7.0*x - r - 6.0*r*x*x;
         const double base = half*wg[g]*exp(lnPky)/(y2*y2);
@@ -654,12 +749,15 @@ static void fpt_kaiser_compute(
 // The quadrature runs on an internal grid of
 // N_int = 680*(1 + Ntable.FPTboost) nodes: 100 per decade at boost 0,
 // growing linearly with the boost. The x integral keeps its 32
-// Gauss-Legendre nodes at every boost. fpt_regrid then moves the four
-// templates onto the output table of N = 4*N_int nodes, which the
-// engines read linearly: the denser output supplies interpolated values
-// between computed nodes and adds no independent quadrature
-// evaluations. The k range covers every wavenumber the gg engines read
-// (the templates are zero outside it).
+// Gauss-Legendre nodes at every boost.
+//
+// fpt_regrid then moves the four templates onto the output table of
+// N = 4*N_int nodes, which the engines read linearly: the denser output
+// supplies interpolated values between computed nodes and adds no
+// independent quadrature evaluations.
+//
+// The k range covers every wavenumber the gg engines read (the templates
+// are zero outside it).
 //
 // Caching: rebuilt when cosmology.random or Ntable.random changes.
 // Called serially, before any parallel read (the engines' warm-ups).
@@ -679,12 +777,16 @@ void get_FPT_kaiser(void)
   const int new_tables = (NULL == FPTkaiser.tab ||
                           fdiff2(cache[1], Ntable.random));
   if (new_tables) {
+    // the grid: k range in H0/c units and the node counts of the header
     FPTkaiser.krange[RANGE_MIN] = 0.05;   // H0/c: 1.7e-5 h/Mpc
     FPTkaiser.krange[RANGE_MAX] = 3.0e+5; // H0/c: 100 h/Mpc
     FPTkaiser.k_cutoff = 0.0;
     FPTkaiser.sigma4   = 0.0;
     FPTkaiser.N_int = NPD*(1 + Ntable.FPTboost);
     FPTkaiser.N     = UPSAMPLE*FPTkaiser.N_int;
+
+    // release the previous tables, then allocate the output, internal
+    // and spline-scratch tables
     if (FPTkaiser.tab != NULL) {
       free(FPTkaiser.tab);
     }
@@ -697,6 +799,9 @@ void get_FPT_kaiser(void)
     FPTkaiser.tab     = (double**) malloc2d(NTAB, FPTkaiser.N);
     FPTkaiser.tab_int = (double**) malloc2d(NTAB, FPTkaiser.N_int);
     regrid_coeff      = (double**) malloc2d(NTEMPL, FPTkaiser.N_int);
+
+    // the Gauss-Legendre nodes and weights on [-1, 1]: fixed, so computed
+    // once and kept for the life of the process
     if (NULL == xg) {
       xg = (double*) malloc1d(NX);
       wg = (double*) malloc1d(NX);
@@ -719,16 +824,21 @@ void get_FPT_kaiser(void)
     const double lnspan = log(FPTkaiser.krange[RANGE_MAX]) - lnkmin;
     const double dlnk   = lnspan/Nk; // fpt_regrid's grid convention
 
-    (void) p_lin(FPTkaiser.krange[RANGE_MIN], 1.0); // serial warm-up
+    // the internal grid: k nodes and P_lin at a = 1, the quadrature input
+    // (p_lin keeps no lazy state, so its first call below changes nothing)
+    (void) p_lin(FPTkaiser.krange[RANGE_MIN], 1.0);
     #pragma omp parallel for schedule(static)
     for (long i=0; i<Nk; i++) {
       tab_int[4][i] = exp(lnkmin + i*dlnk);
       tab_int[5][i] = p_lin(tab_int[4][i], 1.0);
     }
 
+    // the quadrature: the four templates on the internal grid
     fpt_kaiser_compute((int) Nk, lnkmin, dlnk, tab_int[5], NX, xg, wg,
                        tab_int);
 
+    // the output grid: k and P_lin on N nodes; fpt_regrid then fills the
+    // four template rows by spline interpolation
     #pragma omp parallel for schedule(static)
     for (long i=0; i<Nout; i++) {
       FPTkaiser.tab[4][i] = exp(lnkmin + i*lnspan/Nout);
@@ -745,10 +855,7 @@ void get_FPT_kaiser(void)
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // INTRINSIC ALIGNMENT
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -778,7 +885,7 @@ enum {
 static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
   int Nmax = 0;
   for (int i = 0; i < N; i++) {
-    // assumed terms layout: {alpha, beta, l1, l2, l} → columns 0..4
+    // assumed terms layout: {alpha, beta, l1, l2, l} -> columns 0..4
     const int l1 = terms[i][COL_ID_L1];
     const int l2 = terms[i][COL_ID_L2];
     const int l  = terms[i][COL_ID_L];
@@ -803,16 +910,20 @@ static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
 // The physics first: galaxy shapes are not random - they align with the
 // tidal field of the large-scale structure that formed them, so measured
 // shape correlations carry this intrinsic part on top of the
-// gravitational-lensing distortion. TATT (tidal alignment and tidal
-// torquing) expands the intrinsic shape field in the tidal field s: a
-// linear term (tidal alignment), its trace-free square (s s) (tidal
-// torquing) and the density-weighted field (delta s), with delta the
-// matter density contrast. A projected shape field is spin-2 - a shape
-// returns to itself under a half-turn, so its two components rotate
-// through twice the coordinate rotation angle - and splits into the
-// gradient-like parity component E and the curl-like one B. The tables
-// below are the one-loop spectra of these operators, split by E and B
-// where the distinction applies.
+// gravitational-lensing distortion.
+//
+// TATT (tidal alignment and tidal torquing) expands the intrinsic shape
+// field in the tidal field s: a linear term (tidal alignment), its
+// trace-free square (s s) (tidal torquing) and the density-weighted
+// field (delta s), with delta the matter density contrast.
+//
+// A projected shape field is spin-2 - a shape returns to itself under a
+// half-turn, so its two components rotate through twice the coordinate
+// rotation angle - and splits into the gradient-like parity component E
+// and the curl-like one B.
+//
+// The tables below are the one-loop spectra of these operators, split by
+// E and B where the distinction applies.
 //
 // Numerically, the 184 FFTLog terms of eight J_table expansions go
 // through one J_abJ1J2Jk call; two P_13-like terms are direct
@@ -833,17 +944,21 @@ static int Nmax_from_terms(int N, int (*terms)[NCOLS]) {
 //
 // Cache invalidation: the spectra depend only on P_lin(k, a = 1), but
 // they are recomputed whenever cosmology.random changes (each cosmology
-// setter of cosmo3D_interface.cpp draws a new value when its input
-// changes: parameters, distances, growth, linear or nonlinear power),
-// when Ntable.random changes (grids, FAST-PT accuracy boosts), when
-// Python has installed its table (FPTIA_tab_from_python is set), and
-// when FPTIA.tab is not the table this function allocated.
+// setter of cosmo3D_interface.cpp draws a fresh value when its input
+// changes: parameters, distances, growth, linear or nonlinear power).
+//
+// They are also recomputed when Ntable.random changes (grids, FAST-PT
+// accuracy boosts), when Python has installed its table
+// (FPTIA_tab_from_python is set), and when FPTIA.tab is not the table
+// this function allocated.
 //
 // Two producers share FPTIA.tab. With nuisance.IA_code = 1, set_IA_PS
 // (pt_cfastpt_interface.cpp) frees the table and installs the Python
 // FAST-PT one, with its own k grid and size; cosmo2D.c then stops
-// calling this function. When it runs again (cosmo2D.c with IA_code = 0,
-// or covariances/spectra_cov.c, which calls it whatever IA_code says), it
+// calling this function.
+//
+// When it runs again (cosmo2D.c with IA_code = 0, or
+// covariances/spectra_cov.c, which calls it whatever IA_code says), it
 // finds the foreign table, frees it and rebuilds its own grid and
 // spectra.
 // ---------------------------------------------------------------------------
@@ -853,7 +968,7 @@ void get_FPT_IA(void)
   static double *Fy_flat = NULL;        // contiguous per-term FFTLog outputs
   static double **Fy_ptrs = NULL;       // row pointers into Fy_flat
   static double** regrid_coeff = NULL;  // fpt_regrid spline scratch [10][N_int]
-  static fastpt_config fpt_config;      // FFTLog padding/window setup (nu = 0)
+  static fastpt_config fpt_config;      // FFTLog padding/window setup
   static uint64_t cache[MAX_SIZE_ARRAYS];
   // owned_tab is the table this function allocated last. set_IA_PS can
   // place the Python table at the freed native address, so the producer
@@ -866,6 +981,7 @@ void get_FPT_IA(void)
   if (new_tables)
   {
     FPTIA_tab_from_python = 0; // the table below replaces any Python one
+    // k range and k_cutoff in H0/c units, as in get_FPT_bias
     FPTIA.krange[RANGE_MIN]    = 0.05;
     FPTIA.krange[RANGE_MAX]    = 1.0e+6;
     FPTIA.k_cutoff = 1.0e+4;
@@ -873,9 +989,12 @@ void get_FPT_IA(void)
     // the output grid, refined as in get_FPT_bias
     FPTIA.N        = (1100 + 200 * Ntable.FPTboost) * Ntable.FPT_refinement;
     // internal (convolution) grid, rounded up to even (the FFTLog engine
-    // requires it); == N makes tab_int alias tab (exact legacy path)
+    // requires it); == N makes tab_int alias tab (the exact single-grid
+    // path)
     FPTIA.N_int = ((int) ceil(FPTIA.N
                               * Ntable.FPT_internal_accuracy_boost) + 1) & ~1;
+
+    // release the previous tables and allocate, as in get_FPT_bias
     if (FPTIA.tab_int != NULL && FPTIA.tab_int != FPTIA.tab) {
       free(FPTIA.tab_int);
     }
@@ -890,22 +1009,28 @@ void get_FPT_IA(void)
       free(regrid_coeff);
     }
     regrid_coeff = (FPTIA.N_int == FPTIA.N) ? NULL
-        : (double**) malloc2d(10, FPTIA.N_int); // one row per regridded spectrum
+        : (double**) malloc2d(10, FPTIA.N_int); // a row per regridded spectrum
   }
+
+  // the spectra: rebuilt for fresh tables or on any key change
   if (new_tables || 
       fdiff2(cache[0], cosmology.random) || 
       fdiff2(cache[1], Ntable.random))
   {
     // Internal (convolution) grid - same scheme as get_FPT_bias: boost = 1
-    // aliases the output tables (exact legacy path); otherwise the ~184
-    // FFTLog terms and the two direct convolutions run on ceil(boost * N)
-    // points and fpt_regrid moves the ten spectra onto the output grid.
+    // aliases the output tables (the exact single-grid path).
+    //
+    // Otherwise the ~184 FFTLog terms and the two direct convolutions run
+    // on ceil(boost * N) points, and fpt_regrid moves the ten spectra onto
+    // the output grid.
     const long Nout = FPTIA.N;
     const long Nk = FPTIA.N_int;
     double** tab_int = FPTIA.tab_int; // aliases FPTIA.tab when Nk == Nout
     double *k   = tab_int[FPTIA_K];
     double *Pin = tab_int[FPTIA_PLIN];
 
+    // the internal k grid, uniform in ln k: lim = {ln kmin, ln kmax,
+    // dlnk}, and P_lin at a = 1 on it
     double lim[3];
     lim[0] = log(FPTIA.krange[RANGE_MIN]);
     lim[1] = log(FPTIA.krange[RANGE_MAX]);
@@ -922,9 +1047,10 @@ void get_FPT_IA(void)
     // Instead of calling IA_tt, IA_ta, IA_mix separately (3 calls to
     // J_abJ1J2Jk with 3 separate extrapolation setups, 3 separate
     // alpha/beta FFT precomputations, and 3 separate OpenMP regions),
-    // this function expands all J_tables here, concatenates them into one
-    // big array, and makes a single call. OpenMP then gets ~184 terms in
-    // one parallel region for much better load balancing.
+    // this function expands all J_tables here and concatenates them.
+    //
+    // A single call then hands OpenMP the ~184 terms in one parallel
+    // region, for better load balancing.
     //
     // The eight group IDs label FFTLog sums. The output pointers below
     // assign these sums to their physical rows in the IA table.
@@ -1123,7 +1249,9 @@ void get_FPT_IA(void)
     Nmax[ID_MIX_DBB] = Nmax_from_terms(Nrows[ID_MIX_DBB], terms_mix_DBB);
 
     // -------------------------------------------------------------------------
-    // VLAs for J_table outputs
+    // VLAs for J_table outputs. Their sizes Nmax[g] depend only on the
+    // fixed term tables above, not on Nk: a few hundred rows in all, about
+    // 20 KB of stack.
     // -------------------------------------------------------------------------
     int jterms_tt_E[Nmax[ID_TT_E]][NCOLS];
     int jterms_tt_B[Nmax[ID_TT_B]][NCOLS];
@@ -1144,8 +1272,9 @@ void get_FPT_IA(void)
     double jcoeff_mix_DBB[Nmax[ID_MIX_DBB]];
     
     // -------------------------------------------------------------------------
-    // Expand each group's input terms via J_table into (alpha, beta, J1, J2, Jk) rows.
-    // Njterms[g] is the actual number of output rows for group g (≤ Nmax[g]).
+    // Expand each group's input terms via J_table into (alpha, beta, J1,
+    // J2, Jk) rows. Njterms[g] is the actual number of output rows for
+    // group g (<= Nmax[g]).
     // -------------------------------------------------------------------------
     int Njterms[NGROUPS];
     Njterms[ID_TT_E] = J_table(NCOLS, Nrows[ID_TT_E], terms_tt_E, coeff_tt_E, jterms_tt_E, jcoeff_tt_E);
@@ -1174,6 +1303,7 @@ void get_FPT_IA(void)
       jterms_mix_DEE,
       jterms_mix_DBB
     };
+    // and to the matching coefficient arrays, in the same group order
     double *jcoeff_ptrs[] = {
       jcoeff_tt_E,
       jcoeff_tt_B,
@@ -1265,31 +1395,27 @@ void get_FPT_IA(void)
       for (int i = 0; i < Ntotal; i++) {
         Fy_ptrs[i] = Fy_flat + i * Nk;
       }
+
+      // The same padding and extrapolation spans as in get_FPT_bias (see
+      // the comment there), scaled with Nk/Nout. fpt_config.nu stays
+      // unused: J_abJ1J2Jk biases each term by its own alpha and beta
+      // (nu1 = -2 - alpha, nu2 = -2 - beta; cfastpt/cfastpt.h).
       fpt_config.c_window_width = 0.65;
-      // N_pad and N_extrap are point counts, but what they protect is a
-      // length in ln k (span = count * dlnk). The FFTLog convolution is
-      // circular: N_pad zero-pads so the slowly decaying kernel tails do
-      // not wrap around and alias into the physical k range, and N_extrap
-      // extends P(k) as power laws so the array does not end in a sharp
-      // step whose Gibbs ringing (only partly damped by c_window_width)
-      // would contaminate the spectra near the k-range edges. Scaling the
-      // counts with Nk/Nout keeps all three spans exactly as validated on
-      // the legacy single grid, for any internal-grid density.
       fpt_config.N_pad          = (int) ceil(1500. * Nk / (double) Nout);
       fpt_config.N_extrap_low   = (int) ceil(500. * Nk / (double) Nout);
       fpt_config.N_extrap_high  = (int) ceil(500. * Nk / (double) Nout);
     }
 
-    J_abJ1J2Jk(k,         // input k grid, length N
+    J_abJ1J2Jk(k,         // input k grid, length Nk
                Pin,       // input power spectrum P(k)
                Nk,        // number of input k points (before padding)
                alpha_all, // biasing exponent 1 per term: nu1 = -2 - alpha[i]
                beta_all,  // biasing exponent 2 per term: nu2 = -2 - beta[i]
-               J1_all,    // angular momentum coupling 1 per term (indexes g_m cache)
-               J2_all,    // angular momentum coupling 2 per term (indexes g_m cache)
-               Jk_all,    // angular momentum coupling 3 per term (indexes g_m cache)
+               J1_all,    // coupling J1 per term (g_m cache index)
+               J2_all,    // coupling J2 per term (g_m cache index)
+               Jk_all,    // coupling Jk per term (g_m cache index)
                Ntotal,    // number of terms to compute
-               &fpt_config, // padding/windowing config (N_pad, c_window_width, etc.)
+               &fpt_config, // padding and window setup (N_pad, ...)
                Fy_ptrs);  // output: Fy[i][j] = result for term i at k-point j
 
 
@@ -1315,7 +1441,7 @@ void get_FPT_IA(void)
     #pragma omp parallel for schedule(static)
     for (int g = 0; g < NGROUPS; g++) {
       // Zero the output array, then accumulate the weighted sum of all
-      // terms belonging to this group (indices starts[g] .. starts[g]+Njterms[g]-1)
+      // terms of this group (indices starts[g] .. starts[g]+Njterms[g]-1)
       memset(outputs[g], 0, sizeof(double) * Nk);
       for (int i = starts[g]; i < starts[g] + Njterms[g]; i++) {
         const double c = coeff_all[i];              // combined coefficient A*B
@@ -1328,11 +1454,12 @@ void get_FPT_IA(void)
     
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // The next section needs the following definitions
+    // Shared setup of the two direct convolutions below: the ln k step
+    // dL, the index Ncut that switches between the exact and the
+    // asymptotic kernels, and exps[i] = r = k'/k = exp(-dL (i - Nk + 1))
+    // for each of the 2 Nk - 1 kernel offsets i.
     const double dL = log(k[1] / k[0]);  // log-spacing of k grid
-    const long Ncut = floor(3. / dL);     // transition index from exact to asymptotic
+    const long Ncut = floor(3. / dL);     // exact/asymptotic switch index
   
     double* exps = malloc(sizeof(double) * (size_t)(2*Nk - 1));
     if (NULL == exps) {
@@ -1345,18 +1472,22 @@ void get_FPT_IA(void)
 
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
     // IA_ta deltaE2 term: direct convolution (not via J_abJ1J2Jk).
     //
-    // Computes P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin ⊛ f](k) * dL
+    // Computes
+    //
+    //   P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
+    //
+    // with [Pin \ast f] the discrete convolution of Pin with the kernel f
+    // over the ln k grid (see the slice below).
     //
     // This is C_{0|0E} of Blazek et al. 2019 (arXiv:1708.09247), the
     // density-weighted tidal-alignment part of the density-shape (GI)
     // correlator: a P_13-like integral, Pin(k) times a convolution of Pin
-    // with an angular kernel. The leading 2 is its prefactor, which
-    // FAST-PT's IA_ta also applies; the 1/(896 pi^2) comes from the
-    // angular integration of the kernel.
+    // with an angular kernel.
+    //
+    // The leading 2 is its prefactor, which FAST-PT's IA_ta also applies;
+    // the 1/(896 pi^2) comes from the angular integration of the kernel.
     //
     // Array index i of f stands for s = dL*(i - Nk + 1) and for the ratio
     // r = exp(-s) = k'/k, so low indices hold r >> 1 and high indices
@@ -1369,14 +1500,15 @@ void get_FPT_IA(void)
     //          positive powers of r
     //
     // The cutoff Ncut = floor(3/dL) switches between the exact formula and
-    // the asymptotic expansions near |s| = 3, as FAST-PT does. At r = 1
-    // the closed form is an indeterminate product: the logarithm
+    // the asymptotic expansions near |s| = 3, as FAST-PT does.
+    //
+    // At r = 1 the closed form is an indeterminate product: the logarithm
     // diverges while its polynomial prefactor vanishes, and the full
-    // kernel has a finite limit there. Direct evaluation cannot produce
-    // that limit, so the midpoint f[Nk-1] is assigned its analytic
-    // value (96, below); no physical divergence is being regulated.
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
+    // kernel has a finite limit there.
+    //
+    // Direct evaluation cannot produce that limit, so the midpoint
+    // f[Nk-1] is assigned its analytic value (96, below); no physical
+    // divergence is being regulated.
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     {
@@ -1395,7 +1527,7 @@ void get_FPT_IA(void)
                 - 256/(1001.*r6) - 256/(231.*r4) - 256/(21.*r2));
       }
 
-       // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
+      // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
       for ( ; i < Nk-1; i++) {
         double r = exps[i];
         double r2 = r*r, r3 = r2*r, r4 = r2*r2, r5 = r4*r, r6 = r4*r2, r7 = r6*r;
@@ -1412,7 +1544,7 @@ void get_FPT_IA(void)
                 + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
       }
 
-       // Region 4: r << 1 (asymptotic expansion for small r)
+      // Region 4: r << 1 (asymptotic expansion for small r)
       for ( ; i < 2*Nk-1; i++) {
         double r = exps[i];
         double r2 = r*r, r4 = r2*r2, r6 = r4*r2, r8 = r4*r4, r10 = r8*r2, r12 = r6*r6, r14 = r8*r6;
@@ -1424,7 +1556,17 @@ void get_FPT_IA(void)
       // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
       f[Nk-1] = 96.;
 
-      // Convolve Pin with the kernel f, then extract and normalize
+      // Convolve Pin with the kernel f, then extract and normalize.
+      //
+      // The linear convolution of Pin (Nk entries) with f (2 Nk - 1
+      // entries) has 3 Nk - 2 entries, g[m] = sum_j Pin[j] f[m - j].
+      //
+      // Output node i reads m = Nk - 1 + i: there f's index stands for
+      // r = exp(dL (j - i)) = k_j/k_i, so g[Nk - 1 + i] is the ln-k sum
+      // over j of Pin(k_j) f(k_j/k_i), the kernel integral up to dL.
+      //
+      // fftconvolve_real keeps static FFTW plans and buffers, so it is not
+      // thread-safe: get_FPT_IA must not run inside a parallel region.
       double* g = malloc(sizeof(double) * (size_t)(3*Nk - 2));
       if (NULL == g) {
         log_fatal("malloc failed"); exit(1);
@@ -1432,7 +1574,7 @@ void get_FPT_IA(void)
 
       fftconvolve_real(Pin, f, Nk, 2*Nk-1, g);
       
-      // P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin ⊛ f](k) * dL
+      // P_deltaE2(k) = 2 * k^3 / (896 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
       for (i = 0; i < Nk; i++) {
         double ki3 = k[i] * k[i] * k[i];
         tab_int[FPTIA_TA_DE2][i] =
@@ -1445,19 +1587,19 @@ void get_FPT_IA(void)
 
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
     // IA_mix B term: direct convolution (not via J_abJ1J2Jk).
     //
-    // Computes P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin ⊛ f](k) * dL
+    // Computes
+    //
+    //   P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
     //
     // This is B_{0|E2} of Blazek et al. 2019 (arXiv:1708.09247), the
     // tidal-torquing part of the density-shape (GI) correlator. "B" names
-    // the term: it is an E-mode contribution, not a B mode. Like deltaE2
-    // it is a P_13-like integral, Pin(k) times a convolution of Pin with
-    // an angular kernel; the 4 is its prefactor, which FAST-PT's IA_mix
-    // also applies to this output (P_Btype2).
+    // the term: it is an E-mode contribution, not a B mode.
+    //
+    // Like deltaE2 it is a P_13-like integral, Pin(k) times a convolution
+    // of Pin with an angular kernel; the 4 is its prefactor, which
+    // FAST-PT's IA_mix also applies to this output (P_Btype2).
     //
     // Same structure as the deltaE2 kernel but with a different convolution
     // kernel f(r), the same index-to-r map (low indices hold r >> 1, high
@@ -1473,10 +1615,7 @@ void get_FPT_IA(void)
     // The overall /2 factor in each region is part of the kernel normalization.
     //
     // r = exp(-dL*(i - Nk + 1)) maps array index i to the ratio k'/k.
-    // Ncut = floor(3/dL) sets the transition between exact and asymptotic forms.
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
+    // Ncut = floor(3/dL) switches between the exact and asymptotic forms.
     // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     {
@@ -1507,7 +1646,7 @@ void get_FPT_IA(void)
                 - 29./315.*r2) / 2.;
       }
 
-       // Region 3: r ~ 1, above midpoint (the same exact formula,
+      // Region 3: r ~ 1, above midpoint (the same exact formula,
       // continued at the indices above the midpoint - no index mirroring)
       for (i = Nk; i < Nk-1+Ncut; i++) {
         double r = exps[i];
@@ -1531,7 +1670,8 @@ void get_FPT_IA(void)
       // Midpoint: r = 1 exactly (analytic limit of the closed-form expression)
       f[Nk-1] = -1./42.;
 
-      // Convolve Pin with the kernel f, then extract and normalize
+      // Convolve Pin with the kernel f, then extract and normalize (the
+      // same linear convolution and slice g[Nk - 1 + i] as for deltaE2)
       double* g = malloc(sizeof(double) * (size_t)(3*Nk - 2));
       if (NULL == g) {
         log_fatal("malloc failed"); exit(1);
@@ -1539,7 +1679,7 @@ void get_FPT_IA(void)
       
       fftconvolve_real(Pin, f, Nk, 2*Nk-1, g);
       
-      // P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin ⊛ f](k) * dL
+      // P_B(k) = 4 * k^3 / (2 * pi^2) * Pin(k) * [Pin \ast f](k) * dL
       // The 4 is the prefactor of B_{0|E2} (see the block header above).
       for (i = 0; i < Nk; i++) {
         double ki3 = k[i] * k[i] * k[i];
@@ -1553,6 +1693,8 @@ void get_FPT_IA(void)
 
     free(exps);
 
+    // separate internal grid: fill k and P_lin on the output grid, then
+    // move the ten spectra there
     if (tab_int != FPTIA.tab) {
       const double dl = (lim[1] - lim[0]) / Nout;
       #pragma omp parallel for schedule(static)

@@ -12,13 +12,13 @@ extern "C" void reset_pk_1loop(void);
 
 namespace cosmolike_interface {
 
-// Local sampling factors multiply the existing global accuracy boost.
-// The angular factor multiplies the rule selected by integration_accuracy.
-// Call initial_setup before setting accuracy; the global and PK setters
-// may then be called in either order.
+// Local sampling factors multiply the global accuracy boost
+// (Ntable.accuracy_boost). The angular factor multiplies the rule selected
+// by integration_accuracy. Call initial_setup before setting accuracy; the
+// global and PK setters may then be called in either order.
 //
-// These declarations live with the full-shape calculation; other projects
-// need no new shared fields or methods to compile their current interfaces.
+// The controls live in this module, not in the shared structs, so projects
+// that do not link it compile without them.
 //
 // The get_pk_*_size functions return the resolved node count of each grid
 // (rept_interface.cpp); get_pk_mu_order returns the full angular order.
@@ -67,9 +67,12 @@ struct ReptAnchor {
 //   min_dilation, max_dilation = bounds of the AP dilations over all
 //                  tracers; they set the margins of the true-k table
 //
-// Returns the ReptAnchor above. Throws std::invalid_argument on invalid
-// input and std::logic_error when the linear spectra are not installed.
-// The FFT state of sigma8_rept and pt_rept_moments persists.
+// Returns:
+//   the ReptAnchor above
+//
+// Throws std::invalid_argument on invalid input and std::logic_error when
+// the linear spectra are not installed. The FFT state of sigma8_rept and
+// pt_rept_moments persists.
 ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                                   const arma::vec& k_velocity_h,
                                   const arma::mat& p_velocity,

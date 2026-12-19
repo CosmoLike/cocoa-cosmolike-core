@@ -17,19 +17,25 @@ namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
 // Switch cosmic shear and galaxy-galaxy lensing to the halo-model
-// intrinsic alignments (Fortuna et al. 2021), writing cosmo2D.c's
-// include_halo_IA through set_include_halo_IA: 0 = the IA model of
-// init_IA (the default), 1 = NLA 2-halo for red centrals times the
-// red-central fraction and the k window, plus the satellites' 1-halo
-// terms (parameters: set_nuisance_ia_halo). NLA only; Limber gs only;
-// perturbative-bias galaxies only (include_HOD_GX = 0). Likelihood yaml
-// key: include_halo_IA. A flip redraws nuisance.random_ia, the tag
-// every IA consumer (C_ss, C_gs, xi_pm, gamma_t) keys on.
+// intrinsic alignments of Fortuna et al. 2021 (halo_model/halo_ia.c) by
+// writing structs.c's include_halo_IA through set_include_halo_IA
+// (cosmo2D.c). Likelihood yaml key: include_halo_IA.
+//
+// 0 = the IA model of init_IA_fastpt (the default). 1 = NLA 2-halo for
+// red centrals times the red-central fraction and the k window, plus the
+// satellites' 1-halo terms (parameters: set_nuisance_ia_halo_cpp,
+// halo_model/halo_ia_wrapper.cpp).
+//
+// Supported: NLA only, Limber gs only, perturbative-bias galaxies only
+// (include_HOD_GX = 0).
+//
+// A flip redraws nuisance.random_ia, the tag every IA consumer (C_ss,
+// C_gs, xi_pm, gamma_t) keys on.
 //
 // Validation: the value must be 0 or 1, else critical() + exit(1).
 //
 // Parameters:
-//   include_halo_IA - 0 = the init_IA model, 1 = halo-model IA
+//   include_halo_IA - 0 = the init_IA_fastpt model, 1 = halo-model IA
 //
 // Returns:
 //   void
@@ -59,8 +65,10 @@ void init_include_halo_IA(const int include_halo_IA)
 // Writes nuisance.IA_MODEL (0 = IA_MODEL_NLA, 1 = IA_MODEL_TATT),
 // nuisance.IA (redshift dependence: NO_IA, IA_NLA_LF, IA_REDSHIFT_BINNING
 // or IA_REDSHIFT_EVOLUTION, see IA.h) and nuisance.IA_code (0 = CFASTPT,
-// 1 = python FAST-PT fed through set_IA_PS). A change of any of the
-// three redraws nuisance.random_ia, the key of every IA consumer.
+// 1 = python FAST-PT fed through set_IA_PS).
+//
+// A change of any of the three redraws nuisance.random_ia, the key of
+// every IA consumer.
 //
 // Validation: values outside these sets are critical() + exit(1).
 //
@@ -123,13 +131,20 @@ void init_IA_fastpt(
 
 // ---------------------------------------------------------------------------
 // Set the intrinsic-alignment amplitudes for the active nuisance.IA mode
-// (array layout in the block comment below).
+// (full layout of nuisance.ia at the top of IA.c).
 //
-// IA_REDSHIFT_BINNING: per-bin ia[0][i] = A1, ia[1][i] = A2, ia[2][i] =
-// b_TA, with a NaN scan. IA_REDSHIFT_EVOLUTION: ia[0][0..1] = (A_ia,
-// eta_ia), ia[1][0..1] = (A2_ia, eta_ia_tt), ia[2][0] = b_TA, and the
-// pivot nuisance.oneplusz0_ia = 1.62. Every call writes
-// nuisance.c1rhocrit_ia = 0.01389; other IA modes change nothing else.
+// IA_REDSHIFT_BINNING: per-bin ia[0][i] = A1, ia[1][i] = A2,
+// ia[2][i] = b_TA, with a NaN scan. IA_REDSHIFT_EVOLUTION:
+// ia[0][0..1] = (A_ia, eta_ia), ia[1][0..1] = (A2_ia, eta_ia_tt),
+// ia[2][0] = b_TA, and the pivot nuisance.oneplusz0_ia = 1.62.
+//
+// Every call writes nuisance.c1rhocrit_ia = 0.01389; the other IA modes
+// (NO_IA, IA_NLA_LF) change nothing else.
+//
+// The constants: c1rhocrit_ia is the dimensionless product Cbar1 rho_crit
+// of the SuperCOSMOS normalization of the linear alignment amplitude
+// (Bridle & King 2007, Cbar1 = 5e-14 h^-2 M_sun^-1 Mpc^3), and
+// 1 + z0 = 1.62 puts the pivot of the power law at z0 = 0.62.
 //
 // Cache invalidation:
 // bumps nuisance.random_ia when any stored value
@@ -151,6 +166,8 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
 {
   static constexpr std::string_view fname = "set_nuisance_IA"sv;
   debug("{}: {}", fname, errbegins);
+
+  // validation: the source bins are set and every input covers them
   if (0 == redshift.shear_nbin) [[unlikely]] {
     critical(errorns2, fname, "shear_Nbin", 0);
     exit(1);
@@ -167,30 +184,25 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
     critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin);
     exit(1);
   }
-  // INTRINSIC ALIGNMENT -----------------------------------------
-  // ia[0][0] = A_ia          if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
-  // ia[0][1] = eta_ia        if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
-  // ia[0][2] = eta_ia_highz  if(IA_NLA_LF, Joachimi2012)
-  // ia[0][3] = beta_ia       if(IA_NLA_LF, Joachimi2012)
-  // ia[0][4] = LF_alpha      if(IA_NLA_LF, Joachimi2012)
-  // ia[0][5] = LF_P          if(IA_NLA_LF, Joachimi2012)
-  // ia[0][6] = LF_Q          if(IA_NLA_LF, Joachimi2012)
-  // ia[0][7] = LF_red_alpha  if(IA_NLA_LF, Joachimi2012)
-  // ia[0][8] = LF_red_P      if(IA_NLA_LF, Joachimi2012)
-  // ia[0][9] = LF_red_Q      if(IA_NLA_LF, Joachimi2012)
-  // ------------------
-  // ia[1][0] = A2_ia        if IA_REDSHIFT_EVOLUTION
-  // ia[1][1] = eta_ia_tt    if IA_REDSHIFT_EVOLUTION
-  // ia[1][2] = C_t          if IA_REDSHIFT_EVOLUTION (velocity-shear
-  //           amplitude of the three-point function, Gomes et al.,
-  //           arXiv:2601.09133; read by no two-point code path)
-  // ------------------
-  // ia[2][MAX_SIZE_ARRAYS] = b_ta_z[MAX_SIZE_ARRAYS]
 
+  // INTRINSIC ALIGNMENT -----------------------------------------
+  // This setter writes only the IA_REDSHIFT_BINNING and
+  // IA_REDSHIFT_EVOLUTION slots of the header. The IA_NLA_LF slots
+  // ia[0][2..9] (Joachimi et al. 2011, arXiv:1008.3491) are listed with
+  // the full layout at the top of IA.c; this setter leaves them alone.
+  //
+  // ia[1][2] = C_t (IA_REDSHIFT_EVOLUTION) is the velocity-shear
+  // amplitude of the three-point function (Gomes et al.,
+  // arXiv:2601.09133); this setter does not write it, and no two-point
+  // code path reads it.
+
+  // the SuperCOSMOS normalization Cbar1 rho_crit (header above),
+  // written on every call
   int cache_update = 0;
   constexpr double c1_times_rho_critical = 0.01389;
   nuisance.c1rhocrit_ia = c1_times_rho_critical;
 
+  // IA_REDSHIFT_BINNING: one (A1, A2, b_TA) triple per source bin
   if (nuisance.IA == IA_REDSHIFT_BINNING)
   {
     for (int i=0; i<redshift.shear_nbin; i++) {
@@ -199,6 +211,8 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
         critical(errnance2, fname, i, errnance);
         exit(1);
       }
+
+      // store a changed (A1, A2, b_TA) triple and flag the key
       if (fdiff(nuisance.ia[0][i],A1(i)) ||
           fdiff(nuisance.ia[1][i],A2(i)) ||
           fdiff(nuisance.ia[2][i],BTA(i)))
@@ -227,6 +241,9 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
       critical(errnance2, fname, 0, errnance);
       exit(1);
     }
+
+    // the pivot 1 + z0 of ((1 + z)/(1 + z0))^eta, then store a changed
+    // power law and flag the key
     constexpr double one_plus_ia_reference_redshift = 1.62;
     nuisance.oneplusz0_ia = one_plus_ia_reference_redshift;
     if (fdiff(nuisance.ia[0][0],A1(0)) ||
@@ -243,6 +260,8 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
       cache_update = 1;
     }
   }
+
+  // redraw the IA key only when a stored value changed
   if(1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_ia = RandomNumber::get_instance().get();
   }

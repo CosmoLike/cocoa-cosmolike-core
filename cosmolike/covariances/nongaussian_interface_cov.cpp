@@ -33,11 +33,15 @@ namespace cosmolike_interface {
 // row addresses; they copy no data.
 //
 // Inputs are borrowed: C reads the caller's NumPy memory directly, without
-// a copy, and never writes to it. Every array argument is registered with
-// noconvert(), which tells pybind11 (the C++/Python binding library) to
-// accept only C-contiguous float64 (cov_array) or int32 (cov_int_array)
-// arrays and never make a converted copy. Each output is a new cov_array
-// allocated in its binding and owned by Python once returned.
+// a copy, and never writes to it.
+//
+// Every array argument is registered with noconvert(), which tells
+// pybind11 (the C++/Python binding library) to accept only C-contiguous
+// float64 (cov_array) or int32 (cov_int_array) arrays and never make a
+// converted copy.
+//
+// Each output is a cov_array allocated in its binding and owned by Python
+// once returned.
 //
 // Units are the core ones: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3, angles in radians and areas in steradians.
@@ -49,6 +53,7 @@ namespace cosmolike_interface {
 // Only covariance_halo_moments and covariance_power read core state that
 // is initialized on first use: lazy halo tables, and the Pdelta run-mode
 // latch (a static value that the first nonlinear power call writes).
+//
 // Their C routines initialize it serially before any worker reads it, and
 // the vector power path is serial throughout.
 // ---------------------------------------------------------------------------
@@ -68,9 +73,11 @@ namespace cosmolike_interface {
 //
 // Arrays: mask_cl[nmask] raw mask power, distance[nnode] f_K in c/H0,
 // power[nnode,nmask] = P_lin((L+1/2)/f_K, a) in (c/H0)^3 at each node and
-// L; output sigma_b^2[nnode] in c/H0. Validation: raw-mask convention,
-// shapes, finite values and positive distances. ssc_mask_variance_cov
-// gives each OpenMP worker two radial nodes; it reads no core table.
+// L; output sigma_b^2[nnode] in c/H0.
+//
+// Validation: raw-mask convention, shapes, finite values and positive
+// distances. ssc_mask_variance_cov gives each OpenMP worker two radial
+// nodes; it reads no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_ssc_mask_variance(
     const cov_array& mask_cl, // raw footprint spectrum
@@ -176,8 +183,10 @@ static cov_array covariance_ssc_shell_response(
 //
 // Return both the one-profile moment and the five pair moments. Their
 // NumPy arrays own the values after the C routine releases its workspace.
+//
 // The temporary pointers merely give C access to [role][a][pair] rows;
 // no moment is copied and no covariance approximation is chosen here.
+//
 // A response slope can request I11 alone: its other moments are already
 // available at the central k. Return None for the omitted pair array.
 //
@@ -209,9 +218,10 @@ static cov_array covariance_ssc_shell_response(
 // The default eleven four-decade panels from 10^-40 to 10^4 Msun/h switch
 // on the C routine's Wynn extrapolation of I11: Wynn's epsilon algorithm
 // estimates the limit of the partial integrals as the lowest mass goes
-// to zero. Other layouts are finite sums. halo_moments_cov warms its lazy
-// core tables serially at entry, then runs its OpenMP loops over
-// (a,mass), (a,k) and (a,k-pair) work.
+// to zero. Other layouts are finite sums.
+//
+// halo_moments_cov warms its lazy core tables serially at entry, then
+// runs its OpenMP loops over (a,mass), (a,k) and (a,k-pair) work.
 // ---------------------------------------------------------------------------
 static py::tuple covariance_halo_moments(
     const cov_array& a,         // scale factors
@@ -231,6 +241,9 @@ static py::tuple covariance_halo_moments(
       "covariance_halo_moments");
     exit(1);
   }
+
+  // The mass integrals read the linear power and growth tables and the
+  // NFW Fourier profile u(k|M).
   if (cosmology.lnPL == nullptr
       || cosmology.G == nullptr
       || like.halo_model[3] != HALO_PROFILE_NFW) {
@@ -238,6 +251,9 @@ static py::tuple covariance_halo_moments(
       "covariance_halo_moments");
     exit(1);
   }
+
+  // Sample points: a inside the halo tables, and k >= 0, where k = 0 is
+  // the large-scale limit u(0|M) = 1.
   for (py::ssize_t row=0; row<a.size(); row++) {
     if (a.data()[row] < limits.a_min
         || a.data()[row] >= 1.0) {
@@ -253,6 +269,8 @@ static py::tuple covariance_halo_moments(
       exit(1);
     }
   }
+
+  // Mass panels must lie inside the tabulated halo mass range.
   for (py::ssize_t edge=0; edge<lnm_edges.size(); edge++) {
     if (lnm_edges.data()[edge] < std::log(limits.halo_sigma_min)
         || lnm_edges.data()[edge] > std::log(limits.halo_m[RANGE_MAX])
@@ -303,8 +321,9 @@ static py::tuple covariance_halo_moments(
 // Read one vector or a matrix of physical wavenumbers at a shared a.
 // Matrix rows are independent batches of table reads, distributed by C
 // (power_rows_cov) over OpenMP workers after it touches the Pdelta
-// run-mode latch serially. A vector uses the serial core readers
-// p_lin_at_a or Pdelta_at_a.
+// run-mode latch serially.
+//
+// A vector uses the serial core readers p_lin_at_a or Pdelta_at_a.
 //
 // The output has the input's shape; the caller chooses the k grid and no
 // core grid changes. k is in (c/H0)^-1 and P in (c/H0)^3. linear selects
@@ -365,10 +384,11 @@ static cov_array covariance_power(
 // Linear power for base-10 log wavenumbers plus one scalar shift.
 //
 // Same lnPL table read as covariance_power with linear=true, minus the
-// per-sample log10. The caller supplies the log wavenumbers once and
-// moves the shell dependence into the scalar shift: the
-// connected-covariance angle grid is shared by every radial shell up to
-// -log10(f_K).
+// per-sample log10.
+//
+// The caller supplies the log wavenumbers once and moves the shell
+// dependence into the scalar shift: the connected-covariance angle grid
+// is shared by every radial shell up to -log10(f_K).
 //
 // The physical wavenumber of each sample is 10^(log10k+shift) in
 // (c/H0)^-1. Not bitwise the physical-k reader: the shifted sum rounds
@@ -470,6 +490,8 @@ static cov_array covariance_tree_averages(
     }
     normalization += weight.data()[node];
   }
+
+  // A normalized average: the weights sum to one within 1e-10.
   if (std::fabs(normalization-1.0) > 1.e-10) {
     critical("{}: angular weights must sum to one",
       "covariance_tree_averages");
@@ -492,9 +514,11 @@ static cov_array covariance_tree_averages(
 // Tree-level averages fed by the log-domain power reader, block by block.
 //
 // Same physics and bit-for-bit the same numbers as covariance_power_logk
-// followed by covariance_tree_averages, but the npair x nangle power
-// table never exists in full: tree_averages_logk_cov evaluates one even
-// block of pairs at a time into a cache-resident buffer (the C header
+// followed by covariance_tree_averages.
+//
+// The npair x nangle power table never exists in full:
+// tree_averages_logk_cov evaluates one even block of pairs at a time into
+// a cache-resident buffer (its header in covariances/spectra_cov.c
 // carries the full argument).
 //
 // log10s is the run-constant [npair,nangle] base-10 log of the internal
@@ -527,6 +551,8 @@ static cov_array covariance_tree_averages_logk(
       "covariance_tree_averages_logk");
     exit(1);
   }
+
+  // Power-reader inputs, checked as in covariance_power_logk.
   if (!std::isfinite(a)
       || a < limits.a_min
       || a >= 1.0
@@ -536,6 +562,10 @@ static cov_array covariance_tree_averages_logk(
       "covariance_tree_averages_logk");
     exit(1);
   }
+
+  // Tree inputs, checked as in covariance_tree_averages: the kernels
+  // divide by K and Q, the angular nodes exclude theta=pi (corner=0) and
+  // the weights form a normalized average.
   for (py::ssize_t point=0; point<k.size(); point++) {
     if (k.data()[point] <= 0.0) {
       critical("{}: tree wavenumbers must be positive",
@@ -543,6 +573,7 @@ static cov_array covariance_tree_averages_logk(
       exit(1);
     }
   }
+
   double normalization = 0.0;
   for (py::ssize_t node=0; node<corner.size(); node++) {
     if (corner.data()[node] <= 0.0
@@ -645,6 +676,7 @@ static cov_array covariance_halo_trispectrum(
 // Input rows [6,npoint]: P_lin, P_target, I11, I02(k,k), I12(k,k) and the
 // slope dlnP_X/dlnk, at independent (k,a) points; powers and moments in
 // (c/H0)^3, I11 and slope dimensionless. Output [2,npoint] in (c/H0)^3.
+//
 // Validation: finite inputs and coefficients, six rows, P_halo > 0.
 // halo_response_cov splits points over the OpenMP team; no core table.
 // ---------------------------------------------------------------------------
@@ -748,7 +780,10 @@ void bind_production_nongaussian_cov(py::module_& module)
 // Every array argument below is registered with noconvert(): pybind11
 // accepts only C-contiguous float64 (cov_array) or int32
 // (cov_int_array) arrays, and the C assemblers read the caller's memory
-// directly. Each returned matrix is a new NumPy array owned by Python.
+// directly.
+//
+// Each returned matrix is a NumPy array allocated here and owned by
+// Python.
 
 // ---------------------------------------------------------------------------
 // Add catalog windows to an already angularly projected matter trispectrum.
@@ -777,6 +812,7 @@ void bind_production_nongaussian_cov(py::module_& module)
 //   measure[nnode]                  dchi/(area*f_K^6), in (c/H0)^-5
 //   output[nobs*nbin,nobs*nbin]     dimensionless, bin inside observable;
 //                                   each computed entry is mirrored
+//
 // Validation: ranks and shapes (projected square with a multiple of four
 // rows), probe IDs in 0..3 and finite values. C runs one OpenMP team over
 // (probe,bin) blocks with private scratch and reads no core table; the
@@ -808,6 +844,9 @@ static cov_array connected_matrix_cpp(
       "and measure[node]", "connected_matrix_cpp");
     exit(1);
   }
+
+  // C selects the rows of projected by probe, so an ID outside 0..3
+  // would read outside the supplied array.
   for (py::ssize_t row=0; row<probes.size(); row++) {
     if (probes.data()[row] < XI_PLUS_COV
         || probes.data()[row] > W_THETA_COV) {
@@ -816,6 +855,9 @@ static cov_array connected_matrix_cpp(
       exit(1);
     }
   }
+
+  // Signs are kept; only NaN and infinity are rejected. The outer loop
+  // is a C++ range-for over the three array addresses.
   for (const auto* array : {&pair_window, &projected, &measure}) {
     for (py::ssize_t index=0; index<array->size(); index++) {
       if (!std::isfinite(array->data()[index])) {

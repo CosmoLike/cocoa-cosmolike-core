@@ -32,14 +32,18 @@ namespace cosmolike_interface {
 //
 // Each wrapper below checks shapes and physical domains, copies its
 // inputs into malloc2d/malloc3d C workspaces with contiguous rows, and
-// calls one shared cluster_cov.c routine. Every integral, SIMD loop and
-// OpenMP team stays in C, in the same routines that the production
-// interface (cluster_interface_cov.cpp) calls.
+// calls one shared routine of covariances/cluster_cov.c.
 //
-// The results return to Armadillo by physical indices. CARMA, a small
-// library that converts Armadillo containers to NumPy arrays, exports
-// them as a Python dict of self-contained NumPy arrays whose memory stays
-// valid across later calls (gaussian_wrapper_cov.cpp gives the details).
+// Every integral, SIMD loop and OpenMP team stays in C, in the same
+// routines that the production interface
+// (covariances/cluster_interface_cov.cpp) calls.
+//
+// The results return to Armadillo by physical indices.
+//
+// CARMA, a small library that converts Armadillo containers to NumPy
+// arrays, exports them as a Python dict of self-contained NumPy arrays
+// whose memory stays valid across later calls
+// (covariances/gaussian_wrapper_cov.cpp gives the details).
 //
 // Checks print through the shared logger and end the process (critical
 // and exit, the data-vector layer's pattern); the C routines trust the
@@ -93,6 +97,8 @@ py::dict covariance_counts_shell_cpp(
       "[ncount,nnode], with ncount > 0", "covariance_counts_shell_cpp");
     exit(1);
   }
+
+  // The shell volume area_sr f_K^2 dchi needs a solid angle in (0,4 pi].
   if (!std::isfinite(area_sr)
       || area_sr <= 0.0
       || area_sr > 4.0*M_PI) {
@@ -149,6 +155,7 @@ py::dict covariance_counts_shell_cpp(
     }
   }
   free(work);
+
   py::dict result;
   result["shell_density"] = carma::mat_to_arr(shell);
   result["shell_response"] = carma::mat_to_arr(response);
@@ -161,9 +168,10 @@ py::dict covariance_counts_shell_cpp(
 //
 // All arrays share the same radial nodes. The caller obtains normalized
 // cluster windows, selected biases and one-halo profiles from its model.
+//
 // This wrapper checks shapes before copying the C workspace. Each
-// returned spectrum stays valid across later calls. The ordinary
-// covariance calculation supplies the galaxy/shear block.
+// returned spectrum stays valid across later calls. The galaxy/shear
+// block comes separately from covariance_limber_spectra_cpp.
 //
 // With q_c the normalized cluster window (integral q_c dchi = 1), b_c its
 // selected bias and F_ell the core harmonic shear spin factor, the C
@@ -174,8 +182,9 @@ py::dict covariance_counts_shell_cpp(
 //   C_cs  = F_ell sum_node dchi q_c W_s (b_c P_NL + P_cm^1h) / f_K^2.
 //
 // P_NL is the nonlinear matter power and W_g, W_s the galaxy and source
-// lensing windows; W_g already contains the galaxy bias. Only
-// cluster-source spectra see the selected halo's own mass profile, the
+// lensing windows; W_g already contains the galaxy bias.
+//
+// Only cluster-source spectra see the selected halo's own mass profile, the
 // one-halo cluster-matter power P_cm^1h. No noise, intrinsic alignment,
 // magnification or redshift-space distortion enters.
 //
@@ -215,11 +224,14 @@ py::dict covariance_cluster_spectra_cpp(
       "array; ell/distance nonempty", "covariance_cluster_spectra_cpp");
     exit(1);
   }
+
+  // Axis lengths, then the shapes that tie every array to them.
   const arma::uword nell = ell.n_elem;
   const arma::uword nnode = distance.n_elem;
   const arma::uword nbase = base.n_rows;
   const arma::uword ncluster = window.n_rows;
   const arma::uword nrichness = profile.n_rows;
+
   if (nbase < 1
       || ncluster < 1
       || nrichness < 1
@@ -256,6 +268,10 @@ py::dict covariance_cluster_spectra_cpp(
       "covariance_cluster_spectra_cpp");
     exit(1);
   }
+
+  // limber_cluster_cov requires ell >= 2 (its header in
+  // covariances/cluster_cov.c), positive distances for k=(ell+1/2)/f_K and
+  // positive radial weights.
   for (arma::uword index=0; index<nell; index++) {
     if (ell(index) < 2.0) {
       critical("{}: cluster spectrum ell must be >= 2",
@@ -271,6 +287,9 @@ py::dict covariance_cluster_spectra_cpp(
       exit(1);
     }
   }
+
+  // Cluster field c reads profile row richness(c); an index outside
+  // [0,nrichness) would read outside the C profile workspace.
   for (arma::uword field=0; field<ncluster; field++) {
     if (richness(field) < 0
         || static_cast<arma::uword>(richness(field)) >= nrichness) {
@@ -315,6 +334,8 @@ py::dict covariance_cluster_spectra_cpp(
   // Both auto-spectrum triangles receive exactly the same value.
   // C rows list the ncluster*nbase (cluster,base) pairs, cluster-major,
   // then the cluster upper triangle (0,0),(0,1),...,(1,1),... .
+  //
+  // Cross rows first, in cluster-major (cluster,base) order.
   arma::uword pair = 0;
   for (arma::uword field=0; field<ncluster; field++) {
     for (arma::uword other=0; other<nbase; other++) {
@@ -324,6 +345,8 @@ py::dict covariance_cluster_spectra_cpp(
       pair++;
     }
   }
+
+  // Then the cluster upper triangle, mirrored into both halves.
   for (arma::uword field=0; field<ncluster; field++) {
     for (arma::uword other=field; other<ncluster; other++) {
       for (arma::uword index=0; index<nell; index++) {
@@ -334,11 +357,13 @@ py::dict covariance_cluster_spectra_cpp(
       pair++;
     }
   }
+
   free(base_c);
   free(cluster_c);
   free(power_c);
   free(profile_c);
   free(triangular);
+
   py::dict result;
   result["cluster_base"] = carma::cube_to_arr(cross);
   result["cluster_cluster"] = carma::cube_to_arr(auto_spectra);
@@ -349,26 +374,32 @@ py::dict covariance_cluster_spectra_cpp(
 // ---------------------------------------------------------------------------
 // Non-Limber correction of the joint cluster forecast spectra.
 //
-// The Limber spectra of the joint forecast (all_pairs_spectra) sample the
-// matter power at one wavenumber per shell, k = (ell+1/2)/f_K. Below
-// nonlimber_lmax this misses the exact projection of thin redshift bins
-// and, for density fields, the redshift-space (Kaiser) term. Following
-// Fang et al. (arXiv:1911.11947), the hybrid spectrum is
+// The Limber spectra of the joint forecast (all_pairs_spectra in
+// cosmolike_notebook_utils/covariance/forecast_cluster.py) sample the
+// matter power at one wavenumber per shell, k = (ell+1/2)/f_K.
+//
+// Below nonlimber_lmax this misses the exact projection of thin redshift
+// bins and, for density fields, the redshift-space (Kaiser) term.
+// Following Fang et al. (arXiv:1911.11947), the hybrid spectrum is
 //
 //   C = C_Limber[P_NL] + C_exact[P_lin] - C_Limber[P_lin],
 //
-// with both linear terms on the separable field D(a) delta(k,1). This
-// wrapper returns the last two terms, the correction, for every pair of
-// lenses, selected clusters and sources (cluster_nonlimber_cov); the
-// caller adds it to its Limber spectra of the same fields. Source-source
-// rows are zero. With include_rsd every lens and cluster transfer gains
-// -integral dchi W f D j_l''(k chi).
+// with both linear terms on the separable field D(a) delta(k,1).
+//
+// This wrapper returns the last two terms, the correction, for every pair
+// of lenses, selected clusters and sources (cluster_nonlimber_cov); the
+// caller adds it to its Limber spectra of the same fields.
+//
+// Source-source rows are zero. With include_rsd every lens and cluster
+// transfer gains -integral dchi W f D j_l''(k chi).
 //
 // The radial snapshot is built here, without IA, from the same a_edges,
 // nquad and nwindow as the caller's Limber spectra, so the matched term
-// uses their windows and nodes. Input checks stop the process (critical +
-// exit) before any allocation. Returns ell [nell] = 2..nonlimber_lmax and
-// correction [nell,nfield,nfield], both valid across later calls.
+// uses their windows and nodes.
+//
+// Input checks stop the process (critical + exit) before any allocation.
+// Returns ell [nell] = 2..nonlimber_lmax and correction
+// [nell,nfield,nfield], both valid across later calls.
 // ---------------------------------------------------------------------------
 py::dict covariance_cluster_nonlimber_cpp(
     const arma::Col<double>& a_edges, // [npanel+1] scale-factor panel edges
@@ -387,6 +418,9 @@ py::dict covariance_cluster_nonlimber_cpp(
       "covariance_cluster_nonlimber_cpp");
     exit(1);
   }
+
+  // Each consecutive pair of edges is one Gauss-Legendre panel in scale
+  // factor, of positive width between the far boundary and a=1.
   for (arma::uword edge=0; edge<a_edges.n_elem; edge++) {
     if (!std::isfinite(a_edges(edge))
         || a_edges(edge) <= 0.0
@@ -398,6 +432,8 @@ py::dict covariance_cluster_nonlimber_cpp(
       exit(1);
     }
   }
+
+  // Only the supported Gauss-Legendre sizes are accepted.
   if (nquad != 64
       && nquad != 96
       && nquad != 128
@@ -411,6 +447,9 @@ py::dict covariance_cluster_nonlimber_cpp(
       "covariance_cluster_nonlimber_cpp");
     exit(1);
   }
+
+  // The correction starts at ell = 2, and FFTLog needs a power-of-two
+  // number of log-distance intervals, nchi-1 = 2^n >= 64.
   if (nonlimber_lmax < 2
       || nonlimber_nchi < 65
       || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
@@ -420,6 +459,9 @@ py::dict covariance_cluster_nonlimber_cpp(
       "chi_min > 0", "covariance_cluster_nonlimber_cpp");
     exit(1);
   }
+
+  // The windows read the distance, growth and linear power tables, and
+  // every field family needs at least one bin.
   if (cosmology.chi == nullptr
       || cosmology.G == nullptr
       || cosmology.lnPL == nullptr
@@ -431,6 +473,10 @@ py::dict covariance_cluster_nonlimber_cpp(
       "set_cosmology first", "covariance_cluster_nonlimber_cpp");
     exit(1);
   }
+
+  // The separable field D(a) delta(k,1) excludes massive neutrinos, and
+  // insert_clusters (covariances/cluster_cov.c) gives the cluster fields a
+  // density window only, with no magnification term.
   if (cosmology.Omega_nu != 0.0
       || cluster.magnification != 0.0) {
     critical("{}: non-Limber requires massless neutrinos and zero "
@@ -487,8 +533,10 @@ py::dict covariance_cluster_nonlimber_cpp(
 // weight already contains the selected abundance and mass quadrature.
 // Profiles are shared by every selection at a given state, so C can reuse
 // them for single and pair moments without choosing a mass function or
-// reading cluster globals. Outputs expose state and selection separately;
-// only the temporary C row map combines them into a flat population index.
+// reading cluster globals.
+//
+// Outputs expose state and selection separately; only the temporary C row
+// map combines them into a flat population index.
 //
 // Write dn S_i for weight (dlnM dn/dlnM times the membership probability
 // S_i, which enters once) and p(k) = (M/rho) u(k|M) for profile. The C
@@ -501,6 +549,7 @@ py::dict covariance_cluster_nonlimber_cpp(
 //
 // Inputs: weight arma::Cube [state,selection,mass] in L^-3, bias
 // arma::Mat [state,mass], profile arma::Cube [state,k,mass] in L^3.
+//
 // Returns a dict: density and biased_density arma::Mat [state,selection]
 // in L^-3; J01 and J11 arma::Cube [state,selection,k], dimensionless;
 // J02, J03_KKQ and J03_KQQ arma::Cube [state,selection,kpair] in L^3,
@@ -530,6 +579,8 @@ py::dict covariance_cluster_moments_cpp(
       "dimensions", "covariance_cluster_moments_cpp");
     exit(1);
   }
+
+  // Every value enters the mass sums.
   if (!weight.is_finite()
       || !bias.is_finite()
       || !profile.is_finite()) {
@@ -537,6 +588,9 @@ py::dict covariance_cluster_moments_cpp(
       "covariance_cluster_moments_cpp");
     exit(1);
   }
+
+  // weight is a selected abundance times a quadrature weight, so it
+  // cannot be negative.
   for (arma::uword entry=0; entry<weight.n_elem; entry++) {
     if (weight(entry) < 0.0) {
       critical("{}: selected mass weights must be nonnegative",
@@ -596,12 +650,14 @@ py::dict covariance_cluster_moments_cpp(
       }
     }
   }
+
   free(weight_c);
   free(bias_c);
   free(profile_c);
   free(density_c);
   free(single_c);
   free(pair_c);
+
   py::dict result;
   result["density"] = carma::mat_to_arr(density);
   result["biased_density"] = carma::mat_to_arr(biased_density);
@@ -630,13 +686,15 @@ py::dict covariance_cluster_moments_cpp(
 //
 // with the initialized multiplicity f of HMF_TINKER_2010, the halo mass
 // function of Tinker et al. (2010), arXiv:1001.3162, and the lognormal
-// richness selection S_lambda. The other outputs are the linear halo bias
-// b_h(M,a) and the profile (M/rho_m) u_NFW(k|M), with u_NFW the
-// normalized Fourier profile of a Navarro-Frenk-White (NFW) halo.
-// Massless neutrinos give rho_cb = rho_m.
+// richness selection S_lambda.
+//
+// The other outputs are the linear halo bias b_h(M,a) and the profile
+// (M/rho_m) u_NFW(k|M), with u_NFW the normalized Fourier profile of a
+// Navarro-Frenk-White (NFW) halo. Massless neutrinos give rho_cb = rho_m.
 //
 // Inputs: a arma::Col [state]; k arma::Mat [state,k] in (c/H0)^-1; lnm
 // and dlnm arma::Col [mass], ln(M/[Msun/h]) and positive dlnM weights.
+//
 // Returns a dict: weight arma::Cube [state,richness,mass] in (c/H0)^-3,
 // bias arma::Mat [state,mass] and profile arma::Cube [state,k,mass] in
 // (c/H0)^3, ready for covariance_cluster_moments_cpp.
@@ -676,12 +734,16 @@ py::dict covariance_cluster_halo_samples_cpp(
       "scatter and selection_model=0", "covariance_cluster_halo_samples_cpp");
     exit(1);
   }
+
+  // hmf_alpha_mode sets the amplitude convention of the mass function.
   if (cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_FIXED
       && cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_NORMALIZED) {
     critical("{}: cluster hmf_alpha_mode must be 0 or 1",
       "covariance_cluster_halo_samples_cpp");
     exit(1);
   }
+
+  // NaN passes every range comparison below, so test finiteness first.
   if (!a.is_finite()
       || !k.is_finite()
       || !lnm.is_finite()
@@ -690,6 +752,9 @@ py::dict covariance_cluster_halo_samples_cpp(
       "covariance_cluster_halo_samples_cpp");
     exit(1);
   }
+
+  // Sample points inside the core tables: a in [a_min,1), k >= 0, and
+  // mass nodes inside the halo_model/halo.c mass range with dlnm > 0.
   for (arma::uword state=0; state<a.n_elem; state++) {
     if (a(state) < limits.a_min
         || a(state) >= 1.0) {
@@ -698,6 +763,7 @@ py::dict covariance_cluster_halo_samples_cpp(
       exit(1);
     }
   }
+
   for (arma::uword entry=0; entry<k.n_elem; entry++) {
     if (k(entry) < 0.0) {
       critical("{}: k must be nonnegative in core units",
@@ -705,6 +771,7 @@ py::dict covariance_cluster_halo_samples_cpp(
       exit(1);
     }
   }
+
   for (arma::uword node=0; node<lnm.n_elem; node++) {
     if (lnm(node) < std::log(limits.halo_m[RANGE_MIN])
         || lnm(node) > std::log(limits.halo_m[RANGE_MAX])
@@ -748,10 +815,12 @@ py::dict covariance_cluster_halo_samples_cpp(
       }
     }
   }
+
   free(k_c);
   free(weight_c);
   free(bias_c);
   free(profile_c);
+
   py::dict result;
   result["weight"] = carma::cube_to_arr(weight);
   result["bias"] = carma::mat_to_arr(bias);
@@ -763,8 +832,13 @@ py::dict covariance_cluster_halo_samples_cpp(
 // Copy NumPy values into Armadillo before calling the typed wrappers.
 // CARMA hands each returned allocation to its NumPy array, which keeps it
 // valid across later calls.
+//
+// The arguments carry no noconvert(): notebook_input_cov copies any NumPy
+// layout.
 void bind_covariance_cluster_notebook(py::module_& module)
 {
+  // Halo-model ingredients: sample the halo model on covariance nodes,
+  // then integrate the selected mass moments.
   module.def("covariance_cluster_halo_samples",
       [](
           const py::object& a,
@@ -779,6 +853,7 @@ void bind_covariance_cluster_notebook(py::module_& module)
             notebook_input_cov<arma::Col<double>>(lnm, 1);
         const arma::Col<double> dlnm_input =
             notebook_input_cov<arma::Col<double>>(dlnm, 1);
+
         return covariance_cluster_halo_samples_cpp(
             a_input,
             k_input, lnm_input, dlnm_input);
@@ -818,6 +893,7 @@ Scope:
             notebook_input_cov<arma::Mat<double>>(bias, 2);
         const arma::Cube<double> profile_input =
             notebook_input_cov<arma::Cube<double>>(profile, 3);
+
         return covariance_cluster_moments_cpp(
             weight_input,
             bias_input, profile_input);
@@ -852,6 +928,8 @@ Scope:
       py::arg("weight"), py::arg("bias"),
       py::arg("profile"));
 
+  // Angular spectra: the Limber cluster spectra, then their non-Limber
+  // correction.
   module.def("covariance_cluster_spectra", [](
           const py::object& ell,
           const py::object& distance,
@@ -863,6 +941,8 @@ Scope:
           const py::object& profile,
           const py::object& richness,
           const int nlens) {
+
+        // Private Armadillo copies of every array (notebook_input_cov).
         const arma::Col<double> ell_input =
             notebook_input_cov<arma::Col<double>>(ell, 1);
         const arma::Col<double> distance_input =
@@ -881,6 +961,7 @@ Scope:
             notebook_input_cov<arma::Cube<double>>(profile, 3);
         const arma::Col<int> richness_input =
             notebook_input_cov<arma::Col<int>>(richness, 1);
+
         return covariance_cluster_spectra_cpp(
             ell_input,
             distance_input, dchi_input, base_input, window_input, bias_input,
@@ -913,6 +994,7 @@ Model:
     included. No global state changes.
     Validate field positivity with catalog noise before Gaussian assembly.
 )doc",
+      // Argument names, as in the production binding.
       py::arg("ell"), py::arg("distance"),
       py::arg("dchi"), py::arg("base"),
       py::arg("window"), py::arg("bias"),
@@ -939,6 +1021,7 @@ Model:
       py::arg("nonlimber_nchi") = 4097,
       py::arg("nonlimber_chi_min") = 1.0e-6);
 
+  // Number-count ingredients of the super-sample covariance (SSC).
   module.def("covariance_counts_shell", [](
           const py::object& distance,
           const py::object& density,
@@ -950,6 +1033,7 @@ Model:
             notebook_input_cov<arma::Mat<double>>(density, 2);
         const arma::Mat<double> derivative_input =
             notebook_input_cov<arma::Mat<double>>(derivative, 2);
+
         return covariance_counts_shell_cpp(
             distance_input,
             density_input, derivative_input, area_sr);

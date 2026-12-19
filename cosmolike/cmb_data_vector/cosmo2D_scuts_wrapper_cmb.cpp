@@ -286,6 +286,7 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
     const int ni      // source redshift bin
   )
 {
+  // Validation: k > 0 and ni in range.
   if (!(k > 0)) {
     spdlog::critical("{}: k = {} not positive",
                      "dlnC_ks_dlnk_tomo_limber_cpp", k);
@@ -296,6 +297,8 @@ double dlnC_ks_dlnk_tomo_limber_cpp(
                      "dlnC_ks_dlnk_tomo_limber_cpp", ni);
     exit(1);
   }
+
+  // One batch at a single (k, l); only the entry of bin ni is kept.
   const int NSIZE = redshift.shear_nbin;
   const double lnkx = std::log(k);
   const double lx = l;
@@ -327,6 +330,7 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
+  // Validation: both grids non-empty.
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
@@ -339,6 +343,8 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
                      "dlnC_ks_dlnk_tomo_limber_cpp", nk);
     exit(1);
   }
+
+  // Conversion to C arrays: ln k (each k must be positive) and l.
   const int NSIZE = redshift.shear_nbin;
   double* lnkx = (double*) malloc1d(nk);
   for (int m=0; m<nk; m++) {
@@ -353,7 +359,12 @@ py::array_t<double,py::array::f_style> dlnC_ks_dlnk_tomo_limber_cpp(
   for (int i=0; i<nl; i++) {
     lx[i] = l(i);
   }
+
+  // Computation: one batch for every source bin, k and l.
   double*** dlnC = dlnC_ks_dlnk_grid(lnkx, nk, lx, nl, NSIZE);
+
+  // Conversion to numpy: one (nl, shear_nbin) matrix per k, stacked by
+  // to_np3d after the C arrays are freed.
   arma::field<arma::Mat<double>> dlnCKSdlnk(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> KS(l.n_elem, redshift.shear_nbin, arma::fill::zeros);
@@ -398,6 +409,7 @@ double RF_w_ks_tomo_cpp(
     const int ni      // source redshift bin
   )
 {
+  // Validation: kmax > 0, nt and ni in range.
   if (!(k > 0)) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_w_ks_tomo_cpp", k);
@@ -413,6 +425,8 @@ double RF_w_ks_tomo_cpp(
                      "RF_w_ks_tomo_cpp", ni);
     exit(1);
   }
+
+  // One batch at a single kmax; only the entry (ni, nt) is kept.
   const int NSIZE = redshift.shear_nbin;
   const double lnkmax = std::log(k);
   double*** RF = RF_w_ks_grid(&lnkmax, 1, NSIZE);
@@ -442,11 +456,14 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
     const arma::Col<double> k    // cutoff wavenumbers kmax in (Mpc/h)^-1
   )
 {
+  // Validation: a non-empty kmax grid.
   const int nk = static_cast<int>(k.n_elem);
   if (!(nk > 0)) {
     spdlog::critical("{}: k array size = {}", "RF_w_ks_tomo_cpp", nk);
     exit(1);
   }
+
+  // Conversion to a C array of ln kmax (each kmax must be positive).
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
   for (int m=0; m<nk; m++) {
@@ -457,7 +474,12 @@ py::array_t<double,py::array::f_style> RF_w_ks_tomo_cpp(
     }
     lnkmaxx[m] = std::log(k(m));
   }
+
+  // Computation: one batch for every source bin, kmax and angular bin.
   double*** RF = RF_w_ks_grid(lnkmaxx, nk, NSIZE);
+
+  // Conversion to numpy: one (Ntheta, shear_nbin) matrix per kmax,
+  // stacked by to_np3d after the C arrays are freed.
   arma::field<arma::Mat<double>> RFWKS(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> WK(Ntable.Ntheta, redshift.shear_nbin,
@@ -502,6 +524,7 @@ double RF_C_ks_tomo_limber_cpp(
     const int ni      // source redshift bin
   )
 {
+  // Validation: kmax > 0 and ni in range.
   if (!(k > 0)) {
     spdlog::critical("{}: k = {} not positive",
                      "RF_C_ks_tomo_limber_cpp", k);
@@ -512,6 +535,8 @@ double RF_C_ks_tomo_limber_cpp(
                      "RF_C_ks_tomo_limber_cpp", ni);
     exit(1);
   }
+
+  // One batch at a single (kmax, l); only the entry of bin ni is kept.
   const int NSIZE = redshift.shear_nbin;
   const double lnkmax = std::log(k);
   const double lx = l;
@@ -544,6 +569,7 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
+  // Validation: both grids non-empty.
   const int nl = static_cast<int>(l.n_elem);
   const int nk = static_cast<int>(k.n_elem);
   if (!(nl > 0)) {
@@ -554,6 +580,8 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
     spdlog::critical("{}: k array size = {}", "RF_C_ks_tomo_limber_cpp", nk);
     exit(1);
   }
+
+  // Conversion to C arrays: ln kmax (each kmax must be positive) and l.
   const int NSIZE = redshift.shear_nbin;
   double* lnkmaxx = (double*) malloc1d(nk);
   for (int m=0; m<nk; m++) {
@@ -568,7 +596,12 @@ py::array_t<double,py::array::f_style> RF_C_ks_tomo_limber_cpp(
   for (int i=0; i<nl; i++) {
     lx[i] = l(i);
   }
+
+  // Computation: one batch for every source bin, kmax and l.
   double*** RF = RF_C_ks_grid(lnkmaxx, nk, lx, nl, NSIZE);
+
+  // Conversion to numpy: one (nl, shear_nbin) matrix per kmax, stacked by
+  // to_np3d after the C arrays are freed.
   arma::field<arma::Mat<double>> RFKS(nk);
   for (int m=0; m<nk; m++) {
     arma::Mat<double> KS(l.n_elem, redshift.shear_nbin, arma::fill::zeros);

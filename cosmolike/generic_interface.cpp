@@ -3,13 +3,17 @@
 // ---------------------------------------------------------------------------
 // Bodies of the functions declared in generic_interface.hpp. The header
 // of that file lists what stays here and what basics_interface and the
-// eight physics interfaces own.
+// nine physics interfaces own.
 //
-// Sections, in the order of a likelihood setup:
-//   - INIT FUNCTIONS: initial_setup, the accuracy boost and the binning,
-//     probe and survey setters;
-//   - SET FUNCTIONS: the shear calibration and photo-z nuisances;
-//   - COMPUTE FUNCTIONS: angular bin centers and the baryon-PC addition;
+// Sections, in the order of a likelihood setup. First the setters:
+//   - INIT FUNCTIONS: initial_setup, the two global steps of the accuracy
+//     boost (validate_accuracy_boost, finalize_accuracy_boost) and the
+//     binning, probe and survey setters;
+//   - SET FUNCTIONS: the shear calibration (the photo-z nuisance setters
+//     are in redshift_spline_interface.cpp);
+//   - COMPUTE FUNCTIONS: angular bin centers and the baryon-PC addition.
+//
+// Then the measurement and the data vector:
 //   - Class DataVectorLayout and Class IP MEMBER FUNCTIONS;
 //   - 3x2pt DATA-VECTOR LAYOUT, FILL AND CALIBRATION: append, layout,
 //     fill, calibrate, compute and compute_baryon_pcas;
@@ -53,13 +57,17 @@ namespace cosmolike_interface
 //   yaml option      -> init_* setters         -> C struct field
 //                                              -> consumer
 //
-//   probe            -> init_probes            -> like.probe[PROBE_SS..PROBE_GG]
+//   probe            -> init_probes            -> like.probe[PROBE_SS/GS/GG]
 //                       -> selects the optical blocks in DataVectorLayout
 //
-//   n_theta, theta_* -> init_binning_real_space-> Ntable.Ntheta/vt[]
+//   n_theta, theta_* -> init_binning_real_space
+//                                              -> Ntable.Ntheta/vt[]
 //                       -> real-space kernels (cosmo2D.c)
 //
-//   accuracyboost    -> init_accuracy_boost    -> Ntable.N_a/N_ell/...
+//   accuracyboost    -> init_accuracy_boost (the project's binding:
+//                       validate_accuracy_boost, the apply_*_accuracy_boost
+//                       functions, finalize_accuracy_boost)
+//                                              -> Ntable.N_a/N_ell/...
 //                       -> every interpolation-table resolution
 //
 //   lmax             -> init_ntable_lmax (cosmo2D_interface.cpp)
@@ -102,9 +110,10 @@ namespace cosmolike_interface
 // defined state. Call it outside OpenMP parallel regions
 // (reset_variance_tables stops the run otherwise).
 //
-// The setup and the structs:
-//   - asks OpenBLAS for one thread (set_blas_single_threaded) and loads
-//     the spdlog verbosity from the environment (SPDLOG_LEVEL);
+// Process setup: one OpenBLAS thread (set_blas_single_threaded) and the
+// spdlog verbosity from the environment (SPDLOG_LEVEL).
+//
+// The C structs:
 //   - zeroes every like.probe[] slot (ss, gs, gg and the tSZ slots) and
 //     the Fourier binning (like.Ncl, like.lrange);
 //   - runs the reset_*_struct family of structs.c (redshift, nuisance,
@@ -113,21 +122,31 @@ namespace cosmolike_interface
 //     like.adopt_limber[LIMBER_GS] = 1 and pdeltaparams.runmode =
 //     "Halofit".
 //
-// Module state outside the structs:
+// Tables and lists outside the structs:
 //   - the two variance workspaces of cosmo3D.c and their FFTW plans
 //     (reset_variance_tables);
-//   - each project resets its own grid baselines after this call;
-//   - the baryon scenario (reset_bary_struct, baryons.c);
-//   - the gg cross-pair list, the k window and the projection switches
-//     (reset_gg_cross_pairs, reset_gg_kwin_struct, reset_cosmo2D_switches,
-//     all in structs.c);
+//   - the n(z) file-selection caches of redshift_spline_interface.cpp
+//     (reset_redshift_sample_selection_caches);
+//   - the gg cross-pair list and the k window (reset_gg_cross_pairs,
+//     reset_gg_kwin_struct, both in structs.c).
+//
+// Selections and flags outside the structs:
+//   - the baryon scenario (reset_bary_struct, baryons.c) and the
+//     projection switches (reset_cosmo2D_switches, structs.c);
 //   - the non-Limber multipole cap limits.LMAX_NOLIMBER;
-//   - the loaded measurement (IP::reset: mask, data vector, covariance
-//     and the binning they were loaded with), the baryon principal
-//     components (BaryonScenario::reset) and the point masses (PointMass);
 //   - the Python FAST-PT table flags (reset_FPT_from_python,
-//     pt_cfastpt.c);
-//   - the run-mode latch of Pdelta (reset_pdelta_dispatch, cosmo3D.c).
+//     pt_cfastpt.c) and the run-mode latch of Pdelta
+//     (reset_pdelta_dispatch, cosmo3D.c).
+//
+// C++ singletons:
+//   - the loaded measurement (IP::reset: mask, data vector, covariance
+//     and the binning they were loaded with);
+//   - the baryon principal components (BaryonScenario::reset);
+//   - the point masses (PointMass, set to an empty vector).
+//
+// Each project's initial_setup binding then calls the
+// reset_*_accuracy_baseline functions, which forget the unboosted grid
+// sizes of the accuracy boost.
 //
 // Parameters:
 //   (none)
@@ -195,8 +214,28 @@ void initial_setup()
   return;
 }
 
-// Every project checks the same global settings before applying the
-// controls of its own probes. The last call refreshes the cache once.
+// ---------------------------------------------------------------------------
+// Check the two global controls of the accuracy boost: step 1 of each
+// project's init_accuracy_boost binding, before any
+// apply_*_accuracy_boost function writes a grid.
+//
+// Every project checks the same two values; each apply_* function then
+// checks the per-probe factors it owns. Errors name the Python binding
+// (init_accuracy_boost), not this function.
+//
+// Validation, each failure critical() + exit(1):
+//   - accuracy_boost finite and > 0;
+//   - integration_accuracy in [-126, 126] (the reason for the bound is in
+//     the body).
+//
+// Parameters:
+//   accuracy_boost       - multiplier of the interpolation-table sizes
+//   integration_accuracy - quadrature level; its magnitude selects the
+//                          node count
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void validate_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy
@@ -223,6 +262,20 @@ void validate_accuracy_boost(
   }
 }
 
+// ---------------------------------------------------------------------------
+// The last step of each project's init_accuracy_boost binding: draw a new
+// Ntable.random once, after every apply_*_accuracy_boost step has written
+// its grids, so every table keyed on it rebuilds at the new sizes.
+//
+// Cache invalidation:
+// bumps Ntable.random.
+//
+// Parameters:
+//   (none)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void finalize_accuracy_boost()
 {
   static constexpr std::string_view fname = "init_accuracy_boost"sv;
@@ -507,6 +560,7 @@ void init_probes(std::string possible_probes)
   static constexpr std::string_view fname = "init_probes"sv;
   debug("{}: {}", fname, errbegins);
 
+  // name -> the (ss, gs, gg) flags of like.probe[]
   static const std::unordered_map<std::string, arma::Col<int>::fixed<3>>
     probe_map = {
         { "xi",     arma::Col<int>::fixed<3>{{1,0,0}} },
@@ -519,6 +573,8 @@ void init_probes(std::string possible_probes)
         { "2x2pt_ss_sg", arma::Col<int>::fixed<3>{{1,1,0}} },
         { "2x2pt_ss_gg", arma::Col<int>::fixed<3>{{1,0,1}} },
     };
+
+  // name -> the label of the debug log
   static const std::unordered_map<std::string,std::string>
     names = {
        {"xi", "cosmic shear"},
@@ -705,12 +761,17 @@ vector compute_add_baryons_pcs(vector Q, vector dv)
 {
   static constexpr std::string_view fname = "compute_add_baryons_pcs"sv;
   debug("{}: {}", fname, errbegins);
+
+  // Validation: the PCs must be set before they are added.
   BaryonScenario& bs = BaryonScenario::get_instance();
   if (!bs.is_pcs_set()) [[unlikely]] {
     critical(errornset, fname, "baryon PCs");
     exit(1);
   }
   const matrix pcs = bs.get_pcs();
+
+  // Sizes: dv spans the loaded layout, Q uses at most the stored PCs, and
+  // each PC has one entry per row of dv.
   const IP& survey = IP::get_instance();
   if (dv.n_elem !=
       static_cast<arma::uword>(survey.get_ndata())) [[unlikely]] {
@@ -725,6 +786,8 @@ vector compute_add_baryons_pcs(vector Q, vector dv)
     critical(errorsz1d, fname, erriiwz, pcs.n_rows, dv.n_elem);
     exit(1);
   }
+
+  // Only the retained rows change; Q may use fewer PCs than are stored.
   for (int j=0; j<static_cast<int>(dv.n_elem); j++) {
     if (survey.get_mask(j)) {
       for (int i=0; i<static_cast<int>(Q.n_elem); i++) {
@@ -788,6 +851,7 @@ void DataVectorLayout::append(
     double divisor
   )
 {
+  // Size and divisor: start + count must fit in int.
   const int start = this->size();
   if (count < 0 || count > INT_MAX - start ||
       !(divisor > 0.) || !std::isfinite(divisor)) {
@@ -795,18 +859,24 @@ void DataVectorLayout::append(
              this->init_name, name);
     exit(1);
   }
+
+  // block() finds a block by name, so names must be unique.
   for (const auto& previous : this->blocks) {
     if (previous.name == name) {
       critical("{}: repeated block {}", this->init_name, name);
       exit(1);
     }
   }
+
+  // Forced zeros are local rows of this block.
   for (int row : forced_zero_indices) {
     if (row < 0 || row >= count) {
       critical("{}: invalid forced zero {} for {}", this->init_name, row, name);
       exit(1);
     }
   }
+
+  // The checks passed: store the block at the end of the layout.
   this->blocks.push_back({std::move(name), static_cast<int>(count), start,
                           enabled, std::move(forced_zero_indices), divisor});
 }
@@ -1011,18 +1081,25 @@ void IP::set(
 //   3. the forced zeros of every block are set to 0;
 //   then kept_ lists the rows still at 1, in file order.
 //
+// Only column 1 supplies the flags. Column 0 (by convention the row
+// index) is not validated.
+//
 // Validation: critical() + exit(1) when the row count differs from the
 // layout, the file has fewer than 2 columns, a flag is not exactly 0 or
 // 1, or no row survives.
 // ---------------------------------------------------------------------------
 void IP::set_mask(const std::string& filename)
 {
+  // File checks: one row per layout row and at least two columns.
   const matrix table = read_table(filename);
   const int ndata = this->get_ndata();
   if (table.n_rows != static_cast<arma::uword>(ndata) || table.n_cols < 2) {
     critical("{}: inconsistent mask {}", this->layout_.init_name, filename);
     exit(1);
   }
+
+  // Flag conversion: a column-1 entry other than exactly 0.0 or 1.0 stops
+  // the run instead of being rounded.
   this->mask_.set_size(ndata);
   for (int i=0; i<ndata; i++) {
     const double flag = table(i,1);
@@ -1032,6 +1109,10 @@ void IP::set_mask(const std::string& filename)
     }
     this->mask_(i) = static_cast<int>(flag);
   }
+
+  // Disabled and forced rows: Armadillo subvec(first, last) includes both
+  // bounds, hence the - 1, and an empty block is skipped because its last
+  // row would come before its first.
   for (const auto& block : this->layout_.blocks) {
     if (!block.enabled && block.size > 0) {
       this->mask_.subvec(block.offset, block.offset + block.size - 1).zeros();
@@ -1040,6 +1121,9 @@ void IP::set_mask(const std::string& filename)
       this->mask_(block.offset + row) = 0;
     }
   }
+
+  // Retained indices: the full-file row of each squeezed row, in file
+  // order. Every later step (data, covariance, chi2) uses this list.
   this->kept_ = arma::find(this->mask_ == 1);
   if (this->kept_.empty()) {
     critical("{}: mask file {} left no data points after masking",
@@ -1192,6 +1276,7 @@ static bool is_npy_file(const std::string& file_name)
 //     1 MiB;
 //   - a header that is not a C-ordered 1-D '<f8' array of n(n+1)/2 entries;
 //   - any byte left after those n(n+1)/2 doubles.
+//
 // The caller checks the magic bytes with is_npy_file; this function does not
 // check them again.
 //
@@ -1390,23 +1475,27 @@ void IP::set_inv_cov(const std::string& cov_filename)
   int col_b = -1;
   switch (ncols)
   {
+    // (i, j, cov)
     case 3:
     {
       col_a = 2;
       break;
     }
+    // (i, j, gauss, non-gauss): the two parts are summed
     case 4:
     {
       col_a = 2;
       col_b = 3;
       break;
     }
+    // the legacy CosmoCov layout: cov = col 8 + col 9
     case 10:
     {
       col_a = 8;
       col_b = 9;
       break;
     }
+    // any other column count is not a known format
     default:
     {
       critical("{}: invalid format for cov file = {}", fname, cov_filename);
@@ -1418,6 +1507,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
 
   this->cov_masked_.zeros(ndata, ndata);
   for (arma::uword cov_row=0; cov_row<table.n_rows; cov_row++) {
+    // The index pair: integers in [0, ndata), checked as doubles before
+    // the conversion to int.
     const double raw_j = table(cov_row,0);
     const double raw_k = table(cov_row,1);
     if (!std::isfinite(raw_j) || !std::isfinite(raw_k) ||
@@ -1430,6 +1521,9 @@ void IP::set_inv_cov(const std::string& cov_filename)
     }
     const int j = static_cast<int>(raw_j);
     const int k = static_cast<int>(raw_k);
+
+    // The value: one column, or the sum of two columns; each part and the
+    // sum must be finite.
     double value = table(cov_row, col_a);
     if (!std::isfinite(value) ||
         (col_b >= 0 && !std::isfinite(table(cov_row, col_b)))) [[unlikely]] {
@@ -1445,6 +1539,10 @@ void IP::set_inv_cov(const std::string& cov_filename)
         fname, cov_filename, cov_row);
       exit(1);
     }
+
+    // Store: the diagonal as read; an off-diagonal value is zeroed when
+    // either row is masked and written to both triangles, so a file that
+    // holds one triangle gives a symmetric matrix.
     if (j == k) {
       this->cov_masked_(j,k) = value;
     }
@@ -1470,6 +1568,8 @@ void IP::set_inv_cov(const std::string& cov_filename)
         }
       }
     }
+
+    // A zero variance passes only on a forced-zero row of this block.
     for (int i=block.offset; i<end; i++) {
       const double variance = this->cov_masked_(i,i);
       if (variance > 0.0 && std::isfinite(variance)) {
@@ -1629,6 +1729,9 @@ vector IP::sqzd_theory_data_vector(const vector& input) const
 // ---------------------------------------------------------------------------
 // The three stages of the mental model in generic_interface.hpp (above
 // struct DataVectorBlock): build the layout, fill, calibrate and score.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
 // Append the three optical blocks to a layout, in file order "ss", "gs",
 // "gg", after any blocks it already holds.
 //
@@ -1701,11 +1804,13 @@ DataVectorLayout layout_3x2pt(Space space)
 //
 //   [ xi_+(pair 0) .. xi_+(pair P-1) | xi_-(pair 0) .. xi_-(pair P-1) ]
 //
-// Per block:
+// The shear block:
 //   - ss, real space: xi_+ of every pair first, then xi_- of every pair
 //     (xi_pm_tomo with +1 and -1); the xi_- rows start bins * pairs later.
 //   - ss, Fourier space: one batch call returns EE and BB for every pair;
 //     only EE is stored, and only in bands with ell < like.lmax_shear.
+//
+// The galaxy blocks:
 //   - gs: w_gammat_tomo in real space; in Fourier space the Limber batch
 //     C_gs_tomo_limber_nointerp_ells or the non-Limber C_gs_tomo_ells.
 //     like.adopt_limber[LIMBER_GS] chooses in both spaces.
@@ -1734,6 +1839,8 @@ void fill_3x2pt_blocks(
     Space space
   )
 {
+  // Validation: the layout against the loaded measurement, then the
+  // length and the space of dv.
   const IP& survey = IP::get_instance();
   survey.check_layout(layout);
   if (dv.n_elem != static_cast<arma::uword>(layout.size()) ||
@@ -1741,14 +1848,18 @@ void fill_3x2pt_blocks(
     critical("fill_3x2pt_blocks: incompatible data vector or space");
     exit(1);
   }
+
   const bool real = Space::real == space;
   const int bins = real ? Ntable.Ntheta : like.Ncl;
   const auto& ss = layout.block("ss");
   const auto& gs = layout.block("gs");
   const auto& gg = layout.block("gg");
+
+  // ss: the two spaces fill the shear block differently.
   if (ss.enabled && ss.size > 0) {
     const int pairs = tomo.shear_Npowerspectra;
     if (real) {
+      // xi_+ and xi_- of the same pair and bin sit bins * pairs rows apart.
       for (int nz=0; nz<pairs; nz++) {
         const int z1 = Z1(nz);
         const int z2 = Z2(nz);
@@ -1765,6 +1876,8 @@ void fill_3x2pt_blocks(
       }
     }
     else {
+      // One batch returns EE and BB for every pair and band; only EE
+      // enters, in the bands below like.lmax_shear.
       double** ee = (double**) malloc2d(pairs, bins);
       double** bb = (double**) malloc2d(pairs, bins);
       C_ss_tomo_limber_nointerp_ells(like.ell, bins, pairs, ee, bb);
@@ -1781,6 +1894,8 @@ void fill_3x2pt_blocks(
     }
   }
 
+  // gs: in Fourier space one batch (Limber or non-Limber) fills every pair
+  // and band first; in real space w_gammat_tomo runs per retained row.
   if (gs.enabled && gs.size > 0) {
     const int pairs = tomo.ggl_Npowerspectra;
     const int limber = like.adopt_limber[LIMBER_GS];
@@ -1794,6 +1909,7 @@ void fill_3x2pt_blocks(
         C_gs_tomo_ells(like.ell, bins, pairs, signal);
       }
     }
+
     for (int nz=0; nz<pairs; nz++) {
       for (int i=0; i<bins; i++) {
         const int index = gs.offset + bins*nz + i;
@@ -1806,6 +1922,8 @@ void fill_3x2pt_blocks(
     free(signal);
   }
 
+  // gg: the same two paths as gs, for the auto pair (nz, nz) of each
+  // lens bin.
   if (gg.enabled && gg.size > 0) {
     const int pairs = tomo.clustering_Npowerspectra;
     const int limber = like.adopt_limber[LIMBER_GG];
@@ -1819,6 +1937,7 @@ void fill_3x2pt_blocks(
         C_gg_tomo_ells(like.ell, bins, pairs, signal);
       }
     }
+
     for (int nz=0; nz<pairs; nz++) {
       for (int i=0; i<bins; i++) {
         const int index = gg.offset + bins*nz + i;
@@ -1836,15 +1955,17 @@ void fill_3x2pt_blocks(
 // rows of the 3x2pt blocks.
 //
 // dv comes from fill_3x2pt_blocks or from an emulator: a prediction
-// supplied by an emulator already has the full length. With m_i =
-// nuisance.shear_calibration_m[i], the multiplicative shear bias of source
-// bin i, each enabled block gets:
+// supplied by an emulator already has the full length.
+//
+// With m_i = nuisance.shear_calibration_m[i], the multiplicative shear
+// bias of source bin i, each enabled block gets:
 //   - ss: times (1 + m_i)(1 + m_j) for the source bins i, j of the pair,
 //     on both the xi_+ and xi_- rows in real space;
 //   - gs: in real space with point_mass, first the point-mass term
 //     PointMass::get_pm(lens bin, source bin, theta) at the bin centers of
 //     compute_binning_real_space; then times (1 + m) of the source bin;
 //   - gg: no factor.
+//
 // Only the shear-shear block has two factors of (1+m).
 //
 // Masked rows of every enabled block are set to 0. Disabled blocks stay
@@ -1869,17 +1990,23 @@ void calibrate_3x2pt_blocks(
     bool point_mass
   )
 {
+  // Validation: the layout against the loaded measurement, then the
+  // length of dv.
   const IP& survey = IP::get_instance();
   survey.check_layout(layout);
   if (dv.n_elem != static_cast<arma::uword>(layout.size())) {
     critical("calibrate_3x2pt_blocks: incompatible data vector length");
     exit(1);
   }
+
   const bool real = Space::real == layout.space;
   const int bins = real ? Ntable.Ntheta : like.Ncl;
   const auto& ss = layout.block("ss");
   const auto& gs = layout.block("gs");
   const auto& gg = layout.block("gg");
+
+  // ss: one factor per source bin of the pair; the real-space xi_- row of
+  // the same pair and bin sits bins * pairs later.
   if (ss.enabled) {
     for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
       const double scale = (1.0 + nuisance.shear_calibration_m[Z1(nz)])*
@@ -1894,11 +2021,16 @@ void calibrate_3x2pt_blocks(
       }
     }
   }
+
+  // gs: the point mass needs the angular bin centers, computed once.
   if (gs.enabled && gs.size > 0) {
     vector theta;
     if (real && point_mass) {
       theta = compute_binning_real_space();
     }
+
+    // The point mass is added before the (1 + m) factor, so the factor
+    // also multiplies it.
     for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
       const int zs = ZS(nz);
       for (int i=0; i<bins; i++) {
@@ -1914,6 +2046,8 @@ void calibrate_3x2pt_blocks(
       }
     }
   }
+
+  // gg: no calibration; only the masked rows are set to 0.
   if (gg.enabled) {
     for (int i=gg.offset; i<gg.offset + gg.size; i++) {
       if (!survey.get_mask(i)) {

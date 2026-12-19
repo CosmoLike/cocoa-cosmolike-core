@@ -17,28 +17,30 @@
 // [SECTION] PYTHON INTERFACE OF THE 4x2pt + N CLUSTER ANALYSIS
 // ============================================================================
 //
-// Everything the cluster likelihood needs on the C++ side, written next to
-// (and without editing) generic_interface.cpp/.hpp:
+// Everything the cluster likelihood needs on the C++ side. It extends
+// generic_interface.cpp/.hpp in files of its own:
 //
-//   1. setters of the global `cluster` (structs_cluster.h): model choices,
+//   1. Setters of the global `cluster` (structs_cluster.h): model choices,
 //      probes, richness bins, selection kernels <phi_i|z>, tomographic
 //      pairs, mass-observable relation (MOR) and selection-bias parameters.
-//      Each setter checks sizes and NaNs and draws a new cache key from
-//      RandomNumber only when a value actually changed (fdiff), exactly as
-//      the galaxy setters of generic_interface.cpp do (the pair setter
-//      init_cluster_pairs always draws, as init_ntomo_powerspectra does);
-//   2. the joint data vector ss, gs, gg, cg, N, cc, cs (lighthouse order):
-//      block sizes and starts, and the masked theory vector, including the
-//      data-vector-level parts of the model: the Y transform of cluster
-//      lensing (eq 15 of arXiv 2503.13631, Park et al. 2021) and the
-//      scale-dependent selection bias (eq 23);
-//   3. The core IP reads the measurement and inverts the covariance
-//      on the retained rows. The layout identifies the zero rows imposed
-//      by localization, separately from the physical scale cuts.
+//   2. The joint data vector ss, gs, gg, cg, N, cc, cs (lighthouse order):
+//      block sizes and starts, and the masked theory vector.
+//   3. The data-vector-level parts of the model: the Y transform of
+//      cluster lensing (eq 15 of arXiv 2503.13631, Park et al. 2021) and
+//      the scale-dependent selection bias (eq 23).
+//
+// Cache keys: each setter checks sizes and NaNs and draws a new key from
+// RandomNumber only when a value changed (fdiff), as the galaxy setters of
+// generic_interface.cpp do. The pair setter init_cluster_pairs always
+// draws, as init_ntomo_powerspectra does.
+//
+// The core IP reads the measurement and inverts the covariance on the
+// retained rows. The layout marks the zero rows imposed by localization,
+// separately from the physical scale cuts.
 //
 // The Python arrays of the cluster statistics, indexed by the bins
 // themselves, live in cosmo2D_wrapper_cluster.cpp/.hpp.
-//
+
 // Joint data-vector layout (Nt = Ntable.Ntheta, NL = cluster.richness_nbin,
 // NRP = NL (NL + 1)/2 richness pairs; blocks in this order):
 //
@@ -57,9 +59,10 @@
 //
 // Files: the data vector and the covariance must be in the space of the
 // model. With cluster.ytransform = 1 the cs rows are Sigma = T gamma_t
-// and the covariance carries T C T^T on the cs blocks (eq 31); the last
-// theta bin of every cs row is identically zero there and IP always
-// masks it.
+// and the covariance carries T C T^T on the cs blocks (eq 31).
+//
+// There the last theta bin of every cs row is identically zero, and IP
+// always masks it (the forced zeros of append_cluster_blocks).
 
 namespace cosmolike_interface
 {
@@ -96,12 +99,16 @@ constexpr int cluster_nselection = 4;      // see structs_cluster.h
 // [SECTION] INIT AND SET FUNCTIONS
 // ============================================================================
 
-// Restore cluster defaults and draw fresh keys, including random_area.
-// initial_setup also clears the cluster measurement and Limber switches
-// through this entry point.
+// Restore the cluster defaults and draw fresh keys, including random_area.
+// It also clears a measurement loaded by init_data_cluster and resets the
+// Limber switches. Each cluster project calls it from its initial_setup
+// binding, after the core initial_setup.
 void reset_cluster();
-// Combined project calls update these factors before the shared
-// cache refresh. A standalone call also refreshes the cache itself.
+
+// apply_cluster_accuracy_boost sets the four cluster quadrature factors
+// and draws no key: a combined init_accuracy_boost binding draws
+// Ntable.random once, in finalize_accuracy_boost. The standalone
+// init_accuracy_boost_cluster also draws Ntable.random itself.
 void apply_cluster_accuracy_boost(
     const double integration_accuracy_cg,
     const double integration_accuracy_cc,
@@ -140,14 +147,16 @@ void init_cluster_model(
   );
 
 // amplitude of the Tinker 2010 cluster mass function: CLUSTER_HMF_ALPHA_FIXED
-// (0.368 at every z, DES; default) or CLUSTER_HMF_ALPHA_NORMALIZED (halo.c's
-// alpha(a), int b f dnu = 1); draws cluster.random_model on a change
+// (0.368 at every z, DES; default) or CLUSTER_HMF_ALPHA_NORMALIZED (the
+// alpha(a) of halo_model/halo.c, int b f dnu = 1); draws
+// cluster.random_model on a change
 void init_cluster_hmf_alpha_mode(const int hmf_alpha_mode);
 
 // Limber (1) or non-Limber (0) w_cc and w_cg (default: Limber, the paper's
-// choice for w_cg; the paper runs w_cc non-Limber). With 0 the
-// cosmo2D_cluster.c engines replace the multipoles below LMAX_NOLIMBER
-// by the non-Limber spectra with RSD (cc_nonlimber_rows /
+// choice for w_cg; the paper runs w_cc non-Limber).
+//
+// With 0 the cosmo2D_cluster.c engines replace the multipoles below
+// LMAX_NOLIMBER by the non-Limber spectra with RSD (cc_nonlimber_rows /
 // cg_nonlimber_rows).
 void init_cluster_adopt_limber(
     const int adopt_limber_cc,
@@ -183,13 +192,26 @@ void set_nuisance_cluster_mor(arma::Col<double> MOR);
 
 void set_nuisance_cluster_selection(arma::Col<double> SEL);
 
-// Joint measurements append the four cluster blocks after the optical ones.
+// Consistency of the cluster setters before a data file is read or a
+// theory vector is computed; it also builds the pair maps. fname names the
+// caller in the error messages.
 void check_cluster_state(std::string_view fname);
+
+// The three stages of DataVectorLayout (generic_interface.hpp) for the
+// cluster blocks. Stage 1: append cg, N, cc and cs after the optical
+// blocks ss, gs and gg.
 void append_cluster_blocks(DataVectorLayout& layout);
+
+// Stage 2: fill the enabled cluster blocks with raw theory on the unmasked
+// rows (no selection bias, Y transform or shear calibration yet).
 void fill_cluster_blocks(
     arma::Col<double>& dv,
     const DataVectorLayout& layout
   );
+
+// Stage 3: the Y transform, the selection bias and the shear calibration.
+// Only the masked cs rows are set to 0 here; the comment in the .cpp
+// gives the order of the steps.
 void calibrate_cluster_blocks(
     arma::Col<double>& dv,
     const DataVectorLayout& layout

@@ -29,9 +29,8 @@ namespace cosmolike_interface
 // bumps Ntable.random so every table rebuilds.
 //
 // Parameters:
-// nm_internal - coarse node count (4 <= n <= Ntable.N_M[NODES_DENSE]), or 0
-// for
-//                 exact
+//   nm_internal - coarse node count (4 <= n <= Ntable.N_M[NODES_DENSE]),
+//                 or 0 for exact
 //
 // Returns:
 //   void
@@ -77,6 +76,11 @@ void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
   return;
 }
 
+// ---------------------------------------------------------------------------
+// The unboosted sizes of the six halo grids, captured by the first
+// apply_halo_accuracy_boost after reset_halo_accuracy_baseline. A zero
+// member is captured again at the next call.
+// ---------------------------------------------------------------------------
 static struct {
   int mass_coarse;
   int uks_lnc;
@@ -86,7 +90,21 @@ static struct {
   int ia_na;
 } halo_base = {};
 
-// Scale the six halo grids from the unboosted sizes of this setup.
+// ---------------------------------------------------------------------------
+// Scale the six halo grids from the unboosted sizes of this setup:
+// size = ceil(base * accuracy_boost). Scaling from the captured base, not
+// from the current size, keeps repeated calls from compounding.
+//
+// The caller (the init_accuracy_boost binding of the project) validates
+// the boost first (validate_accuracy_boost) and bumps Ntable.random last
+// (finalize_accuracy_boost), so the tables rebuild once.
+//
+// Parameters:
+//   accuracy_boost - finite, positive scale factor of the grid sizes
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void apply_halo_accuracy_boost(const double accuracy_boost)
 {
   if (0 == halo_base.mass_coarse) {
@@ -126,6 +144,10 @@ void apply_halo_accuracy_boost(const double accuracy_boost)
       static_cast<int>(std::ceil(halo_base.ia_na*accuracy_boost));
 }
 
+// ---------------------------------------------------------------------------
+// Forget the captured grid sizes. The initial_setup binding of the
+// project calls it, so the next boost scales the sizes of the new setup.
+// ---------------------------------------------------------------------------
 void reset_halo_accuracy_baseline()
 {
   halo_base = {};

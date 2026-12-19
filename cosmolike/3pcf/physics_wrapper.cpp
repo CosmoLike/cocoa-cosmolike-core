@@ -186,6 +186,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     }
   }
 
+  // Fill the C input struct: sizes and preparation controls first.
   physics_input_3pcf input = {};
   input.nk = static_cast<int>(k.n_elem);
   input.nz = static_cast<int>(z.n_elem);
@@ -194,6 +195,10 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   input.kernel_nz = kernel_nz;
   input.source_readers = source_readers ? 1 : 0;
   input.table_boost = table_boost;
+
+  // Table pointers: the vectors as they arrive, the two matrices as
+  // their row-major repacks above. physics_create_3pcf copies every
+  // table before it returns.
   input.k = k.memptr();
   input.p_linear0 = p_linear0.memptr();
   input.z = z.memptr();
@@ -206,6 +211,9 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     input.nsource = static_cast<int>(source_z.n_elem);
     input.source_z = source_z.memptr();
   }
+
+  // Scalars. omega_m sets the lensing-kernel and IA amplitudes; the
+  // five compatibility scalars travel along unread.
   input.los_zmin = los_zmin;
   input.omega_m = omega_m;
   input.omega_de = omega_de;
@@ -322,6 +330,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
         "3pcf: supplied B needs Omega_m(z)");
       std::exit(1);
     }
+
+    // Axis checks, with the running product for the table-size check.
     const size_t counts[4] = {baseline->z.n_elem, baseline->logk.n_elem,
       baseline->logu.n_elem, baseline->v.n_elem};
     size_t size = 1;
@@ -338,11 +348,15 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
       }
       size *= counts[axis];
     }
+
     if (!(size == baseline->log_bispectrum.n_elem)) {
       spdlog::critical(
         "3pcf: B table size disagrees with axes");
       std::exit(1);
     }
+
+    // Hand the Armadillo storage to the C input; physics_create_3pcf
+    // copies it.
     supplied.nz = static_cast<int>(counts[0]);
     supplied.nk = static_cast<int>(counts[1]);
     supplied.nu = static_cast<int>(counts[2]);
@@ -482,6 +496,9 @@ arma::Mat<double> physics_points_cpp_3pcf(
       values[0] = physics_projected_3pcf(projection, sides(point, 0),
         sides(point, 1), sides(point, 2), component);
     }
+
+    // Copy the components into the result row. A nonfinite value stops
+    // the run here, next to the triangle that produced it.
     for (int index=0; index<ncomponent; index++) {
       if (!(std::isfinite(values[index]))) {
         spdlog::critical("3pcf physics wrapper: physical model returned a "

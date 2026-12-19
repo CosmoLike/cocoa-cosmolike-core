@@ -72,13 +72,14 @@
 //   CAMB P(k)
 //     -> dC_X/dlnk tables, one Limber node per (k, l) entry: the
 //        contribution density I_C defined above
-//        (filled by dC_ss_dlnk_tomo_limber_work in cosmo2D.c; cached
-//        here)
 //     -> dlnC_X/dlnk = (dC_X/dlnk)/C_X (Fourier space) and, through
 //        the Legendre sums below, dlnxi_pm/dlnk (real space)
 //     -> RF(kmax, l) and RF(kmax, theta) tables (the RF_*_work
 //        functions)
 //     -> root-find RF(kk) = alpha, one kk per data point.
+//
+// dC_ss_dlnk_tomo_limber_work (cosmo2D.c) fills the dC_X/dlnk tables;
+// this file caches them.
 //
 // Observables: Fourier C_ss (EE and BB) and real-space xi_pm. For
 // these, the file only tabulates RF: the root-find happens downstream
@@ -121,10 +122,10 @@
 //   nlnk, nell - node counts along ln k and ln l
 // ---------------------------------------------------------------------------
 static struct {
-  double**** tab;
-  scuts_log_grid grid;
-  int nlnk;
-  int nell;
+  double**** tab;      // the cached dC table [2][pairs][nlnk][nell]
+  scuts_log_grid grid; // its ln l and ln k bounds and steps
+  int nlnk;            // node count along ln k
+  int nell;            // node count along ln l
 } dCss_ = {0};
 
 // basics.h supplies SIMDe in both optimized and debug builds. A v4d
@@ -290,6 +291,14 @@ void limber_krow_blend(
 // (allocation and grid limits rebuild on Ntable.random, or on a change
 // of tomo.shear_Npowerspectra, which also forces a refill).
 //
+// Side effects: a key change refills the static table through
+// dC_ss_dlnk_tomo_limber_work (cosmo2D.c); a reallocation also rewrites
+// the file-scope dCss_ struct.
+//
+// Thread safety: the first call after a key change must run outside
+// parallel regions (the refill writes static storage and opens its own
+// OpenMP loops); later calls only read and may run in parallel.
+//
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
 //   l  - multipole (continuous)
@@ -387,12 +396,16 @@ double dC_ss_dlnk_tomo_limber(
       free(tabc);
       tabc = NULL;
     }
+
+    // the node counts in use per axis and their spacings
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
     nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
     nlc = (nl_int >= SCUTS_MIN_CUBIC_NODES && nl_int < nell) ? nl_int : nell;
     dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
     dlc = (grid.lnl_max - grid.lnl_min) / ((double) nlc - 1.0);
+
+    // coarse nodes and the coarse table, only when an axis is coarsened
     if (nkc < nlnk || nlc < nell) {
       lnkc = (double*) malloc1d(nkc);
       for (int i_lnk=0; i_lnk<nkc; i_lnk++) {
@@ -405,6 +418,8 @@ double dC_ss_dlnk_tomo_limber(
       tabc = (double****) malloc4d(2, tomo.shear_Npowerspectra, nkc, nlc);
     }
   }
+
+  // the refill, on any change of the keys listed in the header
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
@@ -468,6 +483,8 @@ double dC_ss_dlnk_tomo_limber(
     cache[4] = Ntable.random;
     cache[5] = (uint64_t) tomo.shear_Npowerspectra;
   }
+
+  // the lookup: validate the pair, then one bilinear read
   if (ni < 0 || ni > redshift.shear_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1) {
     log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
@@ -536,6 +553,12 @@ double dC_ss_dlnk_tomo_limber(
 // (allocation and grid limits rebuild on Ntable.random, or on a change
 // of tomo.shear_Npowerspectra, which also forces a refill).
 //
+// Side effects: a key change refills the static table through the
+// normalized mode of dC_ss_dlnk_tomo_limber_work (cosmo2D.c).
+//
+// Thread safety: as dC_ss_dlnk_tomo_limber - the first call after a key
+// change runs outside parallel regions; later calls only read.
+//
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
 //   l  - multipole (continuous)
@@ -569,7 +592,7 @@ double dlnC_ss_dlnk_tomo_limber(
   static double dlc = 0.;
   static double* lnkc = NULL; // coarse ln k nodes
   static double* lxc = NULL;  // coarse ell values
-  static double**** tabc = NULL; // coarse dC values
+  static double**** tabc = NULL; // coarse dlnC values
   
   // one row per shear pair: cache[5] holds the pair count of the tables
   if (NULL == table ||
@@ -628,12 +651,16 @@ double dlnC_ss_dlnk_tomo_limber(
       free(tabc);
       tabc = NULL;
     }
+
+    // the node counts in use per axis and their spacings
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     const int nl_int = Ntable.N_ell[NODES_COARSE];
     nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
     nlc = (nl_int >= SCUTS_MIN_CUBIC_NODES && nl_int < nell) ? nl_int : nell;
     dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
     dlc = (grid.lnl_max - grid.lnl_min) / ((double) nlc - 1.0);
+
+    // coarse nodes and the coarse table, only when an axis is coarsened
     if (nkc < nlnk || nlc < nell) {
       lnkc = (double*) malloc1d(nkc);
       for (int i_lnk=0; i_lnk<nkc; i_lnk++) {
@@ -646,6 +673,8 @@ double dlnC_ss_dlnk_tomo_limber(
       tabc = (double****) malloc4d(2, tomo.shear_Npowerspectra, nkc, nlc);
     }
   }
+
+  // the refill, on any change of the keys listed in the header
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
@@ -689,6 +718,8 @@ double dlnC_ss_dlnk_tomo_limber(
     cache[4] = Ntable.random;
     cache[5] = (uint64_t) tomo.shear_Npowerspectra;
   }
+
+  // the lookup: validate the pair, then one bilinear read
   if (ni < 0 || ni > redshift.shear_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1) {
     log_fatal("error in selecting bin number (ni,nj) = [%d,%d]",ni,nj);
@@ -828,6 +859,12 @@ double scuts_abs_lin_part(
 // dlnC_ss table with one single-threaded read, and the parallel
 // rows then sample it read-only.
 //
+// Side effects: the warm-up read may refill the
+// dlnC_ss_dlnk_tomo_limber cache; otherwise only table is written.
+//
+// Thread safety: call outside parallel regions; after the serial
+// warm-up the function opens its own parallel region.
+//
 // Parameters:
 //   lnkmaxx - ln kmax values (length nkmax), k in (Mpc/h)^-1
 //   nkmax   - number of ln kmax values
@@ -877,6 +914,7 @@ void RF_C_ss_tomo_limber_work(
   {
     double* prof = (double*) malloc1d(nlnk); // one row's response
     double* cum  = (double*) malloc1d(nlnk); // its running integral
+
     #pragma omp for collapse(3) schedule(static)
     for (int ee = 0; ee < 2; ee++) {       // 0 = EE, 1 = BB output row
       for (int nz = 0; nz < NSIZE; nz++) {
@@ -885,16 +923,24 @@ void RF_C_ss_tomo_limber_work(
           const int Z2NZ = Z2(nz);
           const double l = lx[i];
           const int EEflag = (0 == ee) ? 1 : 0;
+
+          // the row's response at the grid's own ln k nodes
           for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
             prof[i_lnk] = dlnC_ss_dlnk_tomo_limber(
                 kv[i_lnk], l, Z1NZ, Z2NZ, EEflag);
           }
+
+          // its running integral, exact interval by interval; the last
+          // entry is the RF denominator
           cum[0] = 0.0;
           for (int i_lnk = 1; i_lnk < nlnk; i_lnk++) {
             cum[i_lnk] = cum[i_lnk-1] +
                          scuts_abs_lin_full(prof[i_lnk-1], prof[i_lnk], dx);
           }
           const double total_abs_int = cum[nlnk-1];
+
+          // RF at every kmax: the prefix up to the interval holding kmax
+          // plus the cut last piece
           for (int m = 0; m < nkmax; m++) {
             const double lnk_max = lnkmaxx[m];
             double num;
@@ -914,6 +960,8 @@ void RF_C_ss_tomo_limber_work(
                     scuts_abs_lin_part(prof[j], prof[j+1], dx,
                                        (grid_pos - j)*dx);
             }
+
+            // the vanishing-denominator guard of the header
             table[ee][nz][m][i] =
                 (fabs(total_abs_int) > SCUTS_MIN_RESPONSE_NORM) ?
                 num/total_abs_int : 0.0;
@@ -921,6 +969,7 @@ void RF_C_ss_tomo_limber_work(
         }
       }
     }
+
     free(prof);
     free(cum);
   } // end of the parallel region
@@ -941,6 +990,7 @@ void RF_C_ss_tomo_limber_work(
 //   dlnxi_pm/dlnk       = (dxi_pm/dlnk) / xi_pm(theta)
 //
 // Pipeline (the same design as the C_ell -> xi_pm real-space pipeline):
+//
 //   1. read dC_ss/dlnk at this k on the cached dC table's own multipole
 //      log-grid (an exact-node read in ln l), so only the ln k direction
 //      is interpolated;
@@ -1031,6 +1081,10 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
       xmin[i] = avg.xmin;
       xmax[i] = avg.xmax;
     }
+
+    // the edge values, threaded over (angular bin, l): after the serial
+    // first call above set_bin_average only reads its tables, and each
+    // entry writes its own four slots
     #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<Ntable.Ntheta; i++) {
       for (int l=0; l<(Ntable.LMAX+1); l++) {
@@ -1126,6 +1180,9 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     NSIZE_alloc = NSIZE;
     cache[4] = Ntable.random;
   }
+
+  // the output, zeroed, threaded over (xi component, pair, angular bin)
+  // with one slot per iteration; a k outside the grid returns it as is
   double** ans = (double**) malloc2d(2, NSIZE*Ntable.Ntheta);
   #pragma omp parallel for collapse(3) schedule(static)
   for (int p=0; p<2; p++) {
@@ -1190,6 +1247,9 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     // warm xi_pm_tomo's cached tables single-threaded (one call builds
     // both xi+ and xi-); the parallel loop below then only reads them
     (void) xi_pm_tomo(0, 0, Z1(0), Z2(0), 1);
+
+    // the normalization, threaded over (xi component, pair, angular bin):
+    // each iteration reads and rewrites its own slot of ans
     #pragma omp parallel for collapse(3) schedule(static)
     for (int p=0; p<2; p++) {
       for (int nz=0; nz<NSIZE; nz++) {
@@ -1258,6 +1318,15 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
 //   redshift.random_shear, Ntable.random
 // (allocation and grid limits rebuild on Ntable.random, or on a change
 // of tomo.shear_Npowerspectra, which also forces a refill).
+//
+// Side effects: a key change refills the static table through
+// dlnxi_dlnk_pm_tomo_nointerp, which builds (or reuses) the caches its
+// header lists.
+//
+// Thread safety: the first call after a key change must run outside
+// parallel regions (the refill writes static storage, and each
+// nointerp call opens its own OpenMP loops); later calls only read and
+// may run in parallel.
 //
 // Parameters:
 //   k  - wavenumber in (Mpc/h)^-1
@@ -1333,6 +1402,8 @@ double dlnxi_dlnk_pm_tomo(
       free(cspl);
       cspl = NULL;
     }
+
+    // the coarse node count in use, its spacing and the fine -> coarse map
     const int nk_int = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
     nkc = (nk_int >= SCUTS_MIN_CUBIC_NODES && nk_int < nlnk) ? nk_int : nlnk;
     dkc = (grid.lnk_max - grid.lnk_min) / ((double) nkc - 1.0);
@@ -1356,6 +1427,8 @@ double dlnxi_dlnk_pm_tomo(
       cspl = (double***) malloc3d(2, NSIZE*Ntable.Ntheta, nkc);
     }
   }
+
+  // the refill, on any change of the keys listed in the header
   if (fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
@@ -1386,6 +1459,9 @@ double dlnxi_dlnk_pm_tomo(
         }
         free(tmp);
       }
+
+      // the spline coefficients of every row, threaded over (xi
+      // component, row): the rows are independent
       const int nrows = NSIZE*Ntable.Ntheta;
       #pragma omp parallel for collapse(2) schedule(static)
       for (int p=0; p<2; p++) {
@@ -1405,8 +1481,9 @@ double dlnxi_dlnk_pm_tomo(
       //   S'' linear from 2 c_j to 2 c_{j+1}         -> d
       //
       // - the same evaluation spline2d_upsample_uniform uses
-      // (basics.c). qidx/qdel hold each fine node's coarse interval
-      // j and offset u, precomputed once in the rebuild block.
+      // (basics.c). In the code, y and cc are the row's y_j and c_j,
+      // and qidx/qdel hold each fine node's coarse interval j and
+      // offset u, precomputed once in the rebuild block.
       #pragma omp parallel for collapse(3) schedule(static)
       for (int p=0; p<2; p++) {
         for (int flat_idx=0; flat_idx<nrows; flat_idx++) {
@@ -1448,6 +1525,9 @@ double dlnxi_dlnk_pm_tomo(
     cache[4] = Ntable.random;
     cache[5] = (uint64_t) NSIZE;
   }
+
+  // the lookup: validate the angular bin and the pair, then one linear
+  // read in ln k
   if (nt < 0 || nt > Ntable.Ntheta - 1) {
     log_fatal("error in selecting bin number nt = %d", nt);
     exit(1);
@@ -1523,6 +1603,13 @@ double dlnxi_dlnk_pm_tomo(
 // dlnxi table with one single-threaded read, and the parallel rows
 // then sample it read-only.
 //
+// Side effects: the warm-up read may refill the dlnxi_dlnk_pm_tomo
+// cache (and, through it, the caches dlnxi_dlnk_pm_tomo_nointerp
+// builds); otherwise only table is written.
+//
+// Thread safety: call outside parallel regions; after the serial
+// warm-up the function opens its own parallel region.
+//
 // Parameters:
 //   lnkmaxx - ln kmax values (length nkmax), k in (Mpc/h)^-1
 //   nkmax   - number of ln kmax values
@@ -1574,6 +1661,7 @@ void RF_xi_tomo_limber_work(
   {
     double* prof = (double*) malloc1d(nlnk); // one row's response
     double* cum  = (double*) malloc1d(nlnk); // its running integral
+
     #pragma omp for collapse(3) schedule(static)
     for (int sp = 0; sp < 2; sp++) {       // 0 = xi_+, 1 = xi_-
       for (int nz = 0; nz < NSIZE; nz++) {
@@ -1581,15 +1669,23 @@ void RF_xi_tomo_limber_work(
           const int Z1NZ = Z1(nz);
           const int Z2NZ = Z2(nz);
           const int pm = 1 - sp; // the lookup's flag: 1 = xi_+
+
+          // the row's response at the grid's own ln k nodes
           for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
             prof[i_lnk] = dlnxi_dlnk_pm_tomo(kv[i_lnk], pm, nt, Z1NZ, Z2NZ);
           }
+
+          // its running integral, exact interval by interval; the last
+          // entry is the RF denominator
           cum[0] = 0.0;
           for (int i_lnk = 1; i_lnk < nlnk; i_lnk++) {
             cum[i_lnk] = cum[i_lnk-1] +
                          scuts_abs_lin_full(prof[i_lnk-1], prof[i_lnk], dx);
           }
           const double total_abs_int = cum[nlnk-1];
+
+          // RF at every kmax: the prefix up to the interval holding kmax
+          // plus the cut last piece
           for (int m = 0; m < nkmax; m++) {
             const double lnk_max = lnkmaxx[m];
             double num;
@@ -1609,6 +1705,8 @@ void RF_xi_tomo_limber_work(
                     scuts_abs_lin_part(prof[j], prof[j+1], dx,
                                        (grid_pos - j)*dx);
             }
+
+            // the vanishing-denominator guard of the header
             table[sp][nz][m][nt] =
                 (fabs(total_abs_int) > SCUTS_MIN_RESPONSE_NORM) ?
                 num/total_abs_int : 0.0;
@@ -1616,6 +1714,7 @@ void RF_xi_tomo_limber_work(
         }
       }
     }
+
     free(prof);
     free(cum);
   } // end of the parallel region
@@ -1728,6 +1827,8 @@ void C_gg_kwindow_tomo_ells(
     log_fatal("C_gg_kwindow_tomo_ells: %d cross pairs and no output", npairs);
     exit(1);
   }
+
+  // the low-rank non-Limber engine needs the white-noise handling below
   const int lowrank = (0 == like.adopt_limber[LIMBER_GG] &&
                        1 == get_use_lowrank_DD_GG());
   if (kmax > 0.0 && 0 == keep_ir && 1 == lowrank) {
@@ -1742,6 +1843,8 @@ void C_gg_kwindow_tomo_ells(
     double** ix = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
     C_gg_kwindow_tomo_ells(-1.0, 1, ells, nell, out, outx);
     C_gg_kwindow_tomo_ells(kmax, 1, ells, nell, ia, ix);
+
+    // the UV parts: full minus IR, autos then pairs
     for (int s=0; s<NSIZE; s++) {
       for (int i=0; i<nell; i++) {
         out[s][i] -= ia[s][i];
@@ -1758,6 +1861,9 @@ void C_gg_kwindow_tomo_ells(
     }
     return;
   }
+
+  // the direct path: the engine calls of the data-vector assembly, under
+  // the window when kmax > 0
   if (kmax > 0.0) {
     set_gg_kwindow(kmax, keep_ir);
   }
@@ -1860,6 +1966,7 @@ void gg_scale_cuts_tomo_ells_work(
     int** nkeep           // output [nkmax][NSIZE + npairs]
   )
 {
+  // validation, fatal on failure: the checks the header lists
   if (nkmax < 1) {
     log_fatal("gg_scale_cuts_tomo_ells_work: no kmax");
     exit(1);
@@ -1873,11 +1980,13 @@ void gg_scale_cuts_tomo_ells_work(
       exit(1);
     }
   }
+
   if (!(alpha > 0.0 && alpha < 1.0)) {
     log_fatal("gg_scale_cuts_tomo_ells_work: alpha = %e not in (0, 1)",
               alpha);
     exit(1);
   }
+
   if (nell < 1 || !(ells[0] > 0.0)) {
     log_fatal("gg_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
@@ -2128,6 +2237,7 @@ void ss_scale_cuts_tomo_ells_work(
     int** nkeep           // output [nkmax][shear_Npowerspectra]
   )
 {
+  // validation, fatal on failure: the checks the header lists
   if (nkmax < 1) {
     log_fatal("ss_scale_cuts_tomo_ells_work: no kmax");
     exit(1);
@@ -2141,11 +2251,13 @@ void ss_scale_cuts_tomo_ells_work(
       exit(1);
     }
   }
+
   if (!(alpha > 0.0 && alpha < 1.0)) {
     log_fatal("ss_scale_cuts_tomo_ells_work: alpha = %e not in (0, 1)",
               alpha);
     exit(1);
   }
+
   if (nell < 1 || !(ells[0] > 0.0)) {
     log_fatal("ss_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
@@ -2248,6 +2360,7 @@ void gs_scale_cuts_tomo_ells_work(
     int** nkeep           // output [nkmax][ggl_Npowerspectra]
   )
 {
+  // validation, fatal on failure: the checks the header lists
   if (nkmax < 1) {
     log_fatal("gs_scale_cuts_tomo_ells_work: no kmax");
     exit(1);
@@ -2261,11 +2374,13 @@ void gs_scale_cuts_tomo_ells_work(
       exit(1);
     }
   }
+
   if (!(alpha > 0.0 && alpha < 1.0)) {
     log_fatal("gs_scale_cuts_tomo_ells_work: alpha = %e not in (0, 1)",
               alpha);
     exit(1);
   }
+
   if (nell < 1 || !(ells[0] > 0.0)) {
     log_fatal("gs_scale_cuts_tomo_ells_work: invalid band centers");
     exit(1);
@@ -2493,6 +2608,9 @@ void w_gg_kwindow_tomo(
     xmax[i] = avg.xmax;
   }
 
+  // the edge values, threaded over (angular bin, l): after the serial
+  // first call set_bin_average only reads its tables, and each entry
+  // writes its own Pmin and Pmax slots
   #pragma omp parallel for collapse(2) schedule(static)
   for (int i=0; i<Ntable.Ntheta; i++) {
     for (int l=0; l<(Ntable.LMAX+1); l++) {
@@ -2508,6 +2626,8 @@ void w_gg_kwindow_tomo(
     }
   }
 
+  // the kernel, threaded over (angular bin, l): each entry writes its own
+  // slot of Pl
   #pragma omp parallel for collapse(2) schedule(static)
   for (int i=0; i<Ntable.Ntheta; i++) {
     for (int l=lmin; l<Ntable.LMAX; l++) {
@@ -2678,6 +2798,7 @@ void w_gg_scale_cuts_tomo_work(
     int** nkeep           // output [nkmax][clustering_nbin]
   )
 {
+  // validation, fatal on failure: the checks the header lists
   if (nkmax < 1) {
     log_fatal("w_gg_scale_cuts_tomo_work: no kmax");
     exit(1);
@@ -2691,11 +2812,14 @@ void w_gg_scale_cuts_tomo_work(
       exit(1);
     }
   }
+
   if (!(alpha > 0.0 && alpha < 1.0)) {
     log_fatal("w_gg_scale_cuts_tomo_work: alpha = %e not in (0, 1)",
               alpha);
     exit(1);
   }
+
+  // the tomography and the angular binning must exist
   const int NSIZE  = tomo.clustering_Npowerspectra;
   const int NTHETA = Ntable.Ntheta;
   if (NSIZE <= 0 || NTHETA <= 0) {

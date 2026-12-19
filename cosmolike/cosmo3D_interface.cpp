@@ -17,7 +17,10 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// Relative spacing tolerance of detect_uniform_segments (basics.c): nodes
+// whose spacings agree to 1e-9 belong to one uniform segment.
 static constexpr double GRID_SEGMENT_TOLERANCE = 1e-9;
+
 // ---------------------------------------------------------------------------
 // Select the matter power spectrum consumed downstream:
 // pdeltaparams.runmode = "linear" or "Halofit" (string parsed in cosmo3D.c).
@@ -44,6 +47,8 @@ void init_cosmo_runmode(const bool is_linear)
     reset_pdelta_dispatch();
     cosmology.random = RandomNumber::get_instance().get();
   }
+  // size + 1 also copies the terminating null byte; both mode strings fit
+  // in pdeltaparams.runmode (CHAR_MAX_SIZE bytes, structs.h)
   memcpy(pdeltaparams.runmode, mode.c_str(), size + 1);
   debug(debugsel, fname, "runmode", mode);
   debug("{}: {}", fname, errends);
@@ -54,11 +59,13 @@ void init_cosmo_runmode(const bool is_linear)
 // Update the background parameters Cosmolike keeps (Cobaya supplies P(k,z),
 // distances and growth through the other set_ functions).
 //
-// When any input changed (fdiff): writes cosmology.Omega_m,
-// Omega_v = 1 - Omega_m, Omega_b, Omega_nu = omega_nu_h2/h^2
-// (part of Omega_m; halo statistics use Omega_m - Omega_nu),
-// h0 = hubble/100 (input H0 in km/s/Mpc) and MGSigma = MGmu = 0, and
-// bumps cosmology.random so every table keyed on the cosmology
+// When any input changed (fdiff), writes:
+//   - cosmology.Omega_m and Omega_v = 1 - Omega_m (a flat universe);
+//   - Omega_b, and Omega_nu = omega_nu_h2/h^2 (part of Omega_m; halo
+//     statistics use Omega_m - Omega_nu);
+//   - h0 = hubble/100 (input H0 in km/s/Mpc), and MGSigma = MGmu = 0.
+//
+// It then bumps cosmology.random so every table keyed on the cosmology
 // rebuilds. Unchanged inputs leave the cache key alone.
 //
 // Validation: hubble > 0, omega_nu_h2 >= 0 and Omega_nu < Omega_m,
@@ -117,6 +124,9 @@ void set_cosmological_parameters(
       fdiff(cosmology.h0, hubble/100.0)) { // assuming H0 in km/s/Mpc
     cache_update = 1;
   }
+
+  // write all parameters together (flat: Omega_v = 1 - Omega_m; GR:
+  // MGSigma = MGmu = 0), then bump the cosmology key
   if (1 == cache_update || 1 == force_cache_update_test) {
     cosmology.Omega_m = omega_matter;
     cosmology.Omega_v = 1.0-omega_matter;
@@ -135,11 +145,12 @@ void set_cosmological_parameters(
 // Install the comoving-distance table chi(z) from Cobaya.
 //
 // When the size or any entry changed (fdiff scan): writes cosmology.chi
-// (row 0 = z, row 1 = chi) and cosmology.chi_nz, precomputes the
-// direct-index segment metadata
-// (detect_uniform_segments), NaN-scans during the parallel fill, rebuilds
-// a_chi's bucket index (set_chi_bucket_index), and bumps
-// cosmology.random. Unchanged input leaves the cache key alone.
+// (row 0 = z, row 1 = chi) and cosmology.chi_nz, and precomputes the
+// direct-index segment metadata (detect_uniform_segments).
+//
+// It NaN-scans during the parallel fill, rebuilds a_chi's bucket index
+// (set_chi_bucket_index), and bumps cosmology.random. Unchanged input
+// leaves the cache key alone.
 //
 // Validation: equal input sizes and at least 5 points, else critical() +
 // exit(1); NaN entries abort inside the fill.
@@ -156,6 +167,9 @@ void set_distances(vector io_z, vector io_chi)
 {
   static constexpr std::string_view fname = "set_distances"sv;
   debug("{}: Begins", "set_distances");
+
+  // Validation: the z and chi columns pair up node by node, and the
+  // table needs at least five nodes.
   bool debug_fail = false;
   if (io_z.n_elem != io_chi.n_elem) [[unlikely]] {
     debug_fail = true;
@@ -176,6 +190,8 @@ void set_distances(vector io_z, vector io_chi)
     exit(1);
   }
 
+  // Change detection: compare the size, then every entry (fdiff). An
+  // unchanged table keeps cosmology.random, so no downstream cache rebuilds.
   int cache_update = 0;
   if (cosmology.chi_nz != static_cast<int>(io_z.n_elem) ||
       NULL == cosmology.chi) {
@@ -191,6 +207,8 @@ void set_distances(vector io_z, vector io_chi)
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
+    // Allocation, then the uniform segments of the z axis that chi_all
+    // uses for its direct-index lookup.
     cosmology.chi_nz = static_cast<int>(io_z.n_elem);
     if (cosmology.chi != NULL) {
       free(cosmology.chi);
@@ -204,6 +222,7 @@ void set_distances(vector io_z, vector io_chi)
         cosmology.chi_z_seg_xmin,  cosmology.chi_z_seg_inv_dx,
         "chi z");
 
+    // Copy: the min reduction keeps the first NaN row for the message.
     int invalid_index = INT_MAX;
     #pragma omp parallel for schedule(static) reduction(min:invalid_index)
     for (int i=0; i<cosmology.chi_nz; i++) {
@@ -217,6 +236,7 @@ void set_distances(vector io_z, vector io_chi)
       critical("{}: {} at row {}", fname, errnanit, invalid_index);
       exit(1);
     }
+
     set_chi_bucket_index(); // a_chi's bracket lookup (cosmo3D.c)
     cosmology.random = RandomNumber::get_instance().get();
   }
@@ -228,8 +248,9 @@ void set_distances(vector io_z, vector io_chi)
 //
 // When the size or any entry changed (fdiff scan): writes cosmology.G
 // (row 0 = z, row 1 = G, row 2 = the growth rate f at each node, from a
-// five-point stencil of G; see the fill below) and cosmology.G_nz,
-// precomputes the direct-index segment metadata (consumed by
+// five-point stencil of G; see the fill below) and cosmology.G_nz.
+//
+// It precomputes the direct-index segment metadata (consumed by
 // f_growth/growfac and friends), NaN-scans during the parallel fill, and
 // bumps cosmology.random. Unchanged input leaves the cache key alone.
 //
@@ -325,27 +346,33 @@ void set_growth(vector io_z, vector io_G)
     // (G[j+1] - G[j])/dz: that slope is the derivative at the bracket's
     // midpoint, so elsewhere in the bracket it is wrong by G''*dz/2, an
     // error that shrinks only like the node spacing, not its square.
+    //
     // Measured against CAMB (growth at k = 0.05/Mpc), the slope misses f
     // by 1.6e-3 on the likelihoods' dense 1D grid (dz = 0.003) and by
-    // 1.2e-2 on the coarse 2D grid (dz = 0.029). The five-point stencil
-    // is exact for polynomials up to degree four, so at the nodes its
-    // error shrinks like dz^4; what remains is the linear read of f
-    // between nodes, f''*dz^2/8: 1.6e-5 on the dense grid below z = 3,
-    // 100 times smaller. Above z = 3 the error, about 1e-3, comes from
-    // the G values themselves (the likelihoods sample them from cobaya's
-    // spline through CAMB's 35 transfer redshifts on [3, 50)), not from
-    // the stencil.
+    // 1.2e-2 on the coarse 2D grid (dz = 0.029).
+    //
+    // The five-point stencil is exact for polynomials up to degree four,
+    // so at the nodes its error shrinks like dz^4. What remains is the
+    // linear read of f between nodes, f''*dz^2/8: 1.6e-5 on the dense
+    // grid below z = 3, 100 times smaller.
+    //
+    // Above z = 3 the error, about 1e-3, comes from the G values
+    // themselves (the likelihoods sample them from cobaya's spline
+    // through CAMB's 35 transfer redshifts on [3, 50)), not from the
+    // stencil.
     //
     // The stencil: node i uses the five nodes around it. Near the two
     // ends of the table the window slides inward (it starts at node 0
     // for i = 0, 1 and ends at the last node for the last two), so the
-    // formula becomes one-sided there, as at z = 0. The weights are the
-    // derivative at z_i of the Lagrange polynomial through the five
-    // nodes. On equally spaced nodes this is the textbook stencil
-    // (G[i-2] - 8 G[i-1] + 8 G[i+1] - G[i+2]) / (12 dz); unlike the
-    // textbook formula it stays fourth order when the window straddles
-    // the junction of two uniform blocks with different spacing (z = 3
-    // in the likelihoods' grids, where dz jumps from 0.003 to 0.094).
+    // formula becomes one-sided there, as at z = 0.
+    //
+    // The weights are the derivative at z_i of the Lagrange polynomial
+    // through the five nodes. On equally spaced nodes this is the textbook
+    // stencil (G[i-2] - 8 G[i-1] + 8 G[i+1] - G[i+2]) / (12 dz).
+    //
+    // Unlike the textbook formula, it stays fourth order when the window
+    // straddles the junction of two uniform blocks with different spacing
+    // (z = 3 in the likelihoods' grids, where dz jumps from 0.003 to 0.094).
     //
     // Filled here, in the setter, and never lazily inside the readers:
     // the readers run inside OpenMP loops, where a fill triggered on
@@ -373,12 +400,15 @@ void set_growth(vector io_z, vector io_G)
       // dG/dz at z_i = sum over the window of weight(node) * G(node),
       // where weight(node) is the derivative at z_i of the Lagrange
       // basis polynomial that equals 1 at that node and 0 at the other
-      // four. Differentiating that product of four linear factors
+      // four.
+      //
+      // Differentiating that product of four linear factors
       // (z - z_other)/(z_node - z_other) gives a sum of four terms,
       // each with one factor differentiated (1/(z_node - z_skip)) and
       // the other three evaluated at z_i.
       double dGdz = 0.0;
       for (int node=first; node<first+stencil_width; node++) {
+        // weight(node): one term per differentiated factor (skip)
         double weight = 0.0;
         for (int skip=first; skip<first+stencil_width; skip++) {
           if (skip == node) {
@@ -398,8 +428,12 @@ void set_growth(vector io_z, vector io_G)
         }
         dGdz += weight*ggrid[node];
       }
+
+      // row 2: f = 1 - (1+z) (dG/dz)/G at node i
       cosmology.G[2][i] = 1.0 - (1.0 + zi)*dGdz/ggrid[i];
     }
+
+    // publish the new cosmology key only after all three rows are filled
     cosmology.random = RandomNumber::get_instance().get();
   }
   debug("{}: {}", fname, errends);
@@ -409,17 +443,20 @@ void set_growth(vector io_z, vector io_G)
 // Install ln P_lin(log10k, z) from Cobaya.
 //
 // Table layout (structs.h): (nk+1) x (nz+1), values in [i<nk][j<nz], the
-// log10k axis in column nz and the z axis in row nk. When sizes, values or
-// either axis changed (fdiff scans): reallocates cosmology.lnPL, writes
-// lnPL_nk/lnPL_nz, NaN-scans during the parallel fill, drops the P_cb
-// table of the previous P_lin (cosmology.lnPL_cb: it lives on lnPL's
-// grid and belongs to that spectrum; set_linear_power_spectrum_cb
-// installs the new one) and bumps cosmology.random. Unchanged input
+// log10k axis in column nz and the z axis in row nk.
+//
+// When sizes, values or either axis changed (fdiff scans): reallocates
+// cosmology.lnPL, writes lnPL_nk/lnPL_nz, NaN-scans during the parallel
+// fill, and bumps cosmology.random.
+//
+// It also drops the P_cb table of the replaced P_lin (cosmology.lnPL_cb:
+// it lives on lnPL's grid and belongs to that spectrum), which
+// set_linear_power_spectrum_cb then installs again. Unchanged input
 // leaves the cache key and the P_cb table alone.
 //
-// The log10k axis must be one
-// uniform segment (critical() otherwise) and the z axis may be piecewise
-// uniform; p_lin uses the stored metadata for direct indexing.
+// The log10k axis must be one uniform segment (critical() otherwise) and
+// the z axis may be piecewise uniform; p_lin uses the stored metadata for
+// direct indexing.
 //
 // Validation: io_lnP size must equal nk * nz, else critical() + exit(1).
 //
@@ -442,6 +479,8 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     exit(1);
   }
 
+  // Change detection: sizes, then the values (fdiff); the first
+  // difference jumps past the remaining scans.
   int cache_update = 0;
   if (cosmology.lnPL_nk != static_cast<int>(io_log10k.n_elem) ||
       cosmology.lnPL_nz != static_cast<int>(io_z.n_elem) ||
@@ -457,6 +496,9 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
         }
       }
     }
+
+    // then the two axes: the log10 k axis sits in column nz, the z axis
+    // in row nk
     for (int i=0; i<cosmology.lnPL_nk; i++) {
       if (fdiff(cosmology.lnPL[i][cosmology.lnPL_nz], io_log10k(i))) {
         cache_update = 1;
@@ -514,6 +556,10 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     cosmology.lnPL = (double**) malloc2d(cosmology.lnPL_nk + 1,
                                         cosmology.lnPL_nz + 1);
 
+    // Copy the two axes and the values in one parallel region. The three
+    // loops write disjoint parts of the table, so nowait lets a thread
+    // move on without a barrier; the min reduction keeps the first NaN
+    // index for the message.
     int invalid_index = INT_MAX;
     #pragma omp parallel reduction(min:invalid_index)
     {
@@ -531,6 +577,8 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
         }
         cosmology.lnPL[cosmology.lnPL_nk][j] = io_z(j);
       }
+
+      // the values: io_lnP is flattened with the z index fastest
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
         for (int j = 0; j < cosmology.lnPL_nz; j++) {
@@ -541,6 +589,7 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
         }
       }
     }
+
     if (invalid_index != INT_MAX) {
       critical("{}: {} at row {}", fname, errnanit, invalid_index);
       exit(1);
@@ -600,6 +649,8 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
              "first (the P_cb table lives on its grid)", fname);
     exit(1);
   }
+
+  // the same sizes as lnPL, then the same nodes on each axis
   const int nk = cosmology.lnPL_nk;
   const int nz = cosmology.lnPL_nz;
   if (nk != static_cast<int>(io_log10k.n_elem) ||
@@ -608,6 +659,7 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
              "P(k) grid {} x {}", fname, io_log10k.n_elem, io_z.n_elem, nk, nz);
     exit(1);
   }
+
   for (int i=0; i<nk; i++) {
     if (fdiff(cosmology.lnPL[i][nz], io_log10k(i))) [[unlikely]] {
       critical("{}: log10k node {} = {} differs from the linear P(k) "
@@ -646,6 +698,8 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
     if (NULL == cosmology.lnPL_cb) {
       cosmology.lnPL_cb = (double**) malloc2d(nk, nz);
     }
+
+    // copy with a NaN scan: the min reduction keeps the first bad row
     int invalid_index = INT_MAX;
     #pragma omp parallel for collapse(2) schedule(static) \
         reduction(min:invalid_index)
@@ -657,6 +711,7 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
         cosmology.lnPL_cb[i][j] = io_lnP(i*nz + j);
       }
     }
+
     if (invalid_index != INT_MAX) {
       critical("{}: {} at row {}", fname, errnanit, invalid_index);
       exit(1);
@@ -720,6 +775,8 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     exit(1);
   }
 
+  // Change detection, as in set_linear_power_spectrum: sizes, values,
+  // then the two axes.
   int cache_update = 0;
   if (cosmology.lnP_nk != static_cast<int>(io_log10k.n_elem) ||
       cosmology.lnP_nz != static_cast<int>(io_z.n_elem) ||
@@ -736,6 +793,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
         }
       }
     }
+
     for (int i=0; i<cosmology.lnP_nk; i++) {
       if (fdiff(cosmology.lnP[i][cosmology.lnP_nz], io_log10k(i))) {
         cache_update = 1;
@@ -793,6 +851,8 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     }
     cosmology.lnP = (double**) malloc2d(cosmology.lnP_nk+1,cosmology.lnP_nz+1);
 
+    // Copy the axes and the values in one parallel region (the layout and
+    // the nowait reasoning of set_linear_power_spectrum).
     int invalid_index = INT_MAX;
     #pragma omp parallel reduction(min:invalid_index)
     {
@@ -810,6 +870,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
         }
         cosmology.lnP[cosmology.lnP_nk][j] = io_z(j);
       }
+
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
         for (int j = 0; j < cosmology.lnP_nz; j++) {
@@ -820,6 +881,7 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
         }
       }
     }
+
     if (invalid_index != INT_MAX) {
       critical("{}: {} at row {}", fname, errnanit, invalid_index);
       exit(1);
@@ -829,21 +891,47 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   debug("{}: {}", fname, errends);
 }
 
+// Unboosted node counts of the Gaussian-variance grids of cosmo3D.c,
+// captured by the first apply_cosmo3D_accuracy_boost of a setup. Zero
+// means not captured yet.
 static struct {
-  int nr;
-  int na;
-  int ninv;
+  int nr;   // Ntable.sigma_gauss_nr: lnR nodes of sigma_G^2 and its slope
+  int na;   // Ntable.sigma_gauss_na: scale-factor rows
+  int ninv; // Ntable.sigma_gauss_ninv: nodes of each row's inverse table
 } gaussian_base = {};
 
-// Rescale the Gaussian variance and inverse-variance grids.
+// ---------------------------------------------------------------------------
+// Rescale the Gaussian variance and inverse-variance grids of cosmo3D.c
+// (Ntable.sigma_gauss_nr, sigma_gauss_na and sigma_gauss_ninv).
+//
+// A boost above 1 multiplies the intervals of each grid by m, the boost
+// rounded up to a power of two and capped at 16. A boost at or below 1
+// sets each node count to ceil(baseline * boost).
+//
+// Side effects: writes the three Ntable sizes, and captures their
+// baselines in gaussian_base on the first call of a setup.
+//
+// Cache invalidation:
+// none here. The project's init_accuracy_boost binding calls
+// finalize_accuracy_boost (generic_interface.cpp) after every apply_*
+// function; that bump of Ntable.random rebuilds the Gaussian tables.
+//
+// Parameters:
+//   accuracy_boost - positive multiplier (validate_accuracy_boost checks it)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
 {
   // The Gaussian variance tables of cosmo3D.c are interpolation grids
   // with fixed endpoints (the lnR window, [a_min, 1], and each row's
   // ln sigma_G^2 span), so they refine with the N_a nested-doubling
-  // scheme: node counts (baseline - 1)*m + 1 keep every coarser grid's
-  // nodes a subset of every finer grid's, and a boost comparison sees
-  // only added resolution, never re-placed nodes.
+  // scheme.
+  //
+  // Node counts (baseline - 1)*m + 1 keep every coarser grid's nodes a
+  // subset of every finer grid's, so a boost comparison sees only added
+  // resolution, never re-placed nodes.
   if (0 == gaussian_base.nr) {
     gaussian_base.nr = Ntable.sigma_gauss_nr;
   }
@@ -853,6 +941,8 @@ void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
   if (0 == gaussian_base.ninv) {
     gaussian_base.ninv = Ntable.sigma_gauss_ninv;
   }
+
+  // nested doubling above 1; plain scaling of the node counts below
   if (accuracy_boost > 1.0) {
     const int m = static_cast<int>(
       std::fmin(std::pow(2.0, std::ceil(std::log2(accuracy_boost))), 16.0));
@@ -870,6 +960,15 @@ void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
   }
 }
 
+// ---------------------------------------------------------------------------
+// Forget the captured baselines (gaussian_base = 0), so the first boost of
+// the next setup captures the sizes again. The project's initial_setup
+// binding calls it together with the other reset_*_accuracy_baseline
+// functions.
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void reset_cosmo3D_accuracy_baseline()
 {
   gaussian_base = {};

@@ -37,19 +37,17 @@ lim limits =
   .LMAX_NOLIMBER = 150,         // LMAX_NOLIMBER
   .halo_m = {1.0e+4, 1.0e+17},  // halo.c mass range (M_sun/h)
   .halo_sigma_min = 1.0e-40,     // sigma coverage, not the HOD mass cutoff
-  .halo_uks_c = {0.05, 100.0}   // u_KS concentration range (not compiled; queries
-                                //   outside are clamped to it)
+  .halo_uks_c = {0.05, 100.0}   // u_KS concentration range (not compiled;
+                                //   queries outside are clamped to it)
 };
 
 Ntab Ntable;
 
-//  ----------------------------------------------------------------------------------
-//  ----------------------------------------------------------------------------------
-//  ----------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 //  RESET STRUCT 
-//  ----------------------------------------------------------------------------------
-//  ----------------------------------------------------------------------------------
-//  ----------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 void reset_like_struct(void)
 {
@@ -185,6 +183,9 @@ void reset_survey_struct(void)
   survey.area = 0.0;
   survey.n_gal = 0.0;
   survey.sigma_e = 0.0;
+  // 2.90888208665721580e-4 = pi/(180*60), one arcminute in radians:
+  // 3600 arcmin^2 per deg^2 times its square converts deg^2 to radian^2,
+  // and its inverse square converts per-arcmin^2 to per-radian^2
   survey.area_conversion_factor =
     60.0 * 60.0 * 2.90888208665721580e-4 * 2.90888208665721580e-4;
   survey.n_gal_conversion_factor =
@@ -201,12 +202,16 @@ void reset_pdeltaparams_struct(void)
 
 void reset_nuisance_struct(void)
 {
+  // cache keys back to 0; the setters draw nonzero keys (RandomNumber)
   nuisance.random_ia = 0.0;
   nuisance.random_ia_halo = 0.0;
   nuisance.random_photoz_shear = 0.0;
   nuisance.random_photoz_clustering = 0.0;
   nuisance.random_galaxy_bias = 0.0;
   nuisance.random_gas = 0.0;
+
+  // every nuisance parameter to 0, except the photo-z stretches
+  // photoz[sample][1][bin], which start at 1 (no stretch)
   for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
     nuisance.shear_calibration_m[i] = 0.0;
     nuisance.gc[i] = 0.0;
@@ -230,6 +235,11 @@ void reset_nuisance_struct(void)
       }
     }
   }
+
+  // IA defaults: no IA (nuisance.IA = NO_IA), the NLA model, the C
+  // FAST-PT path, and the NLA normalization C_1 rho_crit = 0.01389
+  // (Bridle & King 2007: C_1 = 5e-14 (h^2 M_sun/Mpc^3)^-1 and
+  // rho_crit = 2.775e11 h^2 M_sun/Mpc^3 give 0.0139)
   nuisance.oneplusz0_ia = 0.0;
   nuisance.c1rhocrit_ia = 0.01389;
   nuisance.IA = 0;
@@ -249,7 +259,7 @@ void reset_Ntable_struct(void)
   Ntable.N_k_lin  = 512;   // N_k_lin
   Ntable.N_k_nlin = 512;   // N_k_nlin
   Ntable.N_ell[NODES_DENSE]    = 512;   // N_ell
-  Ntable.N_ell[NODES_COARSE] = 192; // ss/gs table coarse grid; 0 = exact N_ell      
+  Ntable.N_ell[NODES_COARSE] = 192; // ss/gs table coarse grid; 0 = exact
   // Ntheta: number of real-space angular bins (init_binning_real_space
   // sets it); cosmo2D.c's real-space projections and set_bin_average in
   // basics.c read it
@@ -258,8 +268,8 @@ void reset_Ntable_struct(void)
   // N_M[NODES_COARSE]: no table reads this slot (structs.h); the FFTLog
   // variance of cosmo3D.c fills every N_M[NODES_DENSE] node itself
   Ntable.N_M[NODES_COARSE] = 192;
-  Ntable.halo_uks_n[UKS_N_LNC] = 40;       // u_KS coarse ln c nodes (u_KS not compiled)
-  Ntable.halo_uks_n[UKS_N_LNZ] = 64;       // u_KS coarse ln z nodes (u_KS not compiled)
+  Ntable.halo_uks_n[UKS_N_LNC] = 40; // u_KS coarse ln c nodes (not compiled)
+  Ntable.halo_uks_n[UKS_N_LNZ] = 64; // u_KS coarse ln z nodes (not compiled)
   Ntable.halo_nfw_n = 131072; // u_nfw_c exact dense ln t nodes (halo.c)
   Ntable.halo_spline_pad = 6; // halo.c coarse spline padding nodes
   Ntable.halo_uks_m[UKS_M_LNC2D] = 12;     // u_KS dense refinement: ln c (2D)
@@ -267,8 +277,10 @@ void reset_Ntable_struct(void)
   Ntable.halo_uks_m[UKS_M_LNZ] = 16;       // u_KS dense refinement: ln z
   Ntable.halo_uks_m[UKS_M_LNY] = 115;      // u_KS dense refinement: ln y
   Ntable.halo_uks_m[UKS_M_LNC1D] = 70;     // u_KS dense refinement: ln c (1D)
-  Ntable.halo_hmf_n[NODES_COARSE][HMF_TINKER_2010] = 128;  // tinker_alpha exact aa
-  Ntable.halo_hmf_n[NODES_DENSE][HMF_TINKER_2010] = 4096; // tinker_alpha dense aa
+  // tinker_alpha table of HMF_TINKER_2010: exact (coarse) and dense aa
+  // nodes
+  Ntable.halo_hmf_n[NODES_COARSE][HMF_TINKER_2010] = 128;
+  Ntable.halo_hmf_n[NODES_DENSE][HMF_TINKER_2010] = 4096;
   Ntable.halo_nm = 64;       // spectra mass nodes at hdi 0: a measured
                              // chi2 convergence ladder sets the floor 64
   Ntable.halo_nk_step = 4;   // p_gm/p_gg coarse ln k step at hdi 0
@@ -300,20 +312,24 @@ void reset_Ntable_struct(void)
   Ntable.dCX_dlnk_nlnk[NODES_DENSE] = 256;
   Ntable.dCX_dlnk_k[RANGE_MIN] = 1.e-5;
   Ntable.dCX_dlnk_k[RANGE_MAX] = 1.e2;
-  Ntable.dCX_dlnk_nlnk[NODES_COARSE] = 128; // half the dCX grid: measured
-  // response error <= what the retired fixed quadrature imposed
-  // (max |dRF| 5.9e-3, medians ~1e-6) at 2x the refill; 0 = exact 
-  Ntable.nz_fine_sampling_factor = 5; // nz fine-sampling (to ensure uniform points)
-  Ntable.photoz_histogram_akima = 0; // preserve the original reconstruction by default
+  // coarse exact ln k nodes of the dC_X/dlnk tables, half the dense
+  // grid, bicubic upsampled to it (structs.h); 0 = exact on every node
+  Ntable.dCX_dlnk_nlnk[NODES_COARSE] = 128;
+  Ntable.nz_fine_sampling_factor = 5; // n(z) fine-sampling (uniform grid)
+  Ntable.photoz_histogram_akima = 0; // 0: midpoint, 1: histogram + Akima
   // The preparation factor selects a model, independently of accuracy.
   Ntable.photoz_histogram_akima_factor = 3;
   Ntable.photoz_interpolation_type = 0; // 0: cspline, 1: linear, 2+: steffen
-  Ntable.photoz_zmid_convention = 0;    // 0: z column = Z_LOW (left edges); 1: Z_MID (points)
+  Ntable.photoz_zmid_convention = 0;    // 0: z column = Z_LOW (left
+                                        // edges); 1: Z_MID (points)
   // C-FAST-PT convolution grid / output grid. 0.5 is converged: an
   // lsst_y1 scan measured delta^T C^-1 delta <= 1e-9 vs the single-grid
   // path for values down to 0.27, and 1.0 recovers that path exactly
   Ntable.FPT_internal_accuracy_boost = 0.5;
 }
+
+// the model switches declared in structs.h, at their defaults
+// (reset_cosmo2D_switches below restores the same values)
 int include_HOD_GX = 0; // 0 or 1
 int include_halo_IA = 0; // 0 or 1
 int use_lowrank_DD_GG = 0;    // 0 or 1

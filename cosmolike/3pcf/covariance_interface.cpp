@@ -331,12 +331,15 @@ class covariance_arguments {
     const std::set<std::string> real_matrices = {
       "theta", "theta_weight", "noise"
     };
+
+    // The optional halo-variance snapshot (section 5 below).
     const std::set<std::string> variance_vectors = {
       "halo_z", "halo_mass"
     };
     const std::set<std::string> variance_matrices = {
       "halo_sigma2", "halo_dlnsigma_dlnm"
     };
+
     const std::set<std::string> integer_vectors = {
       "field_source", "row_kind"
     };
@@ -362,6 +365,9 @@ class covariance_arguments {
         std::exit(1);
       }
       const std::string name = py::cast<std::string>(item.first);
+
+      // Real arrays: real_vectors and variance_vectors are rank 1;
+      // real_matrices, variance_matrices and theta_edges are rank 2.
       if (real_vectors.count(name)
           || real_matrices.count(name)
           || variance_vectors.count(name)
@@ -374,11 +380,14 @@ class covariance_arguments {
         covariance_finite(array);
         this->real.emplace(name, std::move(array));
       } else if (integer_vectors.count(name) || name == "row_fields") {
+        // Integer arrays: row_fields is the one rank-2 entry.
         const int rank = name == "row_fields" ? 2 : 1;
         py::array_t<int, py::array::c_style> array =
             input_array_3pcf<int>(item.second, rank, notebook);
         this->integer.emplace(name, std::move(array));
       } else {
+        // Scalars are read later (sections 5 and 7); here the name is
+        // only checked against the known set.
         if (!(0 != scalars.count(name))) {
           spdlog::critical("3pcf covariance interface: unknown covariance "
             "dictionary key");
@@ -405,6 +414,7 @@ class covariance_arguments {
         std::exit(1);
       }
     }
+
     for (const auto& name : integer_vectors) {
       if (!(0 != this->integer.count(name))) {
         spdlog::critical("3pcf covariance interface: missing integer vector");
@@ -415,6 +425,7 @@ class covariance_arguments {
       spdlog::critical("3pcf covariance interface: missing row_fields matrix");
       std::exit(1);
     }
+
     if (!(values.contains("area"))) {
       spdlog::critical("3pcf covariance interface: survey area is required");
       std::exit(1);
@@ -491,6 +502,7 @@ class covariance_arguments {
     for (const char* name : variance_names) {
       variance_keys += values.contains(name) ? 1 : 0;
     }
+
     if (0 != variance_keys
         && 5 != variance_keys) {
       spdlog::critical("3pcf covariance interface: supply halo_z, "
@@ -498,6 +510,9 @@ class covariance_arguments {
         "halo_reference_rho together");
       std::exit(1);
     }
+
+    // With the full snapshot present, check its shapes against the mass
+    // grid, then point the C struct at its tables.
     if (5 == variance_keys) {
       this->input.nhalo_z = this->vector_length("halo_z");
       this->equal_length("halo_mass", this->input.nmass);
@@ -509,6 +524,7 @@ class covariance_arguments {
       this->input.halo_sigma2 = this->real.at("halo_sigma2").data();
       this->input.halo_dlnsigma_dlnm =
           this->real.at("halo_dlnsigma_dlnm").data();
+
       this->input.halo_reference_rho =
           py::cast<double>(values["halo_reference_rho"]);
       if (!std::isfinite(this->input.halo_reference_rho)
@@ -536,6 +552,7 @@ class covariance_arguments {
     this->input.dk = this->real.at("dk").data();
     this->input.mass = this->real.at("mass").data();
     this->input.dmass = this->real.at("dmass").data();
+
     this->input.field_source = this->integer.at("field_source").data();
     this->input.field_radius = this->real.at("field_radius").data();
     this->input.row_kind = this->integer.at("row_kind").data();
@@ -762,6 +779,9 @@ class covariance_arguments {
       std::exit(1);
     }
 
+    // Survey footprint: a solid angle in steradians, the shape of the
+    // survey window (circle or square of that area) and the large-area
+    // switch.
     if (!(0.0 < this->input.area && 4.0*arma::datum::pi >= this->input.area)) {
       spdlog::critical("3pcf covariance interface: survey solid angle must "
         "lie in (0,4pi]");
@@ -777,6 +797,10 @@ class covariance_arguments {
         "or one");
       std::exit(1);
     }
+
+    // Model switches. Only the full-filter estimator with pure
+    // gravitational lensing (no intrinsic alignment) is coded, and the
+    // analytic xi noise needs the large-area limit and the bin edges.
     if (!(0 == this->input.estimator && 0 == this->input.ia_model)) {
       spdlog::critical("3pcf covariance interface: only full-filter map "
         "products with gravitational covariance exist");
@@ -794,6 +818,9 @@ class covariance_arguments {
         "requires large_area=1 and theta_edges[nrow,2]");
       std::exit(1);
     }
+
+    // Halo prescription: the Sheth-Tormen and concentration parameters
+    // must keep the mass function and the profiles physical.
     if (!(0.0 < this->input.st_a && 0.0 <= this->input.st_p
           && 0.0 < this->input.st_norm && 0.0 < this->input.delta_c
           && 0.0 < this->input.concentration_a && 0.0 <
@@ -807,6 +834,8 @@ class covariance_arguments {
       std::exit(1);
     }
 
+    // Field labels: a valid source bin and a nonnegative aperture
+    // radius (zero marks a bare shear leg of a xi row).
     for (int field=0; field<this->input.nfield; field++) {
       if (!(0 <= this->input.field_source[field]
             && this->input.field_source[field] < this->nsource)) {
@@ -821,6 +850,10 @@ class covariance_arguments {
       }
     }
 
+    // Observable rows (0 = Map2, 1 = Map3, 2 = xi+, 3 = xi-). A Map3
+    // row has three legs, the others two; Map legs need a positive
+    // filter radius and xi legs the bare shear field. largest_theta
+    // feeds the profile-coverage check after the loop.
     double largest_theta = 0.0;
     for (int row=0; row<this->input.nrow; row++) {
       const int kind = this->input.row_kind[row];
@@ -848,6 +881,9 @@ class covariance_arguments {
         }
       }
 
+      // A xi row: analytic noise requires every separation node inside
+      // the row's declared bin; the bin-average weights are checked in
+      // every noise mode.
       if (2 <= kind) {
         if (1 == this->input.noise_mode) {
           const double lower =
@@ -859,6 +895,7 @@ class covariance_arguments {
               "needs positive ordered bin edges");
             std::exit(1);
           }
+
           for (int node=0; node<this->input.ntheta; node++) {
             const double theta = this->input.theta[
               static_cast<size_t>(row)*this->input.ntheta + node];
@@ -1147,7 +1184,11 @@ static py::tuple halos_binding(
     std::memcpy(result[4].mutable_data(), computed.profile.memptr(),
       static_cast<size_t>(result[4].size())*sizeof(double));
   } else {
+    // Production: build the shared NFW table while the GIL is held
+    // (covariance_3pcf.h), read every pointer, then let the C engine
+    // write straight into the NumPy outputs without the GIL.
     covariance_nfw_warmup_3pcf();
+
     const int nz = static_cast<int>(z.size());
     const int nk = static_cast<int>(k.size());
     const double* z_data = z.data();
@@ -1323,6 +1364,9 @@ static py::dict covariance_inputs_3pcf(
   // other five follow the covariance_<name>_boost pattern.
   py::dict result = py::dict(physical.attr("copy")());
   const py::dict controls = init_accuracy_3pcf(accuracy);
+
+  // Grid i stores its nodes under names[i] and its weights under
+  // weights[i]; the two lists share one order.
   const char* names[] = {"ell", "phi", "radius", "k", "mass", "window_ell"};
   const char* weights[] = {"dell", "dphi", "dr", "dk", "dmass", "window_dell"};
   for (int i=0; i<6; i++) {
@@ -1332,6 +1376,7 @@ static py::dict covariance_inputs_3pcf(
       throw py::value_error(std::string("Missing covariance quadrature: ") +
                             names[i]);
     }
+
     const py::dict settings = accuracy_quadrature_3pcf(controls,
       py::cast<py::dict>(grids[names[i]]), stage);
     const py::tuple rule = quadrature_3pcf(
@@ -1361,12 +1406,16 @@ static py::dict covariance_inputs_3pcf(
   if (profile.size() < 2 || profile.data()[0] != 0.0) {
     throw py::value_error("Profile radius needs increasing nodes from zero.");
   }
+
   const double factor = py::cast<double>(controls["accuracy_boost"])*
     py::cast<double>(controls["profile_boost"]);
   if (!std::isfinite(factor) || factor > 1024.0) {
     throw py::value_error("Profile subdivision exceeds 1024.");
   }
   const int subdivision = std::pow(2.0, std::ceil(std::log2(factor)));
+
+  // Each input interval contributes its left node and subdivision-1
+  // equally spaced interior nodes; the last node follows the loop.
   py::array_t<double> refined((profile.size()-1)*subdivision+1);
   for (int i=0; i<profile.size()-1; i++) {
     const double width = profile.data()[i+1]-profile.data()[i];
@@ -1384,6 +1433,9 @@ static py::dict covariance_inputs_3pcf(
   refined.mutable_data()[refined.size()-1] = profile.data()[profile.size()-1];
   covariance_finite(refined);
   result["profile_radius"] = refined;
+
+  // profile_upsample is a count, so its boost refines it like any
+  // other sampling count (default 8 when the settings omit it).
   result["profile_upsample"] =
       accuracy_count_3pcf(controls,
                           physical.contains("profile_upsample")
@@ -1405,6 +1457,9 @@ static py::dict covariance_inputs_3pcf(
   // 2 = xi+, 3 = xi-, the codes of covariance_3pcf.h) and the field
   // labels of its legs.
   result["noise"] = py::array(noise.attr("copy")());
+
+  // One pass over the rows sets each observable code and appends the
+  // field labels that have not appeared yet.
   std::vector<std::pair<int,double>> fields;
   py::array_t<int> row_fields({nrow, 3}), row_kind(nrow);
   std::fill_n(row_fields.mutable_data(), row_fields.size(), 0);
@@ -1418,6 +1473,9 @@ static py::dict covariance_inputs_3pcf(
       code = kind[row] == "xip" ? 2 : 3;
     }
     row_kind.mutable_data()[row] = code;
+
+    // A map3 row reads three legs at their aperture radii; a xi row
+    // reads two legs at radius zero.
     for (int leg=0; leg<(aperture ? 3 : 2); leg++) {
       const int source = indices.data()[row*3+leg];
       const double radius = aperture ? radii.data()[row*3+leg] : 0.0;
@@ -1425,6 +1483,9 @@ static py::dict covariance_inputs_3pcf(
         throw py::value_error(
             "Covariance fields require nonnegative bins and finite radii.");
       }
+
+      // std::find returns fields.end() when the pair is absent; the
+      // offset found-fields.begin() is then the index push_back gives it.
       const std::pair<int,double> field(source, radius);
       const auto found = std::find(fields.begin(), fields.end(), field);
       row_fields.mutable_data()[row*3+leg] = found-fields.begin();
@@ -1433,6 +1494,8 @@ static py::dict covariance_inputs_3pcf(
       }
     }
   }
+
+  // Unpack the label list into the two field arrays of the input set.
   py::array_t<int> field_source(fields.size());
   py::array_t<double> field_radius(fields.size());
   for (size_t i=0; i<fields.size(); i++) {
@@ -1475,6 +1538,8 @@ static py::dict covariance_inputs_3pcf(
       throw py::value_error(
           "Analytic xi NN requires uniform_area and large_area.");
     }
+
+    // A xi row's first two angles are its lower and upper bin edges.
     py::array_t<double> edges({nrow,2});
     std::fill_n(edges.mutable_data(), edges.size(), 0.0);
     for (int row=0; row<nrow; row++) {

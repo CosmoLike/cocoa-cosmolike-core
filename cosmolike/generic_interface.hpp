@@ -7,22 +7,24 @@
 // below in short lambdas and binds them to Python with pybind11.
 //
 // Declared here, defined in generic_interface.cpp:
-//   - initial_setup, the accuracy boost, the binning, probe and survey
-//     setters, and the shear-calibration and photo-z nuisance setters;
+//   - initial_setup, the two global steps of the accuracy boost, the
+//     binning, probe and survey setters, and the shear-calibration setter;
 //   - DataVectorLayout (the block layout of a data vector) and IP (the
 //     loaded measurement: mask, data, inverse covariance, chi2);
 //   - PointMass and the 3x2pt block steps (append, fill, calibrate);
 //   - compute_baryon_pcas, the baryon principal components.
 //
-// Included from other files:
-//   - basics_interface.hpp: the error formats, RandomNumber (the cache
-//     keys), read_table and the single-thread BLAS guards;
-//   - eight physics interfaces, at the end of this file, each with the
-//     setters of the C module of the same name: cosmo3D_interface.hpp,
-//     cosmo2D_interface.hpp, pt_cfastpt_interface.hpp, bias_interface.hpp,
-//     IA_interface.hpp, baryons_interface.hpp,
-//     redshift_spline_interface.hpp and
-//     nonlimber/cosmo2D_nonlimber_interface.hpp.
+// basics_interface.hpp, included first, supplies the error formats,
+// RandomNumber (the cache keys), read_table and the single-thread BLAS
+// guards.
+//
+// Nine physics interfaces, included at the end of this file, hold the
+// setters of the C module of the same name: cosmo3D_interface.hpp,
+// cosmo2D_interface.hpp, pt_cfastpt_interface.hpp, bias_interface.hpp,
+// IA_interface.hpp, baryons_interface.hpp,
+// redshift_spline_interface.hpp (also the photo-z nuisance setters),
+// nonlimber/cosmo2D_nonlimber_interface.hpp and
+// halo_model/halo_interface.hpp.
 //
 // The CMB and cluster interfaces (cmb_data_vector/generic_interface_cmb.hpp,
 // cluster_data_vector/generic_interface_cluster.hpp) append their blocks
@@ -126,9 +128,11 @@ namespace cosmolike_interface
 //   1. build the layout: append_3x2pt_blocks, then any module blocks
 //      (append_cmb_blocks, append_cluster_blocks, or a project block such
 //      as "gg_cross");
+//
 //   2. fill: IP::prediction checks the layout and returns zeros of length
 //      layout.size(); fill_3x2pt_blocks and the module fill functions
 //      evaluate only the rows with mask 1;
+//
 //   3. calibrate and score: calibrate_3x2pt_blocks applies (1 + m) and
 //      the point mass and zeroes the masked rows of its blocks, and each
 //      module calibrates its own blocks; IP::get_chi2 keeps the retained
@@ -205,6 +209,7 @@ class DataVectorLayout {
 //     order of the mask, data and covariance files. A name with "masked"
 //     holds a full-space object with zeros at the masked rows (the
 //     covariance keeps its diagonal there);
+//
 //   - squeezed space ("sqzd"), Ndata_sqzd = kept_.n_elem =
 //     get_ndata_sqzd() rows: only the rows with mask 1, in the same
 //     order. set_inv_cov inverts only this Ndata_sqzd x Ndata_sqzd block,
@@ -283,7 +288,7 @@ class IP {
 // mass. calibrate_3x2pt_blocks adds the term to the
 // real-space gs block before the shear calibration factor.
 class PointMass
-{ // Singleton class that evaluates the point-mass marginalization
+{
   public:
     static PointMass& get_instance() { // the one instance of the process
       static PointMass instance;
@@ -316,12 +321,24 @@ class PointMass
 // ---------------------------------------------------------------------------
 
 
-// The project binding checks the global controls, applies the selected
-// domains, then changes Ntable.random once to invalidate cached tables.
+// The accuracy boost has no single setter: each project's
+// init_accuracy_boost binding runs three steps.
+//
+//   1. validate_accuracy_boost checks the two global controls;
+//   2. the apply_*_accuracy_boost functions of the interfaces with grids
+//      (cosmo2D, redshift_spline, nonlimber, halo, cosmo3D, pt_cfastpt
+//      and, in CMB projects, the CMB interface) set their own grids and
+//      quadrature factors;
+//   3. finalize_accuracy_boost draws a new Ntable.random once, so every
+//      table built with the previous grids rebuilds.
+//
+// accuracy_boost finite and > 0; integration_accuracy in [-126, 126]
+// (headers in generic_interface.cpp)
 void validate_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy
   );
+// the new cache key, after every apply_*_accuracy_boost step
 void finalize_accuracy_boost();
 
 // Ncl log-spaced band centers between lmin and lmax (like.ell);

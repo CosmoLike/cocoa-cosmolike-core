@@ -29,11 +29,15 @@ namespace cosmolike_interface {
 // row addresses; they copy no data.
 //
 // Inputs are borrowed: C reads the caller's NumPy memory directly, without
-// a copy, and never writes to it. Every array argument is registered with
-// noconvert(), which tells pybind11 (the C++/Python binding library) to
-// accept only C-contiguous float64 (cov_array) or int32 (cov_int_array)
-// arrays and never make a converted copy. Each output is a new cov_array
-// allocated in its binding and owned by Python once returned.
+// a copy, and never writes to it.
+//
+// Every array argument is registered with noconvert(), which tells
+// pybind11 (the C++/Python binding library) to accept only C-contiguous
+// float64 (cov_array) or int32 (cov_int_array) arrays and never make a
+// converted copy.
+//
+// Each output is a cov_array allocated in its binding and owned by Python
+// once returned.
 //
 // Units are the core ones: distances in c/H0, wavenumbers in (c/H0)^-1,
 // power in (c/H0)^3, angles in radians and areas in steradians.
@@ -85,9 +89,13 @@ void matrix_cov(const cov_array& values, const char* name)
 
 // Collect the address of each row of a C-contiguous 2D array for C
 // routines that take row pointers (const double* const*). The first
-// const protects each value; the second protects each row address. The
-// vector owns only the addresses; values stay in NumPy, which outlives
-// the synchronous C call. output_rows_cov does the same for an output.
+// const protects each value; the second protects each row address.
+//
+// std::vector is a heap array that frees itself when its owner leaves
+// scope. Here it owns only the addresses; values stay in NumPy, which
+// outlives the synchronous C call.
+//
+// output_rows_cov does the same for an output.
 std::vector<const double*> input_rows_cov(const cov_array& values)
 {
   std::vector<const double*> rows(values.shape(0));
@@ -185,11 +193,14 @@ static cov_array covariance_integration_rule(
 // For Gaussian covariance the nodes are multipoles. For the super-sample
 // covariance (SSC) of densities they can instead be radial shells; using
 // the same responses on both sides and positive weights then preserves a
-// nonnegative variance. The caller can request a rectangular matrix
-// subblock without changing the summation order.
+// nonnegative variance.
+//
+// The caller can request a rectangular matrix subblock without changing
+// the summation order.
 //
 // Arrays: left[nleft,nnode], right[nright,nnode] and weight[nnode] in,
 // output[nleft,nright] out, in the product of the three inputs' units.
+//
 // Validation: both matrices and the weights are finite and nonempty, and
 // share the node count.
 //
@@ -289,13 +300,14 @@ static cov_array covariance_gaussian_wick(
 //
 // Probes 0..3 are xi+ and xi- (shear-shear), gamma_t (galaxy-shear) and
 // w (galaxy-galaxy). Each row already holds the (2 ell+1)/(4 pi) factor
-// and the area average over its bin. The output [4,nbin,ell_max+1] is
-// dimensionless and covers ell = 0..ell_max; spin rows are zero below
-// ell = 2.
+// and the area average over its bin.
+//
+// The output [4,nbin,ell_max+1] is dimensionless and covers
+// ell = 0..ell_max; spin rows are zero below ell = 2.
 //
 // The shear rows act on unit-normalized observed-shear spectra;
-// gaussian_cov.c gives the factor that converts each source leg of a
-// core-convention spectrum.
+// covariances/gaussian_cov.c gives the factor that converts each source
+// leg of a core-convention spectrum.
 //
 // All four estimator operators are built together. The flattened C row
 // order is probe*nbin+bin; the return reshapes it without copying the
@@ -422,6 +434,9 @@ static double covariance_noise_pair(
       "covariance_noise_pair");
     exit(1);
   }
+
+  // Catalog IDs only test equality (the delta factors above), so any
+  // nonnegative label works; noise powers are variances.
   for (int index=0; index<4; index++) {
     if (fields.data()[index] < 0) {
       critical("{}: catalog indices must be nonnegative",
@@ -434,6 +449,7 @@ static double covariance_noise_pair(
     critical("{}: noise powers must be nonnegative", "covariance_noise_pair");
     exit(1);
   }
+
   return gaussian_noise_pair_cov((probe_cov) probe_left,
       (probe_cov) probe_right, fields.data(), noise_ab.data(), pair_area_sr2);
 }
@@ -456,6 +472,8 @@ void raw_mask_cov(const cov_array& mask, const double area)
       exit(1);
     }
   }
+
+  // Relative tolerance 1e-8 on the raw monopole C0.
   const double monopole = area*area/(4.0*M_PI);
   if (std::fabs(mask.data()[0]/monopole-1.0) > 1.e-8) {
     critical("{}: raw mask C0 must equal area_sr^2/(4*pi)",
@@ -552,7 +570,10 @@ void bind_production_gaussian_cov(py::module_& module)
 // Every array argument below is registered with noconvert(): pybind11
 // accepts only C-contiguous float64 (cov_array) or int32
 // (cov_int_array) arrays, and the C assemblers read the caller's memory
-// directly. Each returned matrix is a new NumPy array owned by Python.
+// directly.
+//
+// Each returned matrix is a NumPy array allocated here and owned by
+// Python.
 
 // ---------------------------------------------------------------------------
 // Assemble a Gaussian matrix from supplied field spectra and bin operators.
@@ -569,25 +590,25 @@ void bind_production_gaussian_cov(py::module_& module)
 // keeps signal and mixed noise, while the exact pair-area expression adds
 // pure noise. Fourier bandpowers instead retain noise in the harmonic sum.
 //
-// The existing C primitives perform both calculations, including their
-// SIMD contractions (SIMDe, a portable library of vector instructions
-// that apply one operation to several numbers at once). The shared C
-// assembler distributes observable blocks across OpenMP workers; each
-// worker retains the same ordered ell sums.
+// The C primitives perform both calculations, including their SIMD
+// contractions (SIMDe, a portable library of vector instructions that
+// apply one operation to several numbers at once).
+//
+// The shared C assembler distributes observable blocks across OpenMP
+// workers; each worker retains the same ordered ell sums.
 //
 // This boundary validates the inputs once and transposes the spectra once
 // into contiguous field-pair rows. gaussian_matrix_cov then allocates its
-// scratch once per worker. NumPy owns the returned matrix, so later calls
-// or cosmology changes cannot alter it. No cosmology or likelihood state
-// is read or changed in this calculation.
+// scratch once per worker.
+//
+// NumPy owns the returned matrix, so later calls or cosmology changes
+// cannot alter it. No cosmology or likelihood state is read or changed in
+// this calculation.
 //
 // ARRAYS CROSSING THE BOUNDARY
-//   spectra[nell,nfield,nfield]  signal C_AB at ell_min..ell_min+nell-1;
-//                                real space wants shear legs in the
-//                                observed-shear convention, while the
-//                                Fourier binding averages the
-//                                core-convention C_ell of the measured
-//                                bandpowers; dimensionless
+//   spectra[nell,nfield,nfield]  dimensionless signal C_AB at
+//                                ell_min..ell_min+nell-1, shear
+//                                convention below
 //   noise[nfield]                white noise 1/n or sigma_component^2/n,
 //                                n per steradian; nonnegative
 //   rows[nobs,3] or [nobs,2]     int32 (probe,A,B) in real space, (A,B)
@@ -599,10 +620,17 @@ void bind_production_gaussian_cov(py::module_& module)
 //   b_spectra                    empty, or [nell,nfield,nfield] BB
 //                                signal (real space only)
 //   output[nobs*nbin,nobs*nbin]  owned matrix, bin inside observable
+//
+// Shear convention of spectra: real space wants the shear legs in the
+// observed-shear convention, while the Fourier binding averages the
+// core-convention C_ell of the measured bandpowers.
+//
 // Validation: ranks and shapes, finite values, ell_min >= 0 (>= 2 in real
 // space), 0 < area_sr <= 4 pi, nonnegative noise, probe IDs in 0..3,
-// field IDs below nfield and positive pair areas. No lazy core table is
-// read, so no warm-up is needed; the conversion calls no BLAS routine.
+// field IDs below nfield and positive pair areas.
+//
+// No lazy core table is read, so no warm-up is needed; the conversion
+// calls no BLAS routine.
 // ---------------------------------------------------------------------------
 
 static cov_array gaussian_matrix_cpp(
@@ -632,6 +660,8 @@ static cov_array gaussian_matrix_cpp(
       "noise[field] and observable rows", "gaussian_matrix_cpp");
     exit(1);
   }
+
+  // The area sets fsky = area_sr/(4 pi), which must lie in (0,1].
   if (ell_min < 0
       || !std::isfinite(area_sr)
       || area_sr <= 0.0
@@ -639,6 +669,9 @@ static cov_array gaussian_matrix_cpp(
     critical("{}: need ell_min>=0 and 0<area_sr<=4*pi", "gaussian_matrix_cpp");
     exit(1);
   }
+
+  // Real space has one operator role per probe and one pair area per bin
+  // for its pure-noise term; Fourier has a single band-weight role.
   if (realspace) {
     if (operators.ndim() != 3
         || operators.shape(0) != 4
@@ -668,8 +701,11 @@ static cov_array gaussian_matrix_cpp(
 
   // These four numeric arrays enter arithmetic directly. Reject NaN/Inf
   // here, before a C primitive runs (critical + exit, like the other
-  // value checks). The outer loop visits each array once; the inner loop
-  // scans its flat C-order storage.
+  // value checks).
+  //
+  // The outer loop, a C++ range-for over a brace list of the four array
+  // addresses, visits each array once; the inner loop scans its flat
+  // C-order storage.
   for (const auto* array : {&spectra, &noise, &operators, &pair_area}) {
     for (py::ssize_t index=0; index<array->size(); index++) {
       if (!std::isfinite(array->data()[index])) {
@@ -707,6 +743,8 @@ static cov_array gaussian_matrix_cpp(
       }
     }
   }
+
+  // The pure-noise term divides by each ordered-pair area.
   if (realspace) {
     for (int bin=0; bin<nbin; bin++) {
       if (pair_area.data()[bin] <= 0.0) {
@@ -741,9 +779,10 @@ static cov_array gaussian_matrix_cpp(
   //
   // The transposed copies are temporary vectors owned by this call. Row
   // A*nfield+B of power holds C_AB(ell) for every ell (B modes likewise),
-  // so it starts nell*(A*nfield+B) elements into the vector. Casting the
-  // first index to size_t widens that offset arithmetic before the
-  // products are formed.
+  // so it starts nell*(A*nfield+B) elements into the vector.
+  //
+  // Casting the first index to size_t widens that offset arithmetic
+  // before the products are formed, so they cannot overflow int.
   std::vector<double> power((size_t) nfield*nfield*nell);
   std::vector<double> b_power;
   std::vector<const double*> b_rows;
@@ -789,10 +828,14 @@ static cov_array gaussian_matrix_cpp(
     layout[3*row+1] = rows.at(row, offset);
     layout[3*row+2] = rows.at(row, offset+1);
   }
+
+  // C writes the matrix through one pointer per output row.
   for (int row=0; row<ndata; row++) {
     output_rows[row] = output.mutable_data(row, 0);
   }
 
+  // One call projects every observable block, adds real-space pure noise
+  // and writes both triangles of output.
   gaussian_matrix_cov(nell, nfield, nobs, nbin, layout.data(),
       power_rows.data(), b_rows.empty() ? nullptr : b_rows.data(),
       noise.data(), kernel_rows.data(), ell_min,

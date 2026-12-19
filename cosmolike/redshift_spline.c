@@ -8,7 +8,7 @@
 //     -> redshift.shear_zdist_table / clustering_zdist_table histograms
 //     -> per-bin normalized splines (nz_source_photoz, nz_lens_photoz)
 //     -> uniform fine grids (hot-path direct-index evaluation)
-//     -> kernels g_tomo / g2_tomo / g_lens / g_cmb
+//     -> kernels g_tomo / g2_tomo / g_lens
 //     -> Limber projections in cosmo2D.c
 //
 // The file also owns the tomographic pair bookkeeping (Z1/Z2/N_shear,
@@ -28,14 +28,17 @@
 //
 // Caching idiom of the functions here whose tables follow changing inputs:
 // each global (cosmology, redshift, nuisance, tomo, Ntable) carries a
-// random_* stamp that changes whenever its contents do; a table stores
-// the stamps it was built with and rebuilds when fdiff2 sees a
-// mismatch. Static tables start from a sentinel no valid entry can
-// equal (-42 in the int maps, NULL pointers, zeroed stamps kept
-// nonzero by construction), so the first call always builds. Rebuilds
-// are not thread-safe: the first call after any stamp change must
-// happen outside OpenMP regions, which is why builders warm the caches
-// single-threaded, e.g. "(void) nz_source_photoz(0., 0)".
+// random_* stamp that changes whenever its contents do. A table stores
+// the stamps it was built with and rebuilds when fdiff2 sees a mismatch.
+//
+// Static tables start from a sentinel no valid entry can equal (-42 in
+// the int maps, NULL pointers, zeroed stamps kept nonzero by
+// construction), so the first call always builds.
+//
+// Rebuilds are not thread-safe: the first call after any stamp change
+// must happen outside OpenMP regions, which is why builders warm the
+// caches single-threaded, e.g. "(void) nz_source_photoz(0., 0)".
+//
 // The exceptions carry no stamp: the pair maps Z1/Z2/N_shear and
 // ZCL1/ZCL2/N_CL depend only on the bin counts and rebuild when their
 // bin count changes; the reference distances of test_kmax are built
@@ -63,9 +66,7 @@
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 // integration boundary routines
-// -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 
@@ -80,9 +81,10 @@
 //
 // The lensing efficiencies and the general source bounds use
 // a = 1/(1 + zmax). Starting at 1/(1 + zmax_all) silently drops that
-// mass (for the DES Y6 source n(z), which reaches z = 3, a shift of
-// +0.034 drops 0.17% of bin 0 and lowers g(a) by 3% at z = 0.6 and 16%
-// at z = 2). With every dz_j <= 0, zmax = zmax_all exactly.
+// mass: for a source n(z) that reaches z = 3, a shift of +0.034 drops
+// 0.17% of bin 0 and lowers g(a) by 3% at z = 0.6 and 16% at z = 2.
+//
+// With every dz_j <= 0, zmax = zmax_all exactly.
 //
 // Returns:
 //   the upper edge of the shifted source support, in redshift.
@@ -101,11 +103,28 @@ double zmax_source_photoz(void)
 static double source_spline_end;
 static double source_tail_end[MAX_SIZE_ARRAYS];
 
-// Last resolved interval of a normalized source spline. A zero at a knot
-// alone does not rule out a lobe between knots. On each interval the cubic
-// is a linear interpolation plus terms (t^3 - t) c dz^2 / 3 at t and
-// 1 - t, with c = half the second derivative and 0 <= t <= 1. Bound both
-// terms in absolute value. Only skip intervals below roundoff at the peak.
+// ---------------------------------------------------------------------------
+// Last resolved interval of a normalized source spline on its uniform grid.
+//
+// A zero at a knot alone does not rule out a lobe between knots. On each
+// interval the cubic is a linear interpolation plus terms
+// (t^3 - t) c dz^2 / 3 at t and 1 - t, with c = half the second
+// derivative and 0 <= t <= 1.
+//
+// The scan bounds both terms in absolute value and walks down from the
+// last interval. It skips only intervals whose bound is below roundoff
+// (DBL_EPSILON) of the spline's peak.
+//
+// Parameters:
+//   y  - spline values at the n uniform nodes
+//   c  - half the second derivative at the nodes (spline_coeffs_uniform)
+//   n  - number of nodes
+//   dz - node spacing in redshift
+//
+// Returns:
+//   the index k of the last interval [k-1, k] whose bound is resolved;
+//   0 when no interval is.
+// ---------------------------------------------------------------------------
 static int last_source_interval(const double* y, const double* c,
                                 const int n, const double dz)
 {
@@ -123,11 +142,25 @@ static int last_source_interval(const double* y, const double* c,
   return 0;
 }
 
+// ---------------------------------------------------------------------------
+// Upper redshift of the shear-shear Limber quadrature.
+//
 // A nonzero final sample jumps to zero at the shifted spline endpoint.
 // Put that jump at the end of the shear quadrature, where Gauss-Legendre
-// nodes cluster. Use the latest such edge and keep the full range if
-// another bin has a resolved tail beyond it. Photo-z shifts can change
-// without rebuilding the splines, so apply them on every call.
+// nodes cluster. Use the latest such edge, and keep the full range if
+// another bin has a resolved tail beyond it.
+//
+// Photo-z shifts can change without rebuilding the splines, so they are
+// applied on every call. The Akima reconstruction and an empty source
+// sample keep the full range, zmax_source_photoz().
+//
+// Thread safety: the call nz_source_photoz(0., 0) can rebuild the static
+// source splines. The first call after a change of the source n(z) or
+// its settings must therefore happen outside OpenMP regions.
+//
+// Returns:
+//   the upper edge of the shear-shear quadrature, in redshift.
+// ---------------------------------------------------------------------------
 double zmax_ss_limber(void)
 {
   const double full = zmax_source_photoz();
@@ -304,10 +337,11 @@ double amin_lens(int ni)
 //
 // with sigma_ni = nuisance.photoz[1][1][ni] and dz_ni =
 // nuisance.photoz[1][0][ni]; as in amin_lens, one |dz_ni| of padding
-// covers either sign of the shift and the second is margin. When
-// magnification bias is active for the bin (gbmag(0, ni) != 0), the
-// kernel W_mag has support well in front of the lens galaxies, and
-// the bound widens to the source-sample value
+// covers either sign of the shift and the second is margin.
+//
+// When magnification bias is active for the bin (gbmag(0, ni) != 0), the
+// kernel W_mag has support well in front of the lens galaxies, and the
+// bound widens to the source-sample value
 // 1 / (1 + max(shear_zdist_zall[RANGE_MIN], 0.001)) (same as amax_source).
 //
 // Parameters:
@@ -336,7 +370,6 @@ double amax_lens(int ni)
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Linear-regime scale cut for galaxy clustering.
@@ -351,12 +384,13 @@ double amax_lens(int ni)
 // the midpoint of the bin's tabulated n(z) range,
 // z = (zdist_zmin[ni] + zdist_zmax[ni]) / 2.
 //
-// Two different criteria are called scale cuts in this code base: this
-// transverse test of one Limber wavenumber per (l, bin) against a fixed
-// comoving scale, and the selection machinery of cosmo2D_scuts.c (the
-// response-function cuts and the UV-fraction split of P(k) at
-// kmax/D(z), with D the linear growth factor). They are independent;
-// neither implies the other.
+// Two different criteria are called scale cuts in this code base:
+//   - this transverse test of one Limber wavenumber per (l, bin) against
+//     a fixed comoving scale;
+//   - the selection machinery of cosmo2D_scuts.c (the response-function
+//     cuts and the UV-fraction split of P(k) at kmax/D(z), with D the
+//     linear growth factor).
+// They are independent; neither implies the other.
 //
 // Cache invalidation:
 // chiref is built on the first call (sentinel
@@ -399,7 +433,6 @@ int test_kmax(double l, int ni)
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // GGL pair admission test: is (lens bin ni, source bin nj) a usable
@@ -434,10 +467,14 @@ int test_zoverlap(int ni, int nj)
     log_fatal("invalid bin input (ni, nj) = (%d, %d)", ni, nj);
     exit(1);
   }
+
+  // With an exclusion list, read the static map N[lens][source]; without
+  // one, every pair is admitted.
   if (tomo.ggl_exclude != NULL) {
     static int N[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS] = {{-42}};
     static uint64_t cache = 0; // tomo.random_ggl the map was built with
     if (N[0][0] < -1 || fdiff2(cache, tomo.random_ggl)) {
+      // rebuild: admit every pair, then clear the listed ones
       cache = tomo.random_ggl;
       for (int i=0; i<redshift.clustering_nbin; i++) {
         for (int j=0; j<redshift.shear_nbin; j++) {
@@ -454,6 +491,7 @@ int test_zoverlap(int ni, int nj)
         }
       } 
     }
+
     return  N[ni][nj];
   }
   else {
@@ -461,7 +499,6 @@ int test_zoverlap(int ni, int nj)
   }
 }
 
-// -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 
@@ -477,6 +514,15 @@ int test_zoverlap(int ni, int nj)
 //   shear-shear / clustering, unordered pairs with z1 <= z2:
 //     n -> (Z1(n), Z2(n))          (i, j) -> N_shear(i, j)
 //     n -> (ZCL1(n), ZCL2(n))      (i, j) -> N_CL(i, j)
+//
+// The clustering maps cover all nbin (nbin + 1)/2 pairs of the lens bins,
+// but the data vector holds only the autos: init_ntomo_powerspectra sets
+// tomo.clustering_Npowerspectra = clustering_nbin, and gg row n is the
+// pair (n, n).
+//
+// ZCL1/ZCL2 check n against that count, so they accept only n <
+// clustering_nbin, which maps to (0, n), not to (n, n). Outside this file
+// only the warm-up in init_ntomo_powerspectra calls them.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -577,11 +623,12 @@ int ZS(int nj)
 // (lens outer, source inner) and excluded pairs store -1.
 //
 // Cache invalidation:
-// static map stamped with tomo.random_ggl. The
-// rebuild guard is N[0][0] < -1, so the static-initializer sentinel (-42)
-// triggers the first build and a changed stamp triggers later ones; an
-// excluded pair (0, 0) stores -1, which does not satisfy the guard, so it
-// does not force a rebuild.
+// static map stamped with tomo.random_ggl. The rebuild guard is
+// N[0][0] < -1, so the static-initializer sentinel (-42) triggers the
+// first build and a changed stamp triggers later ones.
+//
+// An excluded pair (0, 0) stores -1, which does not satisfy the guard, so
+// it does not force a rebuild.
 //
 // Warmed single-threaded by init_ntomo_powerspectra; the first call
 // after a key change must happen outside OpenMP regions.
@@ -599,6 +646,7 @@ int N_ggl(int ni, int nj)
   static int N[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS] = {{-42}};
   static uint64_t cache = 0; // tomo.random_ggl the map was built with
   if (N[0][0] < -1 || fdiff2(cache, tomo.random_ggl)) {
+    // rebuild: number the admitted pairs row by row; excluded pairs get -1
     cache = tomo.random_ggl;
     int n = 0;
     for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -613,6 +661,7 @@ int N_ggl(int ni, int nj)
       }
     }
   }
+
   if (ni < 0 || ni > redshift.clustering_nbin - 1 || 
       nj < 0 || nj > redshift.shear_nbin - 1)
   {
@@ -762,8 +811,11 @@ int N_shear(int ni, int nj)
 // First lens bin of the ni-th clustering bin pair.
 //
 // Clustering pairs (zcl1, zcl2) with zcl1 <= zcl2 are numbered in
-// row-major order, as in Z1; returns zcl1 of pair ni. The bound check
-// uses tomo.clustering_Npowerspectra.
+// row-major order, as in Z1; returns zcl1 of pair ni.
+//
+// The bound check uses tomo.clustering_Npowerspectra = clustering_nbin,
+// the count of the auto spectra, while the map covers every pair: the
+// accepted ni address the pairs (0, ni) (see the pair bookkeeping note).
 //
 // Cache invalidation:
 // built on the first call (sentinel N[0] = -42) and rebuilt when
@@ -808,7 +860,7 @@ int ZCL1(int ni)
 // Second lens bin of the nj-th clustering bin pair.
 //
 // Same zcl1 <= zcl2 row-major pair layout as ZCL1; returns zcl2 of pair
-// nj. The bound check uses tomo.clustering_Npowerspectra.
+// nj. The bound check uses tomo.clustering_Npowerspectra, as in ZCL1.
 //
 // Cache invalidation:
 // built on the first call (sentinel N[0] = -42) and rebuilt when
@@ -897,9 +949,7 @@ int N_CL(int ni, int nj)
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 // Shear routines for redshift distributions
-// -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 
@@ -973,11 +1023,13 @@ double zdistr_histo_n(double z, const int ni)
 // 1. FIXED HISTOGRAM PREPARATION:
 //   Replace the input by preparation_factor * nzbins equal-width cells.
 //   The user chooses three, five or seven, independently of accuracy.
+//
 //   For uniform input, each bin becomes that many equal-density cells;
 //   all three odd factors retain an output centre at the original bin centre.
-//   For irregular input, a new cell may overlap several old bins: add their
-//   overlap probabilities and divide by the new cell width. Normalize these
-//   densities by the input histogram's total probability.
+//
+//   For irregular input, a prepared cell may overlap several input bins:
+//   add their overlap probabilities and divide by the prepared cell width.
+//   Normalize these densities by the input histogram's total probability.
 //
 //   Increasing the first factor narrows transitions between bins and
 //   changes the reconstructed n(z). It does not refine the same smooth model.
@@ -991,6 +1043,7 @@ double zdistr_histo_n(double z, const int ni)
 //   Split each polynomial into smaller intervals for the final table.
 //   This stores the same curve: there is no second spline fit. The number
 //   of subdivisions is ceil(max(4, nz_fine_sampling_factor) / prep_factor).
+//
 //   At the default lookup density, 3x preparation gets 2x subdivision;
 //   5x and 7x need none. Every curve stays fixed under refinement.
 //   Uniform spacing locates the required interval without a binary search.
@@ -999,6 +1052,7 @@ double zdistr_histo_n(double z, const int ni)
 //   For uniform input, repeated densities per bin and the endpoint
 //   padding preserve total probability to rounding. Smoothing transfers
 //   probability between neighbouring bins, so individual bin areas change.
+//
 //   For irregular input, the overlap step preserves the total, but the
 //   Akima fit need not. General Akima curves can also dip below zero.
 //   This reader applies no extra normalization, clipping or area correction.
@@ -1007,6 +1061,7 @@ double zdistr_histo_n(double z, const int ni)
 //   Rebuild when the histogram, edge convention, preparation factor or final
 //   grid factor changes. Both grid sizes are checked before reusing storage.
 //   Reuse allocated storage whenever its dimensions still match.
+//
 //   photoz_interpolation_type has no effect: this reader always uses Akima.
 //   Cosmology does not enter this reconstruction. Photo-z shifts and lens
 //   stretch change the query coordinates, without rebuilding the table.
@@ -1086,12 +1141,13 @@ static double nz_histogram_akima(
 
     // Preparation storage depends on the number of tomographic bins
     // and prepared redshift cells. Replace it only if those sizes change;
-    // new density values with the same sizes reuse the existing storage.
-    // Refining the final lookup grid does not enlarge this first stage.
+    // changed density values with the same sizes reuse the existing
+    // storage. Refining the final lookup grid does not enlarge this first
+    // stage.
     if (NULL == t->prepared ||
         t->ntomo_cache != ntomo ||
         t->nprep_cache != nprep) {
-      // These arrays have the old dimensions. Release them before
+      // These arrays have the previous dimensions. Release them before
       // allocating the preparation rows and sample positions below.
       if (NULL != t->prepared) {
         free(t->prepared);
@@ -1102,8 +1158,9 @@ static double nz_histogram_akima(
       }
 
       // Each pointer owns a GSL spline with its own internal storage.
-      // Free those objects using the old bin count, then free the pointer
-      // array itself. Freeing only that array would leak the GSL storage.
+      // Free those objects using the previous bin count, then free the
+      // pointer array itself. Freeing only that array would leak the GSL
+      // storage.
       if (NULL != t->splines) {
         for (int i = 0; i < t->ntomo_cache; i++) {
           gsl_spline_free(t->splines[i]);
@@ -1204,9 +1261,11 @@ static double nz_histogram_akima(
     //                / (dx * input_total_area).
     //
     // Multiplication by dx recovers the probability assigned to J. Since
-    // the new cells cover the old ones without gaps, summing those masses
-    // preserves the total. For uniform input this just repeats each bin's
-    // density; an edge inside a new cell instead contributes a weighted mix.
+    // the prepared cells cover the input bins without gaps, summing those
+    // masses preserves the total.
+    //
+    // For uniform input this just repeats each bin's density; an input
+    // edge inside a prepared cell instead contributes a weighted mix.
     histogram_upsample_uniform(
         t->edges, histogram, ntomo, nzbins, nprep, t->prepared);
 
@@ -1266,6 +1325,7 @@ static double nz_histogram_akima(
 
       // Akima interpolates only between its first and last sample.
       // The samples sit at cell centres, half a cell inside either edge.
+      //
       // Add a sample half a cell outside each edge, repeating the nearest
       // cell's density. Both histogram edges then lie inside the fitted
       // range, so their remaining half-cells can be evaluated normally.
@@ -1283,6 +1343,7 @@ static double nz_histogram_akima(
       // Fit once, then store the same polynomial on smaller intervals.
       // For example, if one Akima piece is P(u) = a + b*u + c*u^2 + d*u^3,
       // a subinterval starting at u0 with width h stores P(u0 + h*t).
+      //
       // Expanding this expression changes coefficients, not the curve.
       // Thus an accuracy boost refines lookup storage without moving the
       // histogram edge or applying a second smoothing operation.
@@ -1347,25 +1408,27 @@ static double nz_histogram_akima(
 // PHYSICS:
 //   Returns the redshift distribution of source (background) galaxies
 //   in tomographic bin nj, evaluated at redshift zz: an interpolated
-//   density reconstructed from the normalized histogram. The histogram
-//   is normalized before the fit; the reconstructed curve itself is not
-//   renormalized, so its area can differ slightly from 1 (see the
-//   numerical scheme below). This function is called inside the Limber
-//   projection integrals for every probe involving source galaxies
-//   (shear-shear, galaxy-shear, CMB lensing × shear), where it enters
-//   through the radial weight functions W_kappa, W_source, and g_tomo.
+//   density reconstructed from the normalized histogram.
+//
+//   The histogram is normalized before the fit; the reconstructed curve
+//   itself is not renormalized, so its area can differ slightly from 1
+//   (see the numerical scheme below).
+//
+//   The Limber projection integrals of every probe with source galaxies
+//   (shear-shear, galaxy-shear, CMB lensing x shear) call it through the
+//   radial weight functions W_kappa, W_source and g_tomo.
 //
 // PHOTO-Z MODEL:
 //   The raw histogram n_raw(z, i) from the survey (accessed via
 //   zdistr_histo_n) is normalized per bin:
-//     n_i(z) = n_raw(z, i) / ∫ n_raw(z', i) dz'
+//     n_i(z) = n_raw(z, i) / int n_raw(z', i) dz'
 //
 //   A combined distribution (stored in table[0]) sums over all bins
 //   weighted by their fractional contribution to the total sample.
 //
 //   At query time, a shift photo-z model is applied:
-//     z → z − Δz_i
-//   where Δz_i = nuisance.photoz[0][0][nj] is the per-bin shift.
+//     z -> z - dz_i
+//   where dz_i = nuisance.photoz[0][0][nj] is the per-bin shift.
 //   Unlike nz_lens_photoz, there is no stretch factor, only a shift.
 //
 // RECONSTRUCTION CHOICE:
@@ -1404,19 +1467,21 @@ static double nz_histogram_akima(
 //   Recomputes when redshift.random_shear changes, which tracks:
 //     - source n(z) histogram values
 //     - number of bins, redshift range, bin edges
+//
 //   Also recomputes when Ntable.photoz_interpolation_type or
 //   Ntable.photoz_zmid_convention change, via the packed settings key
-//   described above the rebuild condition, and when
-//   Ntable.nz_fine_sampling_factor changes (init_accuracy_boost scales
-//   it; without this key a boost set after the n(z) is loaded would
-//   keep the fine grid of the old factor).
+//   described above the rebuild condition.
+//
+//   It recomputes, too, when Ntable.nz_fine_sampling_factor changes:
+//   init_accuracy_boost scales it, and without this key a boost set after
+//   the n(z) is loaded would keep the fine grid of the previous factor.
 //
 // Parameters:
-//   zz — redshift at which to evaluate (before photo-z shift)
-//   nj — source tomographic bin index (0 .. shear_nbin − 1)
+//   zz - redshift at which to evaluate (before photo-z shift)
+//   nj - source tomographic bin index (0 .. shear_nbin - 1)
 //
 // Returns:
-//   n(z − Δz_nj, nj), the interpolated distribution at the shifted
+//   n(z - dz_nj, nj), the interpolated distribution at the shifted
 //   redshift (normalized-histogram input; the reconstructed area is not
 //   renormalized). Returns 0 outside the tabulated range.
 // ---------------------------------------------------------------------------
@@ -1450,6 +1515,7 @@ double nz_source_photoz(double zz, const int nj)
   //   key = 1 + type + 8*convention.
   // Types 0..7 cannot overlap the convention's contribution. The added one
   // also distinguishes a valid key from the initially zero static cache.
+  //
   // The fine-grid factor has its own key; unrelated Ntable changes do not
   // require rebuilding n(z).
   if (NULL == table ||
@@ -1523,11 +1589,16 @@ double nz_source_photoz(double zz, const int nj)
     //
     // Reading the densities. Z_LOW calls zdistr_histo_n at the cell
     // center, which finds its cell as floor((z - z_0)/dz); the center sits
-    // half a cell from either edge, so rounding cannot move it. Under
-    // Z_MID the k-th sample sits exactly on node k, and the computed
+    // half a cell from either edge, so rounding cannot move it.
+    //
+    // Under Z_MID the k-th sample sits exactly on node k, and the computed
     // z_k = zmin + k dz can land a rounding error below that node, so
     // floor would return k - 1 and read the neighbouring sample. Z_MID
     // therefore takes column k of the stored row directly.
+    //
+    // Two passes: the per-bin integrals NORM[i] (one bin per thread, the
+    // reduction sums norm), then the normalized rows (one z node per
+    // thread, so each thread writes its own column of every row).
     double NORM[MAX_SIZE_ARRAYS];
     double norm = 0;
     #pragma omp parallel for reduction( + : norm )
@@ -1539,6 +1610,7 @@ double nz_source_photoz(double zz, const int nj)
                                      : zdistr_histo_n(z, i);
         NORM[i] += density * dz_histo;
       }
+
       if (!(NORM[i] > 0.0)) {
         log_fatal("zero/negative n(z) normalization for source bin %d", i);
         exit(1);
@@ -1574,6 +1646,7 @@ double nz_source_photoz(double zz, const int nj)
     // Fit the original density samples, sample that curve on a finer grid,
     // and fit a natural cubic to those fine samples. Unlike the Akima
     // branch, this one truly refits, so its accuracy depends on the grid.
+    //
     // The benefit is that every later query finds its interval directly:
     // dividing by a constant spacing replaces a binary search.
     // -----------------------------------------------------------------
@@ -1595,8 +1668,11 @@ double nz_source_photoz(double zz, const int nj)
 
     fine = (double***) malloc3d(2, ntomo + 1, nzbins_fine);
 
+    // One row (the combined n(z) or a bin) per thread; each row owns its
+    // GSL interpolant, so no thread touches another's workspace.
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < ntomo+1; i++) {
+      // fit the stage-1 interpolant through the samples of row i
       int status = gsl_interp_init(photoz_splines[i],
                                    table[ntomo+1],
                                    table[i],
@@ -1605,6 +1681,9 @@ double nz_source_photoz(double zz, const int nj)
         log_fatal(gsl_strerror(status));
         exit(1);
       }
+
+      // sample it on the uniform fine grid; the last node is zmax_fine
+      // itself, not a rounded sum
       for (int k = 0; k < nzbins_fine; k++) {
         const double z = (k < nzbins_fine - 1)
           ? zmin_fine + k * dz_fine : zmax_fine;
@@ -1617,6 +1696,9 @@ double nz_source_photoz(double zz, const int nj)
           exit(1);
         }
       }
+
+      // natural cubic coefficients of the fine samples, then the last
+      // resolved interval of each bin (used by zmax_ss_limber)
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
       if (i > 0) { // row 0 is the sum over bins
         const int last = last_source_interval(fine[0][i], fine[1][i],
@@ -1719,18 +1801,20 @@ double int_for_zmean_source(double z, void* params)
 //
 //   zmean_source(ni) = int_{zmin[ni]}^{zmax[ni]} z * n_i(z) dz
 //
-// over the bin's tabulated range, with n_i = nz_source_photoz.
+// over the bin's tabulated range, with n_i = nz_source_photoz. All bins
+// are tabulated at once with fixed-order Gauss-Legendre quadrature,
+// refined by |Ntable.high_def_integration|.
+//
 // The input histogram is normalized before smoothing; unlike zmean_all,
-// this function does not divide by the fitted curve's area. All bins
-// are tabulated at once with fixed-order
-// Gauss-Legendre quadrature, refined by |Ntable.high_def_integration|.
-// The source mean integrates z*n(z) directly; it is not the normalized
-// mean of the smoothed curve if that curve's total area differs from one.
+// this function does not divide by the fitted curve's area. The source
+// mean integrates z*n(z) directly; it is not the normalized mean of the
+// smoothed curve if that curve's total area differs from one.
 //
 // Cache invalidation:
-// the table rebuilds when Ntable.random or
-// redshift.random_shear change. nz_source_photoz is warmed
-// single-threaded before the parallel loop over bins.
+// the table rebuilds when Ntable.random or redshift.random_shear change.
+// nz_source_photoz is warmed single-threaded before the parallel loop
+// over bins.
+//
 // The source photo-z shifts enter through nz_source_photoz at the
 // rebuild; a later shift change does not rebuild the table.
 //
@@ -1795,6 +1879,7 @@ double zmean_source(int ni)
 // Lenses routines for redshift distributions
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
+
 // ---------------------------------------------------------------------------
 // Raw (unnormalized) histogram lookup for the lens galaxy redshift
 // distribution in tomography bin ni.
@@ -1863,37 +1948,41 @@ double pf_histo_n(double z, const int ni)
 // PHYSICS:
 //   Returns the redshift distribution of lens (foreground) galaxies in
 //   tomographic bin nj, evaluated at redshift zz: an interpolated
-//   density reconstructed from the normalized histogram. The histogram
-//   is normalized before the fit; the reconstructed curve itself is not
-//   renormalized, so its area can differ slightly from 1 (see the
-//   numerical scheme below). This function is called inside the Limber
-//   projection integrals for every probe involving lens galaxies
-//   (galaxy-galaxy lensing, galaxy clustering, galaxy–CMB lensing),
-//   where it enters through the radial weight functions W_gal and
-//   g_lens.
+//   density reconstructed from the normalized histogram.
+//
+//   The histogram is normalized before the fit; the reconstructed curve
+//   itself is not renormalized, so its area can differ slightly from 1
+//   (see the numerical scheme below).
+//
+//   The Limber projection integrals of every probe with lens galaxies
+//   (galaxy-galaxy lensing, galaxy clustering, galaxy-CMB lensing) call
+//   it through the radial weight functions W_gal and g_lens.
 //
 // PHOTO-Z MODEL:
 //   The raw histogram n_raw(z, i) from the survey (accessed via
 //   pf_histo_n) is normalized per bin:
-//     n_i(z) = n_raw(z, i) / ∫ n_raw(z', i) dz'
+//     n_i(z) = n_raw(z, i) / int n_raw(z', i) dz'
 //
 //   A combined distribution (stored in table[0]) sums over all bins
 //   weighted by their fractional contribution to the total sample.
 //
 //   At query time, a shift-and-stretch photo-z model is applied:
-//     z → (z − Δz_i − z̄_i) / σ_i + z̄_i
-//   where Δz_i = nuisance.photoz[1][0][nj] is the per-bin shift,
-//   σ_i = nuisance.photoz[1][1][nj] is the per-bin stretch, and
-//   z̄_i = redshift.clustering_zdist_z[ZDIST_MEAN][nj] is the fiducial mean
-//   redshift (the value zmean returns).
-//   The returned value is divided by σ_i, the Jacobian of the stretch:
-//   the change of variable preserves the area of the reconstructed
-//   curve over its full transformed support. It does not repair the
-//   interpolation-area changes noted above. The stretch σ_i is a
-//   dimensionless photo-z nuisance; it is not a physical velocity
-//   dispersion σ_v in km/s, which a likelihood may apply by convolving
-//   the input histogram before it is loaded here. The same Greek letter
-//   does not imply the same operation or unit.
+//     z -> (z - dz_i - zmean_i) / sigma_i + zmean_i
+//   where
+//     - dz_i = nuisance.photoz[1][0][nj] is the per-bin shift;
+//     - sigma_i = nuisance.photoz[1][1][nj] is the per-bin stretch;
+//     - zmean_i = redshift.clustering_zdist_z[ZDIST_MEAN][nj] is the
+//       fiducial mean redshift (the value zmean returns).
+//
+//   The returned value is divided by sigma_i, the Jacobian of the
+//   stretch: the change of variable preserves the area of the
+//   reconstructed curve over its full transformed support. It does not
+//   repair the interpolation-area changes noted above.
+//
+//   The stretch sigma_i is a dimensionless photo-z nuisance. It is not a
+//   physical velocity dispersion sigma_v in km/s, which a likelihood may
+//   apply by convolving the input histogram before it is loaded here.
+//   The same Greek letter does not imply the same operation or unit.
 //
 // RECONSTRUCTION CHOICE:
 //   photoz_histogram_akima = 0 follows the midpoint path described below.
@@ -1931,17 +2020,18 @@ double pf_histo_n(double z, const int ni)
 //   Recomputes when redshift.random_clustering changes, which tracks:
 //     - lens n(z) histogram values
 //     - number of bins, redshift range, bin edges
+//
 //   Also recomputes when Ntable.photoz_interpolation_type or
 //   Ntable.photoz_zmid_convention change, via the packed settings key
 //   described above the rebuild condition, and when
 //   Ntable.nz_fine_sampling_factor changes (as in nz_source_photoz).
 //
 // Parameters:
-//   zz — redshift at which to evaluate (before photo-z transformation)
-//   nj — lens tomographic bin index (0 .. clustering_nbin − 1)
+//   zz - redshift at which to evaluate (before photo-z transformation)
+//   nj - lens tomographic bin index (0 .. clustering_nbin - 1)
 //
 // Returns:
-//   n(z_transformed, nj) / σ_nj, the stretch-corrected interpolated
+//   n(z_transformed, nj) / sigma_nj, the stretch-corrected interpolated
 //   distribution (normalized-histogram input; the reconstructed area is
 //   not renormalized). Returns 0 outside the tabulated range.
 // ---------------------------------------------------------------------------
@@ -1975,6 +2065,7 @@ double nz_lens_photoz(double zz, int nj)
   //   key = 1 + type + 8*convention.
   // Types 0..7 cannot overlap the convention's contribution. The added one
   // also distinguishes a valid key from the initially zero static cache.
+  //
   // The fine-grid factor has its own key; unrelated Ntable changes do not
   // require rebuilding n(z).
   if (NULL == table ||
@@ -2109,6 +2200,7 @@ double nz_lens_photoz(double zz, int nj)
     // Fit the original density samples, sample that curve on a finer grid,
     // and fit a natural cubic to those fine samples. Unlike the Akima
     // branch, this one truly refits, so its accuracy depends on the grid.
+    //
     // The benefit is that every later query finds its interval directly:
     // dividing by a constant spacing replaces a binary search.
     // -----------------------------------------------------------------
@@ -2133,8 +2225,9 @@ double nz_lens_photoz(double zz, int nj)
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < ntomo+1; i++) {
       for (int k = 0; k < nzbins_fine; k++) {
+        // clamp the last point to the exact endpoint
         const double z = (k < nzbins_fine - 1)
-          ? zmin_fine + k * dz_fine : zmax_fine; // clamp last point to exact endpoint
+          ? zmin_fine + k * dz_fine : zmax_fine;
         int status = gsl_interp_eval_e(photoz_splines[i],
                           table[ntomo+1], table[i],
                           z, NULL, &fine[0][i][k]);
@@ -2276,11 +2369,15 @@ double norm_for_zmean(double z, void* params)
 //   out[i] = int z * n_i(z) dz / int n_i(z) dz
 //
 // over the bin's tabulated range [zdist_zmin[i], zdist_zmax[i]], with
-// n_i = nz_lens_photoz. Unlike zmean_source, this divides by the norm:
-// the 1/sigma of nz_lens_photoz preserves the curve's total area during
-// a stretch. A shift or stretch can move part of n_i outside the bin's
-// tabulated range, and the division makes the result the mean of n_i
-// over that range. The fixed Gauss-Legendre rule is refined by
+// n_i = nz_lens_photoz.
+//
+// Unlike zmean_source, this divides by the norm: the 1/sigma of
+// nz_lens_photoz preserves the curve's total area during a stretch. A
+// shift or stretch can move part of n_i outside the bin's tabulated
+// range, and the division makes the result the mean of n_i over that
+// range.
+//
+// The fixed Gauss-Legendre rule is refined by
 // |Ntable.high_def_integration|, independently of the n(z) reconstruction.
 //
 // No cache: set_lens_sample calls it once per n(z) load, with the lens
@@ -2335,13 +2432,17 @@ void zmean_all(double* out)
 // by set_lens_sample (zmean_all) and stored in
 // redshift.clustering_zdist_z[ZDIST_MEAN].
 //
-// Its users treat it as a fixed reference redshift of the bin: the pivot
-// of the separable linear term of the non-Limber w_gg (cosmo2D.c), the
-// pivot of the evolving linear bias (bias.c), the lens redshift of the
-// point-mass term (generic_interface.cpp), the redshift of the HOD
-// (halo.c), and the center of the photo-z stretch (nz_lens_photoz). A
-// fixed value makes every one of them a function of the parameters only,
-// never of the order in which earlier calls moved the photo-z nuisance.
+// Its users treat it as a fixed reference redshift of the bin:
+//   - the pivot of the separable linear term of the non-Limber w_gg
+//     (cosmo2D.c);
+//   - the pivot of the evolving linear bias (bias.c);
+//   - the lens redshift of the point-mass term (generic_interface.cpp);
+//   - the redshift of the HOD (halo_model/halo.c);
+//   - the center of the photo-z stretch (nz_lens_photoz).
+//
+// A fixed value makes every one of them a function of the parameters
+// only, never of the order in which earlier calls moved the photo-z
+// nuisance.
 //
 // Parameters:
 //   ni - lens tomographic bin index (0 .. clustering_nbin-1)
@@ -2369,63 +2470,66 @@ double zmean(const int ni)
 // Lensing efficiency g(a) for source tomographic bin ni.
 //
 // PHYSICS:
-//   The lensing convergence kernel W_κ(a) for source bin j involves the
-//   cumulative lensing efficiency — the integrated geometric weight of all
-//   sources behind scale factor a. For a flat cosmology (f_K = χ) it
-//   reads:
+//   The lensing convergence kernel W_kappa(a) for source bin j involves
+//   the cumulative lensing efficiency: the integrated geometric weight of
+//   all sources behind scale factor a. For a flat cosmology (f_K = chi)
+//   it reads:
 //
-//     g(a) = ∫_{a_min}^{a} [n_j(z(a')) / a'^2]
-//                           × [1 − χ(a)/χ(a')]  da'
+//     g(a) = int_{a_min}^{a} [n_j(z(a')) / a'^2]
+//                           * [1 - chi(a)/chi(a')]  da'
 //
 //   where n_j = nz_source_photoz is the (normalized) source photometric
 //   redshift distribution for bin j and the 1/a'^2 Jacobian converts
-//   dz → da.  This is the same functional form as
-//   g_lens, but integrated against the source distribution rather than the
-//   lens distribution.  It enters the convergence kernel
-//   W_κ(a, j) = (3/2) Ω_m (χ(a)/a) g(a, j) (W_kappa in radial_weights.c,
-//   distances in c/H0), which enters every shear-related angular power
-//   spectrum (shear-shear, galaxy-shear, CMB lensing × shear).
+//   dz -> da. This is the same functional form as g_lens, but integrated
+//   against the source distribution rather than the lens distribution.
 //
-//   Splitting the geometric factor [1 − χ(a)/χ(a')] gives two cumulative
-//   integrals:
+//   It enters the convergence kernel W_kappa(a, j) = (3/2) Omega_m
+//   (chi(a)/a) g(a, j) (W_kappa in radial_weights.c, distances in c/H0),
+//   which enters every shear-related angular power spectrum (shear-shear,
+//   galaxy-shear, CMB lensing x shear).
 //
-//     P(a) = ∫_{a_min}^{a} n_j(z') / a'^2              da'
-//     Q(a) = ∫_{a_min}^{a} n_j(z') / [χ(a') · a'^2]    da'
+//   Splitting the geometric factor [1 - chi(a)/chi(a')] gives two
+//   cumulative integrals:
 //
-//   so that g(a) = P(a) − χ(a) · Q(a).
+//     P(a) = int_{a_min}^{a} n_j(z') / a'^2                da'
+//     Q(a) = int_{a_min}^{a} n_j(z') / [chi(a') * a'^2]    da'
+//
+//   so that g(a) = P(a) - chi(a) * Q(a).
 //
 // NUMERICAL SCHEME:
 //   Same fine/coarse two-grid scheme as g_lens:
 //
-//     Fine grid:   Na = x·(N_a − 1) + 1 points on [a_min, a_max]
+//     Fine grid:   Na = x*(N_a - 1) + 1 points on [a_min, a_max]
 //     Coarse grid: N_a points (every x-th fine point)
-//     x = 60·(1 + |high_def_integration|)
+//     x = 60*(1 + |high_def_integration|)
 //
-//   Step 1 — Sample integrands on the fine grid (parallel over bins × points):
+//   Step 1: sample integrands on the fine grid (parallel over bins x
+//   points):
 //     Pint[j][i] = n_j(z(a_i)) / a_i^2
-//     Qint[j][i] = Pint[j][i] / χ(a_i)
+//     Qint[j][i] = Pint[j][i] / chi(a_i)
 //
-//   Step 2 — Cumulative trapezoidal integration on the fine grid (serial
+//   Step 2: cumulative trapezoidal integration on the fine grid (serial
 //   within each bin). Every x-th fine step, subsample onto the coarse grid:
-//     table[j][k] = P − χ(a_k) · Q
+//     table[j][k] = P - chi(a_k) * Q
 //
-//   Step 3 — At query time, linearly interpolate table[ni] at a.
+//   Step 3: at query time, linearly interpolate table[ni] at a.
 //
 // Cache invalidation:
 //   Recomputes when any of these change:
 //     - Ntable.random             (grid parameters: N_a, high_def_integration)
-//     - cosmology.random          (χ(a) depends on cosmological parameters)
+//     - cosmology.random          (chi(a) depends on cosmological parameters)
 //     - nuisance.random_photoz_shear  (source photo-z nuisance shifts)
 //     - redshift.random_shear         (source n(z) distribution)
 //     - redshift.shear_nbin           (the bin count sizes the table)
 //
 // Parameters:
-//   ainput — scale factor at which to evaluate the lensing efficiency
-//   ni     — source tomographic bin index (0 .. shear_nbin − 1)
+//   ainput - scale factor at which to evaluate the lensing efficiency
+//   ni     - source tomographic bin index (0 .. shear_nbin - 1)
 //
 // Returns:
 //   g(a, ni), linearly interpolated from the precomputed table.
-//   Returns 0 if a ≤ a_min or a > 1 − dac (outside the tabulated range).
+//   Returns 0 if a <= a_min or a > 1 - dac (outside the tabulated range;
+//   the body explains the cut at 1 - dac).
 // ---------------------------------------------------------------------------
 double g_tomo(double ainput, const int ni) {
   static uint64_t cache[MAX_SIZE_ARRAYS]; 
@@ -2471,6 +2575,9 @@ double g_tomo(double ainput, const int ni) {
     (void) nz_source_photoz(0.0, 0); // init static variables
     const double da = (amax - amin) / ((double) Na - 1.0); // fine
 
+    // Step 1: one (bin, fine node) sample per iteration; collapse(2)
+    // spreads the bins x points samples evenly over the threads. The
+    // n(z) splines were warmed serially above, so the workers only read.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int j=0; j<redshift.shear_nbin; j++) {
       for (int i=0; i<Na; i++) {
@@ -2484,6 +2591,9 @@ double g_tomo(double ainput, const int ni) {
         Qint[j][i] = Pint[j][i] / c;
       }
     }
+
+    // Step 2: one bin per iteration; each running trapezoid sum is
+    // sequential in a, so the threads split the bins only.
     #pragma omp parallel for schedule(static)
     for (int j=0; j<redshift.shear_nbin; j++) {
       double P = 0.0;
@@ -2501,16 +2611,23 @@ double g_tomo(double ainput, const int ni) {
         }
       }
     }
+
     cache[0] = Ntable.random;
     cache[1] = cosmology.random;
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
   }
+
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   } 
+
+  // Step 3. The table ends at amax = 0.999999, but the cut is at 1 - dac,
+  // which lies 1e-6 above the second-to-last node: the whole last coarse
+  // cell (z below about dac) returns 0, as does a > amax. The kernels
+  // multiply g by f_K(chi(a)), which vanishes as a -> 1.
   const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); //coarse
   return (ainput <= amin || ainput > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, ainput);
@@ -2521,65 +2638,72 @@ double g_tomo(double ainput, const int ni) {
 //
 // PHYSICS:
 //   The integral of the *squared* lensing efficiency kernel over the
-//   source distribution, here in its flat-cosmology (f_K = χ) form:
+//   source distribution, here in its flat-cosmology (f_K = chi) form:
 //
-//     g2(a) = ∫_{a_min}^{a} [n_j(z(a')) / a'^2]
-//                            × [1 − χ(a)/χ(a')]^2  da'
+//     g2(a) = int_{a_min}^{a} [n_j(z(a')) / a'^2]
+//                            * [1 - chi(a)/chi(a')]^2  da'
 //
 //   This is distinct from [g(a)]^2: g2 is the integral of the square,
-//   not the square of the integral.  g(a) is the lensing weight of the
-//   matter at a, averaged over the source galaxies of bin j, so [g(a)]^2
-//   pairs two different source galaxies, as every shear power spectrum
-//   does ([g_lens(a)]^2 likewise pairs two magnified lens galaxies in the
-//   magnification auto-correlations). g2(a) averages the squared weight
-//   of a single source galaxy: the form a term takes when both lensing
-//   factors belong to the same galaxy. In this library only W2_kappa
-//   (radial_weights.c) calls g2_tomo, and nothing calls W2_kappa.
+//   not the square of the integral.
+//
+//   g(a) is the lensing weight of the matter at a, averaged over the
+//   source galaxies of bin j, so [g(a)]^2 pairs two different source
+//   galaxies, as every shear power spectrum does ([g_lens(a)]^2 likewise
+//   pairs two magnified lens galaxies in the magnification
+//   auto-correlations).
+//
+//   g2(a) averages the squared weight of a single source galaxy: the form
+//   a term takes when both lensing factors belong to the same galaxy. In
+//   this library only W2_kappa (radial_weights.c) calls g2_tomo, and
+//   nothing calls W2_kappa.
 //
 //   Expanding the squared kernel:
 //
-//     [1 − χ(a)/χ(a')]^2 = 1 − 2χ(a)/χ(a') + χ(a)^2/χ(a')^2
+//     [1 - chi(a)/chi(a')]^2 = 1 - 2chi(a)/chi(a') + chi(a)^2/chi(a')^2
 //
 //   the integral splits into three cumulative pieces:
 //
-//     P(a) = ∫_{a_min}^{a} n_j(z') / a'^2                da'
-//     Q(a) = ∫_{a_min}^{a} n_j(z') / [χ(a') · a'^2]      da'
-//     R(a) = ∫_{a_min}^{a} n_j(z') / [χ(a')^2 · a'^2]    da'
+//     P(a) = int_{a_min}^{a} n_j(z') / a'^2                  da'
+//     Q(a) = int_{a_min}^{a} n_j(z') / [chi(a') * a'^2]      da'
+//     R(a) = int_{a_min}^{a} n_j(z') / [chi(a')^2 * a'^2]    da'
 //
-//   so that g2(a) = P(a) − 2χ(a)·Q(a) + χ(a)^2·R(a), with each integral
-//   computable as a single running sum rather than a nested quadrature.
+//   so that g2(a) = P(a) - 2chi(a)*Q(a) + chi(a)^2*R(a), with each
+//   integral computable as a single running sum rather than a nested
+//   quadrature.
 //
 // NUMERICAL SCHEME:
 //   Same fine/coarse two-grid scheme as g_lens:
 //
-//     Fine grid:   Na = x·(N_a − 1) + 1 points on [a_min, a_max]
+//     Fine grid:   Na = x*(N_a - 1) + 1 points on [a_min, a_max]
 //     Coarse grid: N_a points (every x-th fine point)
 //
-//   Step 1 — Sample the three integrands on the fine grid:
+//   Step 1: sample the three integrands on the fine grid:
 //     Pint[j][i] = n_j(z(a_i)) / a_i^2
-//     Qint[j][i] = Pint[j][i] / χ(a_i)
-//     Rint[j][i] = Qint[j][i] / χ(a_i)
+//     Qint[j][i] = Pint[j][i] / chi(a_i)
+//     Rint[j][i] = Qint[j][i] / chi(a_i)
 //
-//   Step 2 — Cumulative trapezoidal integration. Every x-th fine step, 
-//   subsample onto the coarse grid: table[j][k] = P − 2χ(a_k)·Q + χ(a_k)^2·R.
+//   Step 2: cumulative trapezoidal integration. Every x-th fine step,
+//   subsample onto the coarse grid:
+//     table[j][k] = P - 2chi(a_k)*Q + chi(a_k)^2*R.
 //
-//   Step 3 — At query time, linearly interpolate table[ni] at a.
+//   Step 3: at query time, linearly interpolate table[ni] at a.
 //
 // Cache invalidation:
 //   Recomputes when any of these change:
 //     - Ntable.random             (grid parameters)
-//     - cosmology.random          (χ(a) depends on cosmology)
+//     - cosmology.random          (chi(a) depends on cosmology)
 //     - nuisance.random_photoz_shear  (source photo-z shifts)
 //     - redshift.random_shear         (source n(z) distribution)
 //     - redshift.shear_nbin           (the bin count sizes the table)
 //
 // Parameters:
-//   a  — scale factor at which to evaluate
-//   ni — source tomographic bin index (0 .. shear_nbin − 1)
+//   a  - scale factor at which to evaluate
+//   ni - source tomographic bin index (0 .. shear_nbin - 1)
 //
 // Returns:
 //   g2(a, ni), linearly interpolated from the precomputed table.
-//   Returns 0 if a ≤ a_min or a > 1 − dac (outside the tabulated range).
+//   Returns 0 if a <= a_min or a > 1 - dac (outside the tabulated range;
+//   the cut at 1 - dac is explained in g_tomo).
 // ---------------------------------------------------------------------------
 double g2_tomo(double a, int ni)
 {
@@ -2633,6 +2757,7 @@ double g2_tomo(double a, int ni)
 
     (void) nz_source_photoz(0.0, 0); // warm cache before threading
 
+    // chi at every fine node, serially; Q and R both divide by it
     double chia[Na];
     for (int i = 0; i < Na; i++) {
       const double c = chi(amin + i * da);
@@ -2643,6 +2768,9 @@ double g2_tomo(double a, int ni)
       chia[i] = c;
     }
 
+    // Step 1: one (bin, fine node) sample per iteration, spread evenly
+    // over the threads by collapse(2); the workers only read chia and
+    // the warmed n(z) splines.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int j = 0; j < redshift.shear_nbin; j++) {
       for (int i = 0; i < Na; i++) {
@@ -2653,6 +2781,9 @@ double g2_tomo(double a, int ni)
         Rint[j][i] = Qint[j][i] / chia[i];
       }
     }
+
+    // Step 2: one bin per iteration; the three running sums are
+    // sequential in a.
     #pragma omp parallel for schedule(static)
     for (int j = 0; j < redshift.shear_nbin; j++) {
       double P = 0.0, Q = 0.0, R = 0.0;
@@ -2680,6 +2811,7 @@ double g2_tomo(double a, int ni)
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   }
+  // Step 3, with the cut at 1 - dac of g_tomo
   const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); // coarse
   return (a <= amin || a > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, a);
@@ -2691,67 +2823,74 @@ double g2_tomo(double a, int ni)
 // PHYSICS:
 //   Lensing magnification of the lens sample: the matter at scale factor
 //   a magnifies the lens galaxies of bin j that lie behind it (a' < a).
+//
 //   The magnification kernel W_mag (radial_weights.c) weights that matter
 //   by the lensing efficiency of the lens galaxies themselves, treated as
-//   sources; for a flat cosmology (f_K = χ):
+//   sources; for a flat cosmology (f_K = chi):
 //
-//     g(a) = ∫_{a_min}^{a} [n_j(z(a')) / a'^2]
-//                           × [1 - χ(a)/χ(a')] da'
+//     g(a) = int_{a_min}^{a} [n_j(z(a')) / a'^2]
+//                           * [1 - chi(a)/chi(a')] da'
 //
 //   where n_j = nz_lens_photoz is the (normalized) photometric redshift
-//   distribution for lens bin j, and the 1/a'^2 Jacobian converts dz → da.
-//   The geometric factor [1 − χ(a)/χ(a')] = [χ(a') − χ(a)] / χ(a')
-//   is the standard lensing efficiency: it vanishes when the deflecting
-//   matter sits at the same distance as the galaxy (χ = χ') and grows as
-//   the matter moves closer to the observer relative to the galaxy.
+//   distribution for lens bin j, and the 1/a'^2 Jacobian converts
+//   dz -> da.
+//
+//   The geometric factor [1 - chi(a)/chi(a')] = [chi(a') - chi(a)] /
+//   chi(a') is the standard lensing efficiency: it vanishes when the
+//   deflecting matter sits at the same distance as the galaxy
+//   (chi = chi') and grows as the matter moves closer to the observer
+//   relative to the galaxy.
 //
 //   Rather than evaluating the full expression directly, the code splits
 //   the kernel into two simpler cumulative integrals:
 //
-//     P(a) = ∫_{a_min}^{a} n_j(z') / a'^2              da'
-//     Q(a) = ∫_{a_min}^{a} n_j(z') / [χ(a') · a'^2]    da'
+//     P(a) = int_{a_min}^{a} n_j(z') / a'^2                da'
+//     Q(a) = int_{a_min}^{a} n_j(z') / [chi(a') * a'^2]    da'
 //
-//   so that g(a) = P(a) − χ(a) · Q(a).  This avoids recomputing the full
+//   so that g(a) = P(a) - chi(a) * Q(a). This avoids recomputing the full
 //   double integral for each query point a.
 //
 // NUMERICAL SCHEME:
 //   Two nested grids are used:
 //
-//     Fine grid:   Na = x·(N_a − 1) + 1 points on [a_min, a_max]
-//                  spacing da = (a_max − a_min) / (Na − 1)
-//                  x = 60·(1 + |high_def_integration|), so x ∈ {60, 120, ...}
+//     Fine grid:   Na = x*(N_a - 1) + 1 points on [a_min, a_max]
+//                  spacing da = (a_max - a_min) / (Na - 1)
+//                  x = 60*(1 + |high_def_integration|), so x in {60, 120, ...}
 //
 //     Coarse grid: N_a points on [a_min, a_max]
-//                  spacing dac = (a_max − a_min) / (N_a − 1)
+//                  spacing dac = (a_max - a_min) / (N_a - 1)
 //                  every x-th fine point maps to a coarse grid point
 //
-//   Step 1 — Sample integrands on the fine grid (parallelized over bins × points):
+//   Step 1: sample integrands on the fine grid (parallelized over bins x
+//   points):
 //     Pint[j][i] = n_j(z(a_i)) / a_i^2
-//     Qint[j][i] = Pint[j][i] / χ(a_i)
+//     Qint[j][i] = Pint[j][i] / chi(a_i)
 //
-//   Step 2 — Cumulative trapezoidal integration on the fine grid:
+//   Step 2: cumulative trapezoidal integration on the fine grid.
 //     P and Q start at zero. Every x-th fine step, the running sums are
-//     subsampled onto the coarse grid: table[j][k] = P − χ(a_k) · Q.
+//     subsampled onto the coarse grid: table[j][k] = P - chi(a_k) * Q.
 //     This gives the accuracy of fine-grid trapezoidal integration with
 //     the memory footprint and lookup speed of the coarse grid.
 //
-//   Step 3 — At query time, linearly interpolate table[ni] at the requested a.
+//   Step 3: at query time, linearly interpolate table[ni] at the requested
+//   a.
 //
 // Cache invalidation:
 //   Recomputes when any of these change:
 //     - Ntable.random          (grid parameters: N_a, high_def_integration)
-//     - cosmology.random       (χ(a) depends on cosmological parameters)
+//     - cosmology.random       (chi(a) depends on cosmological parameters)
 //     - nuisance.random_photoz_clustering  (photo-z nuisance shifts)
 //     - redshift.random_clustering         (lens n(z) distribution)
 //     - redshift.clustering_nbin           (the bin count sizes the table)
 //
 // Parameters:
-//   a  — scale factor at which to evaluate the lensing efficiency
-//   ni — lens tomographic bin index (0 .. clustering_nbin − 1)
+//   a  - scale factor at which to evaluate the lensing efficiency
+//   ni - lens tomographic bin index (0 .. clustering_nbin - 1)
 //
 // Returns:
 //   g(a, ni), linearly interpolated from the precomputed table.
-//   Returns 0 if a < a_min or a > 1 − dac (outside the tabulated range).
+//   Returns 0 if a < a_min or a > 1 - dac (outside the tabulated range;
+//   the cut at 1 - dac is explained in g_tomo).
 // ---------------------------------------------------------------------------
 double g_lens(double a, int ni)
 {
@@ -2798,6 +2937,9 @@ double g_lens(double a, int ni)
     (void) nz_lens_photoz(0.0, 0);
     const double da = (amax - amin) / ((double) Na - 1.0);
 
+    // Step 1: one (bin, fine node) sample per iteration, spread evenly
+    // over the threads by collapse(2); the lens n(z) splines were warmed
+    // serially just above.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int j = 0; j < redshift.clustering_nbin; j++) {
       for (int i = 0; i < Na; i++) {
@@ -2807,6 +2949,8 @@ double g_lens(double a, int ni)
         Qint[j][i] = Pint[j][i] / chi(amin + i * da);
       }
     }
+
+    // Step 2: one bin per iteration; the running sums are sequential in a.
     #pragma omp parallel for schedule(static)
     for (int j = 0; j < redshift.clustering_nbin; j++) {
       double P = 0.0;
@@ -2822,16 +2966,20 @@ double g_lens(double a, int ni)
         }
       }
     }
+
     cache[0] = Ntable.random;
     cache[1] = cosmology.random;
     cache[2] = nuisance.random_photoz_clustering;
     cache[3] = redshift.random_clustering;
     cache[4] = (uint64_t) redshift.clustering_nbin;
   }
+
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   }
+
+  // Step 3, with the cut at 1 - dac of g_tomo
   const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); // coarse
   return (a < amin || a > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, a);

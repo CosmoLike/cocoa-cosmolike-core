@@ -16,9 +16,10 @@ namespace cosmolike_interface
 // Ntable.random as usual.
 //
 // Parameters:
-//   M - halo mass in M_sun/h
-//   a - scale factor in [limits.a_min, 1]
-//   field - 0 for total matter; 1 for cold dark matter plus baryons
+//   M     - halo mass in M_sun/h
+//   a     - scale factor in [limits.a_min, 1]
+//   field - HALO_FIELD_MATTER (0) for total matter; HALO_FIELD_CB (1)
+//           for cold dark matter plus baryons (halo_model/halo.h)
 //
 // Returns:
 //   sigma_field^2(M,a), dimensionless. This diagnostic selection does
@@ -33,15 +34,6 @@ double compute_sigma2(
   return sigma2_field(M, a, field);
 }
 
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // HALO-MODEL INPUTS FROM cosmo3D.c
@@ -51,13 +43,12 @@ double compute_sigma2(
 // term must reduce to them.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Linear growth factor D(a), normalized to D(1) = 1.
 //
 // Calls cosmo3D.c growfac (interpolated from the growth table the
-// likelihood hands over through set_cosmology).
+// likelihood hands over through set_growth in cosmo3D_interface.cpp).
 //
 // Parameters:
 //   a - scale factor
@@ -82,11 +73,12 @@ double growfac_cpp(
 // likelihood hands over).
 //
 // Parameters:
-//   k - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
+//   k - wavenumber in (c/H0)^-1 units (k[h/Mpc]*coverH0); k <= 0 aborts
+//       (spdlog::critical + exit)
 //   a - scale factor
 //
 // Returns:
-//   P_lin(k, a) in (c/H0)^3
+//   P_lin(k, a) in (c/H0)^3 units
 // ---------------------------------------------------------------------------
 double p_lin_cpp(
     const double k,   // wavenumber in (c/H0)^-1
@@ -107,11 +99,12 @@ double p_lin_cpp(
 // Calls cosmo3D.c Pdelta.
 //
 // Parameters:
-//   k - wavenumber in (c/H0)^-1; k <= 0 aborts (spdlog::critical + exit)
+//   k - wavenumber in (c/H0)^-1 units (k[h/Mpc]*coverH0); k <= 0 aborts
+//       (spdlog::critical + exit)
 //   a - scale factor
 //
 // Returns:
-//   P(k, a) in (c/H0)^3
+//   P(k, a) in (c/H0)^3 units
 // ---------------------------------------------------------------------------
 double Pdelta_cpp(
     const double k,   // wavenumber in (c/H0)^-1

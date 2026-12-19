@@ -19,18 +19,24 @@ namespace cosmolike_interface {
 //
 // Terms the comments below use (transform_3pcf.h and transform_3pcf.c
 // own the definitions and the algorithm):
+//
 //   FFTLog - evaluates integrals of a function times Bessel functions
 //            on a logarithmic grid with fast Fourier transforms (FFT).
+//
 //   psi   - the opening angle arctan(ell2/ell1) in [0,pi/2]. It encodes
 //           the ratio of the two multipole legs but is itself an angle.
+//
 //   b_L   - the Legendre coefficients, in mu, of the projected E-mode
 //           bispectrum; mu is the cosine in the triangle closure
 //           ell3^2 = ell1^2 + ell2^2 - 2 ell1 ell2 mu.
+//
 //   nu    - the FFTLog bias: the power-law tilt divided out of the
 //           integrand so the integral on the logarithmic grid becomes a
 //           convolution that the FFT evaluates.
+//
 //   xy    - the constant in theta = xy/ell that fixes where the FFTLog
 //           output grid lands.
+//
 //   taper - suppression of the highest log-frequency coefficients, which
 //           damps the ringing that the FFT's periodic assumption causes;
 //           window enables it, window_width sets the tapered fraction.

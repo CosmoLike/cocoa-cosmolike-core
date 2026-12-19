@@ -18,11 +18,11 @@ namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
+// HELPER FUNCTIONS (declared in basics_interface.hpp, except the
+// file-local parse_double_or_throw)
 // ---------------------------------------------------------------------------
-// AUX FUNCTIONS (PRIVATE)
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
+
 // ---------------------------------------------------------------------------
 // Ask the linked OpenBLAS to run BLAS matrix operations on one thread
 // while CosmoLike's explicit OpenMP loops use the requested number of
@@ -42,12 +42,14 @@ namespace cosmolike_interface
 //     BLAS call outside a parallel region resizes the team to
 //     omp_get_max_threads(), capped at the value that function had when
 //     OpenBLAS was loaded (num_cpu_avail in OpenBLAS's common_thread.h).
-//     After set_omp_threads(n) the next BLAS call therefore sizes its
-//     team to min(n, load-time value): BLAS stays serial only when
-//     OMP_NUM_THREADS was 1 at load (the Cocoa default). The dense
-//     algebra call sites therefore also hold a ScopedSerialAlgebra
-//     guard (basics_interface.hpp), which caps omp_get_max_threads()
-//     at one for the factorization scope and restores the team after.
+//
+// In the OpenMP build, after set_omp_threads(n) the next BLAS call
+// therefore sizes its team to min(n, load-time value): BLAS stays serial
+// only when OMP_NUM_THREADS was 1 at load (the Cocoa default). For that
+// reason the dense algebra call sites also hold a ScopedSerialAlgebra
+// guard (basics_interface.hpp), which caps omp_get_max_threads() at one
+// for the factorization scope and restores the team after.
+//
 // dlsym finds the function in the loaded libraries without requiring an
 // OpenBLAS-specific link symbol when another BLAS backend is used.
 //
@@ -245,6 +247,16 @@ arma::Mat<double> read_table(const std::string file_name)
     }
   }
 
+  // Parse the remaining rows in parallel, one row per iteration. A row
+  // writes only its own row of result and its own flag slots.
+  //
+  //   - bad_width[i] = 1 marks a column count that differs from the
+  //     first row. It is a vector of unsigned char, not vector<bool>:
+  //     vector<bool> packs eight flags into one byte, so two threads
+  //     writing neighboring flags would race on the same byte.
+  //   - parse_errors[i] keeps the exception of row i. An exception must
+  //     not leave an OpenMP region, so the catch stores it as a
+  //     std::exception_ptr and the serial loop below rethrows it.
   std::vector<unsigned char> bad_width(lines.size(), 0);
   std::vector<std::exception_ptr> parse_errors(lines.size());
   #pragma omp parallel for schedule(static)
@@ -268,6 +280,10 @@ arma::Mat<double> read_table(const std::string file_name)
       parse_errors[i] = std::current_exception();
     }
   }
+
+  // Report the first failing row, in row order, after the parallel
+  // region: an irregular row stops the program, a parse error is
+  // rethrown to the caller.
   for (size_t i = 1; i < lines.size(); i++) {
     if (bad_width[i]) {
       critical("{}: file {} is not well formatted "
@@ -282,7 +298,26 @@ arma::Mat<double> read_table(const std::string file_name)
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Compare two doubles to a tolerance of about ulp units in the last place
+// (ULP: the spacing between neighboring doubles at that magnitude).
+//
+// DBL_EPSILON (numeric_limits<double>::epsilon()) is the spacing of the
+// doubles just above 1, so DBL_EPSILON |x + y| is about two ULPs of x
+// when x and y are close; multiplying by ulp sets the tolerance. When
+// x and y are subnormal that product underflows, so a difference below
+// DBL_MIN (numeric_limits<double>::min()) also counts as equal. The
+// recipe follows the epsilon example of cppreference:
 // https://en.cppreference.com/w/cpp/types/numeric_limits/epsilon
+//
+// Parameters:
+//   x, y - the values to compare
+//   ulp  - tolerance in units in the last place (default 100, in the
+//          declaration)
+//
+// Returns:
+//   true when |x - y| <= DBL_EPSILON |x + y| ulp or |x - y| < DBL_MIN
+// ---------------------------------------------------------------------------
 bool almost_equal(double x, double y, int ulp)
 {
   // the machine epsilon has to be scaled to the magnitude of the values used

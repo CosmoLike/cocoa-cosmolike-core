@@ -11,7 +11,6 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Notebook bindings of the cluster 2D statistics (cosmo2D_cluster.c),
 // implemented in cosmo2D_wrapper_cluster.cpp: the cluster analog of
 // cosmo2D_wrapper.hpp.
@@ -29,9 +28,12 @@ namespace cosmolike_interface
 // Names, as in cosmo2D_wrapper.hpp: each function is the name of its C
 // engine plus _cpp, and its Python name is the C name itself
 // (cosmo2D_cluster.c w_cc_tomo -> w_cc_tomo_cpp -> ci.w_cc_tomo).
+//
 // w_sigma_cluster_tomo_cpp has no single engine: it is named after the
-// Sigma of the data vector it returns. The arrays are indexed by the
-// bins themselves, in the argument order of the C functions:
+// Sigma of the data vector it returns.
+//
+// The arrays are indexed by the bins themselves, in the argument order of
+// the C functions:
 //
 //   cs, cg  (theta or ell, richness bin, cluster z bin, source or lens bin)
 //   cc      (theta or ell, richness bin, richness bin, cluster z bin)
@@ -42,7 +44,6 @@ namespace cosmolike_interface
 //
 // Return type: the 4d arrays are Fortran-ordered numpy arrays built by
 // to_np4d (cosmo2D_wrapper.hpp).
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -137,7 +138,6 @@ pybind11::array_t<double,pybind11::array::f_style> C_cg_tomo_limber_cpp(
     const arma::Col<double> l
   );
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 

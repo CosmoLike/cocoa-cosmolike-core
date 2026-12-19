@@ -6,16 +6,21 @@
 extern "C" {
 #endif
 
+// Distances are in c/H0 units, wavenumbers in (c/H0)^-1 units and power
+// spectra in (c/H0)^3 units (cosmo3D.c explains the conversions from the
+// Mpc/h tables). a is the scale factor, a = 1/(1+z).
+
 struct chis {
-  double chi;
-  double dchida;
+  double chi;    // comoving distance chi(a), c/H0 units
+  double dchida; // |dchi/da| = (1/a^2) dchi/dz, c/H0 units
 };
 
 struct growths {
-  double D;
-  double f;
+  double D; // linear growth factor D(a), dimensionless
+  double f; // growth rate f = dlnD/dlna, dimensionless
 };
 
+// D(a) normalized to D(1) = 1 and f(a), from one table lookup
 struct growths growfac_all(const double a);
 
 // return chi and dchi_da from one table lookup (linear interpolation of
@@ -23,27 +28,38 @@ struct growths growfac_all(const double a);
 // cheaper than calling chi and dchi_da separately
 struct chis chi_all(const double a);
 
+// linear growth factor D(a) = G(z)*a; normalize_z0 = true divides by
+// G(0), so that D(1) = 1
 double norm_growfac(const double a, const bool normalize_z0);
 
+// growth rate f = dlnD/dlna; the argument is the redshift z, not a
 double f_growth(const double z);
 
+// linear growth factor D(a), normalized to D(1) = 1
 double growfac(const double a);
 
 // ----------------------------------------------------------------------
 // ----------------------------------------------------------------------
 
+// comoving angular diameter distance f_K(chi); chi and f_K in c/H0 units
 double f_K(double chi);
 
+// comoving distance chi(a), c/H0 units
 double chi(const double a);
 
+// dchi/dz = H0/H(z), c/H0 units
 double dchi_dz(const double a);
 
+// |dchi/da| = (1/a^2) dchi/dz, c/H0 units
 double dchi_da(const double a);
 
+// H(a)/H0, dimensionless
 double hoverh0(const double a);
 
+// H(a)/H0 from a dchi/da value the caller already holds (from chi_all)
 double hoverh0v2(const double a, const double dchida);
 
+// scale factor a with chi(a) = io_chi; io_chi in c/H0 units
 double a_chi(const double io_chi);
 
 // (re)build a_chi's bucket index from cosmology.chi; set_distances calls
@@ -58,19 +74,28 @@ void set_chi_bucket_index(void);
 // (kintern in cosmo3D.c), not the argument. Declared again below.
 double PkRatio_baryons(double kintern, double a); // k in h/Mpc
 
+// declared only: the core has no definition (init_cosmo_runmode in
+// cosmo3D_interface.cpp selects the run mode)
 void set_run_mode(int ps_mode);
 
+// linear matter power spectrum P_lin(k, a); k in (c/H0)^-1 units,
+// P in (c/H0)^3 units
 double p_lin(const double k, const double a);
 
-// linear cold dark matter + baryon spectrum (cosmology.lnPL_cb)
+// linear cold dark matter + baryon spectrum (cosmology.lnPL_cb); units
+// as p_lin
 double p_lin_cb(const double k, const double a);
 
 // Cold dark matter + baryon density fraction, Omega_m - Omega_nu
 double omega_halo_field(void);
 
+// nonlinear matter power spectrum P_nl(k, a), times the baryonic ratio
+// when it is enabled; units as p_lin
 double p_nonlin(const double k, const double a);
 
-double Pdelta(double k_NL, double a); // k in coverH0 units
+// P(k, a) of the run mode: p_lin for "linear", else p_nonlin; units as
+// p_lin
+double Pdelta(double k_NL, double a); // k in (c/H0)^-1 units
 
 // forget the run-mode latch of Pdelta (init_cosmo_runmode, initial_setup)
 void reset_pdelta_dispatch(void);
@@ -84,10 +109,14 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out);
 
 void Pdelta_at_a(const double a, const double* k, const int n, double* out);
 
+// modified-gravity Sigma(a); this implementation is GR only and returns 0
 double MG_Sigma(double a);
 
+// P_bary/P_DMO at k_NL in (c/H0)^-1 units; 1 when baryons are off
 double PkRatio_baryons(double k_NL, double a);
 
+// cold dark matter + baryon variance sigma^2(M, a), the one halo
+// statistics use; M in M_sun/h, result dimensionless
 double sigma2(const double M, const double a);
 
 // Serial initial_setup hook: destroy cached variance plans and tables.
@@ -104,10 +133,13 @@ double sigma2_matter(const double M, const double a);
 
 // BiHalofit background quantities from the Gaussian-window variance of
 // the linear total-matter field (cosmo3D.c, the Gaussian-window
-// section): sigma_G^2(R,a) and its logarithmic slope at R in Mpc/h,
-// the nonlinear radius R_NL(a) with sigma_G(R_NL,a) = 1, the effective
-// spectral slope n_eff(a) = -3 - dln sigma_G^2/dlnR at R_NL, and
-// sigma8(a) read from the total-matter top-hat table at R = 8 Mpc/h.
+// section). R is in Mpc/h:
+//
+//   - sigma_G^2(R,a) and its logarithmic slope;
+//   - the nonlinear radius R_NL(a), with sigma_G(R_NL,a) = 1;
+//   - the effective spectral slope n_eff(a) = -3 - dln sigma_G^2/dlnR
+//     at R_NL;
+//   - sigma8(a), read from the total-matter top-hat table at R = 8 Mpc/h.
 double sigma2_gauss(const double R, const double a);
 double dlnsigma2_gauss_dlnr(const double R, const double a);
 double rnl_gauss(const double a);

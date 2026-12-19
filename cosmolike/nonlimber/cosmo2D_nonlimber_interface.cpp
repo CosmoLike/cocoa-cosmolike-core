@@ -15,27 +15,53 @@ using spdlog::critical;
 namespace cosmolike_interface
 {
 // ---------------------------------------------------------------------------
-// The unboosted NL_Nchi and the last global accuracy boost, shared by
-// init_accuracy_boost and init_nonlimber_accuracy_boost so that the same
-// rule holds whichever of the two runs last (the baseline is captured
-// once per setup, by the first of them to run after initial_setup,
-// before either has scaled NL_Nchi).
+// The unboosted NL_Nchi and the last global accuracy boost. Both
+// apply_nonlimber_accuracy_boost (a step of the project's
+// init_accuracy_boost binding) and init_nonlimber_accuracy_boost read
+// them, so the same rule holds whichever of the two runs last.
 //
-// The non-Limber engines include both ends of their log chi grid.
-// With dlnchi = log(chi_max/chi_min)/(NL_Nchi - 1), only interval
-// doubling nests its nodes: NL_Nchi - 1 = (baseline - 1)*m with m a
-// power of two. The old ceil(baseline * boost) re-placed every node at
-// every boost, and two grids then differed by node placement as well as
-// resolution: a thin-bin survey measured delta chi2 = 1.3, 1.1 across
-// consecutive doublings 8192 -> 16384 -> 32768 - a placement floor, not
-// convergence. Nested refinement (the N_a scheme of init_accuracy_boost)
-// makes a higher boost strictly tighten the same grid, for the FKEM
-// paths and the low-rank engine alike. A combined factor at or below 1
-// keeps ceil(baseline * factor), as N_a does.
+// The baseline is captured once per setup, by the first of the two to
+// run after reset_nonlimber_accuracy_baseline, before either has scaled
+// NL_Nchi.
+//
+// Why the grid doubles. The non-Limber engines include both ends of
+// their log chi grid, with dlnchi = log(chi_max/chi_min)/(NL_Nchi - 1).
+// Only interval doubling nests the nodes: NL_Nchi - 1 = (baseline - 1)*m,
+// with m a power of two.
+//
+// A rule like ceil(baseline * boost) moves every node at every boost.
+// Two grids then differ in node placement as well as in resolution, and
+// for thin lens bins that placement alone leaves a delta chi2 of order 1
+// that more nodes do not remove.
+//
+// Nested refinement (the N_a scheme of set_n_a,
+// redshift_spline_interface.cpp) makes a higher boost strictly tighten
+// the same grid, for the FKEM paths and the low-rank engine alike. A
+// combined factor at or below 1 keeps ceil(baseline * factor), as N_a
+// does.
 // ---------------------------------------------------------------------------
 static int nl_nchi_base = 0;
 static double nl_accuracy_boost = 1.0;
 
+// ---------------------------------------------------------------------------
+// Write Ntable.NL_Nchi from the baseline nl_nchi_base and the combined
+// factor f = nl_accuracy_boost * Ntable.NL_Nchi_boost:
+//   - f > 1: NL_Nchi - 1 = (baseline - 1) * m, with m = f rounded up to a
+//     power of two (nested doubling, see above);
+//   - f <= 1: NL_Nchi = ceil(baseline * f).
+//
+// Validation: m above 1024 gives critical() + exit(1).
+//
+// The callers capture the baseline before the call and own the cache
+// key: init_nonlimber_accuracy_boost redraws Ntable.random, and
+// apply_nonlimber_accuracy_boost leaves it to finalize_accuracy_boost.
+//
+// Parameters:
+//   (none; reads the two statics above and Ntable.NL_Nchi_boost)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 static void set_nl_nchi(void)
 {
   const double f = nl_accuracy_boost*Ntable.NL_Nchi_boost;
@@ -60,17 +86,18 @@ static void set_nl_nchi(void)
 // 512-point grid. Here m is accuracy_boost * nonlimber_boost rounded
 // up to a power of two. See set_nl_nchi for the sub-unity rule.
 //
-// Why a separate knob: the non-Limber C_l (C_gs_tomo, C_cl_tomo and their
-// Fourier-space versions) sample the radial kernels on a log chi grid over
-// z = 0.002 to Ntable.NL_zmax (default 4.0, set by init_nonlimber_zmax).
-// Narrow lens bins need finer radial sampling than the other tables.
-// Measured at the 3x2pt fiducial with
-// non-Limber gg: roman_kl (10 narrow bins) moves by delta^T C^-1 delta =
-// 8.4, 0.09, 1e-5 from NL_Nchi 512 to 1024, 2048, 4096, while roman_fourier,
-// roman_real and lsst_y1 move by <= 1e-4 already from 512 to 1024. Raising
+// Why a separate knob. The non-Limber C_l (C_gs_tomo, C_cl_tomo and
+// their Fourier-space versions) sample the radial kernels on a log chi
+// grid over z = 0.002 to Ntable.NL_zmax (default 4.0, set by
+// init_nonlimber_zmax).
+//
+// Narrow lens bins need a radial grid several times finer than the
+// default, while broad photometric bins converge at the default. Raising
 // the global accuracy boost would refine NL_Nchi too, together with every
-// other table; this refines it alone. The accuracy boost stays global: it
-// multiplies NL_Nchi as before, on top of this factor.
+// other table; this knob refines NL_Nchi alone.
+//
+// The accuracy boost stays global: it multiplies NL_Nchi on top of this
+// factor.
 //
 // Cache invalidation:
 // bumps Ntable.random.
@@ -102,6 +129,25 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
   return;
 }
 
+// ---------------------------------------------------------------------------
+// Apply the global accuracy boost to the non-Limber radial grid: one step
+// of the project's init_accuracy_boost binding.
+//
+// Captures the NL_Nchi baseline on the first call after
+// reset_nonlimber_accuracy_baseline, stores the boost, rewrites NL_Nchi
+// through set_nl_nchi and stores Ntable.accuracy_boost.
+//
+// Cache invalidation:
+// none here; finalize_accuracy_boost draws a new Ntable.random after
+// every apply_*_accuracy_boost step.
+//
+// Parameters:
+//   accuracy_boost - the global accuracy boost (finite and > 0, checked
+//                    by validate_accuracy_boost)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void apply_nonlimber_accuracy_boost(const double accuracy_boost)
 {
   if (0 == nl_nchi_base) {
@@ -116,6 +162,18 @@ void apply_nonlimber_accuracy_boost(const double accuracy_boost)
   debug("{}: NL_Nchi = {}", "init_accuracy_boost", Ntable.NL_Nchi);
 }
 
+// ---------------------------------------------------------------------------
+// Forget the NL_Nchi baseline and the stored global boost (back to 1), so
+// the next model captures its own baseline. The project's initial_setup
+// binding calls it after initial_setup, whose reset_Ntable_struct
+// (structs.c) restores NL_Nchi and NL_Nchi_boost themselves.
+//
+// Parameters:
+//   (none)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void reset_nonlimber_accuracy_baseline()
 {
   nl_nchi_base = 0;
@@ -165,7 +223,17 @@ void init_nonlimber_zmax(
   debug("{}: {}", fname, errends);
 }
 
-// Return the configured endpoint, including the default after a reset.
+// ---------------------------------------------------------------------------
+// Return Ntable.NL_zmax, the upper redshift of the non-Limber FFTLog
+// distance grids: the value of the last init_nonlimber_zmax call, or the
+// default 4 after initial_setup (reset_Ntable_struct, structs.c).
+//
+// Parameters:
+//   (none)
+//
+// Returns:
+//   the dimensionless upper redshift
+// ---------------------------------------------------------------------------
 double get_nonlimber_zmax()
 {
   return Ntable.NL_zmax;
@@ -218,22 +286,26 @@ void init_lmax_nonlimber(const int lmax)
 // Set the early-exit tolerances of the non-Limber real-space C_l:
 // Ntable.NL_tol_gg for w(theta) (w_gg_tomo: C_cl_tomo and
 // C_cl_tomo_lowrank) and Ntable.NL_tol_gs for gamma_t (w_gammat_tomo:
-// C_gs_tomo). After each block of 16 multipoles, a lens bin (gg) or a
-// lens-source pair (gs) whose C_l at the block's last multipole agrees
-// with the Limber C_l within the tolerance takes the Limber values from
-// the next multipole up to the non-Limber cap. structs.c sets the
-// defaults, 0.002 (gg) and 0.01 (gs); the likelihood yaml keys are
-// nonlimber_tolerance_gg and nonlimber_tolerance_gs.
-// The non-Limber cluster-cluster (w_cc_tomo) and cluster-galaxy
-// (w_cg_tomo) projections of cosmo2D_cluster.c read the gg setting as
-// given, without the accuracy-boost division described below.
+// C_gs_tomo).
 //
-// The global accuracy boost AB of init_accuracy_boost refines these
-// settings too: above AB = 1 the C_l use tolerance/(1 + 2 (AB - 1)), a
-// third at AB = 2 and a fifth at AB = 3 (cosmo2D_nonlimber.c
-// nonlimber_tolerance_gg
-// and _gs; get_nonlimber_tolerance returns the values in use). A setting
-// of 0 stays 0 at every boost, and AB = 1 uses the settings unchanged.
+// After each block of 16 multipoles, a lens bin (gg) or a lens-source
+// pair (gs) whose C_l at the block's last multipole agrees with the
+// Limber C_l within the tolerance takes the Limber values from the next
+// multipole up to the non-Limber cap.
+//
+// structs.c sets the defaults, 0.002 (gg) and 0.01 (gs); the likelihood
+// yaml keys are nonlimber_tolerance_gg and nonlimber_tolerance_gs. The
+// non-Limber cluster-cluster (w_cc_tomo) and cluster-galaxy (w_cg_tomo)
+// projections of cluster_data_vector/cosmo2D_cluster.c read the gg
+// setting as given, without the accuracy-boost division described below.
+//
+// The global accuracy boost AB (Ntable.accuracy_boost, stored by
+// apply_nonlimber_accuracy_boost) refines these settings too: above
+// AB = 1 the C_l use tolerance/(1 + 2 (AB - 1)), a third at AB = 2 and a
+// fifth at AB = 3 (nonlimber_tolerance_gg and _gs,
+// nonlimber/cosmo2D_nonlimber.c; get_nonlimber_tolerance returns the
+// values in use). A setting of 0 stays 0 at every boost, and AB = 1 uses
+// the settings unchanged.
 //
 // Why settable: the switch multipole is an integer that moves with the
 // parameters, so a finite-difference derivative whose stencil points
@@ -280,11 +352,11 @@ void init_nonlimber_tolerance(const double gg_tol, const double gs_tol)
 }
 
 // ---------------------------------------------------------------------------
-// Return the early-exit tolerances the real-space galaxy C_l use now:
+// Return the early-exit tolerances in use by the real-space galaxy C_l:
 // the settings of init_nonlimber_tolerance after the accuracy-boost
-// division (cosmo2D_nonlimber.c nonlimber_tolerance_gg and _gs, the same
-// functions
-// w_gg_tomo and w_gammat_tomo call).
+// division (nonlimber_tolerance_gg and _gs of
+// nonlimber/cosmo2D_nonlimber.c, the same functions w_gg_tomo and
+// w_gammat_tomo call).
 //
 // Returns:
 //   (gg, gs): the effective tolerances of w(theta) and gamma_t
@@ -295,20 +367,26 @@ std::tuple<double, double> get_nonlimber_tolerance()
 }
 
 // ---------------------------------------------------------------------------
-// Switch the non-Limber w(theta) galaxy clustering to the
-// low-rank density-density method, writing structs.c's use_lowrank_DD_GG
-// and its two knobs through set_lowrank_DD_GG: flag 0 = the FKEM split
-// (the default, bit-identical to the code without the feature), 1 = the
-// density-density term carries the full one-loop P_g through a per-bin
-// SVD factorization of sqrt(P_g) (C_cl_tomo_lowrank), with nrank kept
-// ranks and the path's own non-Limber cap lmax. The w_gg_tomo
-// non-Limber path and the Fourier-space C_gg_tomo_ells both dispatch on
-// the flag; every other probe is untouched. Likelihood yaml keys:
-// nonlimber_lowrank_gg,
-// nonlimber_lowrank_rank, nonlimber_lowrank_lmax. No nuisance random is
-// redrawn here: w_gg_tomo keys its cache on the three values directly,
-// so a flip invalidates exactly the one consumer and a round trip
-// restores the FKEM data vector bitwise.
+// Switch the non-Limber w(theta) galaxy clustering to the low-rank
+// density-density method, writing structs.c's use_lowrank_DD_GG and its
+// two knobs through set_lowrank_DD_GG.
+//
+// The flag:
+//   - flag 0 = the FKEM split (the default, bit-identical to the code
+//     without the feature);
+//   - flag 1 = the density-density term carries the full one-loop P_g
+//     through a per-bin SVD factorization of sqrt(P_g)
+//     (C_cl_tomo_lowrank), with nrank kept ranks and the path's own
+//     non-Limber cap lmax.
+//
+// The w_gg_tomo non-Limber path and the Fourier-space C_gg_tomo_ells both
+// dispatch on the flag; every other probe is untouched. Likelihood yaml
+// keys: nonlimber_lowrank_gg, nonlimber_lowrank_rank,
+// nonlimber_lowrank_lmax.
+//
+// No nuisance random is redrawn here: w_gg_tomo keys its cache on the
+// three values directly, so a flip invalidates exactly the one consumer
+// and a round trip restores the FKEM data vector bitwise.
 //
 // Validation: flag in {0, 1}; 1 <= nrank <= 16; 32 <= lmax <=
 // Ntable.LMAX; flag = 1 refuses include_HOD_GX = 1 (all enforced in

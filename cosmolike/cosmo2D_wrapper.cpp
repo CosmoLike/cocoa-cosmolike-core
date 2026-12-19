@@ -18,19 +18,27 @@ namespace py = pybind11;
 //     -> *_nointerp_ells / xi_pm_tomo, w_*_tomo engines (cosmo2D.c)
 //     -> numpy arrays (ell-or-theta, bin_i, bin_j), carma-converted
 //
-// Layout conventions: rows = angular bin or multipole; the trailing
-// axes are tomographic bins. Only the enumerated pairs are filled
-// (Z1 <= Z2 for C_ss, (ZL, ZS) for gs, the diagonal for gg) and all
-// other entries stay zero, except in xi_pm_tomo_cpp, which fills both
-// orderings of each shear pair (xi is symmetric in ni <-> nj). The
-// scalar overloads are point diagnostics and pay the full batch cost
-// per call (see each header).
+// Layout conventions:
+//   - rows = angular bin or multipole; the trailing axes are
+//     tomographic bins;
+//   - only the enumerated pairs are filled (Z1 <= Z2 for C_ss, (ZL, ZS)
+//     for gs, the diagonal for gg); all other entries stay zero;
+//   - xi_pm_tomo_cpp is the exception: it fills both orderings of each
+//     shear pair (xi is symmetric in ni <-> nj);
+//   - the scalar overloads are point diagnostics and pay the full batch
+//     cost per call (see each header).
+//
+// Side effects: the wrappers keep no state. The C engines they call
+// build static tables on first use and rebuild them when the cache keys
+// they list (cosmology.random, nuisance and redshift tags, Ntable.random)
+// change.
+//
+// Thread safety: call from one thread at a time. The engines share their
+// static tables and run their own OpenMP loops.
 // ---------------------------------------------------------------------------
 namespace cosmolike_interface
 {
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -60,8 +68,13 @@ arma::Col<double> get_binning_real_space()
     spdlog::critical("get_binning_real_space: invalid angular binning");
     exit(1);
   }
+
   constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
+  // fill::none skips the zero fill: the loop below writes every entry
   arma::Col<double> result(Ntable.Ntheta, arma::fill::none);
+
+  // bin i spans [thetamin, thetamax] on the log grid; its center is the
+  // area-weighted mean angle of that annulus
   const double logdt =
       (std::log(Ntable.vt[RANGE_MAX]) - std::log(Ntable.vt[RANGE_MIN])) /
       Ntable.Ntheta;
@@ -75,10 +88,10 @@ arma::Col<double> get_binning_real_space()
                                     (thetamax*thetamax    - thetamin*thetamin);
     result(i) = theta / ARCMIN_TO_RAD;
   }
+
   return result;
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -101,6 +114,8 @@ arma::Col<double> get_binning_fourier_space()
                      "init_binning_fourier or init_binning_fourier_ells");
     exit(1);
   }
+
+  // fill::none skips the zero fill: the loop below writes every entry
   arma::Col<double> result(like.Ncl, arma::fill::none);
   for (int i = 0; i < like.Ncl; i++) {
     result(i) = like.ell[i];
@@ -108,7 +123,6 @@ arma::Col<double> get_binning_fourier_space()
   return result;
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -140,6 +154,9 @@ py::tuple xi_pm_tomo_cpp()
                         redshift.shear_nbin,
                         redshift.shear_nbin,
                         arma::fill::zeros);
+
+  // xi is symmetric in (ni, nj): the mirror entry (z2, z1) copies the
+  // enumerated one (z1, z2), so both orderings are filled
   for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {    
     for (int i=0; i<Ntable.Ntheta; i++) {
       const int z1 = Z1(nz);
@@ -150,6 +167,7 @@ py::tuple xi_pm_tomo_cpp()
       xm(i,z2,z1) = xm(i,z1,z2);
     }
   }
+
   return py::make_tuple(carma::cube_to_arr(xp), carma::cube_to_arr(xm));
 }
 
@@ -180,6 +198,8 @@ arma::Cube<double> w_gammat_tomo_cpp()
                             redshift.clustering_nbin, 
                             redshift.shear_nbin,
                             arma::fill::zeros);
+
+  // (lens, source) is an ordered pair: there is no mirror entry to fill
   for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
       result(i,ZL(nz),ZS(nz)) = w_gammat_tomo(i, ZL(nz), ZS(nz), 
@@ -216,6 +236,8 @@ arma::Cube<double> w_gg_tomo_cpp()
                             redshift.clustering_nbin,
                             redshift.clustering_nbin,
                             arma::fill::zeros);
+
+  // auto pairs only: the diagonal; cross entries stay zero
   for (int nz=0; nz<tomo.clustering_Npowerspectra; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
       result(i, nz, nz) = w_gg_tomo(i, nz, nz, like.adopt_limber[LIMBER_GG]);
@@ -224,7 +246,6 @@ arma::Cube<double> w_gg_tomo_cpp()
   return result;
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -254,12 +275,16 @@ static void C_ss_tomo_limber_cubes(
   double** tmp_EE = (double**) malloc2d(n_spectra, nell);
   double** tmp_BB = (double**) malloc2d(n_spectra, nell);
   C_ss_tomo_limber_nointerp_ells(l.memptr(), nell, n_spectra, tmp_EE, tmp_BB);
+
+  // scatter row nz to (Z1(nz), Z2(nz)); the mirror entry of the symmetric
+  // C_ss stays zero, since the data vector holds only this ordering
   for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       EE(i, Z1(nz), Z2(nz)) = tmp_EE[nz][i];
       BB(i, Z1(nz), Z2(nz)) = tmp_BB[nz][i];
     }
   }
+
   free(tmp_EE);
   free(tmp_BB);
 }
@@ -290,6 +315,8 @@ py::tuple C_ss_tomo_limber_cpp(
     spdlog::critical("{}: l array size = {}", "C_ss_tomo_limber_cpp", l.n_elem);
     exit(1);
   }
+
+  // zero fill: entries outside the enumerated pairs stay zero
   arma::Cube<double> EE(l.n_elem,
                         redshift.shear_nbin,
                         redshift.shear_nbin,
@@ -298,6 +325,7 @@ py::tuple C_ss_tomo_limber_cpp(
                         redshift.shear_nbin,
                         redshift.shear_nbin,
                         arma::fill::zeros);
+
   C_ss_tomo_limber_cubes(l, EE, BB);
   return py::make_tuple(carma::cube_to_arr(EE), carma::cube_to_arr(BB));
 }
@@ -335,6 +363,8 @@ py::tuple C_ss_tomo_limber_cpp(
                      "C_ss_tomo_limber_cpp", ni, nj);
     exit(1);
   }
+
+  // a one-multipole batch: every enumerated pair at l
   arma::Col<double> ell(1);
   ell(0) = l;
   arma::Cube<double> EE(1,
@@ -346,6 +376,7 @@ py::tuple C_ss_tomo_limber_cpp(
                         redshift.shear_nbin,
                         arma::fill::zeros);
   C_ss_tomo_limber_cubes(ell, EE, BB);
+
   // C_ss is symmetric in (ni, nj) and the cubes fill only the
   // enumerated Z1 <= Z2 ordering, so read the ordered entry
   const int zmin = (ni < nj) ? ni : nj;
@@ -353,7 +384,6 @@ py::tuple C_ss_tomo_limber_cpp(
   return py::make_tuple(EE(0, zmin, zmax), BB(0, zmin, zmax));
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -405,19 +435,26 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
                      l.n_elem);
     exit(1);
   }
+
+  // zero fill: pairs outside the ggl list stay zero
   arma::Cube<double> result(l.n_elem,
                             redshift.clustering_nbin,
                             redshift.shear_nbin,
                             arma::fill::zeros);
+
+  // one batch call: row nz of tmp is the pair (ZL(nz), ZS(nz))
   const int nell = (int) l.n_elem;
   const int n_spectra = tomo.ggl_Npowerspectra;
   double** tmp = (double**) malloc2d(n_spectra, nell);
   C_gs_tomo_limber_nointerp_ells(l.memptr(), nell, n_spectra, tmp);
+
+  // (lens, source) is an ordered pair: there is no mirror entry to fill
   for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       result(i, ZL(nz), ZS(nz)) = tmp[nz][i];
     }
   }
+
   free(tmp);
   return result;
 }
@@ -456,13 +493,13 @@ double C_gs_tomo_limber_cpp(
                      "C_gs_tomo_limber_cpp", ni, nj);
     exit(1);
   }
+
   arma::Col<double> ell(1);
   ell(0) = l;
   const arma::Cube<double> res = C_gs_tomo_limber_cpp(ell);
   return res(0, ni, nj);
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -490,19 +527,26 @@ arma::Cube<double> C_gg_tomo_limber_cpp(
                      l.n_elem);
     exit(1);
   }
+
+  // zero fill: the cross entries stay zero
   arma::Cube<double> result(l.n_elem, 
                             redshift.clustering_nbin,
                             redshift.clustering_nbin,
                             arma::fill::zeros);
+
+  // one batch call: row nz of tmp is the auto pair (nz, nz)
   const int nell = static_cast<int>(l.n_elem);
   const int n_spectra = redshift.clustering_nbin;
   double** tmp = (double**) malloc2d(n_spectra, nell);
   C_gg_tomo_limber_nointerp_ells(l.memptr(), nell, n_spectra, tmp);
+
+  // auto pairs only: the diagonal
   for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       result(i, nz, nz) = tmp[nz][i];
     }
   }
+
   free(tmp);
   return result;
 }
@@ -536,6 +580,7 @@ double C_gg_tomo_limber_cpp(
                      "C_gg_tomo_limber_cpp", nz);
     exit(1);
   }
+
   arma::Col<double> ell(1);
   ell(0) = l;
   const arma::Cube<double> res = C_gg_tomo_limber_cpp(ell);
@@ -547,20 +592,26 @@ double C_gg_tomo_limber_cpp(
 
 // ---------------------------------------------------------------------------
 // Galaxy-clustering C_l with the non-Limber correction, at any
-// multipoles: one C_gg_tomo_ells call, the call of the Fourier data
-// vector (generic_interface.hpp), so at the data-vector band centers the
-// values equal its gg block (before the mask) bit for bit.
+// multipoles: one C_gg_tomo_ells call. fill_3x2pt_blocks
+// (generic_interface.cpp) makes the same call for the Fourier gg block
+// when like.adopt_limber[LIMBER_GG] = 0, so at the band centers the
+// values then equal that block (before the mask) bit for bit.
 //
 // At a multipole l, integer or not, the result is the exact Limber value
 // at l plus the non-Limber correction interpolated linearly between the
-// two integers around l. Below the active engine's cap every requested
-// multipole gets its correction, with no early exit (tolerance 0); from
-// cap - 1 on, and below l = 1, the value is Limber. The engine follows the
-// likelihood's settings: FKEM with the cap limits.LMAX_NOLIMBER, the
-// low-rank engine with its own cap lowrank_DD_GG_lmax, and the FKEM twin
-// that also computes the cross pairs when those are installed. The
-// multipoles need not be sorted. The values are C_l point values - the
-// wrapper does not average over a band.
+// two integers around l.
+//
+// Below the active engine's cap every requested multipole gets its
+// correction, with no early exit (tolerance 0); from cap - 1 on, and
+// below l = 1, the value is Limber. C_gg_tomo_ells picks the engine:
+//   - FKEM, with the cap limits.LMAX_NOLIMBER;
+//   - the low-rank engine (use_lowrank_DD_GG), with its own cap
+//     lowrank_DD_GG_lmax;
+//   - the FKEM twin that also computes the cross pairs, when those are
+//     installed.
+//
+// The multipoles need not be sorted. The values are C_l point values:
+// the wrapper does not average over a band.
 //
 // Parameters:
 //   l - multipole values (need not be integers); an empty array aborts
@@ -580,31 +631,35 @@ arma::Cube<double> C_gg_tomo_cpp(
                      l.n_elem);
     exit(1);
   }
+
+  // zero fill: the cross entries stay zero
   arma::Cube<double> result(l.n_elem,
                             redshift.clustering_nbin,
                             redshift.clustering_nbin,
                             arma::fill::zeros);
+
   const int nell = static_cast<int>(l.n_elem);
   // one spectrum per lens bin (the gg autos): clustering_Npowerspectra
   // = clustering_nbin, so row nz of tmp is the auto pair (nz, nz)
   const int n_spectra = tomo.clustering_Npowerspectra;
   double** tmp = (double**) malloc2d(n_spectra, nell);
   C_gg_tomo_ells(l.memptr(), nell, n_spectra, tmp);
+
+  // auto pairs only: the diagonal
   for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       result(i, nz, nz) = tmp[nz][i];
     }
   }
+
   free(tmp);
   return result;
 }
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 } // end namespace cosmolike_interface
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

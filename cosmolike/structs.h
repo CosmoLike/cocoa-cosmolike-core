@@ -13,11 +13,14 @@ extern "C" {
 #define CHAR_MAX_SIZE 1024
 // Capacity of every fixed tomography array (nuisance.gb, photo-z shifts,
 // redshift.*_zdist tables, cache keys, ...): bins per sample must stay
-// below it. A project whose tomography exceeds 20 bins raises it at
-// COMPILE time from its own MakefileCosmolike, e.g.
+// below it.
+//
+// A project whose tomography exceeds 20 bins raises it at compile time
+// from its own MakefileCosmolike, e.g.
 //   COMMON_FLAGS += -DMAX_SIZE_ARRAYS=80
 // (each project compiles its own copy of the core, so the setting never
 // leaks across projects; a thin-bin spectroscopic sample can need ~80).
+//
 // It is a compile-time constant, not a runtime knob: these arrays are
 // embedded in global structs by value, and sizing them dynamically would
 // touch every struct consumer in the core.
@@ -69,14 +72,15 @@ void reset_gg_cross_pairs(void);
 // 0).
 //
 // The same window serves the cosmic-shear and galaxy-galaxy lensing
-// engines (the gg_ prefix of its names is historical): the Limber works
+// engines, despite the gg_ prefix of its names: the Limber works
 // C_ss_tomo_limber_work and C_gs_tomo_limber_work step every 3D spectrum
 // of their integrands per node, and the FKEM core C_gs_tomo_core steps
 // its final FFTLog sum at the lens bin's threshold Kbin, bracketing its
-// own Limber terms with per_bin = 1. Shear has no non-Limber engine, so
-// its threshold is always the node's own. The step acts at the evaluated
-// wavenumber; the internal loop momenta of a one-loop kernel (bias or
-// TATT) are not re-cut.
+// own Limber terms with per_bin = 1.
+//
+// Shear has no non-Limber engine, so its threshold is always the node's
+// own. The step acts at the evaluated wavenumber; the internal loop
+// momenta of a one-loop kernel (bias or TATT) are not re-cut.
 //
 // Fields:
 //   active  - 0 = no window, 1 = window on
@@ -101,13 +105,23 @@ typedef struct gg_kwinpara {
 extern gg_kwinpara gg_kwin;
 void reset_gg_kwin_struct(void);
 
-// Model switches shared across the angular projection engines.
-extern int include_HOD_GX;
-extern int include_halo_IA;
-extern int use_lowrank_DD_GG;
-extern int lowrank_DD_GG_nrank;
-extern int lowrank_DD_GG_lmax;
-extern int use_nonlinear_kaiser_GG;
+// Model switches shared across the angular projection engines. structs.c
+// defines them with their defaults; reset_cosmo2D_switches restores those.
+extern int include_HOD_GX;          // 1 = galaxy C_l from the HOD spectra
+                                    // of halo.c (Limber only); 0 =
+                                    // perturbative bias (default)
+extern int include_halo_IA;         // 1 = halo-model IA (Fortuna et al.
+                                    // 2021, halo_ia.c) in the Limber ss
+                                    // and gs engines; 0 = off (default)
+extern int use_lowrank_DD_GG;       // 1 = low-rank non-Limber gg engine
+                                    // (nonlimber/cosmo2D_nonlimber_svd.c);
+                                    // 0 = FKEM (default)
+extern int lowrank_DD_GG_nrank;     // its rank, 1 .. 16 (default 5)
+extern int lowrank_DD_GG_lmax;      // its multipole cap, 32 .. Ntable.LMAX
+                                    // (default 150)
+extern int use_nonlinear_kaiser_GG; // 1 = one-loop velocity spectra in the
+                                    // RSD rows of the non-Limber gg
+                                    // engines; 0 = linear Kaiser (default)
 int get_include_HOD_GX(void);
 int get_include_halo_IA(void);
 int get_use_lowrank_DD_GG(void);
@@ -136,12 +150,17 @@ void reset_cosmo2D_switches(void);
 
 typedef struct 
 {
-  double a_min;
-  double a_min_hm;
+  double a_min;         // smallest scale factor of the tables (structs.c:
+                        // z = 40, for CMB lensing)
+  double a_min_hm;      // no core file reads it
   double k_cH0[2];      // k range [RANGE_MIN, RANGE_MAX] in units of H0/c
   
-  int LMIN_tab;
-  int LMAX_NOLIMBER;
+  int LMIN_tab;         // first multipole of the Limber C_l interpolation
+                        // tables; below it the C_l come from a direct
+                        // batch quadrature (cosmo2D.c)
+  int LMAX_NOLIMBER;    // non-Limber cap: the non-Limber engines compute
+                        // l < LMAX_NOLIMBER, Limber covers the rest
+                        // (initial_setup restores 150)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL
@@ -181,23 +200,28 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   int LMAX;            // Cosmo2d: lmax used to compute 2D correlation function
-  int N_a;          
-  int N_k_lin;
-  int N_k_nlin;
+  int N_a;          // scale-factor nodes of the lensing-efficiency tables
+                    // (redshift_spline.c) and of the sigma^2(M, a) rows
+                    // (cosmo3D.c); boosted
+  int N_k_lin;      // no core file reads it
+  int N_k_nlin;     // ln k nodes of the halo-model power tables
+                    // (halo_model/)
   int N_ell[2];     // [NODES_DENSE] ell nodes of the C_l tables;
                     // [NODES_COARSE] coarse exact-quadrature ell nodes of
                     // the C_ss, C_gs, C_gk and C_ks tables, cubic-spline
                     // upsampled to the dense ones; 0 = exact (C_gg always
                     // exact: BAO wiggles)
-  int Ntheta;
+  int Ntheta;       // number of real-space angular bins
+                    // (init_binning_real_space)
   int N_M[2];       // [NODES_DENSE] ln M nodes of the sigma^2(M) halo-
                     // model table over limits.halo_m (sigma2_fields_build
                     // in cosmo3D.c adds lower-mass nodes at the same
                     // spacing); no table reads [NODES_COARSE], although
                     // structs.c, init_ntable_nm_internal and the accuracy
                     // boost still set it
-  int NL_Nell_block;   // Cosmo2D - NL = NonLimber
-  int NL_Nchi;         // Cosmo2D - NL = NonLimber
+  int NL_Nell_block;   // no core file reads it (NL = non-Limber)
+  int NL_Nchi;         // chi nodes of the non-Limber FFTLog grid
+                       // (nonlimber/; NL = non-Limber)
   double NL_Nchi_boost; // NL_Nchi multiplier on top of the accuracy boost
                         // (init_nonlimber_accuracy_boost; 1 = none)
   double NL_zmax;       // upper redshift of the non-Limber FFTLog chi grid;
@@ -208,7 +232,8 @@ typedef struct
   double NL_tol_gs;     // the same for the gamma_t C_l (w_gammat_tomo)
   double accuracy_boost; // the global boost of the last init_accuracy_boost
                          // call (1 = none); above 1 it divides the two
-                         // tolerances above (cosmo2D_nonlimber.c nonlimber_tolerance_*)
+                         // tolerances above (nonlimber_tolerance_* of
+                         // nonlimber/cosmo2D_nonlimber.c)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // THETA RANGE ON REAL SPACE CORRELATION FUNCTIONS
@@ -225,6 +250,7 @@ typedef struct
                             // integrals read its absolute value and pick a
                             // fixed Gauss-Legendre order from a ladder
                             // (shear: 96, 128, 256, ... nodes at 0, 1, 2)
+
   // Per-probe multipliers of the order that high_def_integration selects.
   // A probe's line-of-sight rule gets ceil(order*factor) nodes per panel
   // (malloc_gslint_glfixed_scaled, basics.c). Each is finite and
@@ -245,13 +271,15 @@ typedef struct
                         // exact ln k nodes (the ell axis pairs with
                         // N_ell[NODES_COARSE]; bicubic upsampled); 0 =
                         // exact (ln k carries the BAO wiggles)
-  double dCX_dlnk_k[2];  // k range [RANGE_MIN, RANGE_MAX] of the dC_X/dlnk tables
+  double dCX_dlnk_k[2];  // k range [RANGE_MIN, RANGE_MAX] of the dC_X/dlnk
+                         // tables
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // CONTROL NUM POINTS EVALUATED BY FASPT
+  // CONTROL NUM POINTS EVALUATED BY FASTPT
   // ---------------------------------------------------
   // ---------------------------------------------------
-  int FPTboost;
+  int FPTboost;     // C-FAST-PT output grid of (1100 + 200 FPTboost)
+                    // FPT_refinement nodes (pt_cfastpt.c)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL
@@ -288,17 +316,24 @@ typedef struct
                         // lnR(ln sigma_G^2), read at sigma_G = 1
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // n(z) fin-sampling
+  // n(z) fine-sampling
   // ---------------------------------------------------
   // --------------------------------------------------- 
-  int nz_fine_sampling_factor;
+  int nz_fine_sampling_factor; // subdivisions of the n(z) lookup grid
+                               // (redshift_spline.c reads at least 4);
+                               // scaled by the accuracy boost
   int photoz_histogram_akima; // 0: midpoint, 1: histogram + Akima
   int photoz_histogram_akima_factor; // 3, 5 or 7, independent of accuracy
-  int photoz_interpolation_type; // 0: cspline, 1: linear, 2+: steffen (see basics.c: malloc_gsl_interp)
-  int photoz_zmid_convention;    // 0: n(z) z column = Z_LOW (left bin edges); 1: Z_MID (sample points)
-  double FPT_internal_accuracy_boost; // C-FAST-PT convolution grid / output grid (pt_cfastpt.c)
-  int FPT_refinement; // multiplies the C-FAST-PT output grid intervals (init_fastpt_refinement)
-  int N_a_refinement; // multiplies the N_a - 1 intervals (init_lensing_efficiency_refinement)
+  int photoz_interpolation_type; // 0: cspline, 1: linear, 2+: steffen
+                                 // (see basics.c: malloc_gsl_interp)
+  int photoz_zmid_convention;    // 0: n(z) z column = Z_LOW (left bin
+                                 // edges); 1: Z_MID (sample points)
+  double FPT_internal_accuracy_boost; // C-FAST-PT convolution grid /
+                                      // output grid (pt_cfastpt.c)
+  int FPT_refinement; // multiplies the C-FAST-PT output grid intervals
+                      // (init_fastpt_refinement)
+  int N_a_refinement; // multiplies the N_a - 1 intervals
+                      // (init_lensing_efficiency_refinement)
 } Ntab;
 
 typedef struct
@@ -314,17 +349,23 @@ typedef struct
   // COSMO PARAMETERS
   // ---------------------------------------------------
   // ---------------------------------------------------
-  double Omega_b;  // baryon density paramter
+  double Omega_b;  // baryon density parameter
   double Omega_m;  // matter density parameter
-  double Omega_v;  // cosmogical constant parameter
-  double h0;       // Hubble constant
-  double Omega_nu; // massive neutrinos today, omega_nu h^2/h^2; part of
+  double Omega_v;  // cosmological constant parameter
+  double h0;       // dimensionless Hubble parameter h = H0/(100 km/s/Mpc),
+                   // not H0 itself
+  double Omega_nu; // massive neutrinos today, omega_nu / h^2 with
+                   // omega_nu = Omega_nu h^2 the physical density; part of
                    // Omega_m = Omega_cdm + Omega_b + Omega_nu
-  double coverH0;  // units for comoving distances - speeds up code
-  double rho_crit; // = 3 H_0^2/(8 pi G), critical comoving density
-  double MGSigma;
-  double MGmu;
-  double sigma_8;
+  double coverH0;  // c/H0 in Mpc/h (2997.92458): the unit of comoving
+                   // distances; set in structs.c, never reset
+  double rho_crit; // = 3 H_0^2/(8 pi G), critical comoving density, in
+                   // M_sun/h per (c/H0)^3; set in structs.c, never reset
+  double MGSigma;  // modified-gravity parameters, 0 = GR, the only value
+  double MGmu;     // set_cosmological_parameters writes; no core file
+                   // reads them
+  double sigma_8;  // RMS linear matter fluctuation in spheres of radius
+                   // 8 Mpc/h at z = 0; no core file sets or reads it
   // ---------------------------------------------------
   // ---------------------------------------------------
   // NONLINEAR MATTER POWER SPECTRUM
@@ -376,7 +417,7 @@ typedef struct
   // size = (lnPL_nk, lnPL_nz), values only:
   // lnPL_cb[i][j] = ln P_cb at (log10k_i, z_j) of lnPL,
   // whose axes and direct-index metadata p_lin_cb reads.
-  // NULL = not installed. A new lnPL table drops it
+  // NULL = not installed. Installing another lnPL table drops it
   // (set_linear_power_spectrum): the two are installed
   // as a pair.
   // ---------------------------------------------------
@@ -388,7 +429,8 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   // z   = chi[0,j<chi_nz]
-  // chi = chi[1,j<chi_nz]
+  // chi = chi[1,j<chi_nz], comoving distance in Mpc/h (set_distances);
+  //       chi(a) of cosmo3D.c divides it by coverH0 and returns c/H0 units
   int chi_nz;
   double** chi;
   // Bucket index of the chi column for a_chi (built by
@@ -432,8 +474,12 @@ typedef struct
   int N;      // output grid points (what the likelihood interpolates)
   int N_int;  // internal (convolution) grid points; == N: single grid
   double krange[2]; // k range [RANGE_MIN, RANGE_MAX] (units of H0/c)
-  double k_cutoff;
-  double sigma4;
+  double k_cutoff;  // high-k cutoff (units of H0/c) stored with the tables;
+                    // the python-table setters compare it to decide on a
+                    // rebuild (pt_cfastpt_interface.cpp)
+  double sigma4;    // low-k plateau of the quadratic-bias spectra,
+                    // P_d2d2(k_min)/2 at a = 1, in (c/H0)^3 (get_FPT_bias,
+                    // pt_cfastpt.c); 0 for the other tables
   double** tab;     // output tables
   double** tab_int; // internal work tables; aliases tab when N_int == N
 } FPT;
@@ -453,11 +499,12 @@ typedef struct
   uint64_t random_ia_halo;  // halo-model IA parameters (below)
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // INTRINSIC ALIGMENT --------------------------------
+  // INTRINSIC ALIGNMENT -------------------------------
   // ---------------------------------------------------
   // --------------------------------------------------- 
   // ia[0][0] = A_ia          if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
   // ia[0][1] = eta_ia        if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
+  //
   // ia[0][2] = eta_ia_highz  if(IA_NLA_LF, Joachimi2012)
   // ia[0][3] = beta_ia       if(IA_NLA_LF, Joachimi2012)
   // ia[0][4] = LF_alpha      if(IA_NLA_LF, Joachimi2012)
@@ -474,12 +521,16 @@ typedef struct
   //           arXiv:2601.09133; read by no two-point code path)
   // ------------------
   // ia[2][MAX_SIZE_ARRAYS] = b_ta_z[MAX_SIZE_ARRAYS]
-  int IA;
-  int IA_MODEL;
+  int IA;       // amplitude model: NO_IA, IA_NLA_LF, IA_REDSHIFT_BINNING
+               // or IA_REDSHIFT_EVOLUTION (IA.h)
+  int IA_MODEL; // IA_MODEL_NLA (0) or IA_MODEL_TATT (1) (IA.h)
   int IA_code; // 0 = CFASTPT; 1 = PyFASTPT; 
-  double ia[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS];
-  double oneplusz0_ia;
-  double c1rhocrit_ia;
+  double ia[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS]; // slots listed above
+  double oneplusz0_ia; // 1 + z_0, the pivot of the power-law redshift
+                       // evolution A_IA ((1 + z)/(1 + z_0))^eta (IA.c)
+  double c1rhocrit_ia; // C_1 rho_crit = 0.01389 (dimensionless): the NLA
+                       // amplitude normalization of Bridle & King 2007,
+                       // with C_1 = 5e-14 (h^2 M_sun/Mpc^3)^-1 (IA.c)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // PHOTOZ --------------------------------------------
@@ -505,6 +556,7 @@ typedef struct
   //            b[3][i]: nonlinear b3 galaxy bias in clustering bin i 
   //            b[4][i]: amplitude of magnification bias in clustering bin i 
   //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
+  //
   //            b[6][i]: redshift-space counterterm alpha_2 in clustering
   //                     bin i, in units of (c/H0)^2 (galpha2, bias.c)
   //            b[7][i]: orientation-dependent selection A_sel in
@@ -572,16 +624,19 @@ typedef struct
   int lrange[2];         // multipole range [RANGE_MIN, RANGE_MAX] of the
                          // Fourier bands (like.ell: Ncl log-spaced centers)
   double* ell;
-  double cosmax;
-  double Rmin_bias;
-  double Rmin_shear;
-  int lmax_shear;
-  int bias;
+  double cosmax;          // no core file reads it
+  double Rmin_bias;       // smallest scale trusted by the galaxy bias
+                          // model, in Mpc/h: the clustering scale cut
+                          // keeps k < 2 pi / Rmin_bias (redshift_spline.c)
+  double Rmin_shear;      // no core file reads it
+  int lmax_shear;         // highest shear-shear multipole, written by
+                          // init_binning_fourier
+  int bias;               // no core file reads it
   int probe[NPROBES];         // 1 = the probe is in the data vector;
                               // slots PROBE_* (above likepara)
   int adopt_limber[NLIMBER];  // 1 = Limber at every multipole, 0 = the
                               // non-Limber low-l path; slots LIMBER_*
-  int use_ggl_efficiency_zoverlap;
+  int use_ggl_efficiency_zoverlap; // no core file sets or reads it
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL CHOICES
@@ -602,11 +657,14 @@ typedef struct
 {
   double area;                    // survey_area in deg^2.
   double n_gal;                   // galaxy density per arcmin^2
-  double sigma_e;                 // rms inrinsic ellipticity noise
+  double sigma_e;                 // rms intrinsic ellipticity noise
   double area_conversion_factor;  // factor from deg^2 to radian^2:
-  double n_gal_conversion_factor; // factor from n_gal/arcmin^2 to n_gal/radian^2:
+  double n_gal_conversion_factor; // factor from n_gal/arcmin^2 to
+                                  // n_gal/radian^2:
   double n_lens;                  // lens galaxy density per arcmin^2
-  double m_lim;
+  double m_lim;                   // limiting apparent magnitude of the
+                                  // source sample (IA luminosity-function
+                                  // model, IA.c)
   char name[CHAR_MAX_SIZE];
 } sur;
 
@@ -620,10 +678,11 @@ typedef struct
 {
   int shear_Npowerspectra;       // num shear-shear tomo power combinations
   int ggl_Npowerspectra;         // num galaxy-galaxy lensing tomo combinations
-  int clustering_Npowerspectra;  // num galaxy-galaxy clustering tomo combinations
+  int clustering_Npowerspectra;  // num galaxy-galaxy clustering tomo
+                                 // combinations
   int* ggl_exclude;              // l-s pairs that are excluded in ggl
   int N_ggl_exclude;             // number of l-s ggl pairs excluded
-  uint64_t random_ggl;           // new value whenever the ggl pair list can
+  uint64_t random_ggl;           // redrawn whenever the ggl pair list can
                                  // change (bins, ggl_exclude): the pair maps
                                  // test_zoverlap/ZL/ZS/N_ggl rebuild on it
 } tomopara;
@@ -639,12 +698,13 @@ typedef struct
   uint64_t random_clustering;
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // SOURCE n(Z)
+  // SOURCE n(z)
   // ---------------------------------------------------
   // ---------------------------------------------------
   int shear_nbin;         // number of source tomography bins
   int shear_photoz;
-  int shear_nzbins;
+  int shear_nzbins;       // number of redshift rows of the input n(z)
+                          // table (not bins: shear_nbin counts those)
   double** shear_zdist_table;
   // Bin count shear_zdist_table was allocated with (0 = no table). The
   // table holds one n(z) row per bin plus the z row; every installer
@@ -661,7 +721,8 @@ typedef struct
   // ---------------------------------------------------
   int clustering_nbin;    // number of lens galaxy bins
   int clustering_photoz;
-  int clustering_nzbins;
+  int clustering_nzbins;  // number of redshift rows of the input n(z)
+                          // table (not bins: clustering_nbin counts those)
   double** clustering_zdist_table;
   // Bin count clustering_zdist_table was allocated with (0 = no table),
   // with the same rule as shear_zdist_table_nbin: clustering_nbin can
@@ -676,9 +737,7 @@ typedef struct
 
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
-// --------------------------------------------------------------------
 //  EXTERN STRUCTS 
-// --------------------------------------------------------------------
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
 
@@ -708,9 +767,7 @@ extern FPT FPTkaiser;
 
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
-// --------------------------------------------------------------------
 //  RESET STRUCTS 
-// --------------------------------------------------------------------
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
 

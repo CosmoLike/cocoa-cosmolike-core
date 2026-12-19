@@ -13,10 +13,10 @@ namespace cosmolike_interface
 //
 // Two kk representations coexist; is_kk_bandpower_ selects one:
 //   bandpower = nbp_kk bands: binning_matrix_kk compresses C_kk(L)
-//               over [lminbp, lmaxbp], theory_offset_kk is subtracted
-//               per band (primary-CMB marginalization), and
-//               alpha_Hartlap_cov_kkkk rescales the kkkk covariance
-//               block (IP::set_inv_cov)
+//               over lbp_kk[RANGE_MIN] <= L <= lbp_kk[RANGE_MAX],
+//               theory_offset_kk is subtracted per band (primary-CMB
+//               marginalization), and alpha_Hartlap_cov_kkkk rescales
+//               the kkkk covariance block (IP::set_inv_cov)
 //   plain Ncl = C_kk read directly at the like.Ncl bin-center ells,
 //               no matrix, offset or Hartlap factor
 //
@@ -136,8 +136,10 @@ void calibrate_cmb_blocks(
   );
 
 void reset_cmb();
-// Combined project calls update these factors before the shared
-// cache refresh. A standalone call also refreshes the cache itself.
+// The gk, ks and kk quadrature factors. A project's init_accuracy_boost
+// binding calls apply_cmb_accuracy_boost before finalize_accuracy_boost
+// draws the new cache key; init_accuracy_boost_cmb is the standalone
+// form and draws the key itself.
 void apply_cmb_accuracy_boost(double integration_accuracy_gk,
                              double integration_accuracy_ks,
                              double integration_accuracy_kk);

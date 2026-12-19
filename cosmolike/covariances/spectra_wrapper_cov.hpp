@@ -3,8 +3,11 @@
 
 #include <pybind11/pybind11.h>
 
-// Registration needs only the type names. The wrapper implementation
-// includes CARMA before Armadillo to define the array conversions.
+// Registration needs only the type names. The forward declaration below
+// names arma::Col without its definition, like a C "struct name;" line.
+//
+// The wrapper implementation includes CARMA before Armadillo to define
+// the array conversions.
 namespace arma {
 template<typename eT> class Col;
 }
@@ -34,15 +37,18 @@ void bind_covariance_spectra_notebook(pybind11::module_& module);
 //
 // White-noise powers are in steradians: 1/n for galaxy counts and
 // sigma_e^2/n for shear, with n per steradian and sigma_e the shape
-// dispersion per ellipticity component. A steradian is dimensionless, so
-// this noise adds directly to the dimensionless C_ell; n per arcmin^2
-// would be a unit error.
+// dispersion per ellipticity component.
+//
+// A steradian is dimensionless, so this noise adds directly to the
+// dimensionless C_ell; n per arcmin^2 would be a unit error.
 // ---------------------------------------------------------------------------
 
 // All lens/source field-pair spectra on one radial rule (radial_inputs_cov,
 // limber_spectra_cov, oneloop_bias_spectra_cov when include_oneloop,
-// tatt_spectra_cov, apply_nonlimber_cov). Lenses precede sources on field
-// axes. Dict:
+// tatt_spectra_cov, apply_nonlimber_cov, and apply_svd_gg_cov when
+// nonlimber_lowrank_rank > 0). Lenses precede sources on field axes.
+//
+// Returned dict:
 //   spectra    arma::Cube [nell,nfield,nfield], core C_ell convention
 //   b_spectra  the same axes for TATT B modes, else None
 //   geometry   arma::Mat [4,nnode]: a, chi, f_K, dchi weight

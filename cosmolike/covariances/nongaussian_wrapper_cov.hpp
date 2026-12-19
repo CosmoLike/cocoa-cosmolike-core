@@ -3,8 +3,12 @@
 
 #include <pybind11/pybind11.h>
 
-// Registration needs only the type names. The wrapper implementation
-// includes CARMA before Armadillo to define the array conversions.
+// Registration needs only the type names. The forward declarations below
+// name the Armadillo types without their definitions, like a C
+// "struct name;" line.
+//
+// The wrapper implementation includes CARMA before Armadillo to define
+// the array conversions.
 namespace arma {
 template<typename eT> class Col;
 template<typename eT> class Mat;
@@ -39,10 +43,12 @@ arma::Mat<double> covariance_ssc_shell_response_cpp(
   );
 
 // Halo moments of the cold-matter-plus-baryon (cb) field
-// (halo_moments_cov). Tuple: I11 arma::Mat [na,nk], dimensionless, with
-// the low-mass completion; then arma::Cube [5,na,nk(nk+1)/2] with roles
-// I02(K,Q), I12(K,Q), I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q) in (c/H0)^3,
-// ^3, ^6, ^6, ^9, or None.
+// (halo_moments_cov).
+//
+// Tuple: I11 arma::Mat [na,nk], dimensionless, with the low-mass
+// completion; then arma::Cube [5,na,nk(nk+1)/2] with roles I02(K,Q),
+// I12(K,Q), I13(K,Q,Q), I13(K,K,Q), I04(K,K,Q,Q) in (c/H0)^3, ^3, ^6,
+// ^6, ^9, or None.
 pybind11::tuple covariance_halo_moments_cpp(
     const arma::Col<double>& a,         // [na], scale factors
     const arma::Mat<double>& k,         // [na,nk], inverse c/H0

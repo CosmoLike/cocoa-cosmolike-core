@@ -22,32 +22,53 @@ namespace cosmolike_interface
 {
 namespace
 {
+// ---------------------------------------------------------------------------
+// The Ntable n(z) selection a sample was last installed with. set_lens_sample
+// and set_source_sample compare it with the current selection: a changed
+// selection forces a reload even when the table values are equal, because
+// the bounds and lens means belong to the selected curve.
+//
+// -1 means never installed, so the first install always rebuilds.
+// ---------------------------------------------------------------------------
 struct SampleSelectionCache
 {
-  int reconstruction = -1;
-  int preparation_factor = -1;
-  int interpolation = -1;
-  int zmid = -1;
+  int reconstruction = -1;     // Ntable.photoz_histogram_akima
+  int preparation_factor = -1; // Ntable.photoz_histogram_akima_factor
+  int interpolation = -1;      // Ntable.photoz_interpolation_type
+  int zmid = -1;               // Ntable.photoz_zmid_convention
 };
 SampleSelectionCache lens_selection_cache;
 SampleSelectionCache source_selection_cache;
 }
 
+// ---------------------------------------------------------------------------
+// Return both selection caches to "never installed". initial_setup
+// (generic_interface.cpp) calls it after it resets the C state, so the
+// next sample install rebuilds.
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void reset_redshift_sample_selection_caches()
 {
   lens_selection_cache = SampleSelectionCache{};
   source_selection_cache = SampleSelectionCache{};
 }
+
 // ---------------------------------------------------------------------------
 // Re-feed the loaded source and lens histograms through their sample
-// setters. An n(z) selection that changes how the stored histograms are
-// read (the reconstruction mode and factor, or the file conventions)
-// must not wait for a lazy table rebuild: the curve, its endpoint
-// support, the per-bin integration bounds and the fiducial lens means
-// (the photo-z stretch pivot) all derive from the selection, and only
-// the sample setters recompute every one of them together, invalidating
-// dependent kernels through the redshift stamps. Samples that are not
-// loaded yet are skipped, so calling this before any load changes nothing.
+// setters.
+//
+// An n(z) selection that changes how the stored histograms are read (the
+// reconstruction mode and factor, or the file conventions) must not wait
+// for a lazy table rebuild. The curve, its endpoint support, the per-bin
+// integration bounds and the fiducial lens means (the photo-z stretch
+// pivot) all derive from the selection.
+//
+// Only the sample setters recompute every one of them together,
+// invalidating dependent kernels through the redshift stamps. Samples
+// that are not loaded yet are skipped, so calling this before any load
+// changes nothing.
 // ---------------------------------------------------------------------------
 static void reload_loaded_redshift_samples()
 {
@@ -110,8 +131,10 @@ static void reload_loaded_redshift_samples()
     // selection, rewrites the endpoint support and per-bin projection
     // bounds, recomputes the fiducial lens means for the clustering
     // sample, and bumps the redshift stamp that every dependent kernel
-    // watches - the same path a newly supplied histogram takes, so a
-    // live selection change cannot leave any derived quantity behind.
+    // watches.
+    //
+    // This is the same path a newly supplied histogram takes, so a live
+    // selection change cannot leave any derived quantity behind.
     if (sample == 0) {
       set_source_sample(input);
     } else {
@@ -129,10 +152,12 @@ static void reload_loaded_redshift_samples()
 //
 // A live switch must reload existing histograms: the two reconstructions
 // have different endpoint support, per-bin integration bounds and lens
-// means. The sample loaders restore those quantities and invalidate all
+// means.
+//
+// The sample loaders restore those quantities and invalidate all
 // dependent kernels through the redshift stamps, including on 1 -> 0
-// and on a factor change with Akima still enabled.
-// Called before loading any samples, this only records the selection.
+// and on a factor change with Akima still enabled. Called before loading
+// any samples, this only records the selection.
 // ---------------------------------------------------------------------------
 void init_photoz_histogram_akima(
     const int enabled,            // 0: midpoint, 1: histogram + Akima
@@ -172,17 +197,19 @@ void init_photoz_histogram_akima(
 // (0 = cspline, 1 = linear, 2+ = steffen), and
 // Ntable.photoz_zmid_convention, the reading of the n(z) file z column
 // (0 = Z_LOW left bin edges, values at cell centers z + dz/2; 1 = Z_MID
-// sample points). The zmid convention also defines the histogram bin
-// edges of the Akima reconstruction, so both readers key their caches
-// on these values.
+// sample points).
+//
+// The zmid convention also defines the histogram bin edges of the Akima
+// reconstruction, so both readers key their caches on these values.
 //
 // A live change must not wait for those caches: it reloads existing
-// histograms through the sample setters, so the curves, their endpoint
+// histograms through the sample setters. The curves, their endpoint
 // support, the per-bin integration bounds and the fiducial lens means
-// (the photo-z stretch pivot) all follow the new convention together,
-// and the redshift stamps invalidate every dependent kernel. Unchanged
-// values return without touching any cache.
-// Called before loading any samples, this only records the selection.
+// (the photo-z stretch pivot) then follow the selected convention
+// together, and the redshift stamps invalidate every dependent kernel.
+//
+// Unchanged values return without touching any cache. Called before
+// loading any samples, this only records the selection.
 //
 // Parameters:
 //   interpolation_type - 0 = cspline, 1 = linear, 2+ = steffen
@@ -221,9 +248,24 @@ void init_photoz_conventions(
   reload_loaded_redshift_samples();
 }
 
-// File and array inputs share the same convention: redshift first,
-// then a column for each bin. The spline needs distinct, ordered nodes.
-// The native routines store the row count in an int.
+// ---------------------------------------------------------------------------
+// Check the shape and the z column of an n(z) table before it is stored.
+//
+// File and array inputs share the same convention: redshift first, then a
+// column for each bin. The spline needs distinct, ordered nodes, and the
+// native routines store the row count in an int.
+//
+// Validation: 2 <= rows <= INT_MAX, at least nbins + 1 columns, and a
+// finite, strictly increasing z column; else critical() + exit(1).
+//
+// Parameters:
+//   table - (nz x (nbins+1)) table: column 0 = z, column k+1 = bin k
+//   nbins - number of tomographic bins the caller declared
+//   fname - caller name, for the messages
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 static void validate_redshift_table(
     const arma::Mat<double>& table,
     const int nbins,
@@ -236,6 +278,7 @@ static void validate_redshift_table(
              fname, INT_MAX, nbins + 1);
     exit(1);
   }
+
   const double* z = table.colptr(0);
   for (arma::uword i=0; i<table.n_rows; i++) {
     if (!std::isfinite(z[i]) || (i > 0 && z[i] <= z[i-1])) {
@@ -461,8 +504,9 @@ void init_redshift_distributions_from_files(
 // bumps tomo.random_ggl so the static pair maps
 // (test_zoverlap/ZL/ZS/N_ggl in redshift_spline.c) rebuild on next use.
 //
-// Validation: an odd input length (pairs required), NaN entries and
-// allocation failure are critical() + exit(1).
+// Validation: more than INT_MAX entries, an odd input length (pairs
+// required) and allocation failure are critical() + exit(1).
+// ggl_exclude holds integers, so no NaN check applies.
 //
 // Parameters:
 //   ggl_exclude - flat (lens0, src0, lens1, src1, ...) pair list
@@ -474,6 +518,8 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
 {
   static constexpr std::string_view fname = "init_ggl_exclude"sv;
   debug("{}: {}", fname, errbegins);
+
+  // Validation: the C side counts entries in an int and needs pairs.
   if (ggl_exclude.n_elem > INT_MAX) {
     critical("{}: too many entries in ggl_exclude", fname);
     exit(1);
@@ -484,6 +530,9 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
              "required)", fname, nsize);
     exit(1);
   }
+
+  // Allocation: replace the previous list; an empty input leaves NULL,
+  // which test_zoverlap reads as "no exclusions".
   if (tomo.ggl_exclude != NULL) {
     free(tomo.ggl_exclude);
   }
@@ -495,15 +544,19 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
       exit(1);
     }
   }
+
+  // Copy the list and draw a new key for the pair maps.
   tomo.N_ggl_exclude = int(nsize/2);
   tomo.random_ggl = RandomNumber::get_instance().get(); // pair maps rebuild
   debug("{}: {} ggl pairs excluded", fname, tomo.N_ggl_exclude);
   for(int i=0; i<nsize; i++) {
     tomo.ggl_exclude[i] = ggl_exclude(i);
   }
-  // a new list changes the ggl layout now, so recount it here instead of
-  // leaving the old count until the next init_ntomo_powerspectra; before
-  // both samples are loaded, the n(z) setup's own recount runs instead
+
+  // A changed list changes the ggl layout at once, so recount it here
+  // instead of keeping the count of the replaced list until the next
+  // init_ntomo_powerspectra. Before both samples are loaded, the n(z)
+  // setup's own recount runs instead.
   if (redshift.shear_nbin > 0 &&
       redshift.clustering_nbin > 0) {
     init_ntomo_powerspectra();
@@ -512,13 +565,15 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
 }
 
 // ---------------------------------------------------------------------------
-// Install the gg cross-pair list of a thin-bin survey. pairs_flat =
-// [i0, j0, i1, j1, ...], the init_ggl_exclude flattening: each (i, j)
-// becomes one spectrum of the gg-cross block the extended data vector
-// appends after the auto gg block, in this order. An empty list
-// restores the auto-only behavior. Pair validation (0 <= i < j <
-// clustering_nbin, the pair cap) lives in set_gg_cross_pairs
-// (cosmo2D.c), which this wrapper feeds.
+// Install the gg cross-pair list of a thin-bin survey.
+//
+// pairs_flat = [i0, j0, i1, j1, ...], the init_ggl_exclude flattening:
+// each (i, j) becomes one spectrum of the gg-cross block the extended
+// data vector appends after the auto gg block, in this order. An empty
+// list restores the auto-only behavior.
+//
+// Pair validation (0 <= i < j < clustering_nbin, the pair cap) lives in
+// set_gg_cross_pairs (cosmo2D.c), which this wrapper feeds.
 //
 // Cache invalidation:
 // bumps Ntable.random, so every consumer of the layout rebuilds.
@@ -538,6 +593,8 @@ void init_gg_cross_pairs(arma::Col<int> pairs_flat)
              pairs_flat.n_elem);
     exit(1);
   }
+
+  // split the flat list into the two bin columns set_gg_cross_pairs takes
   const int npairs = static_cast<int>(pairs_flat.n_elem) / 2;
   arma::Col<int> bi(npairs);
   arma::Col<int> bj(npairs);
@@ -577,22 +634,26 @@ void set_lens_sample_size(const int Ntomo)
 // ---------------------------------------------------------------------------
 // Install the lens n(z) table and derive the per-bin support.
 //
-// When the table changed (size or any entry, fdiff): rebuilds
-// redshift.clustering_zdist_table as (Ntomo + 1) x nzbins with the z grid
-// in row Ntomo, sets clustering_zdist_zall[RANGE_MIN] = max(z_0, 1e-5)
-// and clustering_zdist_zall[RANGE_MAX] one grid spacing beyond the last
-// z, and scans each column for its support: entries above 0.999e-8 of
-// the column maximum, zmin = z of the first such entry, zmax = z of the
-// last (clustering_zdist_z[RANGE_MIN/RANGE_MAX][k]; plain loops on
-// purpose - see the inline comment). A column with no entry above the
-// threshold is critical() + exit(1).
+// When the table changed (size or any entry, fdiff), or the n(z)
+// selection changed (SampleSelectionCache):
+//   - rebuilds redshift.clustering_zdist_table as (Ntomo + 1) x nzbins,
+//     with the z grid in row Ntomo;
+//   - sets clustering_zdist_zall[RANGE_MIN] = max(z_0, 1e-5) and
+//     clustering_zdist_zall[RANGE_MAX] one grid spacing beyond the last z;
+//   - scans each column for its support: entries above 0.999e-8 of the
+//     column maximum, zmin = z of the first such entry, zmax = z of the
+//     last (clustering_zdist_z[RANGE_MIN/RANGE_MAX][k]).
+//
+// A column with no entry above the threshold is critical() + exit(1).
 //
 // Cache invalidation:
 // bumps redshift.random_clustering first, then calls
 // nz_lens_photoz(0.1, 0) so the static interpolant rebuilds here,
-// single-threaded, and stores clustering_zdist_z[ZDIST_MEAN][k], the
-// mean of bin k with no photo-z shift and no stretch (zmean_all): the
-// fiducial means zmean() returns and the photo-z stretch rescales around.
+// single-threaded.
+//
+// It then stores clustering_zdist_z[ZDIST_MEAN][k], the mean of bin k
+// with no photo-z shift and no stretch (zmean_all): the fiducial means
+// zmean() returns and the photo-z stretch rescales around.
 //
 // Validation: redshift.clustering_nbin already set and within
 // MAX_SIZE_ARRAYS, else critical() + exit(1).
@@ -638,6 +699,7 @@ void set_lens_sample(arma::Mat<double> input_table)
   }
   else
   {
+    // same sizes: compare the z column and every density (fdiff)
     for (int i=0; i<redshift.clustering_nzbins; i++) {
       double** tab = redshift.clustering_zdist_table;        // alias
       double* z_v = redshift.clustering_zdist_table[Ntomo];  // alias
@@ -668,6 +730,8 @@ void set_lens_sample(arma::Mat<double> input_table)
     }
     redshift.clustering_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);
 
+    // Store the transpose of the file layout: one density row per bin,
+    // the z row last.
     double** tab = redshift.clustering_zdist_table;        // alias
     double* z_v = redshift.clustering_zdist_table[Ntomo];  // alias
 
@@ -685,13 +749,15 @@ void set_lens_sample(arma::Mat<double> input_table)
 
     for (int k=0; k<Ntomo; k++) { // Set tomography bin boundaries
       // The bin support is where n(z) exceeds 0.999e-8 of its maximum.
-      // Plain loops: under COSMOLIKE_AGGRESSIVE_MODE (-ffast-math, LTO)
-      // the equivalent arma::find(nofz > c*nofz.max()) expression has
-      // returned an empty index list for a valid n(z) column.
+      // Plain loops find it: the equivalent arma::find(nofz >
+      // c*nofz.max()) expression can return an empty index list for a
+      // valid n(z) column under fast-math compiler flags.
       double nzmax = input_table(0, k+1);
       for (int i=1; i<nzbins; i++) {
         nzmax = fmax(nzmax, input_table(i, k+1));
       }
+
+      // first and last entries above the threshold
       int first = -1;
       int last  = -1;
       for (int i=0; i<nzbins; i++) {
@@ -716,11 +782,18 @@ void set_lens_sample(arma::Mat<double> input_table)
 
     // The fiducial means: the n(z) with no photo-z shift and no stretch,
     // whatever the nuisance holds right now (a notebook may have set it
-    // before loading the n(z)). The nuisance is written directly and
-    // restored, so its cache key does not move; zmean_all is uncached,
-    // so nothing keeps the identity values. The means are computed into
-    // zm first and copied after, so every bin's stretch center inside
-    // nz_lens_photoz is the stored value from before this load.
+    // before loading the n(z)).
+    //
+    // The nuisance is written directly and restored, so its cache key
+    // does not move; zmean_all is uncached, so nothing keeps the identity
+    // values.
+    //
+    // The means are computed into zm first and copied after, so every
+    // bin's stretch center inside nz_lens_photoz is the stored value from
+    // before this load.
+    //
+    // nuisance.photoz[1][0][k] is the shift and nuisance.photoz[1][1][k]
+    // the stretch of lens bin k (index order [sample][param][bin]).
     double zm[MAX_SIZE_ARRAYS];
     double shift[MAX_SIZE_ARRAYS];
     double stretch[MAX_SIZE_ARRAYS];
@@ -731,6 +804,8 @@ void set_lens_sample(arma::Mat<double> input_table)
       nuisance.photoz[1][1][k] = 1.0;
     }
     zmean_all(zm);
+
+    // restore the nuisance and store the fiducial means
     for (int k=0; k<Ntomo; k++) {
       nuisance.photoz[1][0][k] = shift[k];
       nuisance.photoz[1][1][k] = stretch[k];
@@ -738,6 +813,8 @@ void set_lens_sample(arma::Mat<double> input_table)
       debug("{}: bin {} - {} = {}.", fname, k, "<z_l>", zm[k]);
     }
   }
+
+  // record the selection this install used (SampleSelectionCache)
   reconstruction_cache = Ntable.photoz_histogram_akima;
   preparation_factor_cache = Ntable.photoz_histogram_akima_factor;
   interpolation_cache = Ntable.photoz_interpolation_type;
@@ -773,17 +850,19 @@ void set_source_sample_size(const int Ntomo)
 // Install the source n(z) table and derive the per-bin support (source
 // twin of set_lens_sample).
 //
-// When the table changed (size or any entry, fdiff): rebuilds
-// redshift.shear_zdist_table as (Ntomo + 1) x nzbins with the z grid in
-// row Ntomo, sets shear_zdist_zall[RANGE_MIN] = max(z_0, 1e-5) and
-// shear_zdist_zall[RANGE_MAX] one grid spacing beyond the last z, and
-// scans each column for its support: entries above 0.999e-8 of the
-// column maximum, zmin = z of the first such entry (clamped to at least
-// 1.001e-5), zmax = z of the last (plain loops on purpose - see the
-// inline comment). A column with no entry above the threshold is
-// critical() + exit(1), and so is a bin-0 zmin below
-// shear_zdist_zall[RANGE_MIN] or a last-bin zmax above
-// shear_zdist_zall[RANGE_MAX].
+// When the table changed (size or any entry, fdiff), or the n(z)
+// selection changed (SampleSelectionCache):
+//   - rebuilds redshift.shear_zdist_table as (Ntomo + 1) x nzbins, with
+//     the z grid in row Ntomo;
+//   - sets shear_zdist_zall[RANGE_MIN] = max(z_0, 1e-5) and
+//     shear_zdist_zall[RANGE_MAX] one grid spacing beyond the last z;
+//   - scans each column for its support: entries above 0.999e-8 of the
+//     column maximum, zmin = z of the first such entry (clamped to at
+//     least 1.001e-5), zmax = z of the last.
+//
+// A column with no entry above the threshold is critical() + exit(1), and
+// so is a bin-0 zmin below shear_zdist_zall[RANGE_MIN] or a last-bin zmax
+// above shear_zdist_zall[RANGE_MAX].
 //
 // Cache invalidation:
 // bumps redshift.random_shear first, then warms the static interpolant
@@ -834,6 +913,7 @@ void set_source_sample(arma::Mat<double> input_table)
   }
   else
   {
+    // same sizes: compare the z column and every density (fdiff)
     double** tab = redshift.shear_zdist_table;         // alias
     double* z_v  = redshift.shear_zdist_table[Ntomo];  // alias
     for (int i=0; i<redshift.shear_nzbins; i++)  {
@@ -863,6 +943,8 @@ void set_source_sample(arma::Mat<double> input_table)
     }
     redshift.shear_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);
 
+    // Store the transpose of the file layout: one density row per bin,
+    // the z row last.
     double** tab = redshift.shear_zdist_table;        // alias
     double* z_v = redshift.shear_zdist_table[Ntomo];  // alias
     for (int i=0; i<nzbins; i++) {
@@ -877,14 +959,14 @@ void set_source_sample(arma::Mat<double> input_table)
       (z_v[nzbins-1] - z_v[0]) / ((double) nzbins - 1.);
 
     for (int k=0; k<Ntomo; k++)  { // Set tomography bin boundaries
-      // The bin support is where n(z) exceeds 0.999e-8 of its maximum.
-      // Plain loops: under COSMOLIKE_AGGRESSIVE_MODE (-ffast-math, LTO)
-      // the equivalent arma::find(nofz > c*nofz.max()) expression has
-      // returned an empty index list for a valid n(z) column.
+      // The bin support is where n(z) exceeds 0.999e-8 of its maximum,
+      // found with plain loops as in set_lens_sample.
       double nzmax = input_table(0, k+1);
       for (int i=1; i<nzbins; i++) {
         nzmax = fmax(nzmax, input_table(i, k+1));
       }
+
+      // first and last entries above the threshold
       int first = -1;
       int last  = -1;
       for (int i=0; i<nzbins; i++) {
@@ -904,6 +986,7 @@ void set_source_sample(arma::Mat<double> input_table)
     }
 
     // READ THE N(Z) FILE ENDS ------------
+    // the bin supports must lie inside the table's redshift range
     if (redshift.shear_zdist_zall[RANGE_MAX] <
         redshift.shear_zdist_z[RANGE_MAX][Ntomo-1] ||
         redshift.shear_zdist_zall[RANGE_MIN] >
@@ -925,12 +1008,20 @@ void set_source_sample(arma::Mat<double> input_table)
       debug("{}: bin {} - {} = {}.", fname, k, "<z_s>", zmean_source(k));
     }
   }
+
+  // record the selection this install used (SampleSelectionCache)
   reconstruction_cache = Ntable.photoz_histogram_akima;
   preparation_factor_cache = Ntable.photoz_histogram_akima_factor;
   interpolation_cache = Ntable.photoz_interpolation_type;
   zmid_cache = Ntable.photoz_zmid_convention;
   debug("{}: {}", fname, errends);
 }
+
+// ---------------------------------------------------------------------------
+// The three photo-z setters below write nuisance.photoz[sample][param][bin]:
+//   - sample 0 = source (shear), 1 = lens (clustering);
+//   - param  0 = shift dz, 1 = stretch sigma (lens only).
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Set the per-bin source photo-z shift nuisance.photoz[0][0][i]
@@ -954,6 +1045,8 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
 {
   static constexpr std::string_view fname = "set_nuisance_shear_photoz"sv;
   debug("{}: {}", fname, errbegins);
+
+  // Validation: one shift per declared source bin.
   if (0 == redshift.shear_nbin) [[unlikely]] {
     critical(errorns2, fname, "shear_Nbin", 0);
     exit(1);
@@ -964,6 +1057,8 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
              redshift.shear_nbin);
     exit(1);
   }
+
+  // Write the shifts that changed (fdiff); a non-finite shift aborts.
   int cache_update = 0;
   for (int i=0; i<redshift.shear_nbin; i++) {
     if (!std::isfinite(photoz_shift_s(i))) [[unlikely]] {
@@ -975,6 +1070,9 @@ void set_nuisance_shear_photoz(vector photoz_shift_s)
       nuisance.photoz[0][0][i] = photoz_shift_s(i);
     }
   }
+
+  // a new key only when a value changed: g_tomo and the shear spectra
+  // rebuild
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_photoz_shear = RandomNumber::get_instance().get();
   }
@@ -1182,8 +1280,28 @@ int get_lensing_efficiency_nodes()
   return Ntable.N_a;
 }
 
-
+// ---------------------------------------------------------------------------
 // Scale the lensing-efficiency and redshift sampling grids.
+//
+// Writes Ntable.N_a through set_n_a (the intervals multiplied by the boost
+// rounded up to a power of two, at most 16, then by N_a_refinement) and
+// Ntable.nz_fine_sampling_factor = ceil(baseline * boost), which sizes the
+// uniform fine grids of nz_source_photoz and nz_lens_photoz.
+//
+// Side effects: captures the unboosted sizes on the first call of a setup
+// (n_a_base, nz_fine_base) and stores the boost for set_n_a.
+//
+// Cache invalidation:
+// none here. The project's init_accuracy_boost binding calls
+// finalize_accuracy_boost (generic_interface.cpp), which bumps
+// Ntable.random, after every apply_* function.
+//
+// Parameters:
+//   accuracy_boost - positive multiplier (validate_accuracy_boost checks it)
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void apply_redshift_spline_accuracy_boost(const double accuracy_boost)
 {
   if (0 == n_a_base) {
@@ -1199,6 +1317,14 @@ void apply_redshift_spline_accuracy_boost(const double accuracy_boost)
       static_cast<int>(std::ceil(nz_fine_base*accuracy_boost));
 }
 
+// ---------------------------------------------------------------------------
+// Forget the captured baselines and the stored boost, so the next setup
+// captures the unboosted sizes again. The project's initial_setup binding
+// calls it together with the other reset_*_accuracy_baseline functions.
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void reset_redshift_spline_accuracy_baseline()
 {
   n_a_base = 0;

@@ -14,7 +14,6 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Stack a field of equally shaped cubes into a 4d numpy array:
@@ -22,8 +21,9 @@ namespace cosmolike_interface
 //   cubes -> pybind11::list of carma-converted arrays -> np.stack(axis = 0)
 //     -> np.asfortranarray (the declared f_style return type)
 //
-// The 4d analogue of to_np3d (cosmo2D_scuts_wrapper.cpp), used by the
-// batch wrappers whose per-k output is a (rows, cols, slices) cube.
+// The 4d analogue of to_np3d (cmb_data_vector/cosmo2D_scuts_wrapper_cmb.cpp),
+// used by the batch wrappers whose per-k output is a (rows, cols, slices)
+// cube.
 //
 // Parameters:
 //   cubes - field of equally shaped (rows, cols, slices) cubes; a shape
@@ -81,28 +81,44 @@ inline pybind11::array_t<double,pybind11::array::f_style> to_np4d(
 // ---------------------------------------------------------------------------
 // Bin centers and real-space (theta-binned) projections
 // ---------------------------------------------------------------------------
+// The projections below are dimensionless; the leading axis is the
+// angular bin, the trailing axes the tomographic bins.
 
+// Bin-center angles in arcmin, length Ntable.Ntheta.
 arma::Col<double> get_binning_real_space();
 
+// Band-center multipoles like.ell, length like.Ncl.
 arma::Col<double> get_binning_fourier_space();
 
+// (xi+, xi-) arrays of shape (Ntheta, shear_nbin, shear_nbin), both
+// orderings of each source pair filled.
 pybind11::tuple xi_pm_tomo_cpp();
 
+// gamma_t, shape (Ntheta, clustering_nbin, shear_nbin); only the
+// enumerated (lens, source) pairs are filled.
 arma::Cube<double> w_gammat_tomo_cpp();
 
+// w(theta), shape (Ntheta, clustering_nbin, clustering_nbin); only the
+// diagonal (auto pairs) is filled.
 arma::Cube<double> w_gg_tomo_cpp();
 
 
 // ---------------------------------------------------------------------------
 // Fourier-space C_l: shear-shear (EE, BB tuple)
 // ---------------------------------------------------------------------------
+// The C_l below are dimensionless; the leading axis of every array
+// overload is the multipole.
 
+// (EE, BB) doubles at one multipole for the source pair (ni, nj), in
+// either order.
 pybind11::tuple C_ss_tomo_limber_cpp(
     const double l, 
     const int ni, 
     const int nj
   );
 
+// (EE, BB) arrays of shape (nell, shear_nbin, shear_nbin); only the
+// enumerated Z1 <= Z2 ordering is filled.
 pybind11::tuple C_ss_tomo_limber_cpp(
     const arma::Col<double> l
   );
@@ -111,14 +127,19 @@ pybind11::tuple C_ss_tomo_limber_cpp(
 // Fourier-space C_l: galaxy-galaxy lensing
 // ---------------------------------------------------------------------------
 
+// Matrix (ggl_Npowerspectra, 2): row nz = (lens bin, source bin).
 arma::Mat<double> gs_bins();
 
+// C_l^gs at one multipole for lens bin ni and source bin nj; 0 for a
+// pair outside the ggl list.
 double C_gs_tomo_limber_cpp(
     const double l, 
     const int ni, 
     const int nj
   );
 
+// Cube (nell, clustering_nbin, shear_nbin); only the enumerated ggl
+// pairs are filled.
 arma::Cube<double> C_gs_tomo_limber_cpp(
     const arma::Col<double> l
   );
@@ -128,25 +149,18 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
 // Fourier-space C_l: galaxy clustering (auto pairs)
 // ---------------------------------------------------------------------------
 
+// Limber C_l^gg at one multipole for the auto pair (ni, ni).
 double C_gg_tomo_limber_cpp(const double l, const int ni);
 
+// Limber cube (nell, clustering_nbin, clustering_nbin), diagonal only.
 arma::Cube<double> C_gg_tomo_limber_cpp(const arma::Col<double> l);
 
+// Same shape, Limber plus the non-Limber correction (C_gg_tomo_ells, the
+// Fourier gg call when like.adopt_limber[LIMBER_GG] = 0).
 arma::Cube<double> C_gg_tomo_cpp(const arma::Col<double> l);
 
-// ---------------------------------------------------------------------------
-// Fourier-space C_l: galaxy x CMB lensing
-// ---------------------------------------------------------------------------
+// CMB-lensing spectra (gk, ks, kk): cmb_data_vector/cosmo2D_wrapper_cmb.hpp
 
-// ---------------------------------------------------------------------------
-// Fourier-space C_l: CMB lensing x shear
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Fourier-space C_l: CMB lensing auto
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 

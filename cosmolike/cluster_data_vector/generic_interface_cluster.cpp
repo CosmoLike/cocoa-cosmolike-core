@@ -111,11 +111,14 @@ static int any_cluster_probe()
 // Build the pair maps of redshift_spline_cluster.c here, single-threaded,
 // and never inside an OpenMP region of a C function: two threads that
 // trigger the lazy build together would race on the shared ZL/ZS maps.
-// The maps own the pair counts: their builder rebuilds on a
-// new cluster.random_pairs or on any bin-count change (cluster, source,
-// lens, richness) and writes cluster.cs/cg/cc_npowerspectra, so every
-// reader of those counts calls this first. Any reader runs the builder;
-// the calls below respect each reader's range checks.
+//
+// The maps own the pair counts: their builder rebuilds on a new
+// cluster.random_pairs or on any bin-count change (cluster, source, lens,
+// richness) and writes cluster.cs/cg/cc_npowerspectra. So every reader of
+// those counts calls this first.
+//
+// Any reader runs the builder; the calls below respect each reader's
+// range checks.
 // ---------------------------------------------------------------------------
 void warmup_cluster_pair_maps()
 {
@@ -141,6 +144,8 @@ void check_cluster_state(std::string_view fname)
   if (0 == any_cluster_probe()) {
     return;
   }
+
+  // The bins that size every cluster block.
   if (!(cluster.zdist_nbin > 0) || NULL == cluster.zdist_table) [[unlikely]] {
     critical(errornset, fname, "cluster selection kernels (set_cluster_zdist)");
     exit(1);
@@ -149,6 +154,9 @@ void check_cluster_state(std::string_view fname)
     critical(errornset, fname, "richness bins (init_cluster_richness_bins)");
     exit(1);
   }
+
+  // The pair counts exist only after the maps are built. Then the needs of
+  // single probes: a lens bin for w_cg, enough angles for the Y transform.
   warmup_cluster_pair_maps();
   if (1 == cluster.probe[CLUSTER_PROBE_CG] &&
       0 == cluster.cg_npowerspectra) [[unlikely]] {
@@ -165,7 +173,15 @@ void check_cluster_state(std::string_view fname)
 }
 
 
-
+// ---------------------------------------------------------------------------
+// Per-probe quadrature factors of the cluster blocks (cg, cc, cs, N).
+//
+// It sets them without drawing a cache key. A combined init_accuracy_boost
+// binding calls it with the other apply_* setters and then draws
+// Ntable.random once, in finalize_accuracy_boost.
+//
+// Validation: every factor finite and positive, else critical() + exit(1).
+// ---------------------------------------------------------------------------
 void apply_cluster_accuracy_boost(
     const double integration_accuracy_cg,
     const double integration_accuracy_cc,
@@ -186,12 +202,15 @@ void apply_cluster_accuracy_boost(
       exit(1);
     }
   }
+
   cluster.integration_accuracy_cg = integration_accuracy_cg;
   cluster.integration_accuracy_cc = integration_accuracy_cc;
   cluster.integration_accuracy_cs = integration_accuracy_cs;
   cluster.integration_accuracy_n = integration_accuracy_n;
 }
 
+// Standalone form: the same factors, then a new Ntable.random, so every
+// table keyed on it refills.
 void init_accuracy_boost_cluster(
     const double integration_accuracy_cg,
     const double integration_accuracy_cc,
@@ -348,6 +367,7 @@ void init_cluster_model(
   static constexpr std::string_view fname = "init_cluster_model"sv;
   debug("{}: {}", fname, errbegins);
 
+  // Validation: the three model enumerations, then the switches.
   if (mor_model != CLUSTER_MOR_LOGNORMAL) [[unlikely]] {
     critical(errorns2, fname, "mor_model", mor_model);
     exit(1);
@@ -363,6 +383,7 @@ void init_cluster_model(
     critical(errorns2, fname, "selection_model", selection_model);
     exit(1);
   }
+
   if (!(0 == ytransform || 1 == ytransform)) [[unlikely]] {
     critical(errorns2, fname, "ytransform", ytransform);
     exit(1);
@@ -407,9 +428,11 @@ void init_cluster_model(
 
 // ---------------------------------------------------------------------------
 // Amplitude alpha of the Tinker 2010 multiplicity in the cluster mass
-// function (structs_cluster.h): CLUSTER_HMF_ALPHA_FIXED (0.368 at every z,
-// 1001.3162 Table 4; the DES convention and the default) or
-// CLUSTER_HMF_ALPHA_NORMALIZED (halo.c's alpha(a) from int b f dnu = 1).
+// function (structs_cluster.h), one of two modes:
+//   - CLUSTER_HMF_ALPHA_FIXED: 0.368 at every z (1001.3162 Table 4; the
+//     DES convention and the default);
+//   - CLUSTER_HMF_ALPHA_NORMALIZED: the alpha(a) of halo_model/halo.c,
+//     from int b f dnu = 1.
 //
 // Cache invalidation: draws cluster.random_model when the mode changed, so
 // the n_nl, b_nl and P1h tables (halo_cluster.c) and everything built on
@@ -487,6 +510,8 @@ void init_cluster_richness_bins(
     critical(errorsz1d, fname, erriiwz, lambda_max.n_elem, nbin);
     exit(1);
   }
+
+  // Each bin: finite edges with 0 < lambda_min < lambda_max (ln lambda).
   for (int nl=0; nl<nbin; nl++) {
     if (!std::isfinite(lambda_min(nl)) ||
         !std::isfinite(lambda_max(nl))) [[unlikely]] {
@@ -536,39 +561,48 @@ void init_cluster_richness_bins(
 //
 // The z column (zmid_convention, the encoding of the galaxy
 // photoz_zmid_convention):
-//   CLUSTER_ZDIST_ZMID (1, the default): the value of row i belongs at z_i,
-//     a sample point of the function; the stored z are the input z.
-//   CLUSTER_ZDIST_ZLOW (0): z_i is the left edge of the cell
-//     [z_i, z_(i+1)), and the value belongs at its centre: the stored z
-//     are (z_i + z_(i+1))/2, and for the last row z_last + (z_last -
-//     z_(last-1))/2 (the last cell repeats the previous width, as the
-//     galaxy readers do). The DES and lighthouse tables use it: a
-//     Cardinal table's P = 0.5 crossings sit 0.005 below every nominal
-//     edge, half of its 0.01 cell.
+//   - CLUSTER_ZDIST_ZMID (1, the default): the value of row i belongs at
+//     z_i, a sample point of the function; the stored z are the input z.
+//   - CLUSTER_ZDIST_ZLOW (0): z_i is the left edge of the cell
+//     [z_i, z_(i+1)) and the value belongs at its centre. The stored z
+//     are (z_i + z_(i+1))/2; the last row gets z_last + (z_last -
+//     z_(last-1))/2, the previous width repeated, as the galaxy readers do.
+//
+// The DES and lighthouse tables use CLUSTER_ZDIST_ZLOW: a Cardinal
+// table's P = 0.5 crossings sit 0.005 below every nominal edge, half of
+// its 0.01 cell.
+//
 // The stored z are computed before the change check, so an unchanged
 // table under an unchanged convention never refills.
 //
 // Support of bin i: the zero nodes that bracket the nonzero entries of
 // <phi_i|z> (the first nonzero node and the last one, each widened by one
-// grid point, clamped to the table). The kernel is read by linear
-// interpolation of the table, which ramps from the last nonzero node to
-// the next (zero) one; the widening keeps that whole ramp inside the
-// integration range, so the cut removes nothing of the interpolant (it
-// matters for a top-hat kernel, whose ramp is the bin edge itself). No
-// tail is truncated here: a kernel table should be exactly zero outside
-// the range it means (the table generator's +- n sigma_z cut), or the
-// support, and with it the Limber integration range, spans the table.
+// grid point, clamped to the table).
+//
+// Why the widening: the kernel is read by linear interpolation of the
+// table, which ramps from the last nonzero node to the next (zero) one.
+// The widening keeps that whole ramp inside the integration range, so
+// the cut removes nothing of the interpolant.
+//
+// The widening matters for a top-hat kernel, whose ramp is the bin edge
+// itself.
+//
+// No tail is truncated here. A kernel table should be exactly zero
+// outside the range it means (the table generator's +- n sigma_z cut);
+// otherwise the support, and with it the Limber integration range, spans
+// the table.
 //
 // The nominal edges zbin_min/zbin_max are kept separately: the selection
 // bias (zbar, eq 23) and the physical scale cuts read them, and no kernel
 // table redefines them.
 //
-// Cache invalidation: when the table or an edge changed (fdiff), draws
-// cluster.random_zdist; a new number of bins also draws
-// cluster.random_pairs and clears the w_cg pairing (cg_lens_bin), so
-// init_cluster_pairs must run again before the next data vector. The
-// fine-z kernel table of redshift_spline_cluster.c is rebuilt by
-// cluster_warmup at the next computation, single-threaded.
+// Cache invalidation, when the table or an edge changed (fdiff):
+//   - draws cluster.random_zdist;
+//   - a new number of bins also draws cluster.random_pairs and clears the
+//     w_cg pairing (cg_lens_bin), so init_cluster_pairs must run again
+//     before the next data vector;
+//   - cluster_warmup rebuilds the fine-z kernel table of
+//     redshift_spline_cluster.c at the next computation, single-threaded.
 //
 // Validation: 0 < nbin <= MAX_SIZE_ARRAYS, at least two z rows, strictly
 // increasing z >= 0, finite non-negative kernels with a positive maximum,
@@ -604,6 +638,9 @@ void set_cluster_zdist(
     critical(errorsz1d, fname, erriiwz, zbin_max.n_elem, nbin);
     exit(1);
   }
+
+  // Table entries: finite; z >= 0 and strictly increasing (the kernels are
+  // read by interpolation on this grid); kernels >= 0 (probabilities).
   for (int i=0; i<nz; i++) {
     for (int k=0; k<nbin+1; k++) {
       if (!std::isfinite(input_table(i,k))) [[unlikely]] {
@@ -611,6 +648,7 @@ void set_cluster_zdist(
         exit(1);
       }
     }
+
     if (input_table(i,0) < 0.0) [[unlikely]] {
       critical("{}: negative redshift at row {}", fname, i);
       exit(1);
@@ -619,6 +657,7 @@ void set_cluster_zdist(
       critical("{}: z column not strictly increasing at row {}", fname, i);
       exit(1);
     }
+
     for (int k=0; k<nbin; k++) {
       if (input_table(i,k+1) < 0.0) [[unlikely]] {
         critical("{}: negative <phi|z> of bin {} at row {}", fname, k, i);
@@ -626,6 +665,9 @@ void set_cluster_zdist(
       }
     }
   }
+
+  // The nominal edges (read by the selection bias and the scale cuts) and
+  // the meaning of the z column.
   for (int k=0; k<nbin; k++) {
     if (!std::isfinite(zbin_min(k)) || !std::isfinite(zbin_max(k)) ||
         zbin_min(k) < 0.0 || !(zbin_max(k) > zbin_min(k))) [[unlikely]] {
@@ -671,6 +713,9 @@ void set_cluster_zdist(
   bool changed = (cluster.zdist_nbin != nbin) ||
                  (cluster.zdist_nz != nz) ||
                  (NULL == cluster.zdist_table);
+
+  // Same shape: compare the stored z, every kernel value and the nominal
+  // edges with fdiff.
   if (!changed) {
     const double* z_v = cluster.zdist_table[nbin];
     for (int i=0; i<nz && !changed; i++) {
@@ -690,6 +735,8 @@ void set_cluster_zdist(
       }
     }
   }
+
+  // Unchanged input keeps cluster.random_zdist: no table keyed on it refills.
   if (!changed) {
     debug("{}: {}", fname, errends);
     return;
@@ -761,12 +808,15 @@ void set_cluster_zdist(
 // Install the survey area of the cluster sample as a function of redshift,
 // or remove it.
 //
-// input_table: column 0 = z, column 1 = area in deg^2, one row per z. A
-// table with zero rows removes the current one, and the counts return to
-// the constant survey.area (init_survey_parameters) at every z: the
-// forecast setting. With a table, N_cluster_tomo integrates area(z), read
-// by linear interpolation, and stops if a counts node falls outside the
-// table (no extrapolation).
+// input_table: column 0 = z, column 1 = area in deg^2, one row per z.
+//
+// A table with zero rows removes the current one, and the counts return
+// to the constant survey.area (init_survey_parameters) at every z: the
+// forecast setting.
+//
+// With a table, N_cluster_tomo integrates area(z), read by linear
+// interpolation, and stops if a counts node falls outside the table (no
+// extrapolation).
 //
 // Cache invalidation: draws cluster.random_area when the table changed
 // (fdiff) or was removed; N_cluster_tomo refills its counts.
@@ -807,6 +857,9 @@ void set_cluster_area(matrix input_table)
     critical(errorns2, fname, "number of z rows", nz);
     exit(1);
   }
+
+  // Each row: finite; z >= 0 and strictly increasing (area(z) is read by
+  // linear interpolation); an area between 0 and the full sky.
   double area_max = 0.0;
   for (int i=0; i<nz; i++) {
     const double z = input_table(i,0);
@@ -823,6 +876,7 @@ void set_cluster_area(matrix input_table)
       critical("{}: z column not strictly increasing at row {}", fname, i);
       exit(1);
     }
+
     if (area < 0.0 || area > full_sky_deg2) [[unlikely]] {
       critical("{}: area {} deg^2 at row {} outside [0, {}]",
         fname, area, i, full_sky_deg2);
@@ -830,6 +884,8 @@ void set_cluster_area(matrix input_table)
     }
     area_max = fmax(area_max, area);
   }
+
+  // A table of zeros would give zero expected counts in every bin.
   if (!(area_max > 0.0)) [[unlikely]] {
     critical("{}: the area table has no positive entry", fname);
     exit(1);
@@ -902,6 +958,8 @@ void init_cluster_pairs(arma::Col<int> cg_lens_bin)
     critical(errorsz1d, fname, erriiwz, cg_lens_bin.n_elem, cluster.zdist_nbin);
     exit(1);
   }
+
+  // Each entry: -1 (no w_cg for that cluster bin) or a valid lens bin.
   for (int ni=0; ni<cluster.zdist_nbin; ni++) {
     const int ng = cg_lens_bin(ni);
     if (ng < -1 || ng >= redshift.clustering_nbin) [[unlikely]] {
@@ -953,6 +1011,9 @@ void set_nuisance_cluster_mor(vector MOR)
       exit(1);
     }
   }
+
+  // sigma_int: its square enters the MOR variance, which divides in the
+  // lognormal probability, so it must be finite and positive.
   const double variance = MOR(2)*MOR(2);
   if (!(MOR(2) > 0.0) || !(variance > 0.0) ||
       !std::isfinite(variance)) [[unlikely]] {
@@ -960,6 +1021,7 @@ void set_nuisance_cluster_mor(vector MOR)
       fname, MOR(2));
     exit(1);
   }
+
   for (int i=0; i<nmor; i++) {
     // fdiff's absolute tolerance can equate a valid small scatter to
     // the initial zero. The scatter sets a denominator, so keep it exact.
@@ -985,6 +1047,7 @@ void set_nuisance_cluster_mor(vector MOR)
 // Cache invalidation: draws cluster.random_selection when any value
 // changed (only the Y1 bias tables read it; the Y6 factor is applied on
 // the data vector at every call).
+//
 // Validation: four entries, no NaN; r_0 > 0 under CLUSTER_SELECTION_Y6
 // (it divides theta chi(zbar) in eq 23).
 // ---------------------------------------------------------------------------
@@ -1003,12 +1066,16 @@ void set_nuisance_cluster_selection(vector SEL)
       exit(1);
     }
   }
+
+  // r_0 divides the comoving separation R in eq (23).
   if (CLUSTER_SELECTION_Y6 == cluster.selection_model &&
       !(SEL(2) > 0.0)) [[unlikely]] {
     critical("{}: r_0 = {} must be positive (CLUSTER_SELECTION_Y6)",
       fname, SEL(2));
     exit(1);
   }
+
+  // Only a changed value draws a new key (read by the Y1 bias tables).
   int cache_update = 0;
   for (int i=0; i<cluster_nselection; i++) {
     if (fdiff(cluster.selection[i], SEL(i))) {
@@ -1024,14 +1091,47 @@ void set_nuisance_cluster_selection(vector SEL)
 
 
 // ---------------------------------------------------------------------------
-// The joint file always reserves these four blocks, including probes
-// excluded by the user. Localization makes the last angle of each
-// cluster-shear row identically zero, even before the survey scale cuts.
+// Stage 1 for the cluster blocks: append cg, N, cc and cs, in this order,
+// after the optical blocks ss, gs and gg. Layout rules and stages:
+// DataVectorLayout in generic_interface.hpp.
+//
+// The joint file always reserves all four blocks, also for a probe that
+// is off: a disabled block keeps its rows and IP::set_mask masks them.
+//
+// Sizes and flattening, with Nt = Ntable.Ntheta, NL = cluster.richness_nbin:
+//
+//   [ cg | N | cc | cs ]
+//
+//   - cg: Nt x NL x cluster.cg_npowerspectra rows, [pair][richness][theta].
+//     An enabled cg also records every pair (ZC_cg(n), ZG_cg(n)) in
+//     layout.bin_pairs, so a different pairing fails IP::check_layout.
+//   - N: NL x cluster.zdist_nbin rows, [cluster z bin][richness].
+//   - cc: Nt x cluster_richness_npairs() x cluster.cc_npowerspectra rows,
+//     [cluster z bin][richness pair][theta].
+//   - cs: Nt x NL x cluster.cs_npowerspectra rows, [pair][richness][theta].
+//
+// Forced zeros of cs. With cluster.ytransform on, the last angle of every
+// cs row is zero by construction: Y(R_max) = Sigma(R_max) - Sigma(R_max)
+// = 0 (compute_cluster_ytransform_matrix).
+//
+// Their block-local indices Nt*row - 1 (row = 1 .. NL x cs_npowerspectra)
+// go into DataVectorBlock::forced_zero_indices. IP::set_mask then masks
+// them whatever the mask file says, and IP::set_inv_cov accepts their
+// zero variance.
+//
+// The pair maps own cluster.cg/cc/cs_npowerspectra, so
+// warmup_cluster_pair_maps runs before any count is read.
+//
+// Parameters:
+//   layout - the layout to extend
+// ---------------------------------------------------------------------------
 void append_cluster_blocks(DataVectorLayout& layout)
 {
   warmup_cluster_pair_maps();
   const int64_t angles = Ntable.Ntheta;
   const int64_t richness = cluster.richness_nbin;
+
+  // cg and its pairs, which IP::check_layout compares.
   layout.append("cg", angles*richness*cluster.cg_npowerspectra,
     cluster.probe[CLUSTER_PROBE_CG]);
   if (cluster.probe[CLUSTER_PROBE_CG]) {
@@ -1039,10 +1139,14 @@ void append_cluster_blocks(DataVectorLayout& layout)
       layout.bin_pairs.push_back({ZC_cg(n), ZG_cg(n)});
     }
   }
+
   layout.append("N", richness*cluster.zdist_nbin,
     cluster.probe[CLUSTER_PROBE_N]);
   layout.append("cc", angles*cluster_richness_npairs()*cluster.cc_npowerspectra,
     cluster.probe[CLUSTER_PROBE_CC]);
+
+  // cs with the forced zeros of the Y transform. The size guard keeps the
+  // int casts valid; DataVectorLayout::append rejects an oversized block.
   const int64_t rows = richness*cluster.cs_npowerspectra;
   const int64_t size = angles*rows;
   std::vector<int> zeros;
@@ -1064,42 +1168,57 @@ void append_cluster_blocks(DataVectorLayout& layout)
 // The Park, Rozo & Krause (2021, arXiv 2004.07504) localization matrix on
 // the analysis theta grid, eq (15) of 2503.13631: Sigma = T gamma_t.
 //
-/* PHYSICAL DERIVATION & LOGIC FLOW
-   1. Y(R) = Sigma(R) - Sigma(R_max)
-           = int_{ln R}^{ln R_max} dln R' [2 DSigma + dDSigma/dln R']
-      (P21 eq 9). The integrand removes the enclosed mass: Y at R depends
-      only on the profile between R and R_max.
-   2. With R = f_K(chi(zbar)) theta the map is the same in ln theta.
-      The stored statistic is T acting on gamma_t itself (P21 eq 12):
-      T is a dimensionless angular matrix applied to the shear, so the
-      result is dimensionless because nothing converts it to a surface
-      density - the 1/Sigma_crit inside gamma_t remains. In the
-      illustrative single-lens-plane limit with one constant Sigma_crit
-      per block, gamma_t = DSigma/Sigma_crit and the output is
-      Y/Sigma_crit. A single lens plane can still host broad sources:
-      with normalized weights w(z_s) over the source redshift z_s that
-      do not change with radius, the geometric factor averages into one
-      effective inverse critical density at lens redshift z_l,
-      1/Sigma_eff = int dz_s w(z_s)/Sigma_crit(z_l, z_s), and
-      gamma_t = DSigma/Sigma_eff - averaged, not removed. Only for
-      a broad lens/source stack, which also integrates over the lens
-      redshift, need the geometric factor not separate into one common
-      constant; there T simply acts on the predicted shear directly.
-   3. The bins are uniform in ln theta, Delta = ln(theta_max/theta_min)/N
-      (the area-weighted centers are uniform in ln theta too).
-   4. S = trapezoid rule from theta_i to theta_max (P21 eq 10):
-        S[i][i] = Delta/2, S[i][j] = Delta (i < j < N-1),
-        S[i][N-1] = Delta/2, row N-1 = 0 (Y(R_max) = 0).
-   5. D = d/dln theta by finite differences, divided by Delta: central
-      stencils of half-width min(i, N-1-i, 4) (orders 2 to 8), the
-      one-sided 5-point stencil in rows 0 and N-1.
-   6. T = 2 S + S D (lighthouse cluster_util.c T_Ytransform).
-   Consequence: row N-1 of T is zero. That entry is the endpoint
-   subtraction evaluated at its own endpoint, Y(R_max) = Sigma(R_max)
-   - Sigma(R_max): a zero by construction, not a measured zero, so the
-   last theta bin of every cs row carries no information. And Y at bin
-   i reads gamma_t down to bin i - 4: gamma_t is needed at every bin,
-   masked or not. */
+// PHYSICAL DERIVATION & LOGIC FLOW
+//
+// 1. Y(R) = Sigma(R) - Sigma(R_max)
+//         = int_{ln R}^{ln R_max} dln R' [2 DSigma + dDSigma/dln R']
+//    (P21 eq 9). The integrand removes the enclosed mass: Y at R depends
+//    only on the profile between R and R_max.
+//
+// 2. With R = f_K(chi(zbar)) theta the map is the same in ln theta.
+//    The stored statistic is T acting on gamma_t itself (P21 eq 12).
+//
+//    T is a dimensionless angular matrix applied to the shear. Nothing
+//    converts the result to a surface density, so it stays dimensionless:
+//    the 1/Sigma_crit inside gamma_t remains.
+//
+//    In the illustrative single-lens-plane limit with one constant
+//    Sigma_crit per block, gamma_t = DSigma/Sigma_crit and the output is
+//    Y/Sigma_crit.
+//
+//    A single lens plane can still host broad sources. With normalized
+//    weights w(z_s) over the source redshift z_s that do not change with
+//    radius, the geometric factor averages into one effective inverse
+//    critical density at lens redshift z_l,
+//      1/Sigma_eff = int dz_s w(z_s)/Sigma_crit(z_l, z_s),
+//    and gamma_t = DSigma/Sigma_eff: averaged, not removed.
+//
+//    Only a broad lens/source stack, which also integrates over the lens
+//    redshift, can have a geometric factor that does not separate into
+//    one common constant. There T simply acts on the predicted shear.
+//
+// 3. The bins are uniform in ln theta, Delta = ln(theta_max/theta_min)/N
+//    (the area-weighted centers are uniform in ln theta too).
+//
+// 4. S = trapezoid rule from theta_i to theta_max (P21 eq 10):
+//      S[i][i] = Delta/2, S[i][j] = Delta (i < j < N-1),
+//      S[i][N-1] = Delta/2, row N-1 = 0 (Y(R_max) = 0).
+//
+// 5. D = d/dln theta by finite differences, divided by Delta: central
+//    stencils of half-width min(i, N-1-i, 4) (orders 2 to 8), the
+//    one-sided 5-point stencil in rows 0 and N-1.
+//
+// 6. T = 2 S + S D, as T_Ytransform in cluster_util.c of lighthouse (an
+//    external code, not part of cosmolike).
+//
+// Consequence: row N-1 of T is zero. That entry is the endpoint
+// subtraction evaluated at its own endpoint,
+// Y(R_max) = Sigma(R_max) - Sigma(R_max): a zero by construction, not a
+// measured zero.
+//
+// So the last theta bin of every cs row carries no information. And Y at
+// bin i reads gamma_t down to bin i - 4: gamma_t is needed at every bin,
+// masked or not.
 // ---------------------------------------------------------------------------
 matrix compute_cluster_ytransform_matrix()
 {
@@ -1172,22 +1291,26 @@ matrix compute_cluster_ytransform_matrix()
 
 
 // ---------------------------------------------------------------------------
-// Selection-bias factor of eq (23), applied on the data vector:
+// Selection-bias factor of eq (23), applied on the data vector.
 //
-/* PHYSICAL DERIVATION & LOGIC FLOW
-   1. Clusters selected by richness sit preferentially in filaments
-      aligned with the line of sight, which boosts their lensing and
-      clustering signal on large scales (Wu et al. 2022). Eq (23) models
-      the ratio to the unbiased prediction:
-        B(theta) = [b_s1 + b_s2 exp(-R/r_0)] ((1 + zbar)/1.45)^s3,
-        R = theta f_K(chi(zbar)): the comoving transverse separation in
-        Mpc/h (= chi in a flat universe), r_0 in comoving Mpc/h.
-      The redshift factor is the lighthouse s3 extension (0 in the paper).
-   2. theta = the area-weighted center of each angular bin (radians),
-      zbar = zmid_cluster(ni), the nominal bin midpoint (as lighthouse;
-      the paper defines zbar as the mean redshift of the bin's clusters).
-   3. Sigma and w_cg carry B, w_cc carries B^2 (one factor per cluster
-      leg); the counts carry none. */
+// PHYSICAL DERIVATION & LOGIC FLOW
+//
+// 1. Clusters selected by richness sit preferentially in filaments
+//    aligned with the line of sight, which boosts their lensing and
+//    clustering signal on large scales (Wu et al. 2022).
+//
+//    Eq (23) models the ratio to the unbiased prediction:
+//      B(theta) = [b_s1 + b_s2 exp(-R/r_0)] ((1 + zbar)/1.45)^s3,
+//      R = theta f_K(chi(zbar)): the comoving transverse separation in
+//      Mpc/h (= chi in a flat universe), r_0 in comoving Mpc/h.
+//    The redshift factor is the lighthouse s3 extension (0 in the paper).
+//
+// 2. theta = the area-weighted center of each angular bin (radians),
+//    zbar = zmid_cluster(ni), the nominal bin midpoint (as lighthouse;
+//    the paper defines zbar as the mean redshift of the bin's clusters).
+//
+// 3. Sigma and w_cg carry B, w_cc carries B^2 (one factor per cluster
+//    leg); the counts carry none.
 //
 // Returns the (cluster z bin) x (theta bin) matrix; ones unless
 // cluster.selection_model == CLUSTER_SELECTION_Y6.
@@ -1243,7 +1366,23 @@ matrix compute_cluster_selection_factor()
 // ============================================================================
 // [SECTION] BLOCK FILLERS OF THE JOINT THEORY VECTOR
 // ============================================================================
+
+// ---------------------------------------------------------------------------
+// cg: the raw w_cg of every enumerated (cluster bin, lens bin) pair and
+// richness bin, written on the unmasked rows only. The selection factor
+// B(theta) is not applied here: calibrate_cluster_blocks multiplies it in.
 //
+// Row of pair n = (ZC_cg(n), ZG_cg(n)), richness bin nl and angle i:
+//
+//   start + Ntheta*(richness_nbin*n + nl) + i
+//
+// Value: w_cg_tomo(i, nl, ZC_cg(n), ZG_cg(n), cluster_adopt_limber_cg).
+// Masked rows keep their value.
+//
+// Parameters:
+//   dv    - theory vector of the full layout length (written in place)
+//   start - offset of the cg block in dv
+// ---------------------------------------------------------------------------
 static void compute_cg_block_masked(
     vector& dv,
     const int start
@@ -1271,8 +1410,17 @@ static void compute_cg_block_masked(
 
 
 // ---------------------------------------------------------------------------
-// N: expected counts, layout [cluster z bin][lambda]. No selection bias
-// and no calibration: eq (16) as it is.
+// N: expected counts N_cluster_tomo(nl, ni), written on the unmasked rows
+// only. Layout [cluster z bin][lambda]:
+//
+//   start + richness_nbin*ni + nl
+//
+// No selection bias and no calibration: eq (16) as it is. Masked rows
+// keep their value.
+//
+// Parameters:
+//   dv    - theory vector of the full layout length (written in place)
+//   start - offset of the N block in dv
 // ---------------------------------------------------------------------------
 static void compute_N_block_masked(
     vector& dv,
@@ -1294,8 +1442,22 @@ static void compute_N_block_masked(
 
 
 // ---------------------------------------------------------------------------
-// cc: w_cc times B(theta)^2 (one selection factor per cluster leg).
-// Layout [cluster z bin][richness pair nl1 <= nl2][theta].
+// cc: the raw w_cc of every cluster z bin (auto pair) and richness pair
+// nl1 <= nl2, written on the unmasked rows only. The selection factor
+// B(theta)^2 (one factor per cluster leg) is not applied here:
+// calibrate_cluster_blocks multiplies it in.
+//
+// Layout [cluster z bin][richness pair][theta], with
+// npairs = cluster_richness_npairs():
+//
+//   start + Ntheta*(npairs*ni + n) + i
+//
+// Value: w_cc_tomo(i, NL1_cc(n), NL2_cc(n), ni, cluster_adopt_limber_cc).
+// Masked rows keep their value.
+//
+// Parameters:
+//   dv    - theory vector of the full layout length (written in place)
+//   start - offset of the cc block in dv
 // ---------------------------------------------------------------------------
 static void compute_cc_block_masked(
     vector& dv,
@@ -1323,18 +1485,38 @@ static void compute_cc_block_masked(
   }
 }
 
-// An angular separation masked in the output can still contribute to
-// another angle through the localization matrix. Compute a complete
-// input row for every transformed pair with at least one retained bin.
+// ---------------------------------------------------------------------------
+// cs: the raw tangential shear w_gammat_cluster_tomo(i, nl, ni, ns) of
+// every (cluster bin, source bin) pair and richness bin. The Y transform,
+// the selection factor and the shear calibration (1 + m) are not applied
+// here: calibrate_cluster_blocks applies them.
+//
+// Row of pair n = (ZC_cs(n), ZS_cs(n)), richness bin nl and angle i:
+//
+//   cs.offset + Ntheta*(richness_nbin*n + nl) + i
+//
+// The angles filled in one row (pair, nl):
+//   - every angle masked: none, the row is skipped;
+//   - cluster.ytransform == 0: the unmasked angles only;
+//   - cluster.ytransform != 0: every angle, masked or not. Sigma = T
+//     gamma_t at angle i reads gamma_t down to angle i - 4 and up to
+//     Ntheta - 1, so a masked input still feeds an unmasked output.
+//
+// Parameters:
+//   dv - theory vector of the full layout length (written in place)
+//   cs - the cs block of the layout
+// ---------------------------------------------------------------------------
 static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
 {
   const IP& ip = IP::get_instance();
   const int angles = Ntable.Ntheta;
   const int richness = cluster.richness_nbin;
+
   for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
     const int ni = ZC_cs(pair);
     const int ns = ZS_cs(pair);
     for (int nl=0; nl<richness; nl++) {
+      // Skip a row with no retained angle.
       const int start = cs.offset + angles*(richness*pair + nl);
       int retained = 0;
       for (int i=0; i<angles; i++) {
@@ -1343,6 +1525,8 @@ static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
       if (0 == retained) {
         continue;
       }
+
+      // The whole row under the Y transform, else the unmasked angles.
       for (int i=0; i<angles; i++) {
         if (cluster.ytransform || ip.get_mask(start + i)) {
           dv(start + i) = w_gammat_cluster_tomo(i, nl, ni, ns);
@@ -1352,17 +1536,38 @@ static void fill_cluster_shear(vector& dv, const DataVectorBlock& cs)
   }
 }
 
+// ---------------------------------------------------------------------------
+// Stage 2 for the cluster blocks: fill the enabled ones with raw theory.
+// It runs after IP::prediction(layout) and before calibrate_cluster_blocks.
+// Layout rules and stages: DataVectorLayout in generic_interface.hpp.
+//
+// - With every cluster probe off, it returns at once.
+// - check_cluster_state and cluster_warmup run first, on the calling
+//   thread: the pair maps and the lazily filled cluster tables exist
+//   before the threaded engines read them.
+// - cg, N, cc and cs are found by name (layout.block aborts on a missing
+//   name). Each enabled block gets its raw prediction: no selection bias,
+//   no Y transform and no shear calibration (1 + m) yet.
+//
+// Parameters:
+//   dv     - theory vector of the full layout length (written in place)
+//   layout - the layout from append_cluster_blocks
+// ---------------------------------------------------------------------------
 void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 {
   if (!any_cluster_probe()) {
     return;
   }
+
+  // Pair maps and cluster tables, built single-threaded.
   check_cluster_state("fill_cluster_blocks");
   cluster_warmup();
+
   const DataVectorBlock& cg = layout.block("cg");
   const DataVectorBlock& counts = layout.block("N");
   const DataVectorBlock& cc = layout.block("cc");
   const DataVectorBlock& cs = layout.block("cs");
+
   if (cg.enabled) {
     compute_cg_block_masked(dv, cg.offset);
   }
@@ -1377,6 +1582,35 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
   }
 }
 
+// ---------------------------------------------------------------------------
+// Stage 3 for the cluster blocks: the data-vector-level parts of the
+// model on a theory vector of the full layout length. Layout rules and
+// stages: DataVectorLayout in generic_interface.hpp.
+//
+// With cg, cc and cs all disabled it returns at once: the N counts carry
+// no angular selection bias and no shear calibration.
+//
+// Per block, at angle i of cluster z bin ni, with B the matrix of
+// compute_cluster_selection_factor (ones unless CLUSTER_SELECTION_Y6):
+//   - cg: times B(ni, i), one cluster leg;
+//   - cc: times B(ni, i)^2, two cluster legs;
+//   - cs, in this order:
+//       (a) with cluster.ytransform != 0, Sigma = T gamma_t on the whole
+//           row that fill_cluster_shear filled;
+//       (b) times B(ni, i) (1 + m) at the output angle, m =
+//           nuisance.shear_calibration_m of the source bin ZS_cs(pair);
+//       (c) masked angles set to 0, after T gamma_t has read every input;
+//   - N: unchanged.
+//
+// The mask: only cs sets its masked entries to 0 here; cg and cc multiply
+// every entry, masked or not. The masked entries of cg, N and cc are 0
+// when dv comes from IP::prediction and fill_cluster_blocks, which write
+// only the unmasked rows.
+//
+// Parameters:
+//   dv     - theory vector of the full layout length (modified in place)
+//   layout - the layout from append_cluster_blocks
+// ---------------------------------------------------------------------------
 void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 {
   const DataVectorBlock& cg = layout.block("cg");
@@ -1385,9 +1619,12 @@ void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
   if (!cg.enabled && !cc.enabled && !cs.enabled) {
     return; // Counts carry no angular selection bias.
   }
+
   const matrix selection = compute_cluster_selection_factor();
   const int angles = Ntable.Ntheta;
   const int richness = cluster.richness_nbin;
+
+  // cg: one cluster leg, one factor of B.
   if (cg.enabled) {
     for (int pair=0; pair<cluster.cg_npowerspectra; pair++) {
       const int ni = ZC_cg(pair);
@@ -1399,6 +1636,8 @@ void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
       }
     }
   }
+
+  // cc: two cluster legs, B squared.
   if (cc.enabled) {
     const int pairs = cluster_richness_npairs();
     for (int ni=0; ni<cluster.cc_npowerspectra; ni++) {
@@ -1421,12 +1660,15 @@ void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
   if (cluster.ytransform) {
     transform = compute_cluster_ytransform_matrix();
   }
+
   vector sigma(angles);
   for (int pair=0; pair<cluster.cs_npowerspectra; pair++) {
     const int ni = ZC_cs(pair);
     const int ns = ZS_cs(pair);
     const double shear = 1.0 + nuisance.shear_calibration_m[ns];
     for (int nl=0; nl<richness; nl++) {
+      // gammat copies the row (a subvec assigned to a new vector), and
+      // sigma is complete before the loop below writes the row back.
       const int start = cs.offset + angles*(richness*pair + nl);
       const vector gammat = dv.subvec(start, start + angles - 1);
       if (cluster.ytransform) {

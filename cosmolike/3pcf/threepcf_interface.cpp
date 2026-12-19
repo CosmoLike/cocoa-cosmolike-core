@@ -33,12 +33,15 @@ namespace cosmolike_interface {
 // threepcf_interface.cpp: the pybind entry points of the aperture and
 // mean stage of the shear three-point pipeline.
 //
-// Python supplies aperture weights, pair correlations and natural
-// components: the four complex three-shear correlators Gamma_0..Gamma_3,
-// which differ by which shear is complex-conjugated (Gamma_0 none,
-// Gamma_i the shear at vertex i; Schneider & Lombardi,
-// arXiv:astro-ph/0207454). It receives aperture moments (third moments
-// of circularly filtered aperture fields) and bin-averaged xi means.
+// Python supplies:
+//   - aperture weights and pair correlations;
+//   - natural components: the four complex three-shear correlators
+//     Gamma_0..Gamma_3, which differ by which shear is complex-conjugated
+//     (Gamma_0 none, Gamma_i the shear at vertex i; Schneider & Lombardi,
+//     arXiv:astro-ph/0207454).
+//
+// It receives aperture moments (third moments of circularly filtered
+// aperture fields) and bin-averaged xi means.
 //
 // Complex quantities travel split-complex: the real and imaginary parts
 // go as two separate real arrays. The bindings name them wr/wi for the
@@ -47,22 +50,25 @@ namespace cosmolike_interface {
 // Two routes reach the same C kernels; C++ owns no numerical integral.
 //   - production: borrows C-contiguous arrays (one unbroken row-major
 //     block) of float64, or int32 for indices, and allocates its own
-//     NumPy results. noconvert() on most arguments stops pybind from
-//     silently copying a different dtype or layout. xi_from_power
-//     instead validates through the shared adapter and copies its
-//     optional bins and calibration inputs on both routes.
+//     NumPy results.
 //   - notebook: copies every input into Armadillo, so sliced and
 //     Fortran-order arrays work unchanged.
+//
+// On the production route, noconvert() on most arguments stops pybind
+// from silently copying a different dtype or layout. xi_from_power
+// instead validates through the shared adapter and copies its optional
+// bins and calibration inputs on both routes.
 //
 // A borrowed array stays owned by the caller: the binding only holds a
 // Python reference that keeps the buffer alive during the call. A
 // copied array is owned by the binding and outlives the caller's buffer.
 //
-// Beyond the aperture and xi kernels, this file registers the
-// core-struct bridge submodule (threepcf.h), the joint
-// two-point plus three-point measurement state with its chi-squared
-// and log-likelihood, and the accuracy-resolution helpers that the
-// native preparation stages share.
+// Beyond the aperture and xi kernels, this file registers:
+//   - the core-struct bridge submodule (threepcf.h);
+//   - the joint two-point plus three-point measurement state, with its
+//     chi-squared and log-likelihood;
+//   - the accuracy-resolution helpers that the native preparation
+//     stages share.
 //
 // Cache invalidation: the aperture and xi bindings keep no array or
 // model state; prepared aperture weights belong to the caller, who must
@@ -286,8 +292,8 @@ static void set_threads_3pcf(
 // setters, the standalone-module equivalents of the core struct
 // installers, the IA translation and the cached model factory. The
 // adapters validate NumPy arrays with the helpers above and forward
-// plain C pointers; every conversion and refusal lives in the C
-// bridge.
+// plain C pointers; the struct conversions and the remaining contract
+// checks live in the C bridge.
 
 // Borrow a one-dimensional contiguous float64 argument and abort on a
 // wrong rank, a misaligned buffer or a nonfinite entry.
@@ -364,6 +370,8 @@ static py::dict ia_parameters_from_core_3pcf()
 {
   physics_ia_3pcf parameters;
   threepcf_bridge_ia_from_core(&parameters);
+
+  // One key per struct field, spelled as parameters_physics reads them.
   py::dict result;
   result["a1"] = parameters.a1;
   result["eta1"] = parameters.eta1;
@@ -395,6 +403,8 @@ static void bridge_sources_3pcf(
     threepcf_bridge_set_sources(NULL, NULL, 0, 0);
     return;
   }
+
+  // Validation: both arrays present, contiguous float64 and finite.
   if (source_z.is_none() || sources.is_none()) {
     spdlog::critical("3pcf interface: supplied sources need both "
       "source_z and sources, or None twice to clear");
@@ -411,6 +421,9 @@ static void bridge_sources_3pcf(
   rank_3pcf(density, 2, "sources");
   finite_3pcf(axis, "source_z");
   finite_3pcf(density, "sources");
+
+  // Shape: one density row per bin, one column per redshift node. The
+  // C bridge copies both arrays before it returns.
   if (!(density.shape(1) == axis.size())) {
     spdlog::critical("3pcf interface: sources must hold one column "
       "per source_z node");
@@ -442,6 +455,9 @@ static void bridge_feedback_3pcf(
         NULL, NULL, 0, 0, 0.0);
     return;
   }
+
+  // Validation: exactly the six table arrays plus boost and clamp, each
+  // array a finite contiguous float64 vector.
   const char* names[6] = {"z", "logk", "logu", "v", "log_power",
     "log_bispectrum"};
   if (!(8 == feedback.size()
@@ -450,6 +466,7 @@ static void bridge_feedback_3pcf(
       "plus boost and clamp");
     std::exit(1);
   }
+
   std::vector<array_3pcf> arrays;
   for (int index=0; 6 > index; index++) {
     if (!(feedback.contains(names[index])
@@ -463,6 +480,8 @@ static void bridge_feedback_3pcf(
     rank_3pcf(arrays.back(), 1, names[index]);
     finite_3pcf(arrays.back(), names[index]);
   }
+
+  // The first four arrays are the axes z, logk, logu and v.
   const size_t nz = static_cast<size_t>(arrays[0].size());
   const size_t nk = static_cast<size_t>(arrays[1].size());
   const size_t nu = static_cast<size_t>(arrays[2].size());
@@ -478,6 +497,8 @@ static void bridge_feedback_3pcf(
       "disagree with their axes");
     std::exit(1);
   }
+
+  // The C bridge copies every table before it releases the old ones.
   threepcf_bridge_set_feedback(
       arrays[0].data(), static_cast<int>(nz),
       arrays[1].data(), static_cast<int>(nk),
@@ -531,6 +552,8 @@ static void bridge_baseline_3pcf(
     threepcf_bridge_set_baseline_bispectrum(NULL, NULL, 0, 0.0);
     return;
   }
+
+  // Installing needs a dictionary and both companion scalars.
   if (!(py::isinstance<py::dict>(baseline))) {
     throw py::value_error(
       "baseline must be a dictionary or None");
@@ -538,6 +561,8 @@ static void bridge_baseline_3pcf(
   if (omega_m_z.is_none() || sigma8.is_none()) {
     throw py::value_error("baseline requires omega_m_z and sigma8");
   }
+
+  // Exactly seven keys: the five arrays named below, boost and clamp.
   const py::dict dictionary = py::cast<py::dict>(baseline);
   const char* names[5] = {"z", "logk", "logu", "v", "log_bispectrum"};
   if (!(7 == dictionary.size())) {
@@ -572,6 +597,9 @@ static void bridge_baseline_3pcf(
       dictionary[names[axis]]));
     rank_3pcf(arrays.back(), 1, names[axis]);
     finite_3pcf(arrays.back(), names[axis]);
+
+    // Only the four axes enter the node count and the product; the
+    // fifth array is the flattened table itself.
     if (4 > axis) {
       const size_t count = arrays.back().size();
       if (!(4 <= count)) {
@@ -585,10 +613,14 @@ static void bridge_baseline_3pcf(
       size *= count;
     }
   }
+
+  // The table length must equal the product of the four axis lengths.
   if (!(size == static_cast<size_t>(arrays[4].size()))) {
     throw py::value_error(
       "baseline values disagree with axis sizes");
   }
+
+  // Omega_m(z) on the core background grid: one finite float64 vector.
   if (!(array_3pcf::check_(omega_m_z))) {
     throw py::value_error(
       "omega_m_z must be a contiguous float64 vector");
@@ -662,6 +694,9 @@ static py::dict bridge_variance_snapshot_3pcf(
 )
 {
   bridge_vector_3pcf(z, "variance redshifts");
+
+  // Masses are optional: None keeps an empty vector and an empty halo
+  // block.
   array_3pcf mass(0);
   if (!mass_values.is_none()) {
     if (!array_3pcf::check_(mass_values)) {
@@ -678,6 +713,8 @@ static py::dict bridge_variance_snapshot_3pcf(
     }
     finite_3pcf(mass, "variance masses");
   }
+
+  // The halo block has nz*nmass entries; that count must fit a C int.
   if (0 < mass.size()
       && INT_MAX/mass.size() < z.size()) {
     spdlog::critical("3pcf variance snapshot: redshift times mass count "
@@ -735,6 +772,7 @@ static void bind_threepcf_core_bridge(
       "model: struct installers, supplied-tier setters and the cached "
       "model_from_core factory (threepcf.h).");
 
+  // --- shared variance tables --------------------------------------------
   core.def("variance_snapshot", &bridge_variance_snapshot_3pcf,
       py::arg("z").noconvert(), py::arg("mass") = py::none(),
       py::arg("reference_rho") = 0.0, py::arg("include_fit") = true,
@@ -768,6 +806,8 @@ static void bind_threepcf_core_bridge(
     const int gaussian_scale_factor_nodes, // Gaussian a sampling
     const int gaussian_inverse_nodes // Gaussian inverse-table sampling
   ) {
+    // Aggregate initialization fills the struct fields in declaration
+    // order (threepcf.h), the order this list follows.
     const threepcf_variance_sampling sampling = {
       mass_nodes, scale_factor_nodes, gaussian_radius_nodes,
       gaussian_scale_factor_nodes, gaussian_inverse_nodes
@@ -916,6 +956,8 @@ static void bind_threepcf_core_bridge(
         "flattened as lnP[i*nz + j]");
       std::exit(1);
     }
+
+    // The flag alone picks the core table; layout and units agree.
     if (linear) {
       threepcf_core_set_linear_power_spectrum(log10k.data(),
           static_cast<int>(log10k.size()), z.data(),
@@ -1071,6 +1113,8 @@ static void symmetric_covariance_3pcf(
   if (arma::any(diagonal <= 0.0)) {
     throw py::value_error(std::string(name) + " needs a positive diagonal.");
   }
+
+  // Compare the lower triangle with the upper one in correlation units.
   const arma::vec scale = arma::sqrt(diagonal);
   for (arma::uword j=0; j<matrix.n_cols; j++) {
     for (arma::uword i=j+1; i<matrix.n_rows; i++) {
@@ -1158,6 +1202,7 @@ public:
     // input then leaves no dataset at all, so a caller that catches the
     // error cannot go on scoring predictions against the old data.
     this->reset();
+
     if (data.ndim() != 1 || covariance.ndim() != 2 || indices.ndim() != 1
         || covariance.shape(0) != data.size()
         || covariance.shape(1) != data.size() || indices.size() == 0) {
@@ -1170,6 +1215,9 @@ public:
     // the full vector: the mask records membership, observed gathers
     // the kept data values, and reduced gathers the kept covariance
     // block on both axes.
+    //
+    // A Python-side mutation cannot reach the stored dataset: observed
+    // and reduced are owned Armadillo copies.
     const auto values = data.unchecked<1>();
     const auto matrix = covariance.unchecked<2>();
     const auto rows = indices.unchecked<1>();
@@ -1185,6 +1233,9 @@ public:
       selected(i) = rows(i);
       observed(i) = values(rows(i));
     }
+
+    // Gather the kept block; it must be finite and agree with its
+    // transpose before any factorization reads one triangle.
     for (arma::uword i=0; i<selected.n_elem; i++) {
       for (arma::uword j=0; j<selected.n_elem; j++) {
         reduced(i,j) = matrix(selected(i),selected(j));
@@ -1194,6 +1245,7 @@ public:
       throw py::value_error("Selected joint data need finite covariance.");
     }
     symmetric_covariance_3pcf(reduced, "Selected joint covariance");
+
     // Optional compression. A [Ncompressed, Nselected] matrix T
     // replaces the selected vector by T d and its covariance by
     // T C T^T. An empty array means no compression; the empty
@@ -1220,6 +1272,7 @@ public:
       // also leave a zero diagonal, refused here before the Cholesky.
       symmetric_covariance_3pcf(reduced, "Compressed joint covariance");
     }
+
     // Cholesky factorization: chol finds the lower-triangular L with
     // L L^T = C. Only a positive-definite C has such a factor, so a
     // failed call doubles as the definiteness check. The chi-squared
@@ -1239,6 +1292,7 @@ public:
     const double pi = std::acos(-1.0);
     double exponent = 0.0;
     double normalization = -0.5*(dimension*std::log(2.0*pi) + logdet);
+
     // A covariance estimated from mock_count simulated catalogues is
     // itself noisy. Percival et al. (arXiv:2108.10402) account for
     // that noise by replacing the Gaussian with a t-distribution
@@ -1265,6 +1319,7 @@ public:
         std::lgamma(0.5*(exponent-dimension)) -
         0.5*dimension*std::log(pi*(mock_count-1.0)) - 0.5*logdet;
     }
+
     // Publish only a fully checked replacement. The reset at the top already
     // removed the previous data, so a failed setup leaves no dataset; changing
     // any mask or compression refactors C.
@@ -1291,6 +1346,8 @@ public:
     if (prediction.ndim() != 1 || prediction.size() != this->full_size_) {
       throw py::value_error("Joint theory vector has the wrong full length.");
     }
+
+    // Gather in the stored order, then compress like the data.
     const auto values = prediction.unchecked<1>();
     arma::vec selected(this->selected_.n_elem);
     for (arma::uword i=0; i<this->selected_.n_elem; i++) {
@@ -1424,8 +1481,13 @@ py::dict init_accuracy_3pcf(
 )
 {
   py::dict result;
-  const char* names[] = {"accuracy_boost",
+  const char* names[] = {
+    // global factors: sampling grids and quadratures
+    "accuracy_boost",
     "integration_accuracy_boost",
+
+    // model preparation: line of sight, kernels, sources, power and
+    // feedback tables
     "chi_boost",
     "kernel_boost",
     "source_boost",
@@ -1435,13 +1497,19 @@ py::dict init_accuracy_3pcf(
     "feedback_k_boost",
     "feedback_u_boost",
     "feedback_v_boost",
+
+    // shared variance tables
     "variance_mass_boost",
     "variance_a_boost",
     "variance_radius_boost",
     "variance_inverse_boost",
+
+    // projection grid
     "triangle_boost",
     "multipole_boost",
     "angular_boost",
+
+    // transforms, profile grids, aperture and xi integrals
     "fft_boost",
     "profile_boost",
     "profile_upsample_boost",
@@ -1449,12 +1517,16 @@ py::dict init_accuracy_3pcf(
     "aperture_phi_boost",
     "xi_ell_boost",
     "xi_theta_boost",
+
+    // covariance
     "covariance_ell_boost",
     "covariance_window_boost",
     "covariance_phi_boost",
     "covariance_radius_boost",
     "covariance_k_boost",
     "covariance_mass_boost"};
+
+  // Every recognized control starts at 1.0; None keeps the defaults.
   for (const char* name : names) { result[name] = 1.0; }
   if (value.is_none()) {
     return result;
@@ -1462,6 +1534,9 @@ py::dict init_accuracy_3pcf(
   if (!py::isinstance<py::dict>(value)) {
     throw py::value_error("Accuracy controls must be a dictionary.");
   }
+
+  // Each supplied entry must name a known control. A Python bool is
+  // refused explicitly: py::cast<double> would accept True as 1.0.
   const py::dict supplied = py::cast<py::dict>(value);
   for (auto item : supplied) {
     if (!result.contains(item.first)) {
@@ -1509,6 +1584,8 @@ int accuracy_count_3pcf(
       || std::floor(baseline) != baseline) {
     throw py::value_error("Baseline count must be a positive integer.");
   }
+
+  // Ceiling in double first, so the range check sees the true count.
   const char* global = integration ? "integration_accuracy_boost" :
     "accuracy_boost";
   const double factor = py::cast<double>(controls[global]) *
@@ -1555,6 +1632,7 @@ static int accuracy_los_3pcf(
         && std::floor(count) == count)) {
     throw py::value_error("LOS order must be an integer of at least two.");
   }
+
   const double factor = py::cast<double>(controls["accuracy_boost"]) *
     py::cast<double>(controls["integration_accuracy_boost"]) *
     py::cast<double>(controls["chi_boost"]);
@@ -1607,6 +1685,9 @@ static py::dict accuracy_variance_3pcf(
 )
 {
   const py::dict controls = init_accuracy_3pcf(accuracy);
+
+  // stages[i] refines names[i]; both scale-factor axes share
+  // variance_a_boost.
   const char* names[] = {"mass_nodes", "scale_factor_nodes",
     "gaussian_radius_nodes", "gaussian_scale_factor_nodes",
     "gaussian_inverse_nodes"};
@@ -1615,6 +1696,7 @@ static py::dict accuracy_variance_3pcf(
   if (baseline.size() != 5) {
     throw py::value_error("Variance baseline requires five sampling counts.");
   }
+
   py::dict result;
   for (int i=0; i<5; i++) {
     const double count = py::cast<double>(baseline[names[i]]);
@@ -1624,6 +1706,8 @@ static py::dict accuracy_variance_3pcf(
         || !std::isfinite(factor) || factor > 16.0) {
       throw py::value_error("Variance counts need N>=2 and boost<=16.");
     }
+
+    // Smallest power of two at or above the factor.
     int multiplier = 1;
     while (multiplier < factor) { multiplier *= 2; }
     const double resolved = (count-1)*multiplier + 1;
@@ -1653,15 +1737,21 @@ py::dict accuracy_projection_3pcf(
   const py::dict& baseline // original projection settings and physical ranges
 )
 {
+  // A copy keeps the caller's dictionary and passes the ranges through.
   py::dict result(baseline.attr("copy")());
   const char* names[] = {"nr", "nu", "nv", "np", "npu_log",
     "npu_linear", "nshape", "nell", "npsi_log", "npsi_linear",
     "npsi", "nmu_log", "nmu_linear"};
+
+  // Fallback counts for keys the baseline omits, in the order of names.
   physics_grid_settings_3pcf grid;
   physics_grid_defaults_3pcf(&grid);
   const int defaults[] = {grid.nr, grid.nu, grid.nv, grid.np,
     grid.npu_log, grid.npu_linear, grid.nshape, grid.nell, grid.npsi_log,
     grid.npsi_linear, grid.npsi, grid.nmu_log, grid.nmu_linear};
+
+  // Position in names picks the stage: 0-6 triangle grid, 7-10
+  // multipoles (8 is npsi_log), 11-12 the angular integration.
   for (int i=0; i<13; i++) {
     const double count = result.contains(names[i]) ?
       py::cast<double>(result[names[i]]) : defaults[i];
@@ -1916,8 +2006,12 @@ py::tuple quadrature_3pcf(
     throw py::value_error(
         "Quadrature requires ordered finite bounds and count>=2.");
   }
+
+  // A logarithmic rule lives on [ln lower, ln upper] in t = ln(x).
   const double left = logarithmic ? std::log(lower) : lower;
   const double right = logarithmic ? std::log(upper) : upper;
+
+  // RAII: the unique_ptr frees the GSL workspace on every return path.
   std::unique_ptr<gsl_integration_fixed_workspace,
     decltype(&gsl_integration_fixed_free)> rule(
       gsl_integration_fixed_alloc(gsl_integration_fixed_legendre,
@@ -1925,6 +2019,9 @@ py::tuple quadrature_3pcf(
   if (!rule) {
     throw std::bad_alloc();
   }
+
+  // A logarithmic rule maps each node back to x = exp(t) and folds the
+  // Jacobian dx/dt = x into its weight.
   const double* rule_nodes = gsl_integration_fixed_nodes(rule.get());
   const double* rule_weights = gsl_integration_fixed_weights(rule.get());
   py::array_t<double> nodes(count), weights(count);
@@ -1966,9 +2063,9 @@ py::tuple quadrature_3pcf(
 //   (theta, weights), each [row, count]
 //
 // Refuses: edges not shaped [row, 3], count below two, an unknown
-// row kind, a pair-weight name other than uniform_area, explicit
-// weights of the wrong shape or sign, and a row whose weights sum to
-// zero.
+// row kind, a nonpositive lower xi edge, a pair-weight name other than
+// uniform_area, explicit weights of the wrong shape or sign, and a row
+// whose weights sum to zero.
 // ---------------------------------------------------------------------------
 py::tuple xi_bin_weights_3pcf(
   const std::vector<std::string>& kind, // xip, xim, map3 per row
@@ -1983,6 +2080,10 @@ py::tuple xi_bin_weights_3pcf(
   if (count < 2 || edges.shape(0) != nrow || edges.shape(1) != 3) {
     throw py::value_error("Xi bins require [row,3] edges and count>=2.");
   }
+
+  // Pair weights: the name uniform_area, or an explicit table. ensure()
+  // converts the object to C-order float64 (forcecast permits a dtype
+  // change) and returns a null array instead of throwing on failure.
   const bool uniform = py::isinstance<py::str>(pair_weight);
   py::array_t<double, py::array::c_style|py::array::forcecast> supplied;
   if (uniform) {
@@ -1996,6 +2097,7 @@ py::tuple xi_bin_weights_3pcf(
       throw py::value_error(
           "Explicit pair weights must have shape [row,count].");
     }
+
     for (py::ssize_t i=0; i<supplied.size(); i++) {
       const double value = supplied.data()[i];
       if (!std::isfinite(value) || value < 0.0) {
@@ -2004,6 +2106,9 @@ py::tuple xi_bin_weights_3pcf(
       }
     }
   }
+
+  // Fill row by row: map3 rows get placeholders, xi rows get
+  // Gauss-Legendre nodes across their bin with the chosen weights.
   py::array_t<double> theta({nrow, count}), weights({nrow, count});
   for (int row=0; row<nrow; row++) {
     const size_t offset = static_cast<size_t>(row)*static_cast<size_t>(count);
@@ -2018,6 +2123,8 @@ py::tuple xi_bin_weights_3pcf(
     if (!(edges.data()[3*row] > 0.0)) {
       throw py::value_error("Xi bin lower angle must be positive.");
     }
+
+    // Columns 0 and 1 of the edge row bound the xi bin.
     const py::tuple rule = quadrature_3pcf(edges.data()[3*row],
       edges.data()[3*row+1], count, false);
     const py::array_t<double> x = rule[0].cast<py::array_t<double>>();
@@ -2030,6 +2137,8 @@ py::tuple xi_bin_weights_3pcf(
       weights.mutable_data()[offset+i] = weight;
       norm += weight;
     }
+
+    // Renormalize so the row's weights sum to one.
     if (!(norm > 0.0) || !std::isfinite(norm)) {
       throw py::value_error(
           "Xi row has zero or nonfinite pair-weight normalization.");
@@ -2056,12 +2165,12 @@ py::tuple xi_bin_weights_3pcf(
 // Returns:
 //   (E, B) spectra, each [row, ell]
 //
-// Refuses: a pair table not shaped [row, 2] and a bin outside the
-// current source sample.
+// Refuses: multipoles that are not finite and positive, a pair table
+// not shaped [row, 2] and a bin outside the current source sample.
 // ---------------------------------------------------------------------------
 static py::tuple shear_power_rows_3pcf(
   const py::array_t<double>& ell, // angular Fourier multipoles
-  const py::array& pairs
+  const py::array& pairs // [row,2] integer source-bin pairs
 )
 {
   const py::array_t<double, py::array::c_style> nodes =
@@ -2076,12 +2185,19 @@ static py::tuple shear_power_rows_3pcf(
       throw py::value_error("Shear multipoles must be finite and positive.");
     }
   }
+
+  // One batch call fills every tomographic spectrum; the copies are C
+  // order over the axes [ell, bin, bin].
   const arma::Col<double> copied(nodes.data(), nodes.size());
   const py::tuple cubes = C_ss_tomo_limber_cpp(copied);
   const py::array_t<double, py::array::c_style> even =
       input_array_3pcf<double>(cubes[0], 3, true);
   const py::array_t<double, py::array::c_style> odd =
       input_array_3pcf<double>(cubes[1], 3, true);
+
+  // Copy out the requested rows. The batch fills only the bin order
+  // first <= second (the reversed entries stay zero), so (min, max)
+  // reads the filled entry for either input order.
   const int nrow = bins.shape(0), nell = nodes.size(), nbin = even.shape(1);
   py::array_t<double> e({nrow,nell}), b({nrow,nell});
   for (int row=0; row<nrow; row++) {
@@ -2125,15 +2241,17 @@ static py::tuple shear_power_rows_3pcf(
 static py::array_t<double> nla_power_rows_3pcf(
   const py::object& model, // immutable physical input owner
   const py::array_t<double>& ell, // Fourier multipoles
-  const py::array& pairs,
+  const py::array& pairs, // [row,2] integer source-bin pairs
   const py::dict& ia // NLA parameters; nonlinear IA requires CFASTPT
 )
 {
+  // The isolated route covers NLA alone; refuse every other IA term.
   const physics_ia_3pcf parameters = parameters_physics(ia);
   if (parameters.a2 != 0.0 || parameters.bta != 0.0
       || parameters.ct != 0.0 || parameters.fb != 0.0) {
     throw py::value_error("Isolated NLA xi cannot include quadratic IA or fb.");
   }
+
   const py::array_t<double, py::array::c_style> nodes =
       input_array_3pcf<double>(ell,1,true);
   const py::array_t<int, py::array::c_style> bins =
@@ -2141,10 +2259,14 @@ static py::array_t<double> nla_power_rows_3pcf(
   if (bins.shape(1) != 2) {
     throw py::value_error("NLA source pairs require [row,2].");
   }
+
+  // previous maps each computed (min, max) pair to its first row, so a
+  // repeated pair copies that row instead of recomputing it.
   const physics_model_3pcf* physical = borrow_physics_model_3pcf(model);
   const int nrow=bins.shape(0), nell=nodes.size();
   py::array_t<double> result({nrow,nell});
   std::map<std::pair<int,int>, int> previous;
+
   for (int row=0; row<nrow; row++) {
     const int first = std::min(bins.data()[2*row], bins.data()[2*row+1]);
     const int second = std::max(bins.data()[2*row], bins.data()[2*row+1]);
@@ -2217,6 +2339,10 @@ void bind_threepcf(
     "compression.");
   module.def("reset_joint_data", &reset_threepcf_joint_data,
     "Clear the stored joint data and its covariance factorization.");
+
+  // Scoring a full prediction: select (and compress) its rows, then
+  // contract the residual with the stored Cholesky factor. reshape
+  // flattens CARMA's column export to a 1-D vector.
   module.def("select_joint_data_vector", [](const array_3pcf& prediction) {
     auto result = carma::col_to_arr(IP3PCF::get_instance().select(prediction));
     return result.reshape({result.size()});
@@ -2233,6 +2359,8 @@ void bind_threepcf(
     return ip.get_loglike(ip.get_chi2(ip.select(prediction)));
   }, py::arg("prediction"),
     "Return the normalized log likelihood of a full prediction.");
+
+  // Scoring a mean that is already selected (and compressed).
   module.def("score_joint_mean", [](const array_3pcf& mean) {
     if (mean.ndim() != 1) {
       throw py::value_error("Selected mean must be one-dimensional.");
@@ -2243,6 +2371,8 @@ void bind_threepcf(
     return py::make_tuple(ip.get_loglike(chi2), chi2);
   }, py::arg("mean"),
     "Return (log likelihood, chi-squared) for a selected mean vector.");
+
+  // Independent copies of the stored quantities.
   module.def("get_joint_data", []() {
     auto result = carma::col_to_arr(IP3PCF::get_instance().data());
     return result.reshape({result.size()});
@@ -2274,6 +2404,9 @@ void bind_threepcf(
   module.def("accuracy_los_count", &accuracy_los_3pcf,
     py::arg("accuracy"), py::arg("count"),
     "Resolve the line-of-sight node count from the accuracy controls.");
+
+  // Stage resolvers: each returns a settings dictionary for one native
+  // preparation stage.
   module.def("accuracy_model_settings", &accuracy_model_3pcf,
     py::arg("accuracy"), py::arg("kernel_nz") = 101,
     py::arg("table_boost") = 8,
@@ -2312,6 +2445,7 @@ void bind_threepcf(
 #endif
   }, "Return the maximum OpenMP team size for subsequent C calls.");
 
+  // Production route: the aperture kernels on borrowed arrays.
   py::module_ production = module.def_submodule("production",
       "Interface for float64/int32 NumPy arrays in one unbroken C-order "
       "block; the bindings read the caller's arrays without copying.");
@@ -2336,6 +2470,7 @@ void bind_threepcf(
       py::arg("wr").noconvert(), py::arg("wi").noconvert(),
       py::arg("gr").noconvert(), py::arg("gi").noconvert());
 
+  // Notebook route: the same kernels on Armadillo copies.
   py::module_ notebook = module.def_submodule("notebook",
       "Copies every input into Armadillo, then runs the same C kernels.");
 
@@ -2363,6 +2498,7 @@ void bind_threepcf(
         // (1 + m_i)(1 + m_j), with m_i the calibration offset of each
         // of its two source bins.
         if (!calibration.is_none()) {
+          // Validation: a [row,2] bin table and a finite offset vector.
           if (bins.is_none()) {
             throw py::value_error("Xi calibration requires source bins.");
           }
@@ -2374,6 +2510,8 @@ void bind_threepcf(
           if (sources.shape(0) != result.size() || sources.shape(1) != 2) {
             throw py::value_error("Xi calibration needs [row,2] source bins.");
           }
+
+          // Scale each row; both of its bins must index the offsets.
           for (int row=0; row<result.size(); row++) {
             const int first = sources.data()[2 * row],
                       second = sources.data()[2 * row + 1];
@@ -2384,6 +2522,7 @@ void bind_threepcf(
             result.mutable_data()[row] *=
               (1.0+shear.data()[first])*(1.0+shear.data()[second]);
           }
+
           finite_3pcf(result, "calibrated xi");
         }
         return result;

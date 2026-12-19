@@ -32,8 +32,8 @@ constexpr double input_kmin = 5.e-4;
 constexpr double growth_pivot = 1.;   // k_* where D^2 is read [h/Mpc]
 
 // Only the full-shape component owns these controls. Global sampling and
-// integration controls remain in the existing Ntable and are read when a
-// size is resolved. Setter order therefore cannot compound the boosts.
+// integration controls live in Ntable and are read when a size is
+// resolved. Setter order therefore cannot compound the boosts.
 // The project interface serializes the calls, as for the other setters.
 struct PkAccuracy {
   double pk_input_accuracyboost = 1.0; // input power grid factor
@@ -146,6 +146,9 @@ void init_pk_accuracy(double pk_loop_accuracyboost,
     throw std::logic_error(
         "Call initial_setup before setting PK accuracy");
   }
+
+  // Resolve every size once: an invalid control throws here, before any
+  // factor is stored.
   resolve_pk_loop_size(Ntable.accuracy_boost, pk_loop_accuracyboost);
   resolve_pk_mu_order(Ntable.high_def_integration,
                        integration_accuracy_pk_mu);
@@ -153,6 +156,7 @@ void init_pk_accuracy(double pk_loop_accuracyboost,
   resolve_pk_grid_size(filter_nodes, pk_smooth_accuracyboost, false);
   resolve_pk_grid_size(norm_nodes, pk_norm_accuracyboost, true);
   resolve_pk_grid_size(observed_nodes, pk_table_accuracyboost, false);
+
   pk_accuracy.pk_loop_accuracyboost = pk_loop_accuracyboost;
   pk_accuracy.integration_accuracy_pk_mu = integration_accuracy_pk_mu;
   pk_accuracy.pk_input_accuracyboost = pk_input_accuracyboost;
@@ -201,9 +205,10 @@ int get_pk_mu_order()
 
 // Reset the full-shape state: accuracy multipliers back to 1, and the
 // FFT plans and buffers of pt_rept_moments and sigma8_rept freed.
-// initial_setup (generic_interface.cpp) calls it through a weak
-// reference, from Python or from C++; builds without this module skip
-// it. extern "C" keeps the unmangled name that reference looks up.
+//
+// A project that links this module calls it from its initial_setup
+// binding, after the core initial_setup. extern "C" gives it C linkage
+// (an unmangled name).
 extern "C" void reset_pk_1loop(void)
 {
   cosmolike_interface::reset_pk_accuracy();
@@ -226,10 +231,12 @@ static arma::vec log_grid(double lo, double hi, int n)
 
 // Interpolate P from (k, p) to kout with the not-a-knot cubic of
 // interpolate_rept_spline in ln P versus ln k; the public provider
-// interpolator also uses a cubic in ln P versus ln k. With pad, add
-// two nodes on each side, reaching at least the filter range [1e-7, 100]
-// h/Mpc; they follow the secant through the endpoint pair (a power law).
-// Smooth spectra cloned on the filter grid use the same padding rule.
+// interpolator also uses a cubic in ln P versus ln k.
+//
+// With pad, add two nodes on each side, reaching at least the filter
+// range [1e-7, 100] h/Mpc; they follow the secant through the endpoint
+// pair (a power law). Smooth spectra cloned on the filter grid use the
+// same padding rule.
 static arma::vec log_power(const arma::vec& k,
                            const arma::vec& p,
                            const arma::vec& kout,
@@ -257,6 +264,8 @@ static arma::vec log_power(const arma::vec& k,
     padded_lnk[n + 3] =
         std::max(std::log(filter_kmax), lnk[n - 1] + std::log1p(gap));
     padded_lnk[n + 2] = 0.1 * lnk[n - 1] + 0.9 * padded_lnk[n + 3];
+
+    // ln P on the padding nodes: the secant of each endpoint pair.
     const double left = (lnp[1] - lnp[0]) / (lnk[1] - lnk[0]);
     const double right = (lnp[n - 1] - lnp[n - 2]) / (lnk[n - 1] - lnk[n - 2]);
     for (int j = 0; j < 2; j++) {
@@ -267,6 +276,7 @@ static arma::vec log_power(const arma::vec& k,
     lnk = std::move(padded_lnk);
     lnp = std::move(padded_lnp);
   }
+
   const arma::vec lnk_out = arma::log(kout);
   arma::vec value(kout.n_elem);
   interpolate_rept_spline(lnk.n_elem, lnk.memptr(), lnp.memptr(),
@@ -289,10 +299,15 @@ static arma::vec log_power(const arma::vec& k,
 //   data.k    = true-k table: nobs log nodes between the first and last
 //               requested k, plus AP margin cells on each side
 //
-// Per tracer redshift: P_cb on k_density -> BAO filter on kfilter ->
-// full and smooth power on kin -> pcb, smooth and f(k) on data.k ->
-// sigma8 and fsigma8 on knorm. At the first (anchor) redshift only:
-// continue both spectra to kloop and data.k, then run pt_rept_moments.
+// Per tracer redshift:
+//   1. P_cb on k_density;
+//   2. the BAO filter on kfilter (the smooth power);
+//   3. full, smooth and velocity power on kin;
+//   4. pcb, smooth and f(k) on data.k;
+//   5. sigma8 and fsigma8 on knorm.
+//
+// At the first (anchor) redshift only: continue both spectra to kloop and
+// data.k, then run pt_rept_moments.
 ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                                   const arma::vec& k_velocity_h,
                                   const arma::mat& p_velocity,
@@ -302,6 +317,7 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                                   double min_dilation,
                                   double max_dilation)
 {
+  // Validation of the inputs; each failure throws.
   if (!cosmology.lnPL || !cosmology.lnPL_cb || cosmology.lnPL_nk < 4
       || cosmology.lnPL_nz < 2) {
     throw std::logic_error(
@@ -313,6 +329,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     throw std::invalid_argument(
         "REPT requires finite positive AP dilation bounds in order");
   }
+
+  // Tracer redshifts, and the parameters of the BAO filter.
   const double h = cosmology.h0;
   const double omega_cb = cosmology.Omega_m - cosmology.Omega_nu;
   const double omega_b = cosmology.Omega_b;
@@ -326,6 +344,9 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
         "REPT requires ordered tracer redshifts, positive densities "
         "and sound horizon");
   }
+
+  // Observed and velocity k: positive and strictly increasing, with one
+  // velocity spectrum per tracer.
   if (k_observed_h.n_elem < 2 || !k_observed_h.is_finite()
       || !(k_observed_h[0] > 0.) || !k_observed_h.is_sorted("strictascend")
       || k_velocity_h.n_elem < 4 || !k_velocity_h.is_finite()
@@ -429,11 +450,16 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     // before interpolating their auto spectrum. That P_theta_theta is the
     // input here; all raw spectra are expressed in (Mpc/h)^3.
     const arma::vec velocity = p_velocity.row(iz).t();
+
+    // BAO filter: the smooth (no-wiggle) power on kfilter.
     const arma::vec filter_power = log_power(k_density, density, kfilter, true);
     arma::vec smooth(filter_count);
     peakaverage_rept(filter_count, kfilter.memptr(), filter_power.memptr(), h,
                      omega_cb, omega_b, spectral_index, rdrag_mpc,
                      smooth.memptr());
+
+    // Full, smooth and velocity power on kin, then on the true-k table:
+    // f(k) = sqrt(P_theta/P_cb), and P_cb at k_* for D^2.
     const arma::vec smooth_input = log_power(kfilter, smooth, kin, true);
     const arma::vec full_input = log_power(k_density, density, kin, true);
     const arma::vec velocity_input =
@@ -443,6 +469,9 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     data.growth_rate.col(iz) = arma::sqrt(
         log_power(kin, velocity_input, data.k, false) / data.pcb.col(iz));
     data.growth_squared[iz] = log_power(kin, full_input, kunit, false)[0];
+
+    // sigma8 and fsigma8 on knorm. With equal sizes the two grids are the
+    // same (shared endpoints), so the filter-grid power is reused.
     const arma::vec norm_density =
         (norm_count == filter_count)
             ? filter_power
@@ -459,6 +488,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
       arma::vec smooth_loop(loop_count);
       arma::vec full_tree(true_count);
       arma::vec smooth_tree(true_count);
+
+      // Both spectra continued to the loop grid and to the true-k table.
       continue_rept_power(input_count, kin.memptr(), full_input.memptr(),
                           loop_count, kloop.memptr(), full_loop.memptr());
       continue_rept_power(input_count, kin.memptr(), smooth_input.memptr(),
@@ -467,6 +498,8 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
                           true_count, data.k.memptr(), full_tree.memptr());
       continue_rept_power(input_count, kin.memptr(), smooth_input.memptr(),
                           true_count, data.k.memptr(), smooth_tree.memptr());
+
+      // Loop moments of the full and smooth power at every true k.
       data.full_moments.set_size(true_count, REPT_LOOP_MOMENTS);
       data.smooth_moments.set_size(true_count, REPT_LOOP_MOMENTS);
       pt_rept_moments(loop_count, kloop[0], kloop[loop_count - 1],
@@ -503,6 +536,7 @@ rept_power_templates_interface(const arma::vec& redshifts,
     throw std::invalid_argument(
         "REPT requires one positive AP pair per tracer");
   }
+
   ReptAnchor data = prepare_rept_interface(redshifts, k_velocity_h, p_velocity,
                                      k_observed_h, spectral_index, rdrag_mpc,
                                      std::min(qparallel.min(), qperp.min()),

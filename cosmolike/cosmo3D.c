@@ -49,6 +49,7 @@
 // uniform segments; the power spectra also have a uniform log10 k axis.
 // The setters check this structure and record each segment's start and
 // inverse spacing. All builds use that metadata for direct indexing.
+//
 // A caller must install tables through those setters so the grid and
 // its metadata remain consistent. The inverse distance reader a_chi
 // uses its separate bucket index because chi itself is not uniform.
@@ -56,17 +57,7 @@
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// aux functions
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // Background
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
@@ -157,6 +148,7 @@ struct chis chi_all(const double a)
 
   // Pre-load the grid points and chi values used by both the chi(z)
   // interpolation and the dchi/dz finite-difference derivative.
+  //
   // The j+2 access requires j <= chi_nz - 3; piecewise_index already
   // clamps to chi_nz - 2, so jc clamps once more for the j+2 read. In the
   // last interval, [z_{nz-2}, z_{nz-1}], jc is the previous bracket nz-3:
@@ -164,12 +156,13 @@ struct chis chi_all(const double a)
   // bracket rather than interpolations.
   const int jc = (j > cosmology.chi_nz - 3) ? cosmology.chi_nz - 3 : j;
 
-  const double zjm1 = (jc > 0) ? cosmology.chi[0][jc-1] : 0.0;  // unused if jc==0
+  // the jc-1 reads below are unused when jc == 0
+  const double zjm1 = (jc > 0) ? cosmology.chi[0][jc-1] : 0.0;
   const double zj   = cosmology.chi[0][jc  ];
   const double zj1  = cosmology.chi[0][jc+1];
   const double zj2  = cosmology.chi[0][jc+2];
 
-  const double cjm1 = (jc > 0) ? cosmology.chi[1][jc-1] : 0.0;  // unused if jc==0
+  const double cjm1 = (jc > 0) ? cosmology.chi[1][jc-1] : 0.0;
   const double cj   = cosmology.chi[1][jc  ];
   const double cj1  = cosmology.chi[1][jc+1];
   const double cj2  = cosmology.chi[1][jc+2];
@@ -250,12 +243,12 @@ double hoverh0v2(const double a, const double dchida)
 //
 // Why it exists: a_chi runs millions of times per likelihood evaluation
 // (the two-radius RSD kernel of the Limber C_gg calls it twice per lens
-// bin, multipole and node), and a binary search, with branches the CPU
-// cannot predict, made it ~8% of all cycles of a des_cluster 6x2pt+N
-// evaluation in a perf profile. The chi column is not uniform, so
-// the direct-index trick of the z axes does not apply; instead the chi
-// range is cut into equal buckets, and each bucket stores the bracket of
-// its lower edge:
+// bin, multipole and node), and a binary search there branches in ways
+// the CPU cannot predict.
+//
+// The chi column is not uniform, so the direct-index trick of the z axes
+// does not apply. Instead the chi range is cut into equal buckets, and
+// each bucket stores the bracket of its lower edge:
 //
 //   chi_bucket[b] = largest j <= chi_nz-2 with chi_j <= chi_min + b*dx
 //
@@ -275,9 +268,12 @@ double hoverh0v2(const double a, const double dchida)
 // ---------------------------------------------------------------------------
 void set_chi_bucket_index(void)
 {
+  // drop the index of the replaced table
   free(cosmology.chi_bucket);
   cosmology.chi_bucket = NULL;
   cosmology.chi_nbucket = 0;
+
+  // validation: chi must increase strictly for the brackets to be unique
   const int nz = cosmology.chi_nz;
   const double* x = cosmology.chi[1];
   for (int j=0; j<nz-1; j++) {
@@ -287,6 +283,9 @@ void set_chi_bucket_index(void)
       exit(1);
     }
   }
+
+  // two buckets per node; one pass over the buckets, with j only moving
+  // forward, finds every lower-edge bracket
   const int nb = 2*nz;
   int* idx = (int*) malloc(nb*sizeof(int));
   if (NULL == idx) {
@@ -301,6 +300,8 @@ void set_chi_bucket_index(void)
     }
     idx[b] = j;
   }
+
+  // publish the index
   cosmology.chi_bucket = idx;
   cosmology.chi_bucket_min = x[0];
   cosmology.chi_bucket_inv_dx = 1.0/dx;
@@ -318,9 +319,11 @@ void set_chi_bucket_index(void)
 //
 // The bracket comes from the bucket index (set_chi_bucket_index) and is
 // exactly the one of the bisection "ihi = mid if chi_mid > chi, else
-// ilo = mid": inside [chi_0, chi_{nz-1}) the unique j with
-// chi_j <= chi < chi_{j+1}; 0 below chi_0; nz-2 at or above chi_{nz-1},
-// and for NaN (every comparison with NaN is false, so ihi never moves).
+// ilo = mid":
+//   - inside [chi_0, chi_{nz-1}): the unique j with chi_j <= chi < chi_{j+1};
+//   - 0 below chi_0;
+//   - nz-2 at or above chi_{nz-1}, and for NaN (every comparison with NaN
+//     is false, so ihi never moves).
 // With the same interpolation, a_chi is bitwise equal to that bisection.
 //
 // Cache invalidation:
@@ -368,11 +371,10 @@ double a_chi(const double io_chi)
   double z  = cosmology.chi[0][j] + dy*(cosmology.chi[0][j+1]-cosmology.chi[0][j]);
   return 1.0/(1.0+z);
 }
-// ----------------------------------------------------------------------------
+
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // Growth Factor
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
@@ -572,11 +574,10 @@ struct growths growfac_all(const double a)
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // Power Spectrum (LINEAR)
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
+
 // ---------------------------------------------------------------------------
 // Linear matter power spectrum P_lin(k, a) by bilinear interpolation of
 // ln P on the CAMB-fed (log10 k, z) table cosmology.lnPL (loaded by
@@ -589,8 +590,10 @@ struct growths growfac_all(const double a)
 // Unit conventions: the input k is in (c/H0)^-1 units, i.e.
 // k = k[h/Mpc]*coverH0, so the query point is (log10(k/coverH0),
 // z = 1/a - 1); the result exp(lnP)/coverH0^3 converts (Mpc/h)^3 to
-// (c/H0)^3 units. A query outside the grid keeps the nearest edge
-// bracket, so ln P is linearly extrapolated from that bracket.
+// (c/H0)^3 units.
+//
+// A query outside the grid keeps the nearest edge bracket, so ln P is
+// linearly extrapolated from that bracket.
 //
 // Bracket selection uses direct indexing: one uniform segment in
 // log10 k and piecewise-uniform z segments, via cosmology.lnPL_* metadata.
@@ -664,10 +667,11 @@ double p_lin(const double k, const double a)
 //
 // Table: cosmology.lnPL_cb[i][j] = ln P_cb at (log10k_i, z_j), installed
 // by set_linear_power_spectrum_cb on the grid of cosmology.lnPL; the axes
-// and the direct-index metadata are read from lnPL. The function below is
-// p_lin with lnPL_cb in place of lnPL in the four value reads: the same
-// brackets, fractions and arithmetic, so a P_cb table equal to P_lin
-// returns p_lin's values bit for bit.
+// and the direct-index metadata are read from lnPL.
+//
+// The function below is p_lin with lnPL_cb in place of lnPL in the four
+// value reads: the same brackets, fractions and arithmetic, so a P_cb
+// table equal to P_lin returns p_lin's values bit for bit.
 //
 // Precondition: cosmology.lnPL_cb installed. This reader does not check
 // it (a NULL table is dereferenced), so the caller must. The halo
@@ -726,14 +730,20 @@ double p_lin_cb(const double k, const double a)
 
 // ---------------------------------------------------------------------------
 // Omega_cb = Omega_m - Omega_nu, the density parameter of cold dark
-// matter plus baryons, the matter that makes up halos. rho_crit Omega_cb
-// is the rho/M factor of the mass function dn/dlnM (the callers in
-// halo.c, halo_cluster.c and covariances/nongaussian_cov.c), and the same
-// density sets the Lagrangian radius of the cb variance (formed directly
-// in sigma2_fields_build). Free-streaming neutrinos contribute to the
-// background and to lensing, but not to the mass in these halos. The
-// overdensity radius r_200m and the lensing weight M/rho_m keep total
-// matter.
+// matter plus baryons, the matter that makes up halos.
+//
+// rho_crit Omega_cb is the rho/M factor of the mass function dn/dlnM (the
+// callers in halo_model/halo.c, halo_model/halo_ia.c,
+// cluster_data_vector/halo_cluster.c and covariances/nongaussian_cov.c).
+// The same density sets the Lagrangian radius of the cb variance (formed
+// directly in sigma2_fields_build).
+//
+// Free-streaming neutrinos contribute to the background and to lensing,
+// but not to the mass in these halos. The overdensity radius r_200m and
+// the lensing weight M/rho_m keep total matter.
+//
+// Returns:
+//   Omega_m - Omega_nu, dimensionless
 // ---------------------------------------------------------------------------
 double omega_halo_field(void)
 {
@@ -742,17 +752,17 @@ double omega_halo_field(void)
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // Power Spectrum (NON-LINEAR)
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
+
 // ---------------------------------------------------------------------------
 // Non-linear matter power spectrum P_nl(k, a): the same bilinear ln P
 // interpolation, unit conventions, edge-bracket extrapolation and
-// direct-index lookups as p_lin (see p_lin), reading the
-// cosmology.lnP table loaded by set_non_linear_power_spectrum. When
-// bary.is_Pk_bary == 1 the result is multiplied by the hydro-sim
+// direct-index lookups as p_lin (see p_lin), reading the cosmology.lnP
+// table loaded by set_non_linear_power_spectrum.
+//
+// When bary.is_Pk_bary == 1 the result is multiplied by the hydro-sim
 // suppression PkRatio_baryons(k, a).
 //
 // Cache invalidation:
@@ -813,17 +823,16 @@ double p_nonlin(const double k, const double a)
 
 // ----------------------------------------------------------------------
 // ----------------------------------------------------------------------
-// ----------------------------------------------------------------------
-// ----------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // P_lin at one scale factor and n wavenumbers: out[m] = p_lin(k[m], a).
 //
 // Why it exists: the Limber fills evaluate P on a (node, multipole) grid,
 // and a node fixes a. p_lin recomputes the z half of its bilinear read
-// (z = 1/a - 1, the z bracket j, the weight dy) at every call; here that
-// half runs once per node and only the k half (log10 k, its bracket i,
-// dx, the four table reads, exp) runs per wavenumber.
+// (z = 1/a - 1, the z bracket j, the weight dy) at every call.
+//
+// Here that half runs once per node, and only the k half (log10 k, its
+// bracket i, dx, the four table reads, exp) runs per wavenumber.
 //
 // Every out[m] is bitwise p_lin(k[m], a): the k half and the bilinear
 // combination are p_lin's expressions verbatim, and the hoisted z half
@@ -840,6 +849,7 @@ double p_nonlin(const double k, const double a)
 // ---------------------------------------------------------------------------
 void p_lin_at_a(const double a, const double* k, const int n, double* out)
 {
+  // z half, once per call: the z bracket j and its weight dy
   const double z = 1.0 / a - 1.0;
   const int j = piecewise_index(z, cosmology.lnPL_z_nseg,
                                 cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
@@ -848,6 +858,8 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
   const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
   const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
   const double dy = (z      - zj) / (zj1 - zj);
+
+  // k half, per wavenumber, with p_lin's expressions verbatim
   for (int m=0; m<n; m++) {
     const double log10k = log10(k[m] / cosmology.coverH0);
     int i = (int)((log10k - cosmology.lnPL_log10k_min) * cosmology.lnPL_log10k_inv_dx);
@@ -856,6 +868,8 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
     const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
     const double xi1 = cosmology.lnPL[i+1][cosmology.lnPL_nz];
     const double dx = (log10k - xi) / (xi1 - xi);
+
+    // bilinear ln P on the [i, i+1] x [j, j+1] cell, then (c/H0)^3 units
     const double out_lnP =   (1-dx)*(1-dy) * cosmology.lnPL[i  ][j  ]
                            + (1-dx)*   dy  * cosmology.lnPL[i  ][j+1]
                            +    dx *(1-dy) * cosmology.lnPL[i+1][j  ]
@@ -882,6 +896,7 @@ void p_lin_at_a(const double a, const double* k, const int n, double* out)
 // ---------------------------------------------------------------------------
 void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
 {
+  // z half, once per call: the z bracket j and its weight dy
   const double coverH0 = cosmology.coverH0;
   const double z      = 1.0 / a - 1.0;
   const int j = piecewise_index(z, cosmology.lnP_z_nseg,
@@ -891,6 +906,8 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
   const double zj  = cosmology.lnP[cosmology.lnP_nk][j  ];
   const double zj1 = cosmology.lnP[cosmology.lnP_nk][j+1];
   const double dy = (z      - zj) / (zj1 - zj);
+
+  // k half, per wavenumber, with p_nonlin's expressions verbatim
   for (int m=0; m<n; m++) {
     const double log10k = log10(k[m] / coverH0);
     int i = (int)((log10k - cosmology.lnP_log10k_min) * cosmology.lnP_log10k_inv_dx);
@@ -899,6 +916,8 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
     const double xi  = cosmology.lnP[i  ][cosmology.lnP_nz];
     const double xi1 = cosmology.lnP[i+1][cosmology.lnP_nz];
     const double dx = (log10k - xi) / (xi1 - xi);
+
+    // bilinear ln P on the cell, (c/H0)^3 units, then the baryonic ratio
     const double out_lnP =   (1-dx)*(1-dy) * cosmology.lnP[i  ][j  ]
                            + (1-dx)*   dy  * cosmology.lnP[i  ][j+1]
                            +    dx *(1-dy) * cosmology.lnP[i+1][j  ]
@@ -916,25 +935,46 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
 // The only write of the static is pdelta_type = 3 below. It happens in
 // the first call of Pdelta or Pdelta_at_a that finds pdeltaparams.runmode
 // equal to "linear". While the run mode is anything else, no call writes
-// it: each call compares the string again and returns -1. The latch
-// returns to -1 only through reset_pdelta_dispatch, which
+// it: each call compares the string again and returns -1.
+//
+// The latch returns to -1 only through reset_pdelta_dispatch, which
 // init_cosmo_runmode (cosmo3D_interface.cpp) calls on a mode change.
 // initial_setup (generic_interface.cpp) also resets it on every setup.
 //
 // That first "linear" call could run inside an OpenMP loop, where
 // several threads writing the static would race. Every threaded consumer
-// therefore calls Pdelta once serially before its parallel region (the
-// warm-up calls in cosmo2D.c, cosmo2D_cluster.c and
-// covariances/spectra_cov.c, and halo_warmup in halo.c); the workers
-// then only read the latch.
+// therefore calls Pdelta once serially before its parallel region; the
+// workers then only read the latch. The warm-up calls are in:
+//   - cosmo2D.c and nonlimber/cosmo2D_nonlimber_svd.c;
+//   - cluster_data_vector/cosmo2D_cluster.c and
+//     cmb_data_vector/cosmo2D_cmb.c;
+//   - covariances/spectra_cov.c, and halo_warmup in halo_model/halo.c.
 // ---------------------------------------------------------------------------
 static int pdelta_type = -1;
 
+// ---------------------------------------------------------------------------
+// Return the run-mode latch to -1, so the next Pdelta call reads
+// pdeltaparams.runmode again.
+//
+// Thread safety: writes the static pdelta_type; call it serially, outside
+// OpenMP regions (init_cosmo_runmode and initial_setup do).
+// ---------------------------------------------------------------------------
 void reset_pdelta_dispatch(void)
 {
   pdelta_type = -1;
 }
 
+// ---------------------------------------------------------------------------
+// The dispatch code of Pdelta and Pdelta_at_a: 3 selects p_lin, any
+// other value p_nonlin.
+//
+// Side effects: the first call that finds the run mode "linear" writes
+// pdelta_type = 3. That first call must be serial (see the warm-up note
+// above); later calls only read the static.
+//
+// Returns:
+//   pdelta_type, 3 or -1
+// ---------------------------------------------------------------------------
 static inline int pdelta_dispatch(void)
 {
   if (pdelta_type == -1)
@@ -1015,8 +1055,6 @@ void Pdelta_at_a(const double a, const double* k, const int n, double* out)
 
 // ----------------------------------------------------------------------
 // ----------------------------------------------------------------------
-// ----------------------------------------------------------------------
-// ----------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Comoving angular diameter distance f_K(chi). Bartelmann & Schneider
@@ -1075,9 +1113,10 @@ double f_K(double chi)
 // Returns 1 when bary.is_Pk_bary == 0. Otherwise evaluates the GSL
 // bilinear interpolator bary.interp2d of log10(P_bary/P_DMO) on the
 // (log10 k, a) grid (bary.logk_bins, bary.a_bins; k in h/Mpc, so the
-// input is converted with k_NL/coverH0), extending the edge cell's
-// bilinear form outside the grid, and returns 10^result. Aborts on GSL
-// error.
+// input is converted with k_NL/coverH0).
+//
+// Outside the grid it extends the edge cell's bilinear form. It returns
+// 10^result and aborts on GSL error.
 //
 // Cache invalidation:
 // no static state; the bary tables are maintained by
@@ -1130,8 +1169,6 @@ double MG_Sigma(double a __attribute__((unused))) {
   return 0.0;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1242,7 +1279,7 @@ static struct sigma_fields_cache {
 
   int nfft;              // transform length, including appended zeros
   int ninput;            // k nodes containing the continued power spectrum
-  int nradial;           // radius nodes used by the spline, including end margins
+  int nradial;           // radius nodes of the spline, with end margins
   int nthreads;          // number of threads with allocated work buffers
   int nmass;             // mass nodes in each output row
   int na;                // scale-factor nodes in each output table
@@ -1250,8 +1287,8 @@ static struct sigma_fields_cache {
 
   double lnk0;           // natural logarithm of the first supplied k in h/Mpc
   double dlnk;           // spacing in lnk, also the FFT output spacing in lnR
-  double lnm0;           // natural logarithm of the minimum halo mass in M_sun/h
-  double lnm1;           // natural logarithm of the maximum halo mass in M_sun/h
+  double lnm0;           // ln of the minimum halo mass in M_sun/h
+  double lnm1;           // ln of the maximum halo mass in M_sun/h
   double dlnm;           // spacing between output mass nodes in lnM
   double amin;           // smallest tabulated scale factor
   double da;             // spacing between scale-factor nodes
@@ -1266,7 +1303,7 @@ static struct sigma_fields_cache {
 
   // [thread][role][radial node]: role 0 = cubic coefficients,
   // role 1 = temporary values for the tridiagonal spline solve.
-  double*** spline_work; // each thread's coefficients and spline-solve workspace
+  double*** spline_work; // each thread's spline coefficients and workspace
 
   // [2*thread+role][frequency]: role 0 = forward FFT of g,
   // role 1 = forward coefficients multiplied by the integration kernel.
@@ -1291,16 +1328,18 @@ static struct sigma_fields_cache {
 // Small radices mean each combination step handles only a few values.
 // FFTW has efficient routines for these short transforms, particularly
 // lengths 2, 3, 5 and 7. When N is a product of those factors, FFTW can
-// repeatedly split it into these small pieces. For example, 1024 = 2^10
-// permits repeated radix-2 splits. A large prime length cannot be split
-// this way and needs a different, potentially more expensive algorithm.
-// FFTW supports such lengths too; they are not invalid.
+// repeatedly split it into these small pieces.
+//
+// For example, 1024 = 2^10 permits repeated radix-2 splits. A large prime
+// length cannot be split this way and needs a different, potentially
+// more expensive algorithm. FFTW supports such lengths too; they are not
+// invalid.
 //
 // The build therefore appends zeros until the length has only the
-// chosen prime factors, as in the non-Limber calculation, and requires
-// an even N so the real-FFT indexing has a Nyquist coefficient at N/2.
-// The even
-// requirement is this implementation's convention, not an FFTW limit.
+// chosen prime factors, as in the non-Limber calculation. It also
+// requires an even N, so the real-FFT indexing has a Nyquist coefficient
+// at N/2; the even requirement is this implementation's convention, not
+// an FFTW limit.
 //
 // Algorithm:
 //   Start at the first even integer >= length. Divide out every factor
@@ -1372,8 +1411,10 @@ static int sigma2_fft_size(
 // The natural boundary condition sets C=0 at both ends (S''=0).
 // The physical variance need not have zero curvature there, so the
 // caller supplies extra radius nodes beyond both ends of the requested
-// mass range. This moves that artificial boundary away from all queried
-// masses; its effect decays rapidly through the tridiagonal equations.
+// mass range.
+//
+// This moves that artificial boundary away from all queried masses; its
+// effect decays rapidly through the tridiagonal equations.
 //
 // Parameters:
 //   values  - y_j on the uniform lnR grid, including extra end nodes
@@ -1416,14 +1457,19 @@ static void sigma2_spline_coeffs(
 }
 
 
+// ---------------------------------------------------------------------------
+// Analytic endpoint tails of the FFTLog variance.
+//
 // FFTLog makes g(k) = k^-b Delta^2(k) periodic. If an endpoint power law
 // Delta^2 = A k^s grows after this weighting, its distant periodic image
 // can contaminate an otherwise converged smoothing integral. For example,
 // P proportional to k^-2 has s = 1 > b = 0.8 and gave a 9.7% error in R_NL.
+//
 // Here s is the endpoint slope of Delta^2, not of P and not the FFT bias:
 // s = 3 + dlnP/dlnk. At each scale-factor row, use the first two supplied
 // k nodes for s_low and the last two for s_high, after interpolating lnP
 // to that row's redshift. Each amplitude is A = Delta^2(k_end)/k_end^s.
+//
 // These measured slopes can change with redshift and cosmology; b = 0.8
 // remains fixed. Low-k growth occurs when s_low < b; high-k growth when
 // s_high > b. The constant high-k case s_high = b is treated too below.
@@ -1433,10 +1479,14 @@ static void sigma2_spline_coeffs(
 // then add its analytic infinite integral A R^-s Mellin_W(s). Linearity
 // makes this an identity for the supplied spectrum, not a change of its
 // extrapolation. This removes the growing weighted endpoint terms.
+//
 // Ordinary turnover spectra already decay after weighting and retain
 // the original path. The matched-bias constant is handled below too.
 // Each row owns this small descriptor; the shared FFT kernels and plans
 // still depend only on the fixed bias and geometry.
+//
+// Index 0 of every member is the low-k end, index 1 the high-k end.
+// ---------------------------------------------------------------------------
 struct sigma2_tails {
   int use[2];          // low/high tails that need analytic subtraction
   double exponent[2];  // s = d ln Delta^2 / d ln k at each endpoint
@@ -1445,6 +1495,26 @@ struct sigma2_tails {
   double ln_mellin[2]; // logarithm of the window's real Mellin integral
 };
 
+// ---------------------------------------------------------------------------
+// Fill one scale-factor row's tail descriptor (struct sigma2_tails).
+//
+// For each end, the row's ln P at the two outermost k nodes (interpolated
+// linearly in z with the row's fraction) gives the Delta^2 slope s and
+// ln Delta^2 at the endpoint. The end needs a tail when s < bias (low k)
+// or s >= bias (high k), with a shared 1e-10 margin.
+//
+// For a used tail the function also stores ln of the window's Mellin
+// integral at the real s: the top-hat ratio of Gamma functions, or
+// Gamma(s/2)/2 for the Gaussian window.
+//
+// Validation: a used tail needs s > 0 (a finite low-k variance) and, for
+// the top-hat window, s < 4; else log_fatal + exit(1).
+//
+// Thread safety: writes only *tails, so each row's worker may call it.
+//
+// Returns:
+//   nothing; fills *tails.
+// ---------------------------------------------------------------------------
 static void sigma2_prepare_tails(
   double* const* power, // supplied log-power table, including its axes
   const int nk, // number of supplied wavenumbers
@@ -1458,6 +1528,7 @@ static void sigma2_prepare_tails(
 )
 {
   for (int end=0; end<2; end++) {
+    // endpoint slope and amplitude of Delta^2 = k^3 P/(2 pi^2) at this row
     const int left = (0 == end) ? 0 : nk-2;
     const double first = power[left][lower]
         +fraction*(power[left][lower+1]-power[left][lower]);
@@ -1469,6 +1540,7 @@ static void sigma2_prepare_tails(
     const double endpoint = (0 == end) ? first : second;
     tails->ln_delta[end] = endpoint+3.0*tails->lnk[end]
         -log(2.0*M_PI*M_PI);
+
     // Assign a bias-matched tail to the high-k correction as well: its
     // weighted amplitude is constant, and zero FFT padding would leave
     // a small offset whose parameter derivative grows as the step shrinks.
@@ -1477,6 +1549,8 @@ static void sigma2_prepare_tails(
     tails->use[end] = (0 == end) ? exponent < bias-1.e-10
                                 : exponent >= bias-1.e-10;
     if (0 == tails->use[end]) continue;
+
+    // validation, then the window's Mellin integral at the real s
     if (!(0.0 < exponent)) { log_fatal(
       "sigma2: low-k power law has Delta^2 slope %g; the infinite "
       "variance requires a positive slope", exponent); exit(1); }
@@ -1495,6 +1569,27 @@ static void sigma2_prepare_tails(
   }
 }
 
+// ---------------------------------------------------------------------------
+// FFT input at one continued k node with the used tails subtracted:
+// g(k) = k^-bias Delta^2(k) minus the weighted endpoint power laws
+// A k^(s - bias).
+//
+// The primary tail is the low-k one, unless that end needs none or the
+// node lies at or beyond the high-k end of a used high-k tail. Beyond
+// its own endpoint the spectrum is that continued power law, so the
+// primary residual is exactly zero there.
+//
+// Inside the table the primary difference is formed as
+// exp(logvalue) - exp(logtail) = -exp(logvalue)*expm1(logtail - logvalue),
+// which keeps full relative precision when the two terms are close (no
+// cancellation of two rounded exponentials). The other used tail is then
+// subtracted directly.
+//
+// Callers use it only when at least one tail is used (correct_tail).
+//
+// Returns:
+//   the residual g(k) at node source, in the FFT input's units.
+// ---------------------------------------------------------------------------
 static inline double sigma2_tail_residual(
   const double lnP, // interpolated or continued ln(P)
   const double lnk, // requested ln(k)
@@ -1504,7 +1599,11 @@ static inline double sigma2_tail_residual(
   const struct sigma2_tails* tails // this row's analytic endpoint terms
 )
 {
+  // ln g = ln(k^-bias Delta^2) at this node
   const double logvalue = lnP+(3.0-bias)*lnk-log(2.0*M_PI*M_PI);
+
+  // choose the primary tail, and whether this node lies on its own
+  // continued power law
   int primary = 0;
   if (0 == tails->use[0]) primary = 1;
   if (source >= nk-1) {
@@ -1517,11 +1616,14 @@ static inline double sigma2_tail_residual(
   } else {
     if (source >= nk-1) continued = 1;
   }
+
+  // primary residual without cancellation (header)
   if (0 == continued) {
     const double logtail = tails->ln_delta[primary]
         +tails->exponent[primary]*(lnk-tails->lnk[primary])-bias*lnk;
     result = -exp(logvalue)*expm1(logtail-logvalue);
   }
+
   // Beyond its own endpoint P is exactly that continued power law.
   // The primary residual is zero there by algebra, not subtraction of
   // huge rounded exponentials. A second tail is still subtracted.
@@ -1533,6 +1635,16 @@ static inline double sigma2_tail_residual(
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Add back the analytic integral of every used tail at one radius:
+// A R^-s Mellin_W(s) to the variance and -s times it to its lnR
+// derivative, both in the unnormalized units of the inverse FFT
+// (factors nfft and R^bias), so the normalization that follows treats
+// them like the transform.
+//
+// Returns:
+//   nothing; updates *variance and *derivative in place.
+// ---------------------------------------------------------------------------
 static inline void sigma2_restore_tails(
   double* variance, // unnormalized inverse FFT at this radius
   double* derivative, // its unnormalized d/dlnR transform
@@ -1575,16 +1687,21 @@ static inline void sigma2_restore_tails(
 // Input range and padding are different operations:
 //   The supplied spectrum is continued to lower and higher k with its
 //   edge power laws, just as p_lin does. This retains high-k power that
-//   contributes to small halos. Only after that physical continuation
-//   are zeros appended, if necessary, to reach a transform length that
-//   FFTW can factor efficiently. The two operations must not be swapped.
+//   contributes to small halos.
 //
-// Threading and plan reuse follow cfftlog_ells_p1/p2 in cosmo2D_nonlimber.c:
+//   Only after that physical continuation are zeros appended, if
+//   necessary, to reach a transform length that FFTW can factor
+//   efficiently. The two operations must not be swapped.
+//
+// Threading and plan reuse follow cfftlog_ells_p1/p2 in
+// nonlimber/cosmo2D_nonlimber.c:
 //   FFTW planning is done here, outside OpenMP, only when the workspace
-//   is rebuilt. Cosmology changes reuse those plans. Parallel workers
-//   execute a shared plan on their own arrays through FFTW's new-array
-//   interface. Each worker completes an entire (field, a) row, so no
-//   sum or temporary array is shared between workers.
+//   is rebuilt. Cosmology changes reuse those plans.
+//
+//   Parallel workers execute a shared plan on their own arrays through
+//   FFTW's new-array interface. Each worker completes an entire
+//   (field, a) row, so no sum or temporary array is shared between
+//   workers.
 //
 // Cache invalidation:
 //   geometry/workspace: Ntable.random, k grid, mass/a limits, threads
@@ -1614,10 +1731,12 @@ static void sigma2_fields_build(void)
   // The thread test assumes a single-valued OMP_NUM_THREADS, such as "8".
   // omp_get_max_threads() then returns the same count inside a consumer's
   // parallel region as in the serial warm-up, so every worker returns
-  // here and writes nothing. A list value such as "8,1" gives each nested
-  // level its own count: inside a parallel region omp_get_max_threads()
-  // returns 1, the test fails, and every worker would rebuild the shared
-  // tables, work arrays and FFTW plans at the same time.
+  // here and writes nothing.
+  //
+  // A list value such as "8,1" gives each nested level its own count:
+  // inside a parallel region omp_get_max_threads() returns 1, the test
+  // fails, and every worker would rebuild the shared tables, work arrays
+  // and FFTW plans at the same time.
   if (sigma_fields_.table != NULL
       && !fdiff2(sigma_fields_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_fields_.ntable_tag, Ntable.random)
@@ -1633,6 +1752,7 @@ static void sigma2_fields_build(void)
   // that power analytically. The weighting must balance two errors:
   // a large bias amplifies roundoff through R^-bias at tiny radii,
   // whereas a small bias leaves more power in periodic FFT images.
+  //
   // Bias 0.8 agrees with a doubled FFT interval at both ends of this
   // mass range. This changes numerical weighting, not P(k) or the window.
   const double bias = 0.8;        // power divided out before the FFT
@@ -1673,6 +1793,7 @@ static void sigma2_fields_build(void)
   // one third of the mass interval in logarithmic coordinates.
   // Extra radius nodes on each side protect the cubic spline from its
   // artificial zero-curvature boundary condition.
+  //
   // Append low-mass nodes at the existing lnM spacing. Stretching the
   // same number of nodes over the wider interval would coarsen all HOD
   // lookups. Anchoring at the upper mass keeps the original nodes.
@@ -1865,6 +1986,7 @@ static void sigma2_fields_build(void)
       // change values read through another, so the compiler need not
       // reload them to account for possible overlap. The calculations
       // below use these local pointers to make that promise effective.
+      //
       // The thread index also gives each worker its own scratch rows;
       // workers share no writable data during the row calculation.
       double* restrict input = sigma_fields_.fft_real[thread][0];
@@ -1888,7 +2010,8 @@ static void sigma2_fields_build(void)
 
       // Locate the two input redshifts surrounding this scale factor.
       // The setter records the few uniform segments of the z grid.
-      // Within one segment, (z-z_start)/dz gives the node directly;
+      // Within one segment, (z-z_start)/dz gives the node directly.
+      //
       // piecewise_index adds the segment's starting index and keeps
       // the result in [0,nz-2], so both lower and lower+1 exist.
       // Both fields share this grid and its metadata, as in p_lin_cb.
@@ -2187,8 +2310,17 @@ double dlnsigma_dlnm_field(
 }
 
 
+// ---------------------------------------------------------------------------
+// Variance of the smoothed linear cold dark matter + baryon density at
+// (M,a): sigma2_field with HALO_FIELD_CB.
+//
 // Halo consumers use the cold variance at the requested scale factor.
 // The separate sigma2_field reader also exposes total-matter variance.
+//
+// Parameters: M in M_sun/h, a the scale factor.
+// Returns: sigma_cb^2(M,a), dimensionless. Aborts when no P_cb table is
+// installed (sigma2_field_read).
+// ---------------------------------------------------------------------------
 double sigma2(
     const double M, // halo mass in M_sun/h
     const double a  // scale factor
@@ -2208,12 +2340,14 @@ double sigma2(
 // inherits (Smith et al., astro-ph/0207664) calibrate their background
 // quantities - sigma8(z), the nonlinear radius and the effective
 // spectral slope - on the variance of the total matter field, the
-// field whose spectra the simulations measured. Production halo
-// statistics instead use the cold dark matter + baryon variance
-// (sigma2 above selects HALO_FIELD_CB): halos form from the clustering
-// cold matter while massive neutrinos free-stream. A consumer of the
-// BiHalofit convention reads this function; a halo-model consumer
-// keeps sigma2.
+// field whose spectra the simulations measured.
+//
+// Production halo statistics instead use the cold dark matter + baryon
+// variance (sigma2 above selects HALO_FIELD_CB): halos form from the
+// clustering cold matter while massive neutrinos free-stream.
+//
+// A consumer of the BiHalofit convention reads this function; a
+// halo-model consumer keeps sigma2.
 //
 // Parameters: M in M_sun/h, a the scale factor.
 // Returns: sigma_m^2(M,a), dimensionless.
@@ -2253,11 +2387,13 @@ double sigma2_matter(
 //      R_NL(a):  the radius where sigma_G(R_NL, a) = 1, i.e. where the
 //                Gaussian-smoothed linear field reaches unit variance.
 //                Its inverse is the nonlinear wavenumber k_NL = 1/R_NL.
+//
 //      n_eff(a): the effective spectral slope at that radius,
 //                n_eff = -3 - dln sigma_G^2/dlnR at R = R_NL. For a
 //                pure power law P ~ k^n this equals n exactly, so it
 //                summarizes the local shape of the spectrum at the
 //                nonlinear scale.
+//
 //      sigma8(a): the ordinary top-hat variance at R = 8 Mpc/h, read
 //                from the total-matter top-hat table (sigma2_matter).
 //
@@ -2295,10 +2431,11 @@ double sigma2_matter(
 //
 //    sigma_G^2 strictly decreases with R (its lnR derivative is
 //    -2 integral dlnk Delta^2 x^2 e^(-x^2) < 0), so y = ln sigma_G^2
-//    is monotone in lnR and has a single-valued inverse. At each a the
-//    build tabulates lnR on a uniform grid in y, filled by one
-//    monotone merge pass over the dense row (a table construction, not
-//    a per-read search). The reader then finds y = 0, i.e.
+//    is monotone in lnR and has a single-valued inverse.
+//
+//    At each a the build tabulates lnR on a uniform grid in y, filled by
+//    one monotone merge pass over the dense row (a table construction,
+//    not a per-read search). The reader then finds y = 0, i.e.
 //    sigma_G = 1, by pure index arithmetic, like every other reader in
 //    this file.
 //
@@ -2307,11 +2444,12 @@ double sigma2_matter(
 //    k in h/Mpc, R in Mpc/h; the variance and slope are dimensionless.
 //    The dense tables live on uniform (lnR, a) grids sized by
 //    Ntable.sigma_gauss_nr and sigma_gauss_na; each row's inverse
-//    table has Ntable.sigma_gauss_ninv nodes. The variance is stored
-//    as ln(sigma_G^2/a^2), like the top-hat table: in matter
-//    domination sigma_G^2 is nearly proportional to a^2, and removing
-//    that curvature keeps the linear interpolation in a accurate at
-//    early times.
+//    table has Ntable.sigma_gauss_ninv nodes.
+//
+//    The variance is stored as ln(sigma_G^2/a^2), like the top-hat
+//    table: in matter domination sigma_G^2 is nearly proportional to
+//    a^2, and removing that curvature keeps the linear interpolation in
+//    a accurate at early times.
 //
 //    Everything is built from the total-matter linear power
 //    (cosmology.lnPL), the BiHalofit convention explained at
@@ -2367,10 +2505,26 @@ static struct sigma_gauss_cache {
   fftw_plan plan_inverse; // cached instructions for the complex-to-real FFT
 } sigma_gauss_ = {0};
 
-// Clear both variance workspaces at initial_setup. A reset represents a
-// fresh calculation even when the next grids and power samples match the
-// previous ones. Destroy plans serially, then release their aligned arrays;
-// copied three-point snapshots own their values and remain valid.
+// ---------------------------------------------------------------------------
+// Clear both variance workspaces (sigma_fields_ and sigma_gauss_) at
+// initial_setup (generic_interface.cpp) and threepcf_core_initial_setup
+// (3pcf/threepcf.c).
+//
+// A reset represents a fresh calculation even when the next grids and
+// power samples match the previous ones. The function destroys the FFTW
+// plans, then releases the aligned arrays and zeroes both structs, so the
+// next read rebuilds everything.
+//
+// The variance snapshots of the three-point covariance
+// (3pcf/covariance_3pcf.c) are copies that own their values; they remain
+// valid.
+//
+// Thread safety: FFTW plan destruction is not thread-safe, so a call
+// inside an OpenMP region is log_fatal + exit(1).
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
 void reset_variance_tables(void)
 {
   if (0 != omp_in_parallel()) { log_fatal(
@@ -2389,6 +2543,7 @@ void reset_variance_tables(void)
   free(sigma_fields_.mellin);
   sigma_fields_ = (struct sigma_fields_cache){0};
 
+  // the Gaussian-window workspace, in the same order
   if (NULL != sigma_gauss_.plan_forward) {
     fftw_destroy_plan(sigma_gauss_.plan_forward);
   }
@@ -2467,10 +2622,11 @@ static void sigma2_gauss_build(void)
   // The radius window must contain every radius a consumer reads:
   // the nonlinear radius R_NL stays below ~10 Mpc/h at z = 0 and
   // shrinks with redshift, so [1e-3, 1e2] Mpc/h brackets it with wide
-  // margins on both sides, and the inverse tables below keep the unit
-  // crossing sigma_G = 1 well inside each row for ordinary
-  // amplitudes. Queries outside are clamped to the edge, like the
-  // top-hat reader's mass clamp.
+  // margins on both sides.
+  //
+  // The inverse tables below then keep the unit crossing sigma_G = 1
+  // well inside each row for ordinary amplitudes. Queries outside are
+  // clamped to the edge, like the top-hat reader's mass clamp.
   const double rmin = 1.e-3;      // Mpc/h: smallest tabulated radius
   const double rmax = 1.e+2;      // Mpc/h: largest tabulated radius
 
@@ -2618,10 +2774,11 @@ static void sigma2_gauss_build(void)
 
       // Fourier coefficients refer to samples starting at lnkin, and
       // the output starts at lnr0_fft; exp[-i eta (lnkin+lnr0_fft)]
-      // accounts for both origins. FFTW's inverse uses
-      // exp(+i eta lnR) while the integrated mode varies as
-      // exp(-i eta lnR): conjugate the kernel here and the forward
-      // coefficient below, as in the top-hat build.
+      // accounts for both origins.
+      //
+      // FFTW's inverse uses exp(+i eta lnR) while the integrated mode
+      // varies as exp(-i eta lnR): conjugate the kernel here and the
+      // forward coefficient below, as in the top-hat build.
       const double angle = phase.val-eta*(lnkin+lnr0_fft);
       const double real_kernel = exp(lnamp)*window*cos(angle);
       const double imag_kernel = -exp(lnamp)*window*sin(angle);
@@ -3008,9 +3165,11 @@ static double rnl_gauss_row(
 // smoothed linear total-matter field reaches unit variance,
 // sigma_G(R_NL, a) = 1 (Smith et al. astro-ph/0207664 define the
 // nonlinear wavenumber k_NL = 1/R_NL this way; Takahashi et al.
-// arXiv:1911.07886 keep the convention). Read from the per-row
-// inverse tables at the two a rows bracketing the request, then
-// interpolated linearly in a on ln R_NL.
+// arXiv:1911.07886 keep the convention).
+//
+// Read from the per-row inverse tables at the two a rows bracketing the
+// request, then interpolated linearly in a on ln R_NL.
+//
 // Parameters: a the scale factor in [limits.a_min, 1].
 // Returns: R_NL(a) in Mpc/h. Errors if sigma_G never crosses one at
 // a bracketing row (see rnl_gauss_row).
@@ -3043,10 +3202,12 @@ double rnl_gauss(
 // ---------------------------------------------------------------------------
 // BiHalofit effective spectral slope n_eff(a) = -3 - dln sigma_G^2/dlnR
 // at R = R_NL(a): the local slope of the linear spectrum at the
-// nonlinear scale (for a power law P ~ k^n it equals n exactly). Each
-// bracketing a row reads its own nonlinear radius from its inverse
+// nonlinear scale (for a power law P ~ k^n it equals n exactly).
+//
+// Each bracketing a row reads its own nonlinear radius from its inverse
 // table and its slope at that radius from the dense slope table, both
 // by index arithmetic; the two row values interpolate linearly in a.
+//
 // Parameters: a the scale factor in [limits.a_min, 1].
 // Returns: n_eff(a), dimensionless. Errors as rnl_gauss.
 // ---------------------------------------------------------------------------
@@ -3099,9 +3260,11 @@ double neff_gauss(
 //
 // The top-hat table's axis is halo mass, so the 8 Mpc/h sphere enters
 // through the mass it contains, M_8 = (4 pi/3) rho_m 8^3 with rho_m
-// the mean comoving total-matter density. M_8 generally falls between
-// two lnM nodes, so this is an ordinary interpolated read of the
-// table, not an exact node value.
+// the mean comoving total-matter density.
+//
+// M_8 generally falls between two lnM nodes, so this is an ordinary
+// interpolated read of the table, not an exact node value.
+//
 // Parameters: a the scale factor in [limits.a_min, 1].
 // Returns: sigma8(a) = sigma_m(8 Mpc/h, a), dimensionless.
 // ---------------------------------------------------------------------------

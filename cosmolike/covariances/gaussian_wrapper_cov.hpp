@@ -3,8 +3,12 @@
 
 #include <pybind11/pybind11.h>
 
-// Registration needs only the type names. The wrapper implementation
-// includes CARMA before Armadillo to define the array conversions.
+// Registration needs only the type names. The forward declarations below
+// name the Armadillo types without their definitions, like a C
+// "struct name;" line.
+//
+// The wrapper implementation includes CARMA before Armadillo to define
+// the array conversions.
 namespace arma {
 template<typename eT> class Col;
 template<typename eT> class Mat;
@@ -107,6 +111,9 @@ double covariance_noise_pair_cpp(
     const double pair_area_sr2 // ordered-pair area of the bin, sr^2
   );
 
+// Shared input checks of the notebook wrappers, defined in
+// covariances/gaussian_wrapper_cov.cpp. Every check stops the process
+// (critical + exit) on invalid input.
 void vector_cov(const arma::Col<double>&, const char*);
 void matrix_cov(const arma::Mat<double>&, const char*);
 void notebook_quadrature_cov(int);

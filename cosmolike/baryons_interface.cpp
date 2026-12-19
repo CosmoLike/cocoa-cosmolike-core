@@ -18,12 +18,22 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// ---------------------------------------------------------------------------
+// Class BaryonScenario MEMBER FUNCTIONS
+// ---------------------------------------------------------------------------
+// baryons_interface.hpp says what each member stores. A getter whose field
+// was never set stops the program (critical() + exit(1)).
+
+// The single instance: a function-local static, constructed at the first
+// call and destroyed at program exit.
 BaryonScenario& BaryonScenario::get_instance()
 {
   static BaryonScenario instance;
   return instance;
 }
 
+// Number of registered scenarios; stops the program if set_scenarios has
+// not run.
 int BaryonScenario::nscenarios() const
 {
   static constexpr std::string_view fn = "BaryonScenario::nscenarios";
@@ -34,33 +44,42 @@ int BaryonScenario::nscenarios() const
   return this->nscenarios_;
 }
 
+// Whether set_pcs has run since the last reset.
 bool BaryonScenario::is_pcs_set() const
 {
   return this->is_pcs_set_;
 }
 
+// Whether a library file was recorded since the last reset.
 bool BaryonScenario::is_allsims_file_set() const
 {
   return this->is_allsims_file_set_;
 }
 
+// Whether set_scenarios has run since the last reset.
 bool BaryonScenario::is_scenarios_set() const
 {
   return this->is_scenarios_set_;
 }
 
+// Store the PCs, one column per PC and one row per entry of the full
+// data-vector layout, and mark them set.
 void BaryonScenario::set_pcs(arma::Mat<double> eigenvectors)
 {
   this->eigenvectors_ = eigenvectors;
   this->is_pcs_set_ = true;
 }
 
+// Record the path of the HDF5 scenario library and mark it set.
 void BaryonScenario::set_sims_file(std::string data_sims)
 {
   this->allsims_file_ = data_sims;
   this->is_allsims_file_set_ = true;
 }
 
+// Label "name-tag" of scenario i. Stops the program if no scenarios are
+// set; an index that was never registered throws std::out_of_range
+// (std::map::at).
 std::string BaryonScenario::get_scenario(const int i) const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_scenario";
@@ -71,6 +90,8 @@ std::string BaryonScenario::get_scenario(const int i) const
   return this->scenarios_.at(i);
 }
 
+// A copy of the whole PC matrix; stops the program if set_pcs has not
+// run.
 arma::Mat<double> BaryonScenario::get_pcs() const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_pcs";
@@ -81,6 +102,7 @@ arma::Mat<double> BaryonScenario::get_pcs() const
   return this->eigenvectors_;
 }
 
+// One PC entry: ci = data-vector entry (row), cj = PC index (column).
 double BaryonScenario::get_pcs(const int ci, const int cj) const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_pcs";
@@ -91,6 +113,7 @@ double BaryonScenario::get_pcs(const int ci, const int cj) const
   return this->eigenvectors_(ci, cj);
 }
 
+// Path recorded by set_sims_file; stops the program if none was recorded.
 std::string BaryonScenario::get_allsims_file() const
 {
   static constexpr std::string_view fn = "BaryonScenario::get_allsims_file";
@@ -105,7 +128,7 @@ std::string BaryonScenario::get_allsims_file() const
 // Normalize a user-facing baryon-simulation label into (name, tag).
 //
 // Stages: trim and lowercase; restore the canonical family spelling
-// (owls_AGN, BAHAMAS, HzAGN, TNG) and translate the legacy temperature
+// (owls_AGN, BAHAMAS, HzAGN, TNG) and translate the heating-temperature
 // suffixes into numeric tags (owls_AGN: _t80/_t85/_t87 -> 1/2/3;
 // BAHAMAS: _t78/_t76/_t80 -> 1/2/3); split at the last "-" into name and
 // integer tag; a label without "-" gets tag = 1.
@@ -145,6 +168,9 @@ static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
     }
   }
 
+  // Restore the canonical spelling of each simulation family; the
+  // heating-temperature suffixes of owls_AGN and BAHAMAS become the
+  // numeric tags of the scenario table at the top of baryons.c
   if (sim.rfind("owls_agn") != std::string::npos) {
     boost::replace_all(sim, "owls_agn", "owls_AGN");
     boost::replace_all(sim, "_t80", "-1");
@@ -164,11 +190,16 @@ static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
     boost::replace_all(sim, "tng", "TNG");
   }
 
+  // Split at the last "-": the name is the part before it and the tag
+  // the integer after it; a label without "-" gets tag 1.
   std::string name;
   int tag;
   if (sim.rfind('-') != std::string::npos) {
     const size_t pos = sim.rfind('-');
     name = sim.substr(0, pos);
+
+    // parsed_chars rejects a tag with trailing characters ("1a"), which
+    // std::stoi alone would read as 1
     try {
       const std::string tag_text = sim.substr(pos + 1);
       std::size_t parsed_chars = 0;
@@ -244,6 +275,7 @@ void init_baryons_contamination(std::string sim, std::string all_sims_file)
   return;
 }
 
+// ---------------------------------------------------------------------------
 // Forget the baryon principal components (PCs): the simulation file name,
 // the list of baryon scenarios and the PC eigenvectors that
 // compute_add_baryons_pcs adds to the data vector. Every is_*_set_ flag
@@ -349,7 +381,9 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
   this->scenarios_.clear();
   int nscenarios = 0;
   for (const std::string& scenario : lines) {
-    // check if the name contains 2 dashes (range) begins ----------------------
+    // Read the integer after each "-", right to left: "root-a-b" gives
+    // tags = {b, a}, count = 2 and root = "root". A text that is not an
+    // integer after a "-" stops the program.
     std::vector<int> tags;
     std::string root = scenario;
     size_t count = 0;
@@ -367,7 +401,9 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
       root = root.substr(0, pos);
       count++;
     }
-    // check if the name contains 2 dashes (range) ends ------------------------
+
+    // Two dashes: a range of tags, root-min(a,b) .. root-(max(a,b) - 1).
+    // Otherwise one scenario, normalized as in the one-argument overload.
     if (2 == count) {
       const int first = std::min(tags[0], tags[1]);
       const int end = std::max(tags[0], tags[1]);
@@ -382,6 +418,7 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
       this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
     }
   }
+
   this->nscenarios_ = nscenarios;
   this->is_scenarios_set_ = true;
   debug("{}: {} scenarios are registered", fname, this->nscenarios_);

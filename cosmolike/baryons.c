@@ -52,6 +52,8 @@ void reset_bary_struct(void)
   bary.Na_bins = 0;
   bary.Nk_bins = 0;
 
+  // Release the tables and the interpolator. Each pointer is set to NULL
+  // after its free, so a second call (nothing loaded) frees nothing.
   if((bary.a_bins != NULL))
   {
     free(bary.a_bins);
@@ -9628,40 +9630,9 @@ static double logPkR_BAHAMAS_T80[380][15] = {{-6.576971e-24,-6.576971e-24,0.0000
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Copy one compiled-in scenario into the bary struct and build its GSL
-// bilinear interpolator on the (log10 k, a) grid.
+// Copy one compiled-in scenario into the bary struct and build its GSL// bilinear interpolator on the (log10 k, a) grid.
 //
 // The caller (init_baryons) has emptied the struct (reset_bary_struct) and
 // set bary.Nk_bins and bary.Na_bins to the table dimensions. Stored, with
@@ -9785,12 +9756,9 @@ void set_baryon_arrays_generic(
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Load a compiled-in scenario into the bary struct and switch the baryonic
-// contamination on (bary.is_Pk_bary = 1).
+// Load a compiled-in scenario into the bary struct and switch the baryonic// contamination on (bary.is_Pk_bary = 1).
 //
 // Unloads any previous scenario (reset_bary_struct), sets Nk_bins and
 // Na_bins to the dimensions of the chosen tables and copies them with
@@ -9809,6 +9777,12 @@ void init_baryons(const char* sim)
 {
   reset_bary_struct();
   
+  // One branch per label of the scenario table at the top of this file.
+  // Each sets the table dimensions, which must equal the sizes the
+  // arrays were declared with, and copies the tables with
+  // set_baryon_arrays_generic.
+
+  // IllustrisTNG, TNG100 box
   if (strcmp(sim, "TNG100-1") == 0) {
     bary.Nk_bins = 325;
     bary.Na_bins = 13;
@@ -9819,6 +9793,7 @@ void init_baryons(const char* sim)
         logPkR_TNG100
       );
   }
+  // Horizon-AGN
   else if (strcmp(sim, "HzAGN-1") == 0) {
     bary.Nk_bins = 675;
     bary.Na_bins = 11;
@@ -9829,6 +9804,7 @@ void init_baryons(const char* sim)
         logPkR_HzAGN
       );
   }
+  // MassiveBlack-II
   else if (strcmp(sim, "mb2-1") == 0) {
     bary.Nk_bins = 350;
     bary.Na_bins = 21;
@@ -9839,6 +9815,7 @@ void init_baryons(const char* sim)
         logPkR_mb2
       );
   }
+  // Illustris
   else if (strcmp(sim, "illustris-1") == 0) {
     bary.Nk_bins = 323;
     bary.Na_bins = 23;
@@ -9849,6 +9826,7 @@ void init_baryons(const char* sim)
         logPkR_illustris
       );
   }
+  // EAGLE
   else if (strcmp(sim, "eagle-1") == 0) {
     bary.Nk_bins = 309;
     bary.Na_bins = 13;
@@ -9859,6 +9837,8 @@ void init_baryons(const char* sim)
         logPkR_eagle
       );
   }
+  // cosmo-OWLS AGN, Delta T_heat = 10^8.0 K; the three cosmo-OWLS
+  // variants share the redshift array zBins_cowls_AGN
   else if (strcmp(sim, "owls_AGN-1") == 0) { // owls_AGN_T80 = owls_AGN-1
     bary.Nk_bins = 326;
     bary.Na_bins = 15;
@@ -9869,6 +9849,7 @@ void init_baryons(const char* sim)
         logPkR_cowls_AGN_T80
       );
   }
+  // cosmo-OWLS AGN, Delta T_heat = 10^8.5 K
   else if (strcmp(sim, "owls_AGN-2") == 0) { // owls_AGN_T85 = owls_AGN-2
     bary.Nk_bins = 326;
     bary.Na_bins = 15;
@@ -9879,6 +9860,7 @@ void init_baryons(const char* sim)
         logPkR_cowls_AGN_T85
       );
   }
+  // cosmo-OWLS AGN, Delta T_heat = 10^8.7 K
   else if (strcmp(sim, "owls_AGN-3") == 0) { // owls_AGN_T87 = owls_AGN-3
     bary.Nk_bins = 326;
     bary.Na_bins = 15;
@@ -9889,6 +9871,8 @@ void init_baryons(const char* sim)
         logPkR_cowls_AGN_T87
       );
   }
+  // BAHAMAS, Delta T_heat = 10^7.6 K; the three BAHAMAS variants share
+  // the redshift array zBins_BAHAMAS
   else if (strcmp(sim, "BAHAMAS-2") == 0) { // "BAHAMAS_T76" = "BAHAMAS-2"
     bary.Nk_bins = 380;
     bary.Na_bins = 15;
@@ -9899,6 +9883,7 @@ void init_baryons(const char* sim)
         logPkR_BAHAMAS_T76
       );
   }
+  // BAHAMAS, Delta T_heat = 10^7.8 K (the BAHAMAS fiducial)
   else if (strcmp(sim, "BAHAMAS-1") == 0) { // "BAHAMAS_T78" = "BAHAMAS-1"
     bary.Nk_bins = 380;
     bary.Na_bins = 15;
@@ -9909,10 +9894,10 @@ void init_baryons(const char* sim)
         logPkR_BAHAMAS_T78
       );
   }
+  // BAHAMAS, Delta T_heat = 10^8.0 K
   else if (strcmp(sim, "BAHAMAS-3") == 0) { // BAHAMAS_T80 = BAHAMAS-3
     bary.Nk_bins = 380;
     bary.Na_bins = 15;
-    
     set_baryon_arrays_generic(
         zBins_BAHAMAS, 
         logkBins_BAHAMAS_T80,
@@ -9930,12 +9915,9 @@ void init_baryons(const char* sim)
 
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Load scenario tag of simulation group sim from an HDF5 library file into
-// the bary struct and switch the baryonic contamination on
+// Load scenario tag of simulation group sim from an HDF5 library file into// the bary struct and switch the baryonic contamination on
 // (bary.is_Pk_bary = 1). The conventions are those of the compiled-in
 // tables (top of this file); the datasets are read as float and converted
 // to double:
@@ -9952,10 +9934,15 @@ void init_baryons(const char* sim)
 // labels) and the 400 ANTILLES runs of Salcido et al. 2023 (2305.09710;
 // group antilles, sim1 to sim400).
 //
+// HDF5 handles: the file (fid) stays open across the three reads and
+// closes after the last one. Each read opens its dataset (dtset), reads
+// the size attribute (att, closed right after) and the data into the
+// float buffer tmp, then closes the dataset. Any failure stops the
+// program.
+//
 // Parameters:
 //   sim     - simulation group, e.g. "BAHAMAS"
-//   tag     - scenario number in the group (dataset sim<tag>)
-//   allsims - path of the HDF5 library file
+//   tag     - scenario number in the group (dataset sim<tag>)//   allsims - path of the HDF5 library file
 //
 // Returns:
 //   nothing; stops the program if the file, a dataset or an attribute
@@ -9971,6 +9958,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
   if (fid < 0) {log_fatal("Failed to open HDF5 file %s", allsims); exit(1);}
 
   { // read the snapshot redshifts zBins
+    // open /<sim>/zBins and read its length from the attribute Na_bins
     if (sprintf(ch, "/%s/zBins", sim) < 0) {
       log_fatal("array allocation failed"); exit(1);
     }
@@ -9981,7 +9969,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     }
     att = H5Aopen(dtset, "Na_bins", H5P_DEFAULT);
     if (H5I_INVALID_HID == att) {
-      log_fatal("Failed to open attribute (file %s, dataset %s)", allsims, sim); 
+      log_fatal("Failed to open attribute (file %s, dataset %s)", allsims, sim);
       H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
     status = H5Aread(att, H5T_NATIVE_INT32, &bary.Na_bins);
@@ -9990,22 +9978,27 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       H5Aclose(att); H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
     H5Aclose(att);
+
+    // the Na_bins redshifts, read as float
     tmp = (float*) calloc(bary.Na_bins, sizeof(float));
     if (NULL == tmp) {
       log_fatal("array allocation failed"); 
       H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
-    status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL,H5S_ALL, H5P_DEFAULT, tmp);
+    status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL,H5S_ALL, H5P_DEFAULT,
+                     tmp);
     if (status < 0) {
       log_fatal("Failed to read data (file %s, dataset %s)", allsims, sim);  
       free(tmp); H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
     H5Dclose(dtset);
     
+    // a = 1/(1 + z): zBins decreases, so a_bins increases with the index,
+    // the order gsl_interp2d_init requires, with no reordering
     bary.a_bins = (double*) calloc(bary.Na_bins, sizeof(double));
     if (NULL == bary.a_bins) {
-      log_fatal("array allocation failed"); 
-      free(tmp); H5Fclose(fid); exit(1);
+      log_fatal("array allocation failed");
+       free(tmp); H5Fclose(fid); exit(1);
     }
     for (int i=0; i<bary.Na_bins; i++) {
       bary.a_bins[i] = 1.0/(1.0 + (double) tmp[i]);
@@ -10013,6 +10006,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     free(tmp);
   }
   { // read logkBins: log10(k / (h/Mpc)), the wavenumber grid
+    // open /<sim>/logkBins and read its length from the attribute Nk_bins
     if (sprintf(ch, "/%s/logkBins", sim) < 0) {
       log_fatal("array allocation failed"); exit(1);
     }
@@ -10023,7 +10017,7 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     }
     att = H5Aopen(dtset, "Nk_bins", H5P_DEFAULT);
     if (H5I_INVALID_HID == att) {
-      log_fatal("Failed to open attribute (file %s, dataset %s)", allsims, sim); 
+      log_fatal("Failed to open attribute (file %s, dataset %s)", allsims, sim);
       H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
     status = H5Aread(att, H5T_NATIVE_INT32,  &bary.Nk_bins);
@@ -10032,12 +10026,15 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       H5Aclose(att); H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
     H5Aclose(att);
+
+    // the Nk_bins values of log10(k / (h/Mpc)), read as float
     tmp = (float*) calloc(bary.Nk_bins, sizeof(float));
     if (NULL == tmp) {
       log_fatal("array allocation failed"); 
       H5Dclose(dtset); H5Fclose(fid); exit(1);
     }
-    status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, tmp);
+    status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
+                     tmp);
     if (status < 0) {
       log_fatal("Failed to read data (file %s, dataset %s)", allsims, sim);
       free(tmp);H5Dclose(dtset); H5Fclose(fid); exit(1);
@@ -10063,11 +10060,16 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
       log_fatal("Failed to open dataset (file %s, dataset %s)", allsims, sim); 
       exit(1);
     }
+
+    // the [Nk_bins][Na_bins] table, row-major: tmp[j*Na_bins + i] is
+    // log10 S at (logk_bins[j], a_bins[i]); the last read, so the file
+    // closes after it
     tmp = (float*) calloc(bary.Nk_bins*bary.Na_bins, sizeof(float));
     if (NULL == tmp) {
       log_fatal("array allocation failed"); H5Fclose(fid); exit(1);
     }
-    status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, tmp);
+    status = H5Dread(dtset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT,
+                     tmp);
     if (status < 0) {
       log_fatal("Failed to read data (file %s, dataset %s)", allsims, sim);
       free(tmp); H5Dclose(dtset); H5Fclose(fid); exit(1);
@@ -10075,6 +10077,8 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     H5Dclose(dtset);
     H5Fclose(fid);
 
+    // the bilinear interpolator on the (log10 k, a) grid, as in
+    // set_baryon_arrays_generic
     bary.T = (gsl_interp2d_type*) gsl_interp2d_bilinear;
     bary.interp2d = gsl_interp2d_alloc((const gsl_interp2d_type*) bary.T, 
                                         bary.Nk_bins, bary.Na_bins);
@@ -10085,10 +10089,16 @@ void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
     if (NULL == bary.log_PkR) {
       log_fatal("array allocation failed"); free(tmp); exit(1);
     }
+
+    // Transpose while converting to double. The file row j holds one
+    // wavenumber; gsl_interp2d_set(interp2d, log_PkR, j, i, v) stores v at
+    // log_PkR[i*Nk_bins + j], the GSL layout with the k index fastest.
+    // One iteration of i fills the row of snapshot a_bins[i]; every
+    // (i, j) writes its own element, so the threads share no output.
     #pragma omp parallel for
     for (int i=0; i<bary.Na_bins; i++) {
       for (int j=0; j<bary.Nk_bins; j++) {
-        int status2 = gsl_interp2d_set(bary.interp2d, bary.log_PkR, j, i, 
+        int status2 = gsl_interp2d_set(bary.interp2d, bary.log_PkR, j, i,
                                       (double) tmp[j*bary.Na_bins+i]);
         if (status2) {
           log_fatal("gsl error %s", gsl_strerror(status2)); free(tmp); exit(1);

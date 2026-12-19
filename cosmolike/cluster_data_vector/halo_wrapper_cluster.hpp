@@ -9,18 +9,21 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Cluster halo-model and radial-kernel bindings (halo_cluster.c,
 // redshift_spline_cluster.c, radial_weights_cluster.c), implemented in
-// halo_wrapper_cluster.cpp: the cluster analog of halo_wrapper.hpp.
+// halo_wrapper_cluster.cpp: the cluster analog of
+// halo_model/halo_wrapper.hpp.
 //
-// Those files compute the ingredients of every cluster statistic: the
-// probability that a halo lands in a richness bin (the mass-observable
-// relation), the number density, bias and one-halo spectrum of the
-// clusters of a richness bin, the redshift selection of a cluster bin
-// and the radial kernels built from it. This layer makes them callable
-// from Python one number at a time (tests) or on whole arrays
-// (notebooks).
+// Those files compute the ingredients of every cluster statistic:
+//   - the probability that a halo lands in a richness bin (the
+//     mass-observable relation);
+//   - the number density, bias and one-halo spectrum of the clusters of
+//     a richness bin;
+//   - the redshift selection of a cluster bin and the radial kernels
+//     built from it.
+//
+// This layer makes them callable from Python one number at a time
+// (tests) or on whole arrays (notebooks).
 //
 // One Python call travels
 //
@@ -34,7 +37,6 @@ namespace cosmolike_interface
 // Names: each function below is the C function's name plus _cpp, and
 // its Python name is the C name itself: halo_cluster.c ncl_richness ->
 // ncl_richness_cpp -> ci.ncl_richness.
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -75,16 +77,16 @@ namespace cosmolike_interface
 // Warm-up and threading: the cluster tables are filled lazily and a
 // refill is not thread-safe, so every wrapper of a cosmology-dependent
 // function calls cluster_warmup() (halo_cluster.h) on the calling
-// thread and then loops serially over its inputs. phi_cluster and
-// prob_richness_bin_given_m need no cosmology and skip the warm-up
-// (the selection-kernel table is built by the first, serial, read).
+// thread and then loops serially over its inputs.
+//
+// phi_cluster and prob_richness_bin_given_m need no cosmology and skip
+// the warm-up (the selection-kernel table is built by the first, serial,
+// read).
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // MASS-OBSERVABLE RELATION
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -103,10 +105,8 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL TABLES OF A RICHNESS BIN (cached tables in a; the
 // one-halo spectrum in (a, ln k))
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -144,9 +144,7 @@ arma::Cube<double> pcm_1h_richness_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // REDSHIFT SELECTION AND RADIAL KERNELS OF A CLUSTER BIN
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 

@@ -39,14 +39,22 @@ enum {
 };
 
 // Pd1p3(k), the one-loop correlator of the density with the third-order
-// bias operator (FPTBIAS_D1P3 in FPTbias.tab, filled by get_FPT_bias). A fixed
-// table: it does not change with cosmology. The consumers use it as the
-// a = 1 spectrum, in the units of the other rows ((c/H0)^3), and scale
-// it by D(a)^4. get_FPT_bias reads it as 800 samples uniform in ln k,
-// sample i at tab_d1d3_lnkmin + i*tab_d1d3_dlnk: steps of 0.01 dex from
-// k = 1e-5 h/Mpc, with ln k taken in H0/c units, so tab_d1d3_lnkmax
-// (1e3 h/Mpc) lies one step past the last sample. Outside
+// bias operator (FPTBIAS_D1P3 in FPTbias.tab, filled by get_FPT_bias).
+// A fixed table: it does not change with cosmology.
+//
+// The consumers use it as the a = 1 spectrum, in the units of the other
+// rows ((c/H0)^3), and scale it by D(a)^4.
+//
+// get_FPT_bias reads it as 800 samples uniform in ln k (H0/c units),
+// sample i at tab_d1d3_lnkmin + i*tab_d1d3_dlnk, with
+// tab_d1d3_dlnk = (tab_d1d3_lnkmax - tab_d1d3_lnkmin)/800 (0.0099875 dex).
+//
+// So tab_d1d3_lnkmax lies one step past the last sample read, and
+// interpol1d holds the last sample up to it. Outside
 // [tab_d1d3_lnkmin, tab_d1d3_lnkmax] the row is set to zero.
+//
+// Toward the high-k end the entries turn noisy and change sign, at
+// amplitudes far below the peak near 2e-8.
 static double tab_d1d3[800] = {
  3.910971e-18,  4.182876e-18,  4.466778e-18,  4.789119e-18,
  5.133766e-18,  5.508468e-18,  5.890354e-18,  6.301033e-18,  6.736776e-18,  7.223413e-18,
@@ -183,21 +191,30 @@ static double tab_d1d3[800] = {
  1.375245e-10,  1.570844e-10,  6.863663e-11, -4.041614e-11,  8.088534e-11,  4.535038e-11,
 -7.937927e-11,  3.631226e-11,  2.014300e-10,  2.837585e-11};
 
+// The grid ends in H0/c units, ln k = ln(k[h/Mpc] * c/H0) with
+// c/H0 = 2997.92458 Mpc/h: -3.50725 = ln(1e-5 * c/H0) and
+// 14.89040 = ln(10^2.99 * c/H0), so k = 1e-5 and 977 h/Mpc.
 static double tab_d1d3_lnkmin = -3.5072499433953035; // kmin = 1e-5 h/Mpc
-static double tab_d1d3_lnkmax = 14.890404949627046; // kmax = 1e3 h/Mpc
+static double tab_d1d3_lnkmax = 14.890404949627046; // kmax = 977 h/Mpc
 static int tab_d1d3_Nk = 800; 
 static double tab_d1d3_dlnk = (14.890404949627046 + 3.5072499433953035) / 800.0;
 
+// The ten one-loop TATT spectra of FPTIA.tab (rows FPTIA_*), built with
+// C-FAST-PT and rebuilt when the cosmology or Ntable changes; layout and
+// cache keys at the definition in pt_cfastpt.c
 void get_FPT_IA(void);
 
+// The five one-loop galaxy-bias spectra of FPTbias.tab (rows FPTBIAS_*)
+// and the fixed Pd1p3 row, rebuilt like get_FPT_IA
 void get_FPT_bias(void);
 
 // the one-loop velocity templates of the nonlinear Kaiser terms
 // (FPTkaiser.tab), rebuilt when the cosmology or Ntable changes
 void get_FPT_kaiser(void);
 
-// set_IA_PS / set_bias_PS (pt_cfastpt_interface.cpp) installed the Python
-// FAST-PT tables (nuisance.IA_code = 1)
+// Mark FPTIA.tab (set_FPT_IA_from_python) or FPTbias.tab
+// (set_FPT_bias_from_python) as the Python FAST-PT table that set_IA_PS /
+// set_bias_PS (pt_cfastpt_interface.cpp) installed (nuisance.IA_code = 1)
 void set_FPT_IA_from_python(void);
 
 void set_FPT_bias_from_python(void);

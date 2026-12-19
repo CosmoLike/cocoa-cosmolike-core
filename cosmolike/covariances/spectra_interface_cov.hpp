@@ -8,6 +8,7 @@ namespace cosmolike_interface {
 // Register every galaxy/shear covariance binding on a project module:
 // the production NumPy bindings in the submodule module.covariance, and
 // the Armadillo notebook bindings with the same names on module itself.
+//
 // Each project interface calls this once, unless built with
 // COSMOLIKE_NO_COVARIANCE.
 void bind_covariance(pybind11::module_& module);
@@ -17,16 +18,19 @@ void bind_covariance(pybind11::module_& module);
 //
 // Array contract shared by every binding:
 // - Inputs are borrowed: C reads the caller's memory in place, without a
-//   copy, and never writes to it. Each array argument must already be
-//   C-contiguous (row-major, each row one unbroken block) float64, or
-//   int32 for integer maps; noconvert() enforces this rule. The optional
-//   B spectrum has the same check unless it is None.
-// - Outputs are new NumPy arrays that own their memory. A later call or a
-//   cosmology change cannot modify an earlier result.
-// - A type or layout mismatch raises TypeError. The bindings check
-//   shapes, values and initialized state before calling a kernel.
-//   A failed physical check reports the input and stops the process.
-//   The C routines keep their own fatal checks (for example flat
+//   copy, and never writes to it.
+// - Each array argument must already be C-contiguous (row-major, each row
+//   one unbroken block) float64, or int32 for integer maps; noconvert()
+//   enforces this rule. The optional B spectrum has the same check unless
+//   it is None.
+// - Outputs are NumPy arrays allocated by the binding, which own their
+//   memory. A later call or a cosmology change cannot modify an earlier
+//   result.
+// - A type or layout mismatch raises TypeError.
+// - The bindings check shapes, values and initialized state before
+//   calling a kernel. A failed physical check reports the input and
+//   stops the process.
+// - The C routines keep their own fatal checks (for example flat
 //   geometry, or a computed pair area <= 0).
 //
 // Numerical work stays in the shared C routines, also called by the

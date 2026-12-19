@@ -73,9 +73,12 @@ int detect_uniform_segments(
     double rtol,       // relative tolerance for spacing uniformity
     int max_seg,       // maximum number of segments allowed
     int* start,        // output array [max_seg]: starting index of each segment
-    int* len,          // output array [max_seg]: number of points in each segment
-    double* xmin,      // output array [max_seg]: x value at start of each segment
-    double* inv_dx,    // output array [max_seg]: reciprocal spacing of each segment
+    int* len,          // output array [max_seg]: number of points in each
+                       // segment
+    double* xmin,      // output array [max_seg]: x value at start of each
+                       // segment
+    double* inv_dx,    // output array [max_seg]: reciprocal spacing of each
+                       // segment
     const char* name   // descriptive label used in error messages
   );
 
@@ -154,7 +157,8 @@ typedef struct
 // The interpolation type is selected via Ntable.photoz_interpolation_type:
 //   - 0: cubic spline (gsl_interp_cspline)
 //   - 1: linear (gsl_interp_linear)
-//   - 2 (or any other value): Steffen monotone interpolation (gsl_interp_steffen)
+//   - 2 (or any other value): Steffen monotone interpolation
+//     (gsl_interp_steffen)
 //
 // @param n  Number of data points the interpolation object must support.
 //           Must satisfy the minimum size requirement of the chosen method
@@ -460,7 +464,8 @@ void**** malloc3d_ptr(
 void*** malloc3d_complex(
     const long nx,  // extent of the 1st dimension
     const long ny,  // extent of the 2nd dimension
-    const long nz   // extent of the 3rd dimension (complex elements, before padding)
+    const long nz   // extent of the 3rd dimension (complex elements,
+                    // before padding)
   );
 
 // ---------------------------------------------------------------------------
@@ -519,11 +524,27 @@ void* calloc1d_generic(
     const size_t size  // size of one element in bytes, e.g. sizeof(*p)
   );
 
+// ---------------------------------------------------------------------------
+// Cache-key comparison: 0 when the stored nonce a equals the current one b
+// (a cache hit: reuse the table), 1 when they differ (a miss: rebuild).
+// The nonces are uint64_t draws (RandomNumber, basics_interface.hpp), so
+// the comparison is exact.
+// ---------------------------------------------------------------------------
 static inline int fdiff2(const uint64_t a, const uint64_t b)
 {
   return (a == b) ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------
+// Change test for double inputs: 0 when a and b agree (no change), 1 when
+// they differ. They agree when
+//
+//   |a - b| < 1e-13 |a + b|   or   |a - b| < 2e-38.
+//
+// The first test is relative; the second is an absolute floor for values
+// at or near zero, where the relative test fails (a = b = 0 gives
+// 0 < 0). A NaN fails both tests, so it always counts as a change.
+// ---------------------------------------------------------------------------
 static inline int fdiff(const double a, const double b)
 {
   return (fabs(a-b) < 1.0e-13 * fabs(a+b) || fabs(a-b) < 2.0e-38) ? 0 : 1;
@@ -556,7 +577,8 @@ double fmax(
 // up to Ntable.LMAX. Subsequent calls with unchanged parameters return
 // cached values without recomputation.
 //
-// The angular bins are log-spaced between Ntable.vt[RANGE_MIN] and Ntable.vt[RANGE_MAX].
+// The angular bins are log-spaced between Ntable.vt[RANGE_MIN] and
+// Ntable.vt[RANGE_MAX].
 // ---------------------------------------------------------------------------
 bin_avg set_bin_average(
     const int i_theta,  // angular bin index, must be in [0, Ntable.Ntheta)
@@ -608,40 +630,14 @@ double interpol2d(
   ) __attribute__((pure));
 
 // ---------------------------------------------------------------------------
-// Safe zeroing functions for padded multi-dimensional arrays.
+// Zero the logical elements of a malloc2d, malloc3d or malloc4d array.
 //
-// PROBLEM:
-//   malloc2d/3d/4d pad the innermost dimension to 64-byte boundaries
-//   for SIMD alignment. For example, malloc3d(11, 100, 100) allocates
-//   rows of 104 doubles (nzp = 104), not 100. The data layout is:
-//
-//     row (0,0): [100 logical doubles | 4 padding doubles]
-//     row (0,1): [100 logical doubles | 4 padding doubles]
-//     ...
-//
-//   The naive idiom
-//     memset(arr[0][0], 0, nx*ny*nz*sizeof(double))
-//   treats the data as a flat contiguous block of nx*ny*nz doubles.
-//   But the actual stride is nzp, not nz. The flat memset zeros
-//   nx*ny*nz doubles starting from arr[0][0], which undershoots the
-//   true allocation (nx*ny*nzp doubles). The result:
-//     - early rows: logical data and padding zeroed (the flat memset runs
-//       straight through the padding between rows)
-//     - late rows: logical data left uninitialized (dangerous)
-//
-//   Example: malloc3d(11, 100, 100), nzp = 104, rows 0-1099
-//     memset zeros:  11*100*100 = 110,000 doubles
-//     actual data:   11*100*104 = 114,400 doubles
-//     last 4,400 doubles uninitialized: rows 1058-1099 entirely, and row
-//     1057 from its value 72 on
-//
-//
-// SOLUTION:
-//   Zero through the pointer indirection, one innermost row at a time.
-//   Each memset follows the actual row pointer (which accounts for
-//   padding) and zeros exactly the logical element count, skipping the
-//   padding (left uninitialized, so it must not be read). Safe for any
-//   dimension size, regardless of 64-byte alignment.
+// These allocators pad every innermost row to a multiple of 64 bytes, so
+// a flat memset of nx*ny*nz doubles from arr[0][0] misses the last rows.
+// zero2d/zero3d/zero4d instead follow the row pointers and zero one
+// innermost row at a time, nz (or ny, nw) values each. The padding stays
+// uninitialized and must not be read. basics.c works through an example
+// of the flat-memset failure.
 // ---------------------------------------------------------------------------
 void zero2d(double** a, const int nx, const int ny);
 
@@ -667,7 +663,8 @@ int line_count(
 // Histogram edges from left edges (convention 0) or sample centres (1).
 // Centre inputs use neighbouring midpoints and half-spacing end caps.
 // Left-edge inputs extend the last cell by the last supplied spacing.
-// The file has no separate final edge; these are explicit conventions.
+// An n(z) file has no separate final edge; these are explicit conventions.
+// ---------------------------------------------------------------------------
 double histogram_bin_edge(
     const double* z,    // monotonically increasing coordinates
     const int nbins,    // at least two input cells
@@ -675,10 +672,13 @@ double histogram_bin_edge(
     const int convention // 0: left edges, 1: centres
   );
 
+// ---------------------------------------------------------------------------
 // Conservative, piecewise-constant remapping onto nfine uniform cells.
-// Output rows 0 .. nhist-1 are normalized densities; row nhist contains
-// the nfine+1 edges. Input edges need not be uniform. See basics.c for
-// the overlap integral and its limits at unaligned input edges.
+// Output rows 0 .. nhist-1 are normalized densities in their first nfine
+// entries (entry nfine is not written); row nhist contains the nfine+1
+// edges. Input edges need not be uniform. See basics.c for the overlap
+// integral and its limits at unaligned input edges.
+// ---------------------------------------------------------------------------
 void histogram_upsample_uniform(
     const double* edges,          // original cell edges, nbins+1
     const double* const* hist,    // original densities, nhist x nbins
@@ -691,46 +691,22 @@ void histogram_upsample_uniform(
 // ---------------------------------------------------------------------------
 // Natural cubic spline coefficients on a uniform grid.
 //
-// DERIVATION:
-//   A cubic spline S_i(x) = y_i + b_i·δ + c_i·δ^2 + d_i·δ^3 on each
-//   interval [x_i, x_{i+1}] (where δ = x − x_i) must satisfy:
-//     (1) interpolation:  S_i(x_i) = y_i,  S_i(x_{i+1}) = y_{i+1}
-//     (2) C1 continuity:  S_i'(x_{i+1}) = S_{i+1}'(x_{i+1})
-//     (3) C2 continuity:  S_i''(x_{i+1}) = S_{i+1}''(x_{i+1})
+// On each interval the spline is
+// S_i(x) = y_i + b_i \delta + c_i \delta^2 + d_i \delta^3 with
+// \delta = x - x_i; this function returns the c_i (half the second
+// derivatives). On a uniform grid they solve the tridiagonal system
 //
-//   Conditions (1) and (3) give b_i and d_i in terms of the c's; then
-//   condition (2) yields a tridiagonal system for the c_i coefficients
-//   (second derivatives / 2). For general spacing h_i = x_{i+1} − x_i:
+//   c_{i-1} + 4 c_i + c_{i+1} = (3/dx^2) (y_{i-1} - 2 y_i + y_{i+1})
 //
-//     h_{i-1} c_{i-1} + 2(h_{i-1} + h_i) c_i + h_i c_{i+1}
-//       = 3 [(y_{i+1} − y_i)/h_i − (y_i − y_{i-1})/h_{i-1}]
-//
-//   For a uniform grid (h_i = dx for all i), this simplifies to:
-//
-//     dx · c_{i-1} + 4·dx · c_i + dx · c_{i+1} = (3/dx)(y_{i-1} − 2y_i + y_{i+1})
-//
-//   Dividing through by dx gives the symmetric tridiagonal system:
-//
-//     [1  4  1] [c_1, ..., c_{n-2}]^T = (3/dx^2) [y_0−2y_1+y_2, ..., y_{n-3}−2y_{n-2}+y_{n-1}]^T
-//
-//   with natural boundary conditions c_0 = c_{n-1} = 0.
-//
-// ALGORITHM:
-//   Thomas algorithm (forward elimination + back substitution) for
-//   symmetric tridiagonal systems. Subdiagonal = superdiagonal = 1,
-//   diagonal = 4. The multiplier m_i = 1/(4 − m_{i-1}) converges
-//   quickly to 1/(4 − 1/(4 − ...)) ≈ 0.268 (the continued fraction).
-//
-//   Forward sweep:  c_i = (rhs_i − c_{i-1}) · m_i
-//   Back substitution:  c_i -= m_i · c_{i+1}
-//
-//   Cost: O(n) time, O(n) scratch space. Called once per cache rebuild.
+// for 0 < i < n-1, with the natural boundaries c_0 = c_{n-1} = 0. The
+// derivation and the Thomas-algorithm solve are in basics.c. O(n) time;
+// allocates and frees an n-element scratch array.
 //
 // PARAMETERS:
-//   y  — function values on the uniform grid (length n)
-//   n  — number of grid points
-//   dx — uniform grid spacing
-//   c  — output: spline coefficients (length n), with c[0] = c[n-1] = 0
+//   y  - function values on the uniform grid (length n)
+//   n  - number of grid points
+//   dx - uniform grid spacing
+//   c  - output: spline coefficients (length n), with c[0] = c[n-1] = 0
 // ---------------------------------------------------------------------------
 void spline_coeffs_uniform(
     const double* RESTRICT y,
@@ -758,35 +734,15 @@ void akima_upsample_uniform(
 // ---------------------------------------------------------------------------
 // Natural bicubic upsampling between two uniform 2D grids.
 //
-// The 2D version of the 1D strategy (spline_coeffs_uniform + the
-// direct-index Horner evaluation): a coarse table zc, exact at its
-// nxc x nyc nodes, fills a dense table zf at nxf x nyf nodes. Both
-// grids are uniform along each axis and SHARE their endpoints - that
-// is the contract that makes every interval lookup pure arithmetic
-// (one multiply + one cast, no search).
+// A coarse table zc, exact at its nxc x nyc nodes, fills a dense table zf
+// at nxf x nyf nodes. Both grids are uniform along each axis and share
+// their endpoints, so every interval lookup is arithmetic (one multiply
+// and one cast, no search).
 //
-// A tensor-product bicubic spline separates into two 1D passes:
-//
-//   pass 1 (along y): each coarse row -> 1D natural cubic spline
-//     -> evaluated at the nyf fine columns -> tmp[nxc][nyf]
-//   pass 2 (along x): each fine column of tmp -> 1D natural cubic
-//     spline -> evaluated at the nxf fine rows -> zf[nxf][nyf]
-//
-// The two passes commute: in exact arithmetic the result is the
-// unique tensor-product natural bicubic interpolant evaluated at the
-// fine nodes, so the order is a convention.
-//
-// Each 1D piece is exactly the house machinery: spline_coeffs_uniform
-// produces the c coefficients, and the cubic
-//
-//   S(x_q + dx) = y_q + b dx + c_q dx^2 + d dx^3
-//     with d = (c_{q+1} - c_q) / (3 h)
-//     and  b = (y_{q+1} - y_q)/h - h (c_{q+1} + 2 c_q)/3
-//
-// is evaluated in Horner form. The fine spacings follow from the
-// shared endpoints (dxf = dxc (nxc-1)/(nxf-1)), and the interval
-// index is clamped onto the last interval against a 1-ulp overshoot
-// of the shared top endpoint, exactly as in the 1D consumers.
+// The tensor-product natural bicubic spline is built as two passes of the
+// 1D spline of spline_coeffs_uniform: along y for each coarse row, then
+// along x for each fine column. basics.c gives the cubic, the Horner
+// evaluation, the endpoint clamp and the SIMD layout.
 //
 // Cost: O(nxc (nyc + nyf) + nyf (nxc + nxf)) time, O(nxc nyf)
 // scratch. Called once per cache rebuild.
@@ -830,7 +786,8 @@ void spline2d_upsample_uniform(
 void hankel_kernel_FT(
     double x,           // Fourier-space frequency variable
     fftw_complex* res,  // output: computed kernel value (real, imaginary)
-    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel order mu
+    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel
+                        // order mu
     int argc            // length of arg (unused, kept for callback signature)
   );
 
@@ -864,7 +821,8 @@ void cdgamma(
 void hankel_kernel_FT_3D(
     double x,           // Fourier-space frequency variable
     fftw_complex* res,  // output: computed kernel value (real, imaginary)
-    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel order mu (real-valued)
+    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel
+                        // order mu (real-valued)
     int argc            // length of arg (unused, kept for callback signature)
   );
 
@@ -902,16 +860,21 @@ int next_even_fft_size(
 //
 // Returns the smallest even m >= minimum whose prime factorization
 // contains only 2, 3, 5 and 7. The radix {2, 3, 5} sibling above
-// serves the three-point FFTLog grids; this one serves the
-// one-dimensional FFTLog convolution lengths of cfastpt.c, cosmo2D_nonlimber.c
-// and cosmo2D_cluster.c, which admit 7 and need an even length
-// because they reconstruct the negative-frequency coefficients by
+// serves the three-point FFTLog grids.
+//
+// This one serves the one-dimensional FFTLog convolution lengths of
+// cfastpt/cfastpt.c, the non-Limber engines in nonlimber/ and
+// cluster_data_vector/cosmo2D_cluster.c, which admit 7 and need an
+// even length. They reconstruct the negative-frequency coefficients by
 // conjugation around the Nyquist index N/2 - the highest frequency a
 // length-N grid resolves - which only an even N places on an integer
-// index. Rounding the request to even does not make the RESULT even,
-// and one retry past an odd result is not enough either: consecutive
-// admissible lengths can share parity (the even request 242 meets
-// 243 = 3^5 and then 245 = 5 * 7^2, both odd, before the even 250).
+// index.
+//
+// Rounding the request to even does not make the result even, and one
+// retry past an odd result is not enough either: consecutive admissible
+// lengths can share parity (the even request 242 meets 243 = 3^5 and
+// then 245 = 5 * 7^2, both odd, before the even 250).
+//
 // The even-stepping scan here returns, in one call, the same length a
 // retry-until-even loop would. Terminates the program when minimum is
 // below 2 or when no such length is representable as a long, rather

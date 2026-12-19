@@ -24,6 +24,9 @@ void IPk::set_data(const arma::vec& data, const arma::mat& window,
     throw std::invalid_argument(
       "IPk: incompatible data, window, theory grid and BAO sizes");
   }
+
+  // Values: finite inputs, an increasing positive k grid, and positive
+  // variances (the correlation below divides by every sigma_i).
   if (!data.is_finite() || !window.is_finite() || !covariance.is_finite()) {
     throw std::invalid_argument(
       "IPk: non-finite measurement, window or covariance");
@@ -188,19 +191,19 @@ double IPk::get_chi2(const arma::vec& model) const
   //   chi^2 = (model - data)^T C^-1 (model - data) = w . w,
   //
   // without forming the inverse of C.
-  //
-  // This conditional likelihood uses the sampled nuisance amplitudes in
-  // the input model. The covariance couples the full-shape (FS) power
-  // multipoles and the BAO ratios; the joint solve keeps that FS-BAO
-  // cross covariance.
-  //
-  // In the solve, arma::trimatl marks the factor as lower triangular, so
-  // Armadillo uses forward substitution. solve_opts::fast skips the
-  // condition-number estimate; solve_opts::no_approx forbids an
-  // approximate (least-squares) answer, so a singular factor makes solve
-  // return false.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
+
+  // This conditional likelihood uses the sampled nuisance amplitudes in
+  // the input model.
   const arma::vec residual = (model - this->data_) % this->inv_sigma_;
+
+  // The covariance couples the full-shape (FS) power multipoles and the
+  // BAO ratios; the joint solve keeps that FS-BAO cross covariance.
+  //
+  // arma::trimatl marks the factor as lower triangular, so Armadillo uses
+  // forward substitution. solve_opts::fast skips the condition-number
+  // estimate; solve_opts::no_approx forbids an approximate (least-squares)
+  // answer, so a singular factor makes solve return false.
   arma::vec white;
   if (!arma::solve(white, arma::trimatl(this->chol_corr_), residual,
                    arma::solve_opts::fast + arma::solve_opts::no_approx)) {

@@ -27,15 +27,16 @@ namespace cosmolike_interface {
 // Armadillo notebook wrapper of the covariance spectra.
 //
 // It follows the boundary path described at the top of
-// gaussian_wrapper_cov.cpp. The binding copies ell and a_edges into
-// owning Armadillo vectors (notebook_input_cov). The wrapper checks them
-// and the initialized state, then calls the shared C spectrum routines,
-// the same ones that the production interface calls.
+// covariances/gaussian_wrapper_cov.cpp. The binding copies ell and
+// a_edges into owning Armadillo vectors (notebook_input_cov).
+//
+// The wrapper checks them and the initialized state, then calls the
+// shared C spectrum routines, the same ones that the production interface
+// calls. Checks print through the shared logger and end the process.
 //
 // CARMA exports each result as a self-contained NumPy array whose memory
-// stays valid across later calls. Checks print through the shared logger
-// and end the process. Core units: distances in c/H0, wavenumbers in
-// (c/H0)^-1 and matter power in (c/H0)^3.
+// stays valid across later calls. Core units: distances in c/H0,
+// wavenumbers in (c/H0)^-1 and matter power in (c/H0)^3.
 // ---------------------------------------------------------------------------
 
 
@@ -45,8 +46,9 @@ namespace cosmolike_interface {
 // PHYSICAL QUANTITY
 // A Gaussian covariance pairs the fields of two measured spectra AB and
 // CD as AC*BD + AD*BC, so it needs the angular power spectrum of every
-// pair of catalogs, including pairs absent from the data vector. In the
-// Limber approximation each one is a radial integral,
+// pair of catalogs, including pairs absent from the data vector.
+//
+// In the Limber approximation each one is a radial integral,
 //
 //   C_AB(ell) = integral dchi W_A W_B P((ell+1/2)/f_K, a) / f_K^2,
 //
@@ -55,14 +57,16 @@ namespace cosmolike_interface {
 // window of field A and f_K the transverse comoving distance. The fields
 // are the lens samples followed by the source samples.
 //
-// Optional terms:
+// Optional terms of the signal:
 // - include_rsd adds one common redshift-space distortion (RSD) window,
 //   the linear Kaiser term, to each lens wherever it appears;
 // - include_ia adds the signed intrinsic-alignment window of the NLA
 //   (nonlinear alignment) model or, for TATT (tidal alignment and tidal
 //   torquing), its further E terms and B spectra (tatt_spectra_cov);
 // - include_oneloop adds the one-loop galaxy-bias terms of the core's b2
-//   and bs2 to every pair with a lens field (oneloop_bias_spectra_cov);
+//   and bs2 to every pair with a lens field (oneloop_bias_spectra_cov).
+//
+// Optional non-Limber correction:
 // - nonlimber_lmax > 0 adds the exact-minus-matched separable linear
 //   spectra to every row containing a lens field, at integer ell in
 //   [2,nonlimber_lmax] (apply_nonlimber_cov). This is FKEM, the
@@ -112,9 +116,10 @@ py::dict covariance_limber_spectra_cpp(
 {
   // Check the inputs before any allocation or C call. Both routes stop
   // the process (critical + exit); checking here names the offending
-  // argument before any partial C computation. Flat geometry is not
-  // tested here: radial_inputs_cov itself stops the process for a
-  // curved cosmology.
+  // argument before any partial C computation.
+  //
+  // Flat geometry is not tested here: radial_inputs_cov itself stops the
+  // process for a curved cosmology.
   if (ell.n_elem < 1
       || a_edges.n_elem < 2) {
     critical("{}: covariance_limber_spectra needs 1D ell "
@@ -122,11 +127,15 @@ py::dict covariance_limber_spectra_cpp(
       "scale-factor edges", "covariance_limber_spectra_cpp");
     exit(1);
   }
+
   if (nwindow < 2) {
     critical("{}: nwindow must be at least 2",
       "covariance_limber_spectra_cpp");
     exit(1);
   }
+
+  // set_cosmology fills the distance, growth and power tables; the
+  // windows need at least one lens and one source bin.
   if (cosmology.chi == nullptr
       || cosmology.G == nullptr
       || cosmology.lnPL == nullptr
@@ -138,6 +147,8 @@ py::dict covariance_limber_spectra_cpp(
       "set_cosmology before spectra", "covariance_limber_spectra_cpp");
     exit(1);
   }
+
+  // Only the NLA and TATT alignment models have covariance spectra.
   if (include_ia
       && nuisance.IA_MODEL != IA_MODEL_NLA
       && nuisance.IA_MODEL != IA_MODEL_TATT) {
@@ -190,10 +201,12 @@ py::dict covariance_limber_spectra_cpp(
   }
 
   // The hybrid non-Limber correction starts at ell=2, so lmax is either 0
-  // (disabled) or at least 2. FFTLog needs a power-of-two number of
-  // log-distance intervals, m = nchi-1 = 2^n >= 64. A power of two has a
-  // single set bit; subtracting one clears it and sets every lower bit, so
-  // the bit test m&(m-1) is zero exactly when m is a power of two.
+  // (disabled) or at least 2.
+  //
+  // FFTLog needs a power-of-two number of log-distance intervals,
+  // m = nchi-1 = 2^n >= 64. A power of two has a single set bit;
+  // subtracting one clears it and sets every lower bit, so the bit test
+  // m&(m-1) is zero exactly when m is a power of two.
   if (nonlimber_lmax < 0
       || nonlimber_lmax == 1
       || nonlimber_nchi < 65
@@ -247,6 +260,9 @@ py::dict covariance_limber_spectra_cpp(
     exit(1);
   }
 
+  // Low-rank SVD gg: check the rank, then the setup that the SVD
+  // projection supports (nonlinear power, the non-Limber range, no
+  // one-loop terms, no RSD, zero lens magnification bias).
   if (nonlimber_lowrank_rank < 0 || nonlimber_lowrank_rank > 16) {
     critical("{}: nonlimber_lowrank_rank must be 0 or an integer from 1 to 16",
       "covariance_limber_spectra_cpp");
@@ -259,6 +275,8 @@ py::dict covariance_limber_spectra_cpp(
         "covariance_limber_spectra_cpp");
       exit(1);
     }
+
+    // nuisance.gb[4] holds the magnification bias of each lens bin.
     for (int lens=0; lens<redshift.clustering_nbin; lens++) {
       if (nuisance.gb[4][lens] != 0.0) {
         critical("{}: SVD gg requires zero lens magnification bias",
@@ -286,6 +304,9 @@ py::dict covariance_limber_spectra_cpp(
   if (has_b) {
     b_spectra.set_size(nell, nfield, nfield);
   }
+
+  // triangular is that C workspace, one malloc2d block [npair,nell]: the
+  // row pointers and the values together, so a single free releases it.
   double** triangular = (double**) malloc2d(npair, nell);
 
   // --- 2. BUILD THE RADIAL SNAPSHOT AND INTEGRATE ALL SPECTRA ---
@@ -384,11 +405,13 @@ py::dict covariance_limber_spectra_cpp(
     }
   }
 
-  // Results no longer depend on the C state. These non-const Armadillo
+  // The results do not depend on the C state. These non-const Armadillo
   // objects let CARMA move their storage into a Python capsule without
-  // copying the elements. A capsule is a small Python object that frees
-  // the C++ storage when the last NumPy array using it is deleted; each
-  // array uses its capsule as its base.
+  // copying the elements.
+  //
+  // A capsule is a small Python object that frees the C++ storage when the
+  // last NumPy array using it is deleted; each array uses its capsule as
+  // its base.
   py::dict result;
   result["spectra"] = carma::cube_to_arr(spectra);
   result["b_spectra"] = py::none();
@@ -425,10 +448,13 @@ void bind_covariance_spectra_notebook(py::module_& module)
           const double nonlimber_chi_min,
           const bool include_oneloop,
           const int nonlimber_lowrank_rank) {
+
+        // Private Armadillo copies of the two arrays (notebook_input_cov).
         const arma::Col<double> ell_input =
             notebook_input_cov<arma::Col<double>>(ell, 1);
         const arma::Col<double> a_edges_input =
             notebook_input_cov<arma::Col<double>>(a_edges, 1);
+
         return covariance_limber_spectra_cpp(
             ell_input,
             a_edges_input, nquad, nwindow, include_ia, include_rsd, linear,
@@ -488,6 +514,7 @@ Limber. covariance_spectra and covariance_limber_spectra name the same
 function; covariance_spectra is preferred. This function does not compute
 the super-sample (SSC) or connected non-Gaussian (cNG) covariance.
 )doc",
+      // Argument names and defaults, as in the production binding.
       py::arg("ell"),
       py::arg("a_edges"),
       py::arg("nquad"),
@@ -500,6 +527,8 @@ the super-sample (SSC) or connected non-Gaussian (cNG) covariance.
       py::arg("nonlimber_chi_min") = 1.e-6,
       py::arg("include_oneloop") = false,
       py::arg("nonlimber_lowrank_rank") = 0);
+
+  // A second name for the same Python function object.
   module.attr("covariance_spectra") = module.attr("covariance_limber_spectra");
 }
 

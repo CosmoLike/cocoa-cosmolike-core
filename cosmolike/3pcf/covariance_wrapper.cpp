@@ -64,6 +64,8 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
   const int nr = count_3pcf(radius.n_elem, "separation");
   const int nfield = count_3pcf(filters.n_rows, "field");
 
+  // Validation: matching axes, finite entries, then the physical
+  // domain (nonnegative multipoles and separations).
   if (!(ell_weights.n_elem == ell.n_elem
         && filters.n_cols == ell.n_elem
         && power.n_rows == filters.n_rows
@@ -72,6 +74,7 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
     spdlog::critical("3pcf notebook: filtered-pair axes disagree");
     std::exit(1);
   }
+
   if (!(ell.is_finite()
         && ell_weights.is_finite()
         && radius.is_finite()
@@ -80,6 +83,7 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
     spdlog::critical("3pcf notebook: filtered-pair inputs must be finite");
     std::exit(1);
   }
+
   if (!(0.0 <= ell.min()
         && 0.0 <= radius.min())) {
     spdlog::critical("3pcf notebook: multipoles and separations must be >=0");
@@ -247,6 +251,7 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
     {"dk", {input.dk, (size_t)input.nk}},
     {"mass", {input.mass, (size_t)input.nmass}},
     {"dmass", {input.dmass, (size_t)input.nmass}},
+    // arrays sized by the field, row and source counts
     {"field_radius", {input.field_radius, (size_t)input.nfield}},
     {"theta", {input.theta, (size_t)input.nrow*input.ntheta}},
     {"theta_weight", {input.theta_weight,
@@ -304,6 +309,8 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
     this->integer.emplace(item.first, std::move(values));
   }
 
+  // Point the C request at the owned copies. The maps hold them for
+  // the lifetime of this object, so get() stays valid until then.
   this->request.ell = this->real.at("ell").memptr();
   this->request.dell = this->real.at("dell").memptr();
   this->request.window_ell = this->real.at("window_ell").memptr();
@@ -321,6 +328,7 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   this->request.theta = this->real.at("theta").memptr();
   this->request.theta_weight = this->real.at("theta_weight").memptr();
   this->request.noise = this->real.at("noise").memptr();
+
   this->request.field_source = this->integer.at("field_source").memptr();
   this->request.row_kind = this->integer.at("row_kind").memptr();
   this->request.row_fields = this->integer.at("row_fields").memptr();

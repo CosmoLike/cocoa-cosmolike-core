@@ -44,6 +44,7 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
   const int nphi = count_3pcf(phi.n_elem, "phi");
   const int nfilter = count_3pcf(filters.n_rows, "filter");
 
+  // Validation: three radii per filter and finite entries.
   if (!(3 == filters.n_cols)) {
     spdlog::critical("3pcf notebook: filters must have three columns");
     std::exit(1);
@@ -55,6 +56,9 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
     spdlog::critical("3pcf notebook: aperture inputs must be finite");
     std::exit(1);
   }
+
+  // Physical domain: positive bin widths, side lengths and radii, and
+  // opening angles strictly inside (0, pi).
   if (!(std::isfinite(dlnd)
         && 0.0 < dlnd
         && std::isfinite(dphi)
@@ -74,6 +78,10 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
       "pi");
     std::exit(1);
   }
+
+  // The C kernel counts triangles in an int, so nd2*nd3*nphi must not
+  // exceed INT_MAX. Each test divides INT_MAX instead of multiplying,
+  // so the check itself cannot overflow.
   if (!(nd2 <= INT_MAX/nd3)) {
     spdlog::critical("3pcf notebook: triangle count exceeds C int range");
     std::exit(1);
@@ -124,6 +132,8 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
   const int ntriangle = count_3pcf(weights_real.n_slices, "triangle");
   const int nsample = count_3pcf(gamma_real.n_rows, "sample");
 
+  // Validation: four natural components, matching real and imaginary
+  // shapes on a common triangle axis, and finite entries.
   if (!(4 == weights_real.n_cols
         && 4 == gamma_real.n_cols)) {
     spdlog::critical("3pcf notebook: aperture cubes must have four natural "
@@ -137,6 +147,7 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
       "triangle counts must agree");
     std::exit(1);
   }
+
   if (!(weights_real.is_finite()
         && weights_imag.is_finite()
         && gamma_real.is_finite()

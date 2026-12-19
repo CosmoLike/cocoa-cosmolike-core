@@ -50,9 +50,10 @@ double W_kappa(const double a, const double fK, const int nz)
 // g2_tomo is the integral of the squared lensing efficiency over the
 // source n(z), not the square of the integral, so W2_kappa differs from
 // W_kappa^2: both of its lensing factors belong to the same source
-// galaxy (see g2_tomo in redshift_spline.c). Nothing in this library
-// calls W2_kappa, and radial_weights.h does not declare it. Distances in
-// c/H0 units.
+// galaxy (see g2_tomo in redshift_spline.c).
+//
+// Nothing in this library calls W2_kappa, and radial_weights.h does not
+// declare it. Distances in c/H0 units.
 //
 // Parameters:
 //   a  - scale factor, 0 < a < 1
@@ -190,20 +191,28 @@ double f_rsd(double a)
 // Linear redshift-space distortion kernel for lens tomographic bin ni.
 //
 // A radial peculiar velocity shifts a galaxy's apparent redshift, so at
-// linear order the observed density gains the Kaiser term f mu^2 delta,
-// with delta the matter density contrast, f = dln D/dln a the growth
+// linear order the observed density gains the Kaiser term f mu^2 delta
+// (Kaiser 1987).
+//
+// Here delta is the matter density contrast, f = dln D/dln a the growth
 // rate (D the linear growth factor) and mu the cosine between the
-// wavevector and the line of sight. In the full radial projection the
-// mu^2 becomes -j_l''(k chi), the second derivative of the spherical
-// Bessel function with respect to its whole argument (k the comoving
-// wavenumber, chi the comoving distance); the non-Limber engines keep
-// that exact Bessel-derivative transfer.
+// wavevector and the line of sight.
+//
+// In the full radial projection the mu^2 becomes -j_l''(k chi), the second
+// derivative of the spherical Bessel function with respect to its whole
+// argument (k the comoving wavenumber, chi the comoving distance). The
+// non-Limber engines keep that exact Bessel-derivative transfer.
 //
 // W_RSD is the two-point Limber approximation to the same contribution:
 // it combines the growth-weighted density f * n_i * H/H0 at the two
 // Bessel-peak points below instead of integrating against -j_l''. The
 // two evaluations sample the kernel where the approximation needs it -
 // they are not a finite-difference derivative of n_i(z).
+//
+// References: the Limber treatment of the RSD term follows Padmanabhan
+// et al. 2007 (arXiv:astro-ph/0605302); the formula below is the Limber
+// RSD transfer function of Fang et al. 2020 (arXiv:1911.11947, Sec. 4.1),
+// derived from the Bessel recurrence relations.
 //
 //   W_RSD = (1 + 8*l)/(2*l + 1)^2 * n_i(z(a0)) * (H/H0)(a0) * f_rsd(a0)
 //         - 4/(2*l + 3) * sqrt((2*l + 1)/(2*l + 3))
@@ -276,11 +285,18 @@ double W_RSD_unit(double l, double a0, double a1, int ni)
 // ---------------------------------------------------------------------------
 // Compton-y projection kernel (thermal Sunyaev-Zeldovich).
 //
-//   W_y(a) = sigma_Th / (m_e c^2 * a^2)      (Eq. D9 of 2005.00009)
+//   W_y(a) = sigma_Th / (m_e c^2 * a^2)      (Eq. D9 of arXiv:2005.00009)
 //
 // evaluated in code units: sigma_Th converted from Mpc^2 to (c/H0)^2 and
-// the electron rest energy from MeV to G*(M_solar/h)^2/(c/H0) (the body
-// comments give the conversion factors). No range check is applied to a.
+// the electron rest energy from MeV to G*(M_solar/h)^2/(c/H0). No range
+// check is applied to a.
+//
+// Conversion constants of the body:
+//   - 7.012e-74 Mpc^2 is the Thomson cross section, 6.652e-29 m^2, with
+//     1 Mpc = 3.08e22 m (3.0857e22 m gives 6.987e-74);
+//   - 0.511 MeV is the electron rest energy m_e c^2;
+//   - 5.6131e-38 h converts 1 MeV to G (M_solar/h)^2/(c/H0), the energy
+//     unit set by G M_solar^2/Mpc and c/H0 = 2997.92/h Mpc.
 //
 // Parameters:
 //   a - scale factor
@@ -290,9 +306,16 @@ double W_RSD_unit(double l, double a0, double a1, int ni)
 // ---------------------------------------------------------------------------
 double W_y(double a) // efficiency weight function for Compton-y
 { // sigma_Th /(m_e*c^2) / a^2 , see Eq.D9 of 2005.00009.
-  const double real_coverH0 = cosmology.coverH0 / cosmology.h0; // unit Mpc
-  const double sigma_Th = 7.012e-74 / (real_coverH0*real_coverH0); // from Mpc^2 to (c/H0)^2
-  const double E_e = 0.511*cosmology.h0*5.6131e-38;  // from MeV to [G(M_solar/h)^2/(c/H0)]
-  return sigma_Th/(E_e*a*a); //  dim = [comoving L]^2 / [Energy], 
-                             // units = [c/H0]^2 / [G(M_solar/h)^2/(c/H0)]
+  // c/H0 in Mpc (coverH0 is in Mpc/h)
+  const double real_coverH0 = cosmology.coverH0 / cosmology.h0;
+
+  // Thomson cross section, from Mpc^2 to (c/H0)^2
+  const double sigma_Th = 7.012e-74 / (real_coverH0*real_coverH0);
+
+  // electron rest energy, from MeV to [G(M_solar/h)^2/(c/H0)]
+  const double E_e = 0.511*cosmology.h0*5.6131e-38;
+
+  // dim = [comoving L]^2 / [Energy],
+  // units = [c/H0]^2 / [G(M_solar/h)^2/(c/H0)]
+  return sigma_Th/(E_e*a*a);
 }

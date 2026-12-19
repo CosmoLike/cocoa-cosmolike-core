@@ -69,9 +69,9 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
   }
 
   // Walk pairs (x[i], x[i+1]) and close out a segment whenever the spacing
-  // changes, or the scan hits the end of the array. The (i == n-1)
-  // guard handles
-  // the final segment without a duplicated close-out block after the loop.
+  // changes, or the scan hits the end of the array. The (i == n-1) guard
+  // handles the final segment without a duplicated close-out block after
+  // the loop.
   for (int i = 1; i < n; i++) {
     // At i == n-1, x[i+1] doesn't exist; reuse dx so is_break fires from
     // the end-of-array condition, not from a phantom spacing comparison.
@@ -97,8 +97,8 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
       // Record the segment that just ended.
       // Note: when i == n-1 the segment extends through index n-1
       // (n - begin points); otherwise it stops at index i (i - begin + 1
-      // points,
-      // because index i is shared with the next segment as its start).
+      // points, because index i is shared with the next segment as its
+      // start).
       start[nseg]  = begin;
       len[nseg]    = (i == n - 1) ? n - begin : i - begin + 1;
       xmin[nseg]   = x[begin];
@@ -106,7 +106,7 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
       nseg++;
 
       // Begin the next segment at i, with the just-measured spacing
-      // as its new reference. (Irrelevant if i == n-1, harmless.)
+      // as its reference. (Irrelevant if i == n-1, harmless.)
       begin = i;
       dx    = d;
     }
@@ -117,9 +117,7 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
 // SIMD FUNCTIONS
-// ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
   #if defined(__aarch64__) || defined(_M_ARM64)
@@ -136,7 +134,7 @@ int detect_uniform_segments(const double *x, int n, double rtol, int max_seg,
   #endif
 
 // -----------------------------------------------------------------------------
-// What is SIMD? How is the basic building block of SIMD?
+// What is SIMD, and what is its basic building block?
 // A normal double variable holds 1 number (64 bits).
 // A simde__m256d holds 4 doubles side-by-side (256 bits = 4 x 64).
 //
@@ -176,7 +174,7 @@ double simd_horizontal_sum(simde__m256d four_lanes)
 // simultaneously since they have no data dependency. This halves the
 // effective latency of the reduction chain compared to a single accumulator.
 //
-// The main loop processes 8 elements per iteration (2 × 4-wide loads).
+// The main loop processes 8 elements per iteration (2 x 4-wide loads).
 // Then simd_horizontal_sum adds each accumulator's four lanes in lane
 // order, the two partial sums are added (accum_A's first), and a scalar
 // tail adds the remaining n % 8 elements one at a time. This order
@@ -230,7 +228,8 @@ double simd_array_sum(
 // The interpolation type is selected via Ntable.photoz_interpolation_type:
 //   - 0: cubic spline (gsl_interp_cspline)
 //   - 1: linear (gsl_interp_linear)
-//   - 2 (or any other value): Steffen monotone interpolation (gsl_interp_steffen)
+//   - 2 (or any other value): Steffen monotone interpolation
+//     (gsl_interp_steffen)
 //
 // @param n  Number of data points the interpolation object must support.
 //           Must satisfy the minimum size requirement of the chosen method
@@ -431,6 +430,9 @@ void**** malloc4d(
 
   double**** tab = (double****) raw_block;
 
+  // Start of each region inside the block, in bytes: the first table
+  // (tab, nx entries), then lvl3 (nx*ny), lvl2 (nx*ny*nz) and the rows
+  // of data, each region padded to 64 bytes as computed above.
   double*** lvl3 = (double***) ((char*) raw_block +
                                 nxp * sizeof(double***));
   double**  lvl2 = (double**)  ((char*) raw_block + 
@@ -440,6 +442,10 @@ void**** malloc4d(
                                 nxp * sizeof(double***) +
                                 nxyp * sizeof(double**) +
                                 nxyzp * sizeof(double*));
+
+  // Wire the pointer tables: tab[i] -> lvl3 row i, tab[i][j] -> lvl2 row
+  // (i, j), tab[i][j][k] -> data row (i, j, k), nwp doubles apart. Each
+  // i writes its own entries, so the iterations run in parallel.
   #pragma omp parallel for
   for (int i = 0; i < nx; ++i) {
     tab[i] = lvl3 + i * ny;
@@ -940,7 +946,8 @@ void**** malloc3d_ptr(
 void*** malloc3d_complex(
     const long nx,  // extent of the 1st dimension
     const long ny,  // extent of the 2nd dimension
-    const long nz   // extent of the 3rd dimension (complex elements, before padding)
+    const long nz   // extent of the 3rd dimension (complex elements,
+                    // before padding)
   )
 {
   const size_t align = 64;
@@ -1016,7 +1023,8 @@ double fmax(
 // up to Ntable.LMAX. Subsequent calls with unchanged parameters return
 // cached values without recomputation.
 //
-// The angular bins are log-spaced between Ntable.vt[RANGE_MIN] and Ntable.vt[RANGE_MAX].
+// The angular bins are log-spaced between Ntable.vt[RANGE_MIN] and
+// Ntable.vt[RANGE_MAX].
 // The range is not a cache key here: init_binning_real_space
 // (generic_interface.cpp) redraws Ntable.random when Ntheta or the range
 // changes, which rebuilds this table and every kernel built from it.
@@ -1056,6 +1064,10 @@ bin_avg set_bin_average(
       xminmax[1][i] = cos(exp(log(Ntable.vt[RANGE_MIN]) + (i + 1.)*logdt));
     }
 
+    // One angular bin per iteration: check that both edge cosines are
+    // valid Legendre arguments, then let GSL fill P_l and dP_l/dx at the
+    // two edges for every l = 0 .. LMAX. Each iteration writes only the
+    // rows of its own bin.
     #pragma omp parallel for
     for (int i=0; i<Ntable.Ntheta; i++) {
       if (fabs(xminmax[0][i]) > 1) {
@@ -1078,9 +1090,14 @@ bin_avg set_bin_average(
         log_fatal(gsl_strerror(status)); exit(EXIT_FAILURE);
       } 
     }
+
+    // the cache keys of the table just built
     ntheta = Ntable.Ntheta;
     cache[0] = Ntable.random;
   }
+
+  // validate the indices, then copy the cached values of bin i_theta at
+  // multipole j_L
   if (!(i_theta < Ntable.Ntheta)) {
     log_fatal("bad i_theta index");
     exit(1);
@@ -1158,7 +1175,7 @@ double histogram_bin_edge(
 
 // ---------------------------------------------------------------------------
 // A constant input density h_k contributes h_k times its overlap width
-// to each uniform output cell J. Thus its new constant density is
+// to each uniform output cell J. Thus the constant density of J is
 //
 //   y_J = sum_k h_k * length(J intersect bin_k) / (width(J) * norm),
 //   norm = sum_k h_k * width(bin_k).
@@ -1173,6 +1190,10 @@ double histogram_bin_edge(
 // Each thread walks one histogram from left to right; no binary search
 // or temporary allocation is needed. The serial sums within each row
 // keep results independent of the number of threads.
+//
+// A density row has nfine cells but nfine + 1 slots (the table shape
+// follows the edge row nhist), so entry nfine of rows 0 .. nhist-1 is not
+// written.
 // ---------------------------------------------------------------------------
 void histogram_upsample_uniform(
     const double* edges,          // original cell edges, nbins+1
@@ -1255,45 +1276,47 @@ void histogram_upsample_uniform(
 // Natural cubic spline coefficients on a uniform grid.
 //
 // DERIVATION:
-//   A cubic spline S_i(x) = y_i + b_i·δ + c_i·δ^2 + d_i·δ^3 on each
-//   interval [x_i, x_{i+1}] (where δ = x − x_i) must satisfy:
+//   A cubic spline S_i(x) = y_i + b_i*\delta + c_i*\delta^2 + d_i*\delta^3
+//   on each interval [x_i, x_{i+1}] (where \delta = x - x_i) must satisfy:
 //     (1) interpolation:  S_i(x_i) = y_i,  S_i(x_{i+1}) = y_{i+1}
 //     (2) C1 continuity:  S_i'(x_{i+1}) = S_{i+1}'(x_{i+1})
 //     (3) C2 continuity:  S_i''(x_{i+1}) = S_{i+1}''(x_{i+1})
 //
 //   Conditions (1) and (3) give b_i and d_i in terms of the c's; then
 //   condition (2) yields a tridiagonal system for the c_i coefficients
-//   (second derivatives / 2). For general spacing h_i = x_{i+1} − x_i:
+//   (second derivatives / 2). For general spacing h_i = x_{i+1} - x_i:
 //
 //     h_{i-1} c_{i-1} + 2(h_{i-1} + h_i) c_i + h_i c_{i+1}
-//       = 3 [(y_{i+1} − y_i)/h_i − (y_i − y_{i-1})/h_{i-1}]
+//       = 3 [(y_{i+1} - y_i)/h_i - (y_i - y_{i-1})/h_{i-1}]
 //
 //   For a uniform grid (h_i = dx for all i), this simplifies to:
 //
-//     dx · c_{i-1} + 4·dx · c_i + dx · c_{i+1} = (3/dx)(y_{i-1} − 2y_i + y_{i+1})
+//     dx * c_{i-1} + 4*dx * c_i + dx * c_{i+1}
+//       = (3/dx)(y_{i-1} - 2y_i + y_{i+1})
 //
 //   Dividing through by dx gives the symmetric tridiagonal system:
 //
-//     [1  4  1] [c_1, ..., c_{n-2}]^T = (3/dx^2) [y_0−2y_1+y_2, ..., y_{n-3}−2y_{n-2}+y_{n-1}]^T
+//     [1  4  1] [c_1, ..., c_{n-2}]^T
+//       = (3/dx^2) [y_0-2y_1+y_2, ..., y_{n-3}-2y_{n-2}+y_{n-1}]^T
 //
 //   with natural boundary conditions c_0 = c_{n-1} = 0.
 //
 // ALGORITHM:
 //   Thomas algorithm (forward elimination + back substitution) for
 //   symmetric tridiagonal systems. Subdiagonal = superdiagonal = 1,
-//   diagonal = 4. The multiplier m_i = 1/(4 − m_{i-1}) converges
-//   quickly to 1/(4 − 1/(4 − ...)) ≈ 0.268 (the continued fraction).
+//   diagonal = 4. The multiplier m_i = 1/(4 - m_{i-1}) converges
+//   quickly to 1/(4 - 1/(4 - ...)) ~ 0.268 (the continued fraction).
 //
-//   Forward sweep:  c_i = (rhs_i − c_{i-1}) · m_i
-//   Back substitution:  c_i -= m_i · c_{i+1}
+//   Forward sweep:  c_i = (rhs_i - c_{i-1}) * m_i
+//   Back substitution:  c_i -= m_i * c_{i+1}
 //
 //   Cost: O(n) time, O(n) scratch space. Called once per cache rebuild.
 //
 // PARAMETERS:
-//   y  — function values on the uniform grid (length n)
-//   n  — number of grid points
-//   dx — uniform grid spacing
-//   c  — output: spline coefficients (length n), with c[0] = c[n-1] = 0
+//   y  - function values on the uniform grid (length n)
+//   n  - number of grid points
+//   dx - uniform grid spacing
+//   c  - output: spline coefficients (length n), with c[0] = c[n-1] = 0
 // ---------------------------------------------------------------------------
 void spline_coeffs_uniform(
     const double* restrict y,
@@ -1590,13 +1613,15 @@ void spline2d_upsample_uniform(
   //
   // Rounding: on x86 with FMA, simde_mm256_fnmadd_pd is the native fused
   // instruction, and the compiler fuses the scalar tail's c1[j] - m*c2[j]
-  // too (contraction is on by default). On arm64 there is no NEON branch
-  // at 256 bits, but unlike the four-lane fmadd (a mul, then an add: two
-  // roundings) SIMDe writes fnmadd as the per-lane expression
-  // -(a*b) + c, the tail's own expression, so lanes and tail round alike
-  // whether or not the compiler contracts them (the arm64 clang build
-  // fuses both). Vector and tail columns agree bitwise here; the Horner
-  // rows below do not on arm64.
+  // too (contraction is on by default).
+  //
+  // On arm64 there is no NEON branch at 256 bits, but unlike the
+  // four-lane fmadd (a mul, then an add: two roundings) SIMDe writes
+  // fnmadd as the per-lane expression -(a*b) + c, the tail's own
+  // expression, so lanes and tail round alike whether or not the
+  // compiler contracts them (the arm64 clang build fuses both). Vector
+  // and tail columns agree bitwise here; the Horner rows below do not on
+  // arm64.
   for (int q=nxc-2; q>0; q--) {
     const double m = mq[q];
     const double* restrict c2 = cx[q+1];
@@ -1853,6 +1878,7 @@ double interpol2d(
 //   The naive idiom
 //     memset(arr[0][0], 0, nx*ny*nz*sizeof(double))
 //   treats the data as a flat contiguous block of nx*ny*nz doubles.
+//
 //   But the actual stride is nzp, not nz. The flat memset zeros
 //   nx*ny*nz doubles starting from arr[0][0], which undershoots the
 //   true allocation (nx*ny*nzp doubles). The result:
@@ -1923,7 +1949,8 @@ void zero4d(double**** a, const int nx, const int ny, const int nz,
 void hankel_kernel_FT(
     double x,           // Fourier-space frequency variable
     fftw_complex* res,  // output: computed kernel value (real, imaginary)
-    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel order mu
+    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel
+                        // order mu
     int argc            // length of arg (unused, kept for callback signature)
   )
 {
@@ -1940,14 +1967,20 @@ void hankel_kernel_FT(
   cdgamma(a1, &g1);
   cdgamma(a2, &g2);
 
+  // 2^(q + ix) = 2^q exp(i x ln 2): the phase is co + i si
   const double xln2 = x * M_LN2;
   const double si = sin(xln2);
   const double co = cos(xln2);
-  const double d1 = g1[0] * g2[0] + g1[1] * g2[1]; /* Re */
-  const double d2 = g1[1] * g2[0] - g1[0] * g2[1]; /* Im */
+
+  // The Gamma ratio without a complex division:
+  //   g1/g2 = g1 conj(g2) / |g2|^2,  with g1 conj(g2) = d1 + i d2
+  // and mod = |g2|^2; pref collects the real factor 2^q / |g2|^2
+  const double d1 = g1[0] * g2[0] + g1[1] * g2[1]; // Re
+  const double d2 = g1[1] * g2[0] - g1[0] * g2[1]; // Im
   const double mod = g2[0] * g2[0] + g2[1] * g2[1];
   const double pref = exp(M_LN2 * q) / mod;
 
+  // res = pref (co + i si)(d1 + i d2)
   (*res)[0] = pref * (co * d1 - si * d2);
   (*res)[1] = pref * (si * d1 + co * d2);
 }
@@ -1962,7 +1995,9 @@ void hankel_kernel_FT(
 // is used to map into the right half-plane first.
 //
 // The approximation coefficients are tuned for double precision and
-// the method is based on the Lanczos decomposition with g ~ 7.
+// the method is based on the Lanczos decomposition with g ~ 7. The
+// rational approximation and its constants are those of Takuya Ooura's
+// complex gamma routine, also named cdgamma.
 // ---------------------------------------------------------------------------
 void cdgamma(
     fftw_complex x,     // input: complex argument z = (Re, Im)
@@ -1974,6 +2009,8 @@ void cdgamma(
   xr = (double) x[0];
   xi = (double) x[1];
 
+  // 1. Reflection: for Re(z) < 0 evaluate the approximation at
+  //    w = 1 - z, which has Re(w) > 1; otherwise w = z
   if (xr < 0) 
   {
     wr = 1 - xr;
@@ -1984,6 +2021,11 @@ void cdgamma(
     wi = xi;
   }
 
+  // 2. Rational part. The complex products u of shifted copies of w and
+  //    the weighted partial sums y build, with t = |u|^2,
+  //      v = y conj(u) + t c_0 = t (c_0 + y/u),
+  //    so v/t is a rational function of w, formed without a complex
+  //    division (c_0 = 0.0327673720261526849)
   ur = wr + 6.00009857740312429;
   vr = ur * (wr + 4.99999857982434025) - wi * wi;
   vi = wi * (wr + 4.99999857982434025) + ur * wi;
@@ -2007,6 +2049,11 @@ void cdgamma(
   t = ur * ur + ui * ui;
   vr = yr * ur + yi * ui + t * 0.0327673720261526849;
   vi = yi * ur - yr * ui;
+
+  // 3. Stirling-type factor exp((w - 1/2)(ln(w + g) - 1) - C) / t, with
+  //    g = 7.31790632447016203 and C = 3.48064577727581257. ur + i ui
+  //    first holds ln(w + g) - 1; yr and yi then hold the modulus and the
+  //    phase of the factor, and its product with v completes Gamma(w)
   yr = wr + 7.31790632447016203;
   ur = log(yr * yr + wi * wi) * 0.5 - 1;
   ui = atan2(wi, yr);
@@ -2016,6 +2063,14 @@ void cdgamma(
   ui = yr * sin(yi);
   yr = ur * vr - ui * vi;
   yi = ui * vr + ur * vi;
+
+  // 4. Euler reflection for Re(z) < 0:
+  //      Gamma(z) = pi / (sin(pi z) Gamma(1 - z))
+  //               = 2 pi / (2 sin(pi z) Gamma(1 - z)).
+  //    With z = a + ib, wi = exp(pi b) and vi = 1/wi, the pair (ur, ui)
+  //    is 2 conj(sin(pi z)) = 2 [sin(pi a) cosh(pi b) - i cos(pi a)
+  //    sinh(pi b)]; then v = 2 conj(sin(pi z) Gamma(1 - z)), and
+  //    2 pi v / |v|^2 is the result
   if (xr < 0) {
     wr = xr * 3.14159265358979324;
     wi = exp(xi * 3.14159265358979324);
@@ -2046,7 +2101,8 @@ void cdgamma(
 void hankel_kernel_FT_3D(
     double x,           // Fourier-space frequency variable
     fftw_complex* res,  // output: computed kernel value (real, imaginary)
-    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel order mu
+    double* arg,        // parameter array: arg[0] = bias q, arg[1] = Bessel
+                        // order mu
     int argc            // length of arg (unused, kept for callback signature)
   )
 {
@@ -2056,17 +2112,20 @@ void hankel_kernel_FT_3D(
   q = arg[0];
   mu = arg[1];
 
-  /* arguments for complex gamma */
+  // arguments for complex gamma
   a1[0] = 0.5*(1.0+mu+q);
   a2[0] = 0.5*(1.0+mu-q);
   a1[1] = 0.5*x; a2[1]=-a1[1];
   cdgamma(a1,&g1);
   cdgamma(a2,&g2);
+
+  // as in hankel_kernel_FT: the phase of 2^(ix) (co, si), the Gamma ratio
+  // g1 conj(g2) / |g2|^2 (d1, d2, mod) and the real factor 2^q / |g2|^2
   xln2 = x*M_LN2;
   si   = sin(xln2);
   co   = cos(xln2);
-  d1   = g1[0]*g2[0]+g1[1]*g2[1]; /* Re */
-  d2   = g1[1]*g2[0]-g1[0]*g2[1]; /* Im */
+  d1   = g1[0]*g2[0]+g1[1]*g2[1]; // Re
+  d2   = g1[1]*g2[0]-g1[0]*g2[1]; // Im
   mod  = g2[0]*g2[0]+g2[1]*g2[1];
   pref = exp(M_LN2*q)/mod;
 
@@ -2089,16 +2148,19 @@ void hankel_kernel_FT_3D(
 // The caller uses the returned value as the padded transform length.
 // The cells beyond the physical grid hold zeros, so a longer length
 // changes only the amount of zero padding, never the physical samples.
+//
 // The padded length still fixes the grid that every later digit of a
 // transform depends on, so each caller keeps the radix set its
-// reference results were computed with. The one-dimensional FFTLog
-// convolutions of the Limber and cluster pipelines admit 7 to the
-// radix set and take their even lengths from
+// reference results were computed with.
+//
+// The one-dimensional FFTLog convolutions of the Limber and cluster
+// pipelines admit 7 to the radix set and take their even lengths from
 // next_even_fft_size_radix7, which rounds the request up to an even
 // start and scans even candidates only (its body comment shows this
-// matches scanning every integer and retrying past odd results). The
-// two-dimensional FFTLog of the three-point transform stays with 2, 3
-// and 5 and asks for an even length here, because its frequency
+// matches scanning every integer and retrying past odd results).
+//
+// The two-dimensional FFTLog of the three-point transform stays with 2,
+// 3 and 5 and asks for an even length here, because its frequency
 // bookkeeping gives the Nyquist frequency - the highest frequency a
 // length-N grid resolves, at index N/2 - a single row of its own,
 // which only an even N provides.
@@ -2179,8 +2241,9 @@ long next_even_fft_size_radix7(const long minimum)
   // only, since an odd candidate can never satisfy the evenness rule.
   // The even-stepping scan returns the same length as scanning every
   // integer and retrying past each odd result: both give the smallest
-  // even length with admitted factors at or above the request. The
-  // bound sits one below LONG_MAX so the final += 2 cannot step past
+  // even length with admitted factors at or above the request.
+  //
+  // The bound sits one below LONG_MAX so the final += 2 cannot step past
   // LONG_MAX and overflow: from an even start the last candidate
   // under the bound is LONG_MAX - 3, and the next step lands exactly
   // on the bound, ending the loop. The one even value this excludes,
@@ -2203,14 +2266,16 @@ long next_even_fft_size_radix7(const long minimum)
 // The C standard library has expm1 for real arguments but no complex
 // counterpart. One is needed wherever a quantity of the form
 // exp(value) - 1 appears with a small exponent: exp is then close to
-// one and the subtraction cancels the leading digits. At the
-// threshold magnitude 1.0e-4 a direct cexp(value) - 1.0 keeps about
-// twelve of the sixteen double-precision digits, and the loss grows
-// as the exponent shrinks further. Below the threshold the truncated
-// Taylor series builds the difference without any subtraction; its
-// first dropped term, value^9/9!, is smaller than 1.0e-37 relative to
-// the sum, so the series result is exact to machine precision there.
-// Above the threshold the direct form is accurate enough.
+// one and the subtraction cancels the leading digits.
+//
+// At the threshold magnitude 1.0e-4 a direct cexp(value) - 1.0 keeps
+// about twelve of the sixteen double-precision digits, and the loss
+// grows as the exponent shrinks further. Below the threshold the
+// truncated Taylor series builds the difference without any
+// subtraction; its first dropped term, value^9/9!, is smaller than
+// 1.0e-37 relative to the sum, so the series result is exact to machine
+// precision there. Above the threshold the direct form is accurate
+// enough.
 // ---------------------------------------------------------------------------
 double complex expm1_complex(const double complex value)
 {

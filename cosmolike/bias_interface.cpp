@@ -15,15 +15,34 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// GALAXY BIAS ------------------------------------------
+// Rows of nuisance.gb[row][i], i the clustering bin:
+//   gb[0][i]: linear galaxy bias b1
+//   gb[1][i]: nonlinear (quadratic) galaxy bias b2
+//   gb[2][i]: leading-order tidal galaxy bias bs2
+//   gb[3][i]: nonlinear third-order galaxy bias b3 (b3nl)
+//   gb[4][i]: amplitude of magnification bias
+//   gb[5][i]: nonlocal galaxy bias bK, the coefficient of k^2 P(k)
+//   gb[6][i]: redshift-space counterterm alpha_2
+//   gb[7][i]: selection-bias amplitude A_sel
+//
+// Rows 0-5 pair with like.galaxy_bias_model[0..5] (init_bias). bias.c
+// reads the rows through gb1, gb2, gbs2, gb3, gbmag, gbK, galpha2, gsel.
+
 // ---------------------------------------------------------------------------
-// Switch the galaxy probes to the halo-model (HOD) galaxy power,
-// writing structs.c's include_HOD_GX through set_include_HOD_GX: 0 =
-// the perturbative galaxy bias model (the default), 1 = C_l^gg and
-// C_l^gs from p_gg/p_gm of halo.c (HOD occupations set per lens bin with
-// set_nuisance_hod). HOD C_l^gg and C_l^gs are Limber-only, so 1
-// requires adopt_limber_gg = 1 and adopt_limber_gs = 1; the batched
-// engines abort otherwise. Likelihood yaml key: include_HOD_GX. A flip
-// redraws nuisance.random_galaxy_bias, the tag every galaxy-bias
+// Switch the galaxy probes to the halo-model (HOD) galaxy power by
+// writing structs.c's include_HOD_GX through set_include_HOD_GX
+// (cosmo2D.c). Likelihood yaml key: include_HOD_GX.
+//
+// 0 = the perturbative galaxy bias model (the default). 1 = C_l^gg and
+// C_l^gs from p_gg/p_gm of halo_model/halo.c, with the HOD occupations
+// set per lens bin by set_nuisance_hod_cpp (halo_model/halo_wrapper.cpp).
+//
+// HOD C_l^gg and C_l^gs are Limber-only, so 1 requires
+// adopt_limber_gg = 1 and adopt_limber_gs = 1; the batched engines abort
+// otherwise.
+//
+// A flip redraws nuisance.random_galaxy_bias, the tag every galaxy-bias
 // consumer (C_gg, C_gs, w, gamma_t) keys on, so it takes effect on the
 // next data vector.
 //
@@ -61,8 +80,13 @@ void init_include_HOD_GX(const int include_HOD_GX)
 // dispatches on them, e.g. [0] = b1 evolution: B1_PER_BIN,
 // B1_PER_BIN_EVOLV, B1_PER_BIN_PASS_EVOLV, B1_GROWTH_SCALING,
 // B1_POWER_LAW). Amplitudes arrive separately via set_nuisance_*_bias.
+//
 // A changed code redraws nuisance.random_galaxy_bias, the key of every
 // galaxy-bias consumer.
+//
+// The codes arrive as doubles, like every vector argument of these
+// setters (arma::Col<double>), so each entry is checked to be finite and
+// inside the int range before the conversion to int.
 //
 // Validation: input size <= MAX_SIZE_ARRAYS and no NaN entries, else
 // critical() + exit(1).
@@ -83,8 +107,9 @@ void init_bias(vector bias_z_evol_model)
     critical("{}: {} = {:d} (>{:d})", fname, erriiwz, nsz, MAX_SIZE_ARRAYS);
     exit(1);
   }
-  // like.galaxy_bias_model slot layout (parallel to the nuisance.gb
-  // rows; bias.c dispatches gb1/gb2/gbs2/gb3/gbmag/gbK on these):
+  // like.galaxy_bias_model slot layout (parallel to rows 0-5 of the
+  // GALAXY BIAS table at the top of this file; bias.c dispatches
+  // gb1/gb2/gbs2/gb3/gbmag/gbK on these):
   //   [0] = b1    linear bias
   //   [1] = b2    quadratic bias
   //   [2] = bs2   tidal bias
@@ -118,7 +143,7 @@ void init_bias(vector bias_z_evol_model)
 
 // ---------------------------------------------------------------------------
 // Set the per-bin linear galaxy bias b1 = nuisance.gb[0][i] (row layout in
-// the block comment below).
+// the GALAXY BIAS table at the top of this file).
 //
 // Cache invalidation:
 // bumps nuisance.random_galaxy_bias when any value
@@ -145,15 +170,8 @@ static void set_nuisance_linear_bias(vector B1)
     critical(errorsz1d, fname, erriiwz, B1.n_elem, redshift.clustering_nbin);
     exit(1);
   }
-  // GALAXY BIAS ------------------------------------------
-  // 1st index: b[0][i]: linear galaxy bias in clustering bin i
-  //            b[1][i]: nonlinear b2 galaxy bias in clustering bin i
-  //            b[2][i]: leading order tidal bs2 galaxy bias in clustering bin i
-  //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i
-  //            b[4][i]: amplitude of magnification bias in clustering bin i
-  //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
-  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
-  //            b[7][i]: selection-bias amplitude A_sel in bin i
+
+  // store each changed b1 (row 0); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B1(i))) [[unlikely]] {
@@ -208,15 +226,8 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
     critical(errorsz1d,fname, erriiwz, B2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
-  // GALAXY BIAS ------------------------------------------
-  // 1st index: b[0][i]: linear galaxy bias in clustering bin i
-  //            b[1][i]: nonlinear b2 galaxy bias in clustering bin i
-  //            b[2][i]: leading order tidal bs2 galaxy bias in clustering bin i
-  //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i
-  //            b[4][i]: amplitude of magnification bias in clustering bin i
-  //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
-  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
-  //            b[7][i]: selection-bias amplitude A_sel in bin i
+
+  // store each changed (b2, bs2) pair, rows 1 and 2; a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B1(i)) || std::isnan(B2(i))) [[unlikely]] {
@@ -226,6 +237,7 @@ void set_nuisance_nonlinear_bias(vector B1, vector B2)
     // bs2 = -(4/7)(b_1 - 1) depends on B1 alone: recompute the
     // candidate first, so a B1-only change with B2 fixed still updates
     // the derived tidal bias.
+    //
     // Keep bs2 continuous when one bin's freely sampled b2 crosses zero.
     // With every b2 fixed to zero, has_b2_galaxies() still disables the
     // one-loop terms, preserving the ordinary linear-bias prediction.
@@ -270,15 +282,8 @@ void set_nuisance_magnification_bias(vector B_MAG)
     critical(errorsz1d, fname, erriiwz, B_MAG.n_elem, redshift.clustering_nbin);
     exit(1);
   }
-  // GALAXY BIAS ------------------------------------------
-  // 1st index: b[0][i]: linear galaxy bias in clustering bin i
-  //            b[1][i]: nonlinear b2 galaxy bias in clustering bin i
-  //            b[2][i]: leading order tidal bs2 galaxy bias in clustering bin i
-  //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i
-  //            b[4][i]: amplitude of magnification bias in clustering bin i
-  //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
-  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
-  //            b[7][i]: selection-bias amplitude A_sel in bin i
+
+  // store each changed coefficient (row 4); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B_MAG(i))) [[unlikely]] {
@@ -330,15 +335,8 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
     critical(errorsz1d, fname, erriiwz, BK.n_elem, redshift.clustering_nbin);
     exit(1);
   }
-  // GALAXY BIAS ------------------------------------------
-  // 1st index: b[0][i]: linear galaxy bias in clustering bin i
-  //            b[1][i]: nonlinear b2 galaxy bias in clustering bin i
-  //            b[2][i]: leading order tidal bs2 galaxy bias in clustering bin i
-  //            b[3][i]: nonlinear b3 galaxy bias  in clustering bin i
-  //            b[4][i]: amplitude of magnification bias in clustering bin i
-  //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
-  //            b[6][i]: redshift-space counterterm alpha_2 in bin i
-  //            b[7][i]: selection-bias amplitude A_sel in bin i
+
+  // store each changed b3nl (row 3) and bK (row 5); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(B3nl(i))) [[unlikely]] {
@@ -358,6 +356,8 @@ static void set_nuisance_nonlocal_bias(vector B3nl, vector BK)
       nuisance.gb[5][i] = BK(i);
     }
   }
+
+  // redraw the galaxy-bias key only when a stored value changed
   if(1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
@@ -420,6 +420,8 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
   static constexpr std::string_view fname =
       "set_nuisance_nonlinear_bias_tidal"sv;
   debug("{}: {}", fname, errbegins);
+
+  // validation: the bins are set and both inputs cover them
   if (0 == redshift.clustering_nbin) [[unlikely]] {
     critical(errorns2, fname, "clustering_Nbin", 0);
     exit(1);
@@ -432,6 +434,9 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
     critical(errorsz1d, fname, erriiwz, BS2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
+
+  // scan: NaN entries stop; record whether some bin has b2 != 0 or
+  // bs2 != 0
   int any_b2 = 0;
   int any_bs2 = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -446,11 +451,15 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
       any_bs2 = 1;
     }
   }
+
+  // bs2 without any b2 would be dropped by has_b2_galaxies (header)
   if (1 == any_bs2 && 0 == any_b2) [[unlikely]] {
     critical("{}: bs2 != 0 with b2 = 0 in every bin: the one-loop terms "
              "would be off and bs2 ignored", fname);
     exit(1);
   }
+
+  // store each changed (b2, bs2) pair, rows 1 and 2
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (fdiff(nuisance.gb[1][i], B2(i)) || fdiff(nuisance.gb[2][i], BS2(i))) {
@@ -459,6 +468,8 @@ void set_nuisance_nonlinear_bias_tidal(vector B2, vector BS2)
       nuisance.gb[2][i] = BS2(i);
     }
   }
+
+  // redraw the galaxy-bias key only when a stored value changed
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
@@ -527,6 +538,9 @@ void set_nuisance_bias_alpha2(vector A2)
     critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.clustering_nbin);
     exit(1);
   }
+
+  // conversion h^-2 Mpc^2 -> (c/H0)^2 (header above), then store each
+  // changed alpha_2 (row 6); a NaN entry stops
   const double coverH0_squared = cosmology.coverH0*cosmology.coverH0;
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -540,6 +554,8 @@ void set_nuisance_bias_alpha2(vector A2)
       nuisance.gb[6][i] = alpha2;
     }
   }
+
+  // redraw the galaxy-bias key only when a stored value changed
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
@@ -579,6 +595,8 @@ void set_nuisance_bias_selection(vector ASEL)
     critical(errorsz1d, fname, erriiwz, ASEL.n_elem, redshift.clustering_nbin);
     exit(1);
   }
+
+  // store each changed A_sel (row 7); a NaN entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (std::isnan(ASEL(i))) [[unlikely]] {
@@ -590,6 +608,8 @@ void set_nuisance_bias_selection(vector ASEL)
       nuisance.gb[7][i] = ASEL(i);
     }
   }
+
+  // redraw the galaxy-bias key only when a stored value changed
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }

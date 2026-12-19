@@ -120,10 +120,16 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
     // another width (NumPy's default int64, for example) is converted
     // after a range check, as the other notebook adapters do. Production
     // borrows the buffer and keeps requiring the exact dtype.
+    //
+    // if constexpr picks the branch at compile time: std::is_integral is
+    // true only when Number is an integer type, so the double
+    // instantiation of this template contains no conversion code at all.
     bool converted = false;
     if constexpr (std::is_integral<Number>::value) {
       const char kind = input.dtype().kind();
       if (notebook && ('i' == kind || 'u' == kind)) {
+        // The range check guarantees that astype cannot wrap a value
+        // when it narrows the array to the C integer type.
         if (input.size() > 0) {
           const double minimum = pybind11::cast<double>(input.attr("min")());
           const double maximum = pybind11::cast<double>(input.attr("max")());
@@ -141,12 +147,16 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
         converted = true;
       }
     }
+
+    // Every other mismatch is fatal: a real array of another width, or
+    // any dtype mismatch on the borrowing production route.
     if (!converted) {
       spdlog::critical("3pcf interface: array has the wrong dtype; "
         "require float64 or int32 as documented");
       std::exit(1);
     }
   }
+
   if (!(input.ndim() == rank)) {
     spdlog::critical("3pcf interface: array has the wrong rank");
     std::exit(1);
@@ -300,6 +310,11 @@ Array notebook_input_3pcf(
   const py::array values = py::reinterpret_borrow<py::array>(input);
   rank_3pcf(values, rank, "notebook input");
 
+  // Element is the scalar type the container stores. if constexpr picks
+  // the dtype check at compile time: std::is_integral is true only for
+  // the integer (triplet) instantiation, so each instantiation compiles
+  // one branch. Integer triplets accept integer dtypes only; real
+  // inputs also accept integer arrays and convert them.
   using Element = typename Array::elem_type;
   if constexpr (std::is_integral<Element>::value) {
     if (!('i' == values.dtype().kind()
@@ -307,6 +322,8 @@ Array notebook_input_3pcf(
       spdlog::critical("3pcf interface: triplets must have integer dtype");
       std::exit(1);
     }
+
+    // The values must fit int32 before astype narrows them.
     const double minimum = py::cast<double>(input.attr("min")());
     const double maximum = py::cast<double>(input.attr("max")());
     if (!(INT_MIN <= minimum
@@ -330,6 +347,9 @@ Array notebook_input_3pcf(
   const py::buffer_info buffer =
       py::reinterpret_borrow<py::buffer>(owned).request();
 
+  // Size the owning container from the copy's shape. if constexpr keeps
+  // only the set_size call valid for the container type: arma::is_Cube
+  // and arma::is_Col are compile-time tests of the Armadillo class.
   Array output;
   if constexpr (arma::is_Cube<Array>::value) {
     output.set_size(buffer.shape[0], buffer.shape[1], buffer.shape[2]);

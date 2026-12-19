@@ -2,11 +2,13 @@
 
 namespace cosmolike_interface {
 
-// Notebook view of prepare_rept_interface (physics in rept.c). The
-// dilation bounds stay at 1, so the true-k table has no AP margins: k is
-// the log table of get_pk_table_size() nodes between the first and last
-// requested k. A vector becomes a one-column matrix; nk below is the
-// length of k.
+// Notebook view of prepare_rept_interface (physics in rept.c).
+//
+// The dilation bounds stay at 1, so the true-k table has no AP margins:
+// k is the log table of get_pk_table_size() nodes between the first and
+// last requested k.
+//
+// A vector becomes a one-column matrix; nk below is the length of k.
 //
 //   key              shape     contents
 //   k                [nk]      table wavenumbers [h/Mpc]
@@ -31,6 +33,7 @@ rept_spectra_wrapper(const arma::vec& redshifts,
   ReptAnchor anchor = prepare_rept_interface(
       redshifts, k_velocity_h, p_velocity, k_observed_h,
       spectral_index, rdrag_mpc);
+
   return {{"k", std::move(anchor.k)},
           {"pcb", std::move(anchor.pcb)},
           {"smooth", std::move(anchor.smooth)},

@@ -615,8 +615,9 @@ Callers serialize computation, reconfiguration and reset: they run one at
 a time. The Python binding retains Python's global interpreter lock, which
 lets one thread run Python at a time, while calling the shared workspace.
 
-The shared `initial_setup` resets this module through `reset_pk_1loop`
-in `rept_interface.cpp`. That function calls `reset_pk_accuracy` to
+A project that compiles this module calls `reset_pk_1loop` (in
+`rept_interface.cpp`) from its own `initial_setup` binding, after the core
+reset. That function calls `reset_pk_accuracy` to
 restore every local factor, `reset_pt_rept` to release the loop
 workspace and its plans, and `reset_rept_sigma8` to release the rms
 workspace and its plans.

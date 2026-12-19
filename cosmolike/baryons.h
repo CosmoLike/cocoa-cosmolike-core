@@ -17,9 +17,12 @@ extern "C" {
 // PkRatio_baryons (cosmo3D.c) interpolates it, and p_nonlin multiplies the
 // nonlinear matter power spectrum by the result.
 //
+// State flag:
 //   is_Pk_bary - 1 once init_baryons or init_baryons_from_hdf5_file has
 //                loaded a scenario; 0 after reset_bary_struct (no baryonic
 //                contamination: PkRatio_baryons returns 1)
+//
+// Grid and table:
 //   Na_bins    - number of scale-factor (snapshot) nodes
 //   Nk_bins    - number of wavenumber nodes
 //   a_bins     - a = 1/(1+z) of the snapshots, strictly increasing
@@ -27,6 +30,8 @@ extern "C" {
 //   log_PkR    - log10 S in gsl_interp2d layout, k index fastest:
 //                log_PkR[ia*Nk_bins + ik] = log10 S at (logk_bins[ik],
 //                a_bins[ia])
+//
+// GSL objects:
 //   T          - interpolation type, gsl_interp2d_bilinear (a static GSL
 //                object, never freed)
 //   interp2d   - GSL interpolator over (logk_bins, a_bins, log_PkR)
@@ -44,6 +49,16 @@ typedef struct
 } barypara;
 
 extern barypara bary;
+
+// Cache invalidation: the scenario multiplies P(k), so every table built
+// from P(k) keys on cosmology.random. The three functions below change
+// that key only in one case:
+//   - reset_bary_struct adds 1 to cosmology.random when it unloads a
+//     loaded scenario;
+//   - the two loaders call reset_bary_struct first and change nothing
+//     else, so loading a first scenario leaves the key unchanged.
+// The caller therefore redraws cosmology.random after a load:
+// init_baryons_contamination (baryons_interface.cpp) does.
 
 // unload the scenario: free the tables and set is_Pk_bary = 0
 void reset_bary_struct(void);

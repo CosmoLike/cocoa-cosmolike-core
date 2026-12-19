@@ -31,13 +31,17 @@ inline constexpr std::string_view errornset =
 inline constexpr std::string_view errorsz1d = "{}: {} {} (!= {})";
 inline constexpr std::string_view erroric0 = "{}: {} incompatible input";
 
+// Test switch, 0 in every build that ships. The setters skip their
+// update branch when the inputs are unchanged unless this constant is 1:
+// their guards read
+//   if (1 == cache_update || 1 == force_cache_update_test)
+// Setting it to 1 and recompiling makes every such setter take the update
+// branch on each call, as if an input had changed, to test the caches.
 inline constexpr int force_cache_update_test = 0;
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Struct ScopedSerialAlgebra
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Run one scope's dense Armadillo algebra on a single OpenMP thread.
@@ -45,15 +49,15 @@ inline constexpr int force_cache_update_test = 0;
 // set_blas_single_threaded caps a pthreads OpenBLAS once and for all,
 // but the OpenMP build (the one Cocoa's macOS environment pins) resizes
 // its team from omp_get_max_threads() on every BLAS call made outside a
-// parallel region, and its threaded factorization has produced
-// incorrect inverses that only the residual guards catch (one caught
-// instance: max |R R^-1 - I| = 1.7e-4 on a matrix the same build
-// inverts correctly on one thread). An instance of this struct caps
-// omp_get_max_threads() at one for its scope and restores the entering
-// team when the scope ends, so CosmoLike's own parallel loops after it
-// keep their requested width. Declare one right before a factorization,
-// inversion or decomposition, in a scope that closes before the next
-// omp parallel region.
+// parallel region. Its threaded factorization has produced incorrect
+// inverses that only the residual guards catch, on matrices the same
+// build inverts correctly on one thread.
+//
+// An instance of this struct caps omp_get_max_threads() at one for its
+// scope and restores the entering team when the scope ends, so
+// CosmoLike's own parallel loops after it keep their requested width.
+// Declare one right before a factorization, inversion or decomposition,
+// in a scope that closes before the next omp parallel region.
 // ---------------------------------------------------------------------------
 struct ScopedSerialAlgebra
 {
@@ -71,9 +75,7 @@ struct ScopedSerialAlgebra
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Class RandomNumber
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -88,10 +90,10 @@ struct ScopedSerialAlgebra
 // by comparing (fdiff2) that copy against the current struct member:
 // equal = reuse the table, different = rebuild.
 //
-// The physics setters write a fresh draw into
-// the relevant member only when an input actually changed (most init_
-// functions, called once at setup, draw on every call), so one draw
-// invalidates exactly the tables keyed on that member:
+// The physics setters write a fresh draw into the relevant member only
+// when an input actually changed (most init_ functions, called once at
+// setup, draw on every call), so one draw invalidates exactly the tables
+// keyed on that member:
 //
 //   set_* sees a changed input -> X.random = RandomNumber::get()
 //     -> next C call finds fdiff2(cache, X.random) -> table rebuilt
@@ -112,8 +114,10 @@ class RandomNumber
       return this->dist_(this->mt_);
     }
   protected:
-    std::random_device rd_;
-    std::mt19937_64 mt_;
+    std::random_device rd_;   // seed source, read once by the constructor
+    std::mt19937_64 mt_;      // 64-bit Mersenne Twister engine
+    // uniform on [1, 2^64 - 1]: the lower bound 1 keeps every nonce away
+    // from 0, the value of a zero-initialized cache key
     std::uniform_int_distribution<uint64_t> dist_;
   private:
     RandomNumber() :
@@ -181,8 +185,15 @@ static inline void check_wavenumbers(
 // Has no effect when the linked BLAS does not export the OpenBLAS API.
 void set_blas_single_threaded();
 
+// Read a whitespace-delimited ASCII table into a matrix, one row per
+// line; lines that start with "#" are skipped. Stops the program when the
+// file cannot be read or its rows differ in length; an unparsable or
+// overflowing entry throws std::runtime_error.
 arma::Mat<double> read_table(const std::string file_name);
 
+// true when x and y agree to about ulp units in the last place:
+// |x - y| <= DBL_EPSILON |x + y| ulp, or |x - y| < DBL_MIN (a subnormal
+// difference, where the right side of the relative test underflows)
 bool almost_equal(double x, double y, int ulp = 100);
 
 } // namespace cosmolike_interface

@@ -14,6 +14,31 @@
 
 #include "log.c/src/log.h"
 
+// ---------------------------------------------------------------------------
+// Linear galaxy bias b1 of clustering bin ni at redshift z, by the model
+// in like.galaxy_bias_model[0] (gb = nuisance.gb):
+//
+//   B1_PER_BIN             b1 = gb[0][ni]
+//   B1_PER_BIN_EVOLV       b1 = gb[0][ni] (1 + z)/(1 + zmean(ni))
+//   B1_PER_BIN_PASS_EVOLV  b1 = 1 + (gb[0][ni] - 1) D(z_c)/D(z)
+//   B1_GROWTH_SCALING      b1 = gb[0][0]/D(z)
+//   B1_POWER_LAW           b1 = gb[0][0] (1 + z)^gb[0][1]
+//
+// D is the linear growth factor (growfac, D(1) = 1) and z_c the center
+// of the bin's redshift range. The passive model conserves the galaxy
+// number (Fry 1996): b1 - 1 scales as 1/D(z) and equals gb[0][ni] - 1
+// at z_c.
+//
+// The last two models read slots 0 (and 1) of row 0 only, one curve
+// shared by all bins.
+//
+// Parameters:
+//   z  - redshift
+//   ni - clustering bin index
+//
+// Returns:
+//   b1, dimensionless
+// ---------------------------------------------------------------------------
 double gb1(const double z, const int ni)
 { // g = galaxy, b1 = linear galaxy bias
   if (ni < -1 || ni > redshift.clustering_nbin - 1)
@@ -31,11 +56,13 @@ double gb1(const double z, const int ni)
       ans = nuisance.gb[0][ni];
       break;
     }
+
     case B1_PER_BIN_EVOLV:
     {
       ans = nuisance.gb[0][ni] * pow((1.0 + z) / (1. + zmean(ni)), 1.0);
       break;
     }
+
     case B1_PER_BIN_PASS_EVOLV:
     {
       const double z_evolv_passiv = growfac(1. / (z + 1.)) /
@@ -45,16 +72,19 @@ double gb1(const double z, const int ni)
       ans = (nuisance.gb[0][ni] - 1.) / z_evolv_passiv + 1.;
       break;
     }
+
     case B1_GROWTH_SCALING:
     {
       ans = nuisance.gb[0][0] / growfac(1. / (z + 1.));
       break;
     }
+
     case B1_POWER_LAW:
     {
       ans = nuisance.gb[0][0] * pow(1 + z, nuisance.gb[0][1]);
       break;
     }
+
     default:
     {
       log_fatal("like.galaxy_bias_model[0] = %d not supported", 
@@ -65,6 +95,24 @@ double gb1(const double z, const int ni)
   return ans;
 }
 
+// ---------------------------------------------------------------------------
+// Quadratic galaxy bias b2 of clustering bin ni at redshift z, by the
+// model in like.galaxy_bias_model[1]:
+//
+//   B2_PER_BIN   b2 = gb[1][ni]
+//   B2_FROM_B1   b2 = 0.412 - 2.143 b1 + 0.929 b1^2 + 0.008 b1^3,
+//                with b1 = gb1(z, ni)
+//
+// The second form is the fit of b2(b1) of Lazeyras et al. 2016
+// (arXiv:1511.01096, Eq. 5.2).
+//
+// Parameters:
+//   z  - redshift
+//   ni - clustering bin index
+//
+// Returns:
+//   b2, dimensionless
+// ---------------------------------------------------------------------------
 double gb2(const double z, const int ni)
 { // g = galaxy, b2 = non-linear galaxy bias
   if (ni < -1 || ni > redshift.clustering_nbin - 1)
@@ -82,6 +130,7 @@ double gb2(const double z, const int ni)
       ans = nuisance.gb[1][ni];
       break;
     }
+
     case B2_FROM_B1:
     {
       // fitting formula from Lazeyras et al. 2016 (Eq. 5.2) - 1511.01096
@@ -89,6 +138,7 @@ double gb2(const double z, const int ni)
       ans = 0.412 - 2.143 * b1 + 0.929 * b1 * b1 + 0.008 * b1 * b1 * b1;
       break;
     }
+
     default:
     {
       log_fatal("like.galaxy_bias_model[1] = %d not supported", 
@@ -99,6 +149,23 @@ double gb2(const double z, const int ni)
   return ans;
 }
 
+// ---------------------------------------------------------------------------
+// Tidal galaxy bias bs2 of clustering bin ni at redshift z, by the model
+// in like.galaxy_bias_model[2]:
+//
+//   BS2_PER_BIN   bs2 = gb[2][ni]
+//   BS2_FROM_B1   bs2 = -(4/7)(b1 - 1),  b1 = gb1(z, ni)
+//
+// The second form is the coevolution value for a bias that is local in
+// Lagrangian space (Saito et al. 2014, arXiv:1405.1447).
+//
+// Parameters:
+//   z  - redshift
+//   ni - clustering bin index
+//
+// Returns:
+//   bs2, dimensionless
+// ---------------------------------------------------------------------------
 double gbs2(const double z, const int ni)
 {
   if (ni < -1 || ni > redshift.clustering_nbin - 1)
@@ -116,11 +183,13 @@ double gbs2(const double z, const int ni)
       ans = nuisance.gb[2][ni];
       break;
     }
+
     case BS2_FROM_B1:
     {
       ans = -4. / 7. * (gb1(z, ni) - 1.0); // arXiv:1405.1447
       break;
     }
+
     default:
     {
       log_fatal("like.galaxy_bias_model[2] = %d not supported", 
@@ -131,6 +200,28 @@ double gbs2(const double z, const int ni)
   return ans;
 }
 
+// ---------------------------------------------------------------------------
+// Third-order nonlocal galaxy bias b3 of clustering bin ni at redshift
+// z, by the model in like.galaxy_bias_model[3]:
+//
+//   B3_PER_BIN   b3 = gb[3][ni]
+//   B3_FROM_B1   b3 = b1 - 1,  b1 = gb1(z, ni)
+//
+// The coevolution value of Saito et al. 2014 (arXiv:1405.1447) is
+// b3nl = (32/315)(b1 - 1). The 32/315 is not applied here, and the
+// consumers in cosmo2D.c multiply b3 by the Pd1p3 row of FPTbias.tab
+// with no such factor.
+//
+// The normalization of that fixed row (tab_d1d3 in pt_cfastpt.h)
+// therefore decides which of the two conventions the product follows.
+//
+// Parameters:
+//   z  - redshift
+//   ni - clustering bin index
+//
+// Returns:
+//   b3, dimensionless
+// ---------------------------------------------------------------------------
 double gb3(const double z, const int ni)
 {
   if (ni < -1 || ni > redshift.clustering_nbin - 1)
@@ -148,11 +239,13 @@ double gb3(const double z, const int ni)
       ans = nuisance.gb[3][ni];
       break;
     }
+
     case B3_FROM_B1:
     {
       ans = (gb1(z, ni) - 1.0);
       break;
     }
+
     default:
     {
       log_fatal("like.galaxy_bias_model[3] = %d not supported", 
@@ -163,11 +256,24 @@ double gb3(const double z, const int ni)
   return ans;
 }
 
+// ---------------------------------------------------------------------------
+// Magnification-bias coefficient of clustering bin ni, gb[4][ni]
+// (BMAG_PER_BIN, the only model); z is unused. Dimensionless: the callers
+// multiply the magnification kernel W_mag (radial_weights.c) by it.
+//
+// Parameters:
+//   z  - redshift (unused)
+//   ni - clustering bin index
+//
+// Returns:
+//   the magnification-bias coefficient
+// ---------------------------------------------------------------------------
 double gbmag(const double z, const int ni)
 {
   if (ni < -1 || ni > redshift.clustering_nbin - 1) {
     log_fatal("error in selecting bin number ni = %d", ni); exit(1);
   }
+
   double ans;
   switch(like.galaxy_bias_model[4])
   {
@@ -176,6 +282,7 @@ double gbmag(const double z, const int ni)
       ans = nuisance.gb[4][ni];
       break;
     }
+
     default:
     {
       log_fatal("like.galaxy_bias_model[4] = %d not supported", 
@@ -186,11 +293,26 @@ double gbmag(const double z, const int ni)
   return ans;
 }
 
+// ---------------------------------------------------------------------------
+// Coefficient bK of the higher-derivative term bK k^2 P(k) of clustering
+// bin ni, gb[5][ni] (BK_PER_BIN, the only model); z is unused.
+//
+// With k in H0/c units, bK carries (c/H0)^2. set_nuisance_bias_fastpt
+// (bias_interface.cpp) stores it without a unit conversion.
+//
+// Parameters:
+//   z  - redshift (unused)
+//   ni - clustering bin index
+//
+// Returns:
+//   bK in (c/H0)^2
+// ---------------------------------------------------------------------------
 double gbK(const double z, const int ni)
 {
   if (ni < -1 || ni > redshift.clustering_nbin - 1) {
     log_fatal("error in selecting bin number ni = %d", ni); exit(1);
   }
+
   double ans;
   switch(like.galaxy_bias_model[5])
   {
@@ -199,6 +321,7 @@ double gbK(const double z, const int ni)
       ans = nuisance.gb[5][ni];
       break;
     }
+
     default:
     {
       log_fatal("like.galaxy_bias_model[5] = %d not supported", 
@@ -274,9 +397,10 @@ double gsel(const int ni)
 // ---------------------------------------------------------------------------
 // Stop when any bin has A_sel != 0 in a path whose galaxy kernel has no
 // selection term (the gs, gk and cluster-galaxy spectra and the
-// covariance). The term needs the RSD row, which those paths do not
-// carry; dropping it there would leave the spectra inconsistent with
-// the gg ones.
+// covariance).
+//
+// The term needs the RSD row, which those paths do not carry; dropping
+// it there would leave the spectra inconsistent with the gg ones.
 // ---------------------------------------------------------------------------
 void selection_unsupported(const char* where)
 {

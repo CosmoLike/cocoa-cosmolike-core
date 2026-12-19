@@ -43,7 +43,7 @@ py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const double k);
 
 py::tuple dlnxi_dlnk_pm_tomo_limber_cpp(const arma::Col<double> k);
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 // RF of xi_pm at one (kmax, theta, pair) / on a kmax grid
 py::tuple RF_xi_tomo_limber_cpp(
@@ -55,7 +55,7 @@ py::tuple RF_xi_tomo_limber_cpp(
 
 py::tuple RF_xi_tomo_limber_cpp(const arma::Col<double> k);
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 // dlnC_ss/dlnk at one (k, l, pair) / on a (k, l) grid (EE, BB tuple)
 py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
@@ -70,7 +70,7 @@ py::tuple dlnC_ss_dlnk_tomo_limber_cpp(
     const arma::Col<double> l
   );
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 // RF of C_ss at one (kmax, l, pair) / on a (kmax, l) grid (EE, BB)
 py::tuple RF_C_ss_tomo_limber_cpp(
@@ -83,7 +83,7 @@ py::tuple RF_C_ss_tomo_limber_cpp(
 py::tuple RF_C_ss_tomo_limber_cpp(const arma::Col<double> k,
                                   const arma::Col<double> l);
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 // the Fourier gg spectra (autos, pairs) at the data-vector band centers
 // with the k window of the UV-fraction scale cuts (arXiv:2603.13031):
@@ -170,7 +170,7 @@ py::dict w_gg_scale_cuts_tomo_cpp(
     const double alpha
   );
 
-// -----------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 
 }  // namespace cosmolike_interface
 #endif // HEADER GUARD

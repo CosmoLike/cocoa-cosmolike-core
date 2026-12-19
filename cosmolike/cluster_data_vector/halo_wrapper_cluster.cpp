@@ -18,10 +18,11 @@
 // ---------------------------------------------------------------------------
 // Pybind wrappers of the cluster halo model (halo_cluster.c), the
 // cluster redshift distributions (redshift_spline_cluster.c) and the
-// cluster radial kernels (radial_weights_cluster.c). The header
-// (halo_wrapper_cluster.hpp) documents the call chain, the units and
-// the warm-up once; each function below says which C function it calls
-// and what comes back.
+// cluster radial kernels (radial_weights_cluster.c).
+//
+// The header (halo_wrapper_cluster.hpp) documents the call chain, the
+// units and the warm-up once; each function below says which C function
+// it calls and what comes back.
 //
 // Conventions shared by every wrapper here:
 //
@@ -44,9 +45,7 @@ namespace cosmolike_interface
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // INPUT CHECKS (PRIVATE)
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -117,6 +116,10 @@ static void check_finite(
   }
 }
 
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
 // Abort unless the input array has finite, non-empty samples.
 //
 // Parameters:
@@ -126,6 +129,7 @@ static void check_finite(
 //
 // Returns:
 //   nothing; empty or non-finite samples abort (spdlog::critical + exit)
+// ---------------------------------------------------------------------------
 static void check_samples(
     const char* fname,
     const char* name,
@@ -193,7 +197,6 @@ static void check_scale_factor(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // MASS-OBSERVABLE RELATION
 //
 // A cluster is a halo of mass M (M200m) whose observed richness lambda
@@ -208,10 +211,10 @@ static void check_scale_factor(
 //
 // with cluster.mor = {ln lambda_0, A_lambda, sigma_int, B_lambda}
 // (set_nuisance_cluster_mor) and the pivots cluster.mor_pivot_mass,
-// cluster.mor_pivot_1pz. The probability that the halo lands in the
-// richness bin [lambda_min, lambda_max) is a difference of two error
-// functions.
-// ---------------------------------------------------------------------------
+// cluster.mor_pivot_1pz.
+//
+// The probability that the halo lands in the richness bin
+// [lambda_min, lambda_max) is a difference of two error functions.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -291,7 +294,6 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // HALO-MODEL TABLES OF A RICHNESS BIN
 //
 // Weighting the halo mass function dn/dlnM (Tinker et al. 2010, M200m)
@@ -303,13 +305,15 @@ arma::Cube<double> prob_richness_bin_given_m_cpp(
 //   P1h_nl(k, a) = int dlnM dn/dlnM P(nl|M) (M/rho_m) u_NFW(k|M) / n_nl
 //                                            (one-halo cluster-matter)
 //
-// over [cluster.m[RANGE_MIN], cluster.m[RANGE_MAX]]. halo_cluster.c
-// tabulates them on an a grid that covers the support of every cluster
-// redshift bin and returns 0 outside it; the tables refill when the
-// cosmology, the precision settings (Ntable), the cluster model, the
-// selection kernels, the mass-observable relation or, under
-// CLUSTER_SELECTION_Y1, the selection-bias parameters change.
-// ---------------------------------------------------------------------------
+// over [cluster.m[RANGE_MIN], cluster.m[RANGE_MAX]].
+//
+// halo_cluster.c tabulates them on an a grid that covers the support of
+// every cluster redshift bin and returns 0 outside it.
+//
+// The tables refill when any of these changes: the cosmology, the
+// precision settings (Ntable), the cluster model, the selection kernels,
+// the mass-observable relation or, under CLUSTER_SELECTION_Y1, the
+// selection-bias parameters.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -369,8 +373,6 @@ arma::Mat<double> ncl_richness_cpp(
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -433,8 +435,6 @@ arma::Mat<double> bcl_richness_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // One-halo cluster-matter power spectrum of richness bin nl: the NFW
@@ -444,9 +444,11 @@ arma::Mat<double> bcl_richness_cpp(
 // Calls halo_cluster.c pcm_1h_richness (cached table in (a, ln k):
 // spline in ln k, linear in a, flat below the lowest tabulated k and a
 // power law above the highest) after cluster_warmup on the calling
-// thread. cluster_warmup builds this table only when cluster lensing is
-// on (cluster.probe[CLUSTER_PROBE_CS]); otherwise the first read builds
-// it, here, on the calling thread.
+// thread.
+//
+// cluster_warmup builds this table only when cluster lensing is on
+// (cluster.probe[CLUSTER_PROBE_CS]); otherwise the first read builds it,
+// here, on the calling thread.
 //
 // Parameters:
 //   k  - wavenumber in (c/H0)^-1
@@ -516,14 +518,14 @@ arma::Cube<double> pcm_1h_richness_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // REDSHIFT SELECTION AND RADIAL KERNELS OF A CLUSTER BIN
 //
 // A cluster redshift bin is a bin in the photometric redshift z_lambda.
 // Its selection kernel <phi_ni|z> is the probability that a cluster at
 // true redshift z lands in the bin (a table from Python,
-// set_cluster_zdist). The normalized true-redshift distribution follows
-// as
+// set_cluster_zdist).
+//
+// The normalized true-redshift distribution follows as
 //
 //   n(z) = dV/dz <phi_ni|z> [n_nl(z)] / norm
 //
@@ -538,7 +540,6 @@ arma::Cube<double> pcm_1h_richness_cpp(
 //
 // W_mag_cluster enters the spectra times the coefficient
 // cluster.magnification (C_c = -2).
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -597,8 +598,6 @@ arma::Mat<double> phi_cluster_cpp(
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -672,8 +671,6 @@ arma::Cube<double> nz_cluster_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Lensing efficiency of the clusters of redshift bin ni (the g_lens
@@ -742,8 +739,6 @@ arma::Cube<double> g_cluster_cpp(
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -822,8 +817,6 @@ arma::Cube<double> W_cluster_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Magnification kernel of the clusters of redshift bin ni,
@@ -900,10 +893,8 @@ arma::Cube<double> W_mag_cluster_cpp(
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 
 } // end namespace cosmolike_interface
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------

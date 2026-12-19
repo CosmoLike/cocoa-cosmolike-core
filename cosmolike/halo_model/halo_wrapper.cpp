@@ -613,6 +613,8 @@ void set_nuisance_hod_cpp(
                      "set_nuisance_hod_cpp", hod.n_elem);
     exit(1);
   }
+
+  // write each changed HOD value and note the change; a NaN aborts
   int cache_update = 0;
   for (int j=0; j<6; j++) {
     if (std::isnan(hod(j))) {
@@ -625,6 +627,8 @@ void set_nuisance_hod_cpp(
       nuisance.hod[ni][j] = hod(j);
     }
   }
+
+  // the galaxy concentration factor f_g follows the same rule
   if (std::isnan(gc)) {
     spdlog::critical("{}: gc is NaN", "set_nuisance_hod_cpp");
     exit(1);
@@ -633,6 +637,9 @@ void set_nuisance_hod_cpp(
     cache_update = 1;
     nuisance.gc[ni] = gc;
   }
+
+  // a new key only on a change: unchanged input keeps every table keyed
+  // on nuisance.random_galaxy_bias
   if (1 == cache_update) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }

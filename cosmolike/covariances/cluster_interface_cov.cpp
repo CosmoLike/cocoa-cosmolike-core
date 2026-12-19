@@ -38,8 +38,10 @@ void bind_covariance_cluster(py::module_& module)
 // Inputs are borrowed: every array argument is noconvert(), so pybind11
 // (the C++/Python binding library) accepts only C-contiguous float64
 // arrays (int32 for richness indices), whose rows are unbroken blocks of
-// adjacent elements. C reads the caller's memory without copying or
-// modifying it. Every output is a new NumPy array owned by Python.
+// adjacent elements.
+//
+// C reads the caller's memory without copying or modifying it. Every
+// output is a NumPy array allocated here and owned by Python.
 //
 // Threads and lazy tables. The conversions open no OpenMP region and call
 // no BLAS routine. counts_shell_cluster_cov, limber_cluster_cov and
@@ -62,9 +64,10 @@ using cluster_cov_array = py::array_t<double, py::array::c_style>;
 //
 // Shape and value checks precede C; a malformed input stops the process
 // (critical + exit) with a message naming it, before any partial C
-// computation. Returned arrays own their data and remain valid after
-// subsequent calls. No likelihood, nuisance parameter or cosmology state
-// is read or changed.
+// computation.
+//
+// Returned arrays own their data and remain valid after subsequent calls.
+// No likelihood, nuisance parameter or cosmology state is read or changed.
 //
 // A shell of thickness dchi at transverse comoving distance f_K subtends
 // the volume area_sr f_K^2 dchi, so
@@ -101,6 +104,8 @@ static py::dict covariance_counts_shell(
       "[ncount,nnode], with ncount > 0", "covariance_counts_shell");
     exit(1);
   }
+
+  // The shell volume area_sr f_K^2 dchi needs a solid angle in (0,4 pi].
   if (!std::isfinite(area_sr)
       || area_sr <= 0.0
       || area_sr > 4.0*M_PI) {
@@ -166,9 +171,10 @@ static py::dict covariance_counts_shell(
 //
 // All arrays share the same radial nodes. The caller obtains normalized
 // cluster windows, selected biases and one-halo profiles from its model.
+//
 // This interface checks shapes before passing row pointers to C; returned
-// cross and auto spectra own their data. The galaxy/shear block is supplied
-// separately by the ordinary covariance spectrum builder.
+// cross and auto spectra own their data. The galaxy/shear block comes
+// separately from covariance_limber_spectra.
 //
 // In the Limber approximation, with q_c the normalized cluster window and
 // b_c its selected bias, limber_cluster_cov evaluates
@@ -229,11 +235,14 @@ static py::dict covariance_cluster_spectra(
       "array; ell/distance nonempty", "covariance_cluster_spectra");
     exit(1);
   }
+
+  // Axis lengths, then the shapes that tie every array to them.
   const py::ssize_t nell = ell.size();
   const py::ssize_t nnode = distance.size();
   const py::ssize_t nbase = base.shape(0);
   const py::ssize_t ncluster = window.shape(0);
   const py::ssize_t nrichness = profile.shape(0);
+
   if (nbase < 1
       || ncluster < 1
       || nrichness < 1
@@ -268,6 +277,10 @@ static py::dict covariance_cluster_spectra(
       }
     }
   }
+
+  // limber_cluster_cov requires ell >= 2 (its header in
+  // covariances/cluster_cov.c), positive distances for k=(ell+1/2)/f_K and
+  // positive radial weights.
   for (py::ssize_t index=0; index<nell; index++) {
     if (ell.data()[index] < 2.0) {
       critical("{}: cluster spectrum ell must be >= 2",
@@ -283,6 +296,9 @@ static py::dict covariance_cluster_spectra(
       exit(1);
     }
   }
+
+  // Cluster field c reads profile row richness[c]; an index outside
+  // [0,nrichness) would read outside the supplied cube.
   for (py::ssize_t field=0; field<ncluster; field++) {
     if (richness.data()[field] < 0
         || richness.data()[field] >= nrichness) {
@@ -298,14 +314,17 @@ static py::dict covariance_cluster_spectra(
   // The profile cube needs two levels of addresses. profile_rows holds
   // the address of every radial row, and profile_planes[bin] points at
   // the nell row addresses of that richness bin, so C can index
-  // profile[bin][index][node]. The two const qualifiers prevent C from
-  // changing either values or row addresses.
+  // profile[bin][index][node].
+  //
+  // The two const qualifiers prevent C from changing either values or row
+  // addresses.
   std::vector<const double*> base_rows(nbase);
   std::vector<const double*> window_rows(ncluster);
   std::vector<const double*> bias_rows(ncluster);
   std::vector<const double*> power_rows(nell);
   std::vector<const double*> profile_rows(nrichness*nell);
   std::vector<const double* const*> profile_planes(nrichness);
+
   for (py::ssize_t field=0; field<nbase; field++) {
     base_rows[field] = base.data(field, 0);
   }
@@ -316,6 +335,7 @@ static py::dict covariance_cluster_spectra(
   for (py::ssize_t index=0; index<nell; index++) {
     power_rows[index] = power.data(index, 0);
   }
+
   for (py::ssize_t bin=0; bin<nrichness; bin++) {
     profile_planes[bin] = profile_rows.data()+bin*nell;
     for (py::ssize_t index=0; index<nell; index++) {
@@ -344,6 +364,8 @@ static py::dict covariance_cluster_spectra(
   // consumes the cross rows, the second the cluster upper triangle.
   cluster_cov_array cross({nell, ncluster, nbase});
   cluster_cov_array auto_spectra({nell, ncluster, ncluster});
+
+  // Cross rows first, in cluster-major (cluster,base) order.
   py::ssize_t pair = 0;
   for (py::ssize_t field=0; field<ncluster; field++) {
     for (py::ssize_t other=0; other<nbase; other++) {
@@ -353,6 +375,8 @@ static py::dict covariance_cluster_spectra(
       pair++;
     }
   }
+
+  // Then the cluster upper triangle, mirrored into both halves.
   for (py::ssize_t field=0; field<ncluster; field++) {
     for (py::ssize_t other=field; other<ncluster; other++) {
       for (py::ssize_t index=0; index<nell; index++) {
@@ -363,6 +387,7 @@ static py::dict covariance_cluster_spectra(
       pair++;
     }
   }
+
   py::dict result;
   result["cluster_base"] = cross;
   result["cluster_cluster"] = auto_spectra;
@@ -376,8 +401,10 @@ static py::dict covariance_cluster_spectra(
 // weight already contains the selected abundance and mass quadrature.
 // Profiles are shared by every selection at a given state, so C can reuse
 // them for single and pair moments without choosing a mass function or
-// reading cluster globals. Outputs expose state and selection separately;
-// only the temporary C row map combines them into a flat population index.
+// reading cluster globals.
+//
+// Outputs expose state and selection separately; only the temporary C row
+// map combines them into a flat population index.
 //
 // With dn S_i = weight (dlnM dn/dlnM times one membership probability)
 // and p(k) = (M/rho) u(k|M), moments_cluster_cov sums over mass nodes
@@ -434,6 +461,9 @@ static py::dict covariance_cluster_moments(
       "dimensions", "covariance_cluster_moments");
     exit(1);
   }
+
+  // Every value enters the mass sums. The outer loop is a C++ range-for
+  // over the three array addresses.
   for (const auto* input : {&weight, &bias, &profile}) {
     for (py::ssize_t entry=0; entry<input->size(); entry++) {
       if (!std::isfinite(input->data()[entry])) {
@@ -443,6 +473,9 @@ static py::dict covariance_cluster_moments(
       }
     }
   }
+
+  // weight is a selected abundance times a quadrature weight, so it
+  // cannot be negative.
   for (py::ssize_t entry=0; entry<weight.size(); entry++) {
     if (weight.data()[entry] < 0.0) {
       critical("{}: selected mass weights must be nonnegative",
@@ -453,9 +486,10 @@ static py::dict covariance_cluster_moments(
 
   // C reads a rank-3 array through two levels of addresses: planes[state]
   // points at a list of row addresses, and planes[state][bin] points at
-  // the first mass sample of one row. C can then index
-  // weight[state][bin][mass] directly in NumPy's memory, with no copy of
-  // the numbers.
+  // the first mass sample of one row.
+  //
+  // C can then index weight[state][bin][mass] directly in NumPy's memory,
+  // with no copy of the numbers.
   //
   // weight_rows and profile_rows hold every row address; one iteration of
   // the state loop points weight_planes[state] and profile_planes[state]
@@ -485,10 +519,11 @@ static py::dict covariance_cluster_moments(
   }
 
   // Named arrays keep the notebook API's physical axes without an
-  // Armadillo allocation or a packed fourth numerical axis. C addresses
-  // populations by the flat row = state*nselection+selection. In these
-  // C-order arrays that row is exactly element (state,selection), so only
-  // the row pointers below use the flat index.
+  // Armadillo allocation or a packed fourth numerical axis.
+  //
+  // C addresses populations by the flat row = state*nselection+selection.
+  // In these C-order arrays that row is exactly element (state,selection),
+  // so only the row pointers below use the flat index.
   cluster_cov_array density({na, nselection});
   cluster_cov_array biased_density({na, nselection});
   cluster_cov_array j01({na, nselection, nk});
@@ -554,9 +589,10 @@ static py::dict covariance_cluster_moments(
 //
 // with the halo mass function dn/dlnM of Tinker et al. (2010),
 // arXiv:1001.3162, in its initialized amplitude convention, and the
-// lognormal richness selection S_lambda of each richness bin. u_NFW is
-// the normalized Fourier profile of a Navarro-Frenk-White (NFW) halo. No
-// redshift-bin selection or catalog normalization is included.
+// lognormal richness selection S_lambda of each richness bin.
+//
+// u_NFW is the normalized Fourier profile of a Navarro-Frenk-White (NFW)
+// halo. No redshift-bin selection or catalog normalization is included.
 //
 // Units: a dimensionless; k in (c/H0)^-1; lnm = ln(M/[Msun/h]); weight in
 // (c/H0)^-3; bias dimensionless; profile in (c/H0)^3.
@@ -569,8 +605,8 @@ static py::dict covariance_cluster_moments(
 //   (MOR) with positive scatter and pivots, selection_model 0 and
 //   hmf_alpha_mode 0 or 1;
 // - limits.a_min <= a < 1; k >= 0; dlnm > 0;
-// - lnm inside [ln halo_m[RANGE_MIN], ln halo_m[RANGE_MAX]], the halo.c
-//   mass range.
+// - lnm inside [ln halo_m[RANGE_MIN], ln halo_m[RANGE_MAX]], the
+//   halo_model/halo.c mass range.
 //
 // halo_samples_cluster_cov warms the core readers it uses on the calling
 // thread, then distributes (state, mass) and (state, k, mass) work over
@@ -596,6 +632,10 @@ static py::dict covariance_cluster_halo_samples(
       "covariance_cluster_halo_samples");
     exit(1);
   }
+
+  // The sampler supports massless neutrinos, the Tinker 2010 mass function,
+  // NFW profiles and a lognormal richness relation with positive scatter
+  // and pivots, without a further selection model.
   if (cosmology.Omega_nu != 0.0
       || cosmology.Omega_m <= 0.0
       || like.halo_model[0] != HMF_TINKER_2010
@@ -611,12 +651,16 @@ static py::dict covariance_cluster_halo_samples(
       "scatter and selection_model=0", "covariance_cluster_halo_samples");
     exit(1);
   }
+
+  // hmf_alpha_mode sets the amplitude convention of the mass function.
   if (cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_FIXED
       && cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_NORMALIZED) {
     critical("{}: cluster hmf_alpha_mode must be 0 or 1",
       "covariance_cluster_halo_samples");
     exit(1);
   }
+
+  // NaN passes every range comparison below, so test finiteness first.
   for (const auto* input : {&a, &k, &lnm, &dlnm}) {
     for (py::ssize_t entry=0; entry<input->size(); entry++) {
       if (!std::isfinite(input->data()[entry])) {
@@ -626,6 +670,9 @@ static py::dict covariance_cluster_halo_samples(
       }
     }
   }
+
+  // Sample points inside the core tables: a in [a_min,1), k >= 0, and
+  // mass nodes inside the halo_model/halo.c mass range with dlnm > 0.
   for (py::ssize_t state=0; state<a.size(); state++) {
     if (a.data()[state] < limits.a_min
         || a.data()[state] >= 1.0) {
@@ -634,6 +681,7 @@ static py::dict covariance_cluster_halo_samples(
       exit(1);
     }
   }
+
   for (py::ssize_t entry=0; entry<k.size(); entry++) {
     if (k.data()[entry] < 0.0) {
       critical("{}: k must be nonnegative in core units",
@@ -641,6 +689,7 @@ static py::dict covariance_cluster_halo_samples(
       exit(1);
     }
   }
+
   for (py::ssize_t node=0; node<lnm.size(); node++) {
     if (lnm.data()[node] < std::log(limits.halo_m[RANGE_MIN])
         || lnm.data()[node] > std::log(limits.halo_m[RANGE_MAX])
@@ -697,14 +746,17 @@ static py::dict covariance_cluster_halo_samples(
 //
 // These loops only call the public C readers; the halo integrals and
 // interpolation stay in the C implementations. Every loop here is
-// serial. Inputs are borrowed C-contiguous float64 vectors; outputs are
-// new arrays owned by Python.
+// serial.
+//
+// Inputs are borrowed C-contiguous float64 vectors; outputs are arrays
+// allocated here and owned by Python.
 //
 // ncl_richness, bcl_richness and pcm_1h_richness first call
 // cluster_warmup(), which builds the lazy cluster tables on this thread,
-// as the data-vector path does before its threaded loops. phi_cluster
-// calls no warm-up: its first read builds the selection table on this
-// same thread.
+// as the data-vector path does before its threaded loops.
+//
+// phi_cluster calls no warm-up: its first read builds the selection table
+// on this same thread.
 //
 // A table that cluster_warmup skips (the one-halo table when cluster
 // lensing is off) is likewise built by its first serial read. The readers
@@ -715,8 +767,7 @@ static void bind_production_catalog_cov(py::module_& module)
 {
   // <phi_i|z>: probability that a cluster at true redshift z is assigned
   // to cluster redshift bin i. z[node] must be finite and >= 0; the
-  // output [node,zbin] is dimensionless. One iteration of the outer read
-  // loop evaluates every redshift bin at one z node.
+  // output [node,zbin] is dimensionless.
   module.def("phi_cluster", [](const cluster_cov_array& z) {
     if (z.ndim() != 1
         || z.size() < 1
@@ -726,6 +777,8 @@ static void bind_production_catalog_cov(py::module_& module)
       exit(1);
     }
     cluster_cov_array result({z.size(), py::ssize_t(cluster.zdist_nbin)});
+
+    // Check every redshift before the first table read.
     for (py::ssize_t node=0; node<z.size(); node++) {
       if (!std::isfinite(z.data()[node])
           || z.data()[node] < 0.0) {
@@ -734,6 +787,8 @@ static void bind_production_catalog_cov(py::module_& module)
         exit(1);
       }
     }
+
+    // One iteration of the outer loop reads every redshift bin at one z.
     for (py::ssize_t node=0; node<z.size(); node++) {
       for (int bin=0; bin<cluster.zdist_nbin; bin++) {
         *result.mutable_data(node, bin) = phi_cluster(z.data()[node], bin);
@@ -745,10 +800,13 @@ static void bind_production_catalog_cov(py::module_& module)
 
   // Abundance and bias share the same (a,richness) table axes. The flag
   // selects which public C reader fills the output, without mixing them.
-  // The loop registers two Python functions; each lambda keeps its own
-  // copy of the flag. ncl_richness returns the selected comoving abundance
-  // n_lambda(a) in (c/H0)^-3, bcl_richness the dimensionless selected bias
-  // b_lambda(a), both [node,richness] for a[node] inside (0,1).
+  //
+  // The loop registers two Python functions. The capture list [bias, name]
+  // copies both loop variables into each lambda, so each keeps its own flag.
+  //
+  // ncl_richness returns the selected comoving abundance n_lambda(a) in
+  // (c/H0)^-3, bcl_richness the dimensionless selected bias b_lambda(a),
+  // both [node,richness] for a[node] inside (0,1).
   for (const bool bias : {false, true}) {
     const char* name = bias ? "bcl_richness" : "ncl_richness";
     module.def(name, [bias, name](const cluster_cov_array& a) {
@@ -759,6 +817,8 @@ static void bind_production_catalog_cov(py::module_& module)
           name);
         exit(1);
       }
+
+      // Check every scale factor before the first table read.
       for (py::ssize_t node=0; node<a.size(); node++) {
         if (!std::isfinite(a.data()[node])
             || a.data()[node] <= 0.0
@@ -768,6 +828,8 @@ static void bind_production_catalog_cov(py::module_& module)
           exit(1);
         }
       }
+
+      // Build the lazy cluster tables on this thread, then read them.
       cluster_cov_array result({a.size(), py::ssize_t(cluster.richness_nbin)});
       cluster_warmup();
       for (py::ssize_t node=0; node<a.size(); node++) {
@@ -785,7 +847,7 @@ static void bind_production_catalog_cov(py::module_& module)
   // P_cm^1h(k,a): the one-halo cluster-matter power of each richness bin,
   // the selected halos' own mass profile averaged within the bin, in
   // (c/H0)^3. k[nk] > 0 in (c/H0)^-1 and a[na] inside (0,1); the output
-  // is [k,a,richness]. The three read loops visit every combination once.
+  // is [k,a,richness].
   module.def("pcm_1h_richness", [](
       const cluster_cov_array& k, const cluster_cov_array& a) {
     if (k.ndim() != 1
@@ -797,6 +859,8 @@ static void bind_production_catalog_cov(py::module_& module)
         "pcm_1h_richness");
       exit(1);
     }
+
+    // Check every wavenumber and scale factor before the first table read.
     for (py::ssize_t mode=0; mode<k.size(); mode++) {
       if (!std::isfinite(k.data()[mode])
           || k.data()[mode] <= 0.0) {
@@ -805,6 +869,7 @@ static void bind_production_catalog_cov(py::module_& module)
         exit(1);
       }
     }
+
     for (py::ssize_t node=0; node<a.size(); node++) {
       if (!std::isfinite(a.data()[node])
           || a.data()[node] <= 0.0
@@ -814,6 +879,9 @@ static void bind_production_catalog_cov(py::module_& module)
         exit(1);
       }
     }
+
+    // Build the lazy cluster tables on this thread; the three read loops
+    // then visit every (k, a, richness) combination once.
     cluster_cov_array result({k.size(), a.size(),
                               py::ssize_t(cluster.richness_nbin)});
     cluster_warmup();
@@ -832,13 +900,20 @@ static void bind_production_catalog_cov(py::module_& module)
 
 // Add the cluster bindings to the production submodule parent.covariance.
 // That submodule must already exist: bind_covariance_production, called
-// through bind_covariance, creates it, so a project interface calls
-// bind_covariance before bind_covariance_cluster. Without it, the
-// attribute lookup below raises AttributeError during module import.
+// through bind_covariance, creates it.
+//
+// A project interface therefore calls bind_covariance before
+// bind_covariance_cluster. Without it, the attribute lookup below raises
+// AttributeError during module import.
 void bind_production_cluster_cov(py::module_& parent)
 {
   py::module_ module = parent.attr("covariance").cast<py::module_>();
+
+  // Serial readers of the cluster catalog tables (defined above).
   bind_production_catalog_cov(module);
+
+  // Halo-model ingredients: sample the halo model on covariance nodes,
+  // then integrate the selected mass moments.
   module.def("covariance_cluster_halo_samples",
       &covariance_cluster_halo_samples,
       R"doc(Sample the initialized halo/richness model on covariance nodes.
@@ -897,6 +972,8 @@ Scope:
       py::arg("weight").noconvert(), py::arg("bias").noconvert(),
       py::arg("profile").noconvert());
 
+  // Angular spectra: the Limber cluster spectra, then their non-Limber
+  // correction.
   module.def("covariance_cluster_spectra", &covariance_cluster_spectra,
       R"doc(Project every cluster-galaxy, cluster-source and cluster pair.
 
@@ -925,6 +1002,7 @@ Model:
     included. No global state changes.
     Validate field positivity with catalog noise before Gaussian assembly.
 )doc",
+      // Every array is borrowed (noconvert); richness is int32.
       py::arg("ell").noconvert(), py::arg("distance").noconvert(),
       py::arg("dchi").noconvert(), py::arg("base").noconvert(),
       py::arg("window").noconvert(), py::arg("bias").noconvert(),
@@ -941,6 +1019,8 @@ Model:
           const int nonlimber_lmax,
           const int nonlimber_nchi,
           const double nonlimber_chi_min) {
+
+        // The panel count a_edges.size()-1 must fit the C int argument.
         if (a_edges.ndim() != 1
             || a_edges.size() < 2
             || a_edges.size() > INT_MAX
@@ -949,6 +1029,9 @@ Model:
             "covariance_cluster_nonlimber");
           exit(1);
         }
+
+        // The correction starts at ell = 2, and FFTLog needs a power-of-two
+        // number of log-distance intervals, nchi-1 = 2^n >= 64.
         if (nonlimber_lmax < 2
             || nonlimber_nchi < 65
             || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
@@ -958,6 +1041,9 @@ Model:
             "chi_min > 0", "covariance_cluster_nonlimber");
           exit(1);
         }
+
+        // The windows read the distance, growth and linear power tables,
+        // and every field family needs at least one bin.
         if (cosmology.chi == nullptr
             || cosmology.G == nullptr
             || cosmology.lnPL == nullptr
@@ -969,6 +1055,10 @@ Model:
             "set_cosmology first", "covariance_cluster_nonlimber");
           exit(1);
         }
+
+        // The separable field D(a) delta(k,1) excludes massive neutrinos,
+        // and insert_clusters (covariances/cluster_cov.c) gives the cluster
+        // fields a density window only, with no magnification term.
         if (cosmology.Omega_nu != 0.0
             || cluster.magnification != 0.0) {
           critical("{}: non-Limber requires massless neutrinos and zero "
@@ -976,6 +1066,9 @@ Model:
           exit(1);
         }
 
+        // unique_ptr owns the radial snapshot and calls free_radial_cov
+        // when the lambda returns. Fields: lenses, then the redshift x
+        // richness cluster categories, then sources.
         std::unique_ptr<radial_cov, decltype(&free_radial_cov)> radial(
             radial_inputs_cov(a_edges.size()-1, a_edges.data(), nquad,
                               nwindow, 0), &free_radial_cov);
@@ -997,6 +1090,9 @@ Model:
         for (int index=0; index<nell; index++) {
           ell.mutable_data()[index] = index+2.0;
         }
+
+        // Expand the i-major C triangle into a symmetric cube, both halves
+        // from the same number.
         int pair = 0;
         for (int first=0; first<nfield; first++) {
           for (int second=first; second<nfield; second++) {
@@ -1009,6 +1105,7 @@ Model:
             pair++;
           }
         }
+
         py::dict result;
         result["ell"] = ell;
         result["correction"] = correction;
@@ -1020,6 +1117,7 @@ Model:
       py::arg("nonlimber_nchi") = 4097,
       py::arg("nonlimber_chi_min") = 1.0e-6);
 
+  // Number-count ingredients of the super-sample covariance (SSC).
   module.def("covariance_counts_shell", &covariance_counts_shell,
       R"doc(Convert selected abundances into count densities and responses.
 

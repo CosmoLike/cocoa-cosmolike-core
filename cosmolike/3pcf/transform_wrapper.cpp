@@ -184,12 +184,14 @@ void bessel_forward_cpp_3pcf(
     spdlog::critical("3pcf transform wrapper: invalid retained input");
     std::exit(1);
   }
+
   double* packed = fftlog_input_3pcf(work, 0);
   for (int first=0; first<nell; first++) {
     for (int second=0; second<nell; second++) {
       packed[(size_t)first*nell+second] = integrand(first, second);
     }
   }
+
   fftlog_forward_3pcf(work, 0);
 }
 
@@ -220,13 +222,16 @@ arma::Mat<double> bessel_inverse_cpp_3pcf(
     spdlog::critical("3pcf transform wrapper: invalid retained workspace");
     std::exit(1);
   }
+
   const double* output = fftlog_inverse_3pcf(work, 0, order1, order2);
+
   arma::Mat<double> result(nell, nell);
   for (int first=0; first<nell; first++) {
     for (int second=0; second<nell; second++) {
       result(first, second) = output[(size_t)first*nell+second];
     }
   }
+
   if (!(result.is_finite())) {
     spdlog::critical("3pcf transform wrapper: nonfinite transform");
     std::exit(1);
