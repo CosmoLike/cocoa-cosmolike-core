@@ -600,12 +600,19 @@ def _scaled_fisher_solve(
     scales = np.sqrt(diagonal)
     normalized = matrix / scales[:, None] / scales[None, :]
     try:
-        np.linalg.cholesky(normalized)
+        factor = np.linalg.cholesky(normalized)
     except np.linalg.LinAlgError as error:
         raise ValueError("Fisher matrix is not positive definite.") from error
+    from scipy.linalg import cho_solve
     scaled_right = values / scales if 1 == values.ndim else values / scales[:, None]
-    solution = np.linalg.solve(normalized, scaled_right)
-    return solution / scales if 1 == values.ndim else solution / scales[:, None]
+    solution = cho_solve((factor, True), scaled_right)
+    # The rescaled solution may fit even when the physical shift overflows.
+    # Give callers the same clear failure for either a vector or a matrix.
+    with np.errstate(over="ignore", invalid="ignore"):
+        answer = solution / scales if 1 == values.ndim else solution / scales[:, None]
+    if not np.all(np.isfinite(answer)):
+        raise ValueError("Fisher solve produced nonfinite parameter shifts.")
+    return answer
 
 
 def _fisher_covariance(fisher):
@@ -683,22 +690,9 @@ def get_FoM(
             "Fisher matrix is singular or indefinite: check its "
             "derivatives, priors and parameter list",
         )
-    detC = np.linalg.det(C)
-    if 0 >= detC:
-        # both eigenvalues are positive here (the check above raised
-        # otherwise), so a nonpositive np.linalg.det can only be
-        # round-off of its LU factorization on a nearly singular
-        # block. Recompute the determinant as the product of the
-        # eigvalsh eigenvalues (eigvalsh = eigenvalues of a symmetric
-        # matrix); the clip is a no-op on this all-positive spectrum
-        # and merely keeps the product nonnegative
-        w = np.clip(
-            np.linalg.eigvalsh(C),
-            0,
-            None,
-        )
-        detC = w.prod()
-    return float(1.0/np.sqrt(detC))
+    # Log eigenvalues retain a finite FoM when the determinant itself
+    # underflows below the smallest representable float.
+    return float(np.exp(-0.5*np.sum(np.log(eigenvalues))))
 
 
 def get_stencil_noise(
@@ -2598,6 +2592,8 @@ def hartlap_factor(
     Raises:
       ValueError if N_s <= n_d + 2, where no unbiased inverse exists.
     """
+    if isinstance(simulations, (bool, np.bool_)) or isinstance(size, (bool, np.bool_)):
+        raise ValueError("Hartlap counts must be integers, not booleans")
     count = int(simulations)
     rows = int(size)
     if count != simulations or rows != size or 1 > rows or 0 >= count - rows - 2:
@@ -2688,7 +2684,9 @@ def fisher_matrix(
         # the mean adds no curvature, so 0.0 stands in for it.
         indexed = {}
         for name, width in priors.items():
-            if name not in names or not np.isfinite(width) or 0.0 >= width:
+            if (name not in names or isinstance(width, (bool, np.bool_))
+                    or not np.isscalar(width) or not np.isfinite(width)
+                    or 0.0 >= width):
                 raise ValueError(f"Prior {name} requires a known name and sigma>0.")
             indexed[names.index(name)] = (0.0, float(width))
         if indexed:
@@ -3245,14 +3243,18 @@ def five_point(
             f"vectors (offsets {FIVE_POINT_OFFSETS}); got "
             f"{len(vectors)}",
         )
-    # "not step > 0" also rejects a NaN step, which fails every comparison.
-    if not 0.0 < step:
-        raise ValueError(f"five_point: the step must be positive; got {step}")
+    if (isinstance(step, (bool, np.bool_)) or not np.isscalar(step)
+            or not np.isfinite(step) or not 0.0 < step):
+        raise ValueError(f"five_point: step must be finite and positive; got {step}")
 
-    total = np.zeros(len(vectors[0]), dtype=np.float64)
+    arrays = [np.asarray(vector, dtype=np.float64) for vector in vectors]
+    if (any(1 != array.ndim for array in arrays)
+            or len({array.shape for array in arrays}) != 1
+            or not all(np.all(np.isfinite(array)) for array in arrays)):
+        raise ValueError("five_point needs equal finite one-dimensional vectors")
+    total = np.zeros_like(arrays[0])
     for k in range(len(FIVE_POINT_WEIGHTS)):
-        vector = np.asarray(vectors[k], dtype=np.float64)
-        total += FIVE_POINT_WEIGHTS[k]*vector
+        total += FIVE_POINT_WEIGHTS[k]*arrays[k]
 
     return total/step
 
@@ -3305,6 +3307,12 @@ def fisher_bias(
     if len(names) != len(set(names)):
         raise ValueError("Fisher parameter names must be unique.")
     # The row of each name in F.
+    if len(names) != len(set(names)):
+        raise ValueError("Fisher parameter names must be unique")
+    matrix = np.asarray(F, dtype=float)
+    if matrix.shape != (len(names), len(names)):
+        raise ValueError("Fisher matrix must match parameter names")
+    symmetric_matrix(matrix, name="Fisher matrix")
     index = {}
     for k in range(len(names)):
         index[names[k]] = k
@@ -3313,10 +3321,14 @@ def fisher_bias(
     for b, block_names in shifts:
         if len(block_names) != len(set(block_names)):
             raise ValueError("Bias block parameter names must be unique.")
+        values = np.asarray(b, dtype=float)
+        if (values.ndim != 1 or values.shape != (len(block_names),)
+                or not np.all(np.isfinite(values))):
+            raise ValueError("Bias block must be a finite vector matching names")
         rows = []
         for name in block_names:
             rows.append(index[name])
-        B[rows] += b
+        B[rows] += values
     # Solve with the symmetric part of F, which removes round-off asymmetry.
     shift = _scaled_fisher_solve(F, B)
 
@@ -3350,6 +3362,10 @@ def combine(*blocks):
     """
     names = []
     for F, block_names in blocks:
+        matrix = np.asarray(F, dtype=float)
+        if matrix.shape != (len(block_names), len(block_names)):
+            raise ValueError("Fisher block must be square and match its names")
+        symmetric_matrix(matrix, name="Fisher block")
         if len(block_names) != len(set(block_names)):
             raise ValueError("Fisher block parameter names must be unique.")
         for name in block_names:
@@ -3392,6 +3408,8 @@ def marginalized_sigma(
     Returns:
       {name: sigma} over keep, in the units of each parameter.
     """
+    if len(names) != len(set(names)) or np.shape(F) != (len(names), len(names)):
+        raise ValueError("Fisher names must be unique and match matrix rows")
     # The inverse of the symmetric part of F, which removes round-off asymmetry.
     cov = _fisher_covariance(F)
 
@@ -3437,10 +3455,10 @@ def stable_inverse(
     """
     F = symmetric_matrix(F, name="Fisher matrix")
     if (isinstance(rtol, (bool, np.bool_)) or not np.isscalar(rtol)
-            or not np.isfinite(rtol) or not 0.0 <= rtol < 1.0):
+            or not np.isfinite(rtol) or not 0.0 < rtol < 1.0):
         raise ValueError(
             f"stable_inverse rtol is {rtol!r}; expected a finite number in "
-            "[0, 1): choose a relative eigenvalue cutoff",
+            "(0, 1): choose a positive relative eigenvalue cutoff",
         )
     # scale to unit diagonal: s_i = 1/sqrt(F_ii); a parameter with F_ii = 0
     # keeps s_i = 1 (its row and column are zero, so it is a null direction)

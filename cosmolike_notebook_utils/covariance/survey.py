@@ -92,6 +92,13 @@ def _survey_gaussian(
             "correct the Gaussian model",
         )
 
+    cutoff = settings.get("nonlimber_lmax")
+    if (model["nonlimber"]
+            and (isinstance(cutoff, (bool, np.bool_))
+                 or not isinstance(cutoff, (int, np.integer))
+                 or 2 > cutoff)):
+        raise ValueError("gaussian.nonlimber needs nonlimber_lmax>=2")
+
     rank = model.get("nonlimber_lowrank_rank", 0)
     if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)) or not 0 <= rank <= 16:
         raise ValueError("gaussian.nonlimber_lowrank_rank must be an integer from 0 to 16")
@@ -236,6 +243,15 @@ def compress_operators(
         float [4,ntheta,ncoarse] compressed operators. Multipoles, kernels
         and these operators are dimensionless.
     """
+    ell = np.asarray(ell, dtype=float)
+    operators = np.asarray(operators, dtype=float)
+    if (1 != ell.ndim or 0 == ell.size or not np.all(np.isfinite(ell))
+            or np.any(np.diff(ell) <= 0)):
+        raise ValueError("ell must be a nonempty increasing finite vector")
+    if (3 != operators.ndim or 4 != operators.shape[0]
+            or operators.shape[2] != len(ell)
+            or not np.all(np.isfinite(operators))):
+        raise ValueError("operators must be finite [4,bin,ell] arrays")
     # Work in x=ln(ell+1/2) for both grids. coarse_ell is uniform there, so
     # one division by step locates any integer multipole among its nodes.
     grid, step = log_multipole_grid(samples=coarse_ell)
@@ -703,6 +719,32 @@ def fourier_covariance(
     )
 
 
+def _check_observable_field_types(rows, nlens, nsource):
+    """Reject probe rows whose field legs have the wrong spin type.
+
+    Arguments:
+      rows = integer [nrow,3] probe and ordered field IDs.
+      nlens = number of leading lens fields.
+      nsource = number of following shear fields.
+
+    Returns:
+      Nothing; raises ValueError for an incompatible probe/field row.
+    """
+    source = (rows[:, 1:] >= nlens)
+    probes = rows[:, 0]
+    shear = (0 == probes) | (1 == probes)
+    gammat = 2 == probes
+    galaxy = 3 == probes
+    bad = ((shear & ~np.all(source, axis=1))
+           | (gammat & (source[:, 0] | ~source[:, 1]))
+           | (galaxy & np.any(source, axis=1))
+           | np.any(rows[:, 1:] >= nlens+nsource, axis=1))
+    if np.any(bad):
+        raise ValueError(
+            "observable rows assign lens or source fields to the wrong probe"
+        )
+
+
 def _survey_covariance(
     interface,  # project interface with cosmology and catalogs initialized
     settings,  # resolved integration and physical choices
@@ -841,6 +883,9 @@ def _survey_covariance(
         first_band, last_band = _fourier_bands(settings)
         ell_max = int(np.max(last_band))
 
+    if 2 > ell_max:
+        raise ValueError("ell_max must be at least 2")
+
     # Two multipole grids: the coarse non-Gaussian nodes through the first
     # one at or above ell_max, and every integer multipole 2..ell_max for
     # the Gaussian and mean-signal sums.
@@ -867,6 +912,7 @@ def _survey_covariance(
     geometry = snapshot["geometry"]
     base = snapshot["windows"]
     nlens = snapshot["nlens"]
+    _check_observable_field_types(rows, nlens, base.shape[1]-nlens)
 
     # SSC and cNG below give each lens field its density window only, so a
     # nonzero lens magnification window is rejected. Noise and row field

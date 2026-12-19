@@ -51,6 +51,7 @@ import numpy as np
 from ..camb_cosmology import get_camb_cosmology
 from .kernels import correlation_pair_area, footprint_area, noise_powers, refine_power_tables
 from .survey import (
+    _check_observable_field_types,
     observable_rows, realspace_covariance, fourier_covariance,
     has_oneloop_bias, _survey_gaussian, _fourier_bands,
 )
@@ -608,6 +609,7 @@ def compute_forecast(
             "expected nonnegative int32-compatible (probe,A,B) rows: "
             "correct the row table",
         )
+    _check_observable_field_types(rows, nlens, nsource)
     rows = np.ascontiguousarray(rows, dtype=np.int32)
     noise = noise_powers(
         lens_density=settings["lens_density_arcmin2"],
@@ -618,7 +620,9 @@ def compute_forecast(
         area_deg2=settings["area_deg2"],
         mask_cl=settings.get("mask_cl"),
     )
-    edges = _theta_edges(settings["theta_edges_arcmin"])
+    edges = None
+    if "real" == space:
+        edges = _theta_edges(settings["theta_edges_arcmin"])
     if settings.get("mask_pair_correlation") is not None:
         correlation_pair_area(
             area_sr=area_sr,
@@ -653,7 +657,8 @@ def compute_forecast(
     resolved["space"] = space
     resolved["mnu"] = settings["cosmology"]["mnu"]
     resolved["area_sr"] = area_sr
-    resolved["edges_rad"] = edges*np.pi/(180.0*60.0)
+    if edges is not None:
+        resolved["edges_rad"] = edges*np.pi/(180.0*60.0)
 
     # --- 3. G, SSC AND cNG IN THE REQUESTED SPACE ---
 

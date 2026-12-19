@@ -29,6 +29,7 @@ From the Cocoa directory, run one example with::
 """
 
 import json
+import os
 from hashlib import sha256
 from pathlib import Path
 
@@ -40,7 +41,13 @@ from cosmolike_notebook_utils.camb_cosmology import (
     _validate_explicit_camb_accuracy,
     get_camb_cosmology,
 )
-from cosmolike_notebook_utils.covariance.kernels import covariance_accuracy
+from cosmolike_notebook_utils import caches, fisher
+from cosmolike_notebook_utils.covariance.kernels import angular_rule, covariance_accuracy
+from cosmolike_notebook_utils.covariance.survey import (
+    _check_observable_field_types,
+    _survey_covariance,
+    _survey_gaussian,
+)
 from shared_test_units import covariance_fom_and_checks as driver
 from shared_test_units.covariance_fom_and_checks import (
     TRIALS,
@@ -2137,6 +2144,8 @@ def test_bounded_covariance_uses_saved_center_and_rejects_unknown_cut():
         info=info, names=names, center=shifted, lower=lower,
         upper=upper, precision=precision, sample_power=12,
     )
+    assert np.all(np.isfinite(reference))
+    assert np.all(np.isfinite(moved))
     assert not np.allclose(reference, moved, rtol=0.02)
     info["prior"]["unknown_cut"] = "lambda toy_B1_1: 0.0 if toy_B1_1 < 2 else -np.inf"
     with pytest.raises(ValueError, match="cannot represent external cuts"):
@@ -2520,3 +2529,207 @@ def test_two_halo_logarithmic_slope_is_independent_of_batch():
     assert np.isfinite(slope).all()
     with pytest.raises(ValueError, match="two-halo"):
         _two_halo_slope(two_halo=np.array([[0., 1.]]), step=1.e-5)
+
+
+# Numerical boundaries shared by the notebooks and the production checks
+
+
+class _Rule:
+    """Supply a fixed Gaussian rule without native project state."""
+
+    def covariance_integration_rule(self, nquad):
+        """Return Legendre nodes and weights on [-1, 1]."""
+        return np.polynomial.legendre.leggauss(nquad)
+
+
+def test_angular_rule_keeps_near_pi_corner_positive():
+    """Forty panels retain the ordinary theta rule and a positive corner."""
+    theta, measure, corner = angular_rule(256, 40, _Rule())
+    nodes, weights = np.polynomial.legendre.leggauss(256)
+    gaps = np.pi*2.0**(-np.arange(40))
+    edges = np.append(np.pi-gaps, np.pi)
+    expected_theta = np.concatenate([
+        edges[j]+(edges[j+1]-edges[j])*(nodes+1.0)/2.0
+        for j in range(40)
+    ])
+    expected_measure = np.concatenate([
+        weights*(edges[j+1]-edges[j])/(2.0*np.pi)
+        for j in range(40)
+    ])
+    np.testing.assert_array_equal(theta, expected_theta)
+    np.testing.assert_array_equal(measure, expected_measure)
+    assert np.all(corner > 0.0)
+    assert np.isclose(np.sum(measure), 1.0)
+
+
+def test_nonlimber_and_real_cutoffs_fail_before_native_calls():
+    """Invalid cutoffs raise Python errors before a native interface is read."""
+    settings = {"mnu": 0.0, "response_step": 1.e-4,
+                "gaussian": {"rsd": False, "nonlimber": True,
+                             "ia": "none"}, "nonlimber_lmax": 1}
+    with pytest.raises(ValueError, match="nonlimber_lmax"):
+        _survey_gaussian(settings)
+    settings["gaussian"]["nonlimber"] = False
+    settings.update(edges_rad=np.array([0.01, 0.02]), ell_max=1)
+    with pytest.raises(ValueError, match="ell_max"):
+        _survey_covariance(object(), settings, np.array([[3, 0, 0]]),
+                           np.ones(2), None, "real")
+
+
+def test_probe_rows_require_correct_field_types():
+    """Scalar and spin rows accept only their respective field ranges."""
+    valid = np.array([[0, 2, 2], [1, 3, 2], [2, 0, 2], [3, 1, 0]])
+    _check_observable_field_types(valid, 2, 2)
+    for row in ([[3, 2, 2]], [[2, 2, 0]], [[0, 0, 0]]):
+        with pytest.raises(ValueError, match="wrong probe"):
+            _check_observable_field_types(np.asarray(row), 2, 2)
+
+
+def test_cache_rejects_invalid_inputs_before_build(tmp_path):
+    """NaN, absent tier and key collision leave no orphan cache file."""
+    calls = []
+    def build():
+        calls.append(True)
+        return {"value": np.array([1.0])}
+    for settings, tier in (({"a": float("nan")}, None),
+                           ({"a": 1}, "final"),
+                           ({"a/b": 1, "a": {"b": 2}}, None)):
+        with pytest.raises(ValueError):
+            caches.read_or_build("test", settings, build,
+                                 tier=tier, folder=tmp_path)
+    assert not calls
+    assert not list(tmp_path.iterdir())
+
+
+def test_cache_broken_link_and_nested_file_checksum(tmp_path):
+    """A broken link avoids build and a nested file checksum stays checked."""
+    path = tmp_path / "broken.npz"
+    os.symlink(tmp_path / "missing.npz", path)
+    calls = []
+    with pytest.raises(FileNotFoundError):
+        caches.read_or_build("broken", {"a": 1},
+                             lambda: calls.append(True), folder=tmp_path)
+    assert not calls
+    caches.write_fisher_cache({"value": 1}, "fresh",
+                               {"data_files": {"sub/nz": "old"}},
+                               folder=tmp_path)
+    with pytest.raises(ValueError, match="nz"):
+        caches.read_fisher_cache(
+            "fresh", {"data_files": {"sub/nz": "new"}},
+            comparable=lambda settings: {}, folder=tmp_path,
+        )
+
+
+def test_fisher_shape_and_step_guards():
+    """Malformed Fisher blocks and stencil steps never broadcast silently."""
+    with pytest.raises(ValueError, match="square"):
+        fisher.combine((np.array([1.0, 2.0]), ["a", "b"]))
+    with pytest.raises(ValueError, match="Bias block"):
+        fisher.fisher_bias(np.eye(2), ["a", "b"], (1.0, ["a"]))
+    for step in (True, float("inf")):
+        with pytest.raises(ValueError, match="step"):
+            fisher.five_point([np.ones(2)]*4, step)
+    with pytest.raises(ValueError, match="rtol"):
+        fisher.stable_inverse(np.eye(2), 0.0)
+
+
+def test_fom_avoids_determinant_underflow():
+    """A finite high-curvature FoM survives tiny inverse eigenvalues."""
+    assert np.isclose(fisher.get_FoM(0, 1, np.diag([1.e160, 1.e160])),
+                      1.e160, rtol=1.e-12)
+
+
+def test_bool_fisher_prior_is_rejected():
+    """A Boolean prior cannot silently become a sigma-one Gaussian prior."""
+    with pytest.raises(ValueError, match="Prior"):
+        fisher.fisher_matrix(np.ones((1, 1)), ["om"],
+                             precision=np.eye(1), priors={"om": True})
+
+
+def test_sigma_plot_omits_constructed_zero_bin():
+    """The Y-transform's last angular bin never enters plotted curves."""
+    pytest.importorskip("matplotlib")
+    from matplotlib import pyplot as plt
+    from cosmolike_notebook_utils.plot_datavectors_cluster import (
+        plot_sigma_cluster_tomo,
+    )
+
+    theta = np.array([1.0, 2.0, 3.0])
+    values = np.array([1.0, 2.0, 1.e-18]).reshape(3, 1, 1, 1)
+    result = plot_sigma_cluster_tomo([(theta, values)], show=None)
+    assert isinstance(result, tuple)
+    fig, axes = result
+    try:
+        lines = [line for ax in np.ravel(axes) for line in ax.lines
+                 if len(line.get_xdata())]
+        assert lines
+        assert all(np.max(line.get_xdata()) <= 2.0 for line in lines)
+    finally:
+        plt.close(fig)
+
+
+def test_shear_gaussian_checks_edges_before_native_work():
+    """Bad angular edges raise before any compiled interface is accessed."""
+    from cosmolike_notebook_utils.covariance.kernels import shear_gaussian
+
+    with pytest.raises(ValueError, match="edges_rad"):
+        shear_gaussian(
+            interface=object(), source=0, ell_max=10, area=1.0,
+            edges_rad=[0.2, 0.1], a_edges=[0.1, 0.9], radial_nquad=64,
+            nwindow=16, angle_nquad=64, mask_ell_max=10,
+            noise=[1.0, 1.0],
+        )
+
+
+def test_hartlap_rejects_boolean_counts():
+    """Boolean counts cannot be interpreted as simulation numbers."""
+    with pytest.raises(ValueError, match="booleans"):
+        fisher.hartlap_factor(True, 1)
+
+
+def test_empty_cluster_richness_shell_has_zero_profile_response():
+    """One empty richness bin on an occupied shell gives zero response."""
+    from cosmolike_notebook_utils.covariance.forecast_cluster import (
+        _own_profile_response,
+    )
+
+    class Interface:
+        """Supply finite moments with one locally empty selected bin."""
+
+        def covariance_integration_rule(self, nquad):
+            """Return a small normalized integration rule."""
+            return np.array([-0.5, 0.5]), np.array([1.0, 1.0])
+
+        def covariance_cluster_halo_samples(self, **kwargs):
+            """Return the named arguments passed to the moment reader."""
+            return kwargs
+
+        def covariance_cluster_moments(self, **kwargs):
+            """Give J11=0 wherever the selected density is zero."""
+            return {"density": np.array([[1.0, 0.0], [1.0, 0.0]]),
+                    "J11": np.array([[[2.0], [0.0]],
+                                      [[3.0], [0.0]]])}
+
+        def covariance_project(self, left, right, weight):
+            """Project the one mode without changing the zero rows."""
+            return (left*weight)@right.T
+
+    geometry = np.array([[0.5, 0.6], [1.0, 1.0],
+                         [1.0, 1.0], [1.0, 1.0]])
+    catalogs = {"nrichness": 2, "density": np.array([[1.0, 1.0],
+                                                     [0.0, 0.0]])}
+    response = _own_profile_response(
+        interface=Interface(),
+        settings={"cluster_lnm_bounds": [1.0, 2.0], "halo_mass_nquad": 64},
+        geometry=geometry, catalogs=catalogs,
+        coarse_ell=np.array([2.0]), transform=np.ones((1, 1)),
+    )
+    assert np.all(response[1] == 0.0)
+    np.testing.assert_array_equal(response[0, 0], [2.0, 3.0])
+
+
+def test_fisher_solve_rejects_nonfinite_unscaled_shift():
+    """Unscaling a Cholesky solution cannot return infinity silently."""
+    with pytest.raises(ValueError, match="nonfinite"):
+        fisher._scaled_fisher_solve(np.array([[1.e-320]]),
+                                     np.array([1.0]))

@@ -1632,10 +1632,52 @@ def plot_sigma_cluster_tomo(
         bintextpos = [0.85, 0.85]
     if alphatextpos is None:
         alphatextpos = [0.05, 0.12]
+
+    # The outermost Y row is constructed zero and is not a measurement.
+    # Leave malformed shapes for _lensing_panels to report as before.
+    def trim_pair(pair):
+        """Drop the final angle from one valid Sigma pair."""
+        if not isinstance(pair, (tuple, list)) or 2 != len(pair):
+            return pair
+        theta, values = pair
+        theta = np.asarray(theta)
+        values = np.asarray(values)
+        if (1 != theta.ndim or 4 != values.ndim
+                or len(theta) != values.shape[0] or len(theta) < 2):
+            return pair
+        return theta[:-1], values[:-1]
+
+    if theta_sigma and isinstance(theta_sigma[0], (tuple, list)):
+        first = theta_sigma[0]
+        if (2 == len(first) and np.shape(first[1])[:1] == (1,)
+                and np.shape(first[0]) == (1,)):
+            print("Bad Input (Sigma needs at least two angular bins)")
+            return 0
+    trimmed = [trim_pair(pair) for pair in theta_sigma] if theta_sigma else theta_sigma
+    reference = None if sigma_ref is None else trim_pair(sigma_ref)
+    plotted_data = data
+    if isinstance(data, (tuple, list)) and 3 == len(data):
+        data_theta = np.asarray(data[0])
+        data_values = np.asarray(data[1])
+        errors = data[2]
+        error_shape_ok = (errors is None or
+                          np.shape(errors) == data_values.shape)
+        if (1 == data_theta.ndim and 4 == data_values.ndim
+                and len(data_theta) == data_values.shape[0]
+                and len(data_theta) >= 2 and error_shape_ok):
+            plotted_data = (
+                data_theta[:-1], data_values[:-1],
+                None if errors is None else np.asarray(errors)[:-1],
+            )
+    if (isinstance(thetashow, (tuple, list, np.ndarray))
+            and len(thetashow) == 2 and trimmed):
+        first_theta = np.asarray(trimmed[0][0])
+        if 1 == first_theta.ndim and first_theta.size:
+            thetashow = [thetashow[0], min(thetashow[1], first_theta[-1])]
     return _lensing_panels(
-        theta_sigma,
-        sigma_ref,
-        data,
+        trimmed,
+        reference,
+        plotted_data,
         richness,
         richnesslabel,
         thetashow,

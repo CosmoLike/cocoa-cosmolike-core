@@ -277,9 +277,30 @@ def _flatten(
                 out,
             )
     else:
+        if prefix in out:
+            raise ValueError(f"Cache settings contain duplicate path {prefix!r}")
         out[prefix] = value
 
     return out
+
+
+def _check_setting_keys(value, in_data_files=False):
+    """Reject ambiguous setting names while allowing relative file paths.
+
+    Arguments:
+      value = nested settings dictionary or leaf.
+      in_data_files = true only below a data_files key.
+
+    Returns:
+      Nothing; raises ValueError for names that cannot flatten safely.
+    """
+    if not isinstance(value, dict):
+        return
+    for key, child in value.items():
+        if (not isinstance(key, str) or not key
+                or ("/" in key and not in_data_files)):
+            raise ValueError(f"Invalid cache setting key {key!r}")
+        _check_setting_keys(child, in_data_files or "data_files" == key)
 
 
 def cache_record(
@@ -302,11 +323,12 @@ def cache_record(
       dict {"name", "created", "settings", "data_files"[, "parameters"]},
       in JSON types.
     """
-    flat = _plain(_flatten(
-        settings,
-        "",
-        {},
-    ))
+    _check_setting_keys(settings)
+    flat = _plain(_flatten(settings, "", {}))
+    try:
+        json.dumps(flat, allow_nan=False)
+    except ValueError as error:
+        raise ValueError("Cache settings need finite JSON numbers") from error
 
     record = {
         "name": name,
@@ -321,7 +343,7 @@ def cache_record(
     checksums = {}
     for key in flat:
         parts = key.split("/")
-        if 1 < len(parts) and "data_files" == parts[-2]:
+        if "data_files" in parts[:-1]:
             checksums[key] = flat[key]
         else:
             record["settings"][key] = flat[key]
@@ -717,7 +739,9 @@ def read_fisher_cache(
         ignored = set()
         if comparable is not None:
             kept = cache_record(name, comparable(settings))
-            ignored = set(current["settings"]) - set(kept["settings"])
+            ignored = (
+                set(current["settings"]) | set(record["settings"])
+            ) - set(kept["settings"])
 
         # Older empty settings were written as a single unnamed dictionary.
         stored = record["settings"]
@@ -811,9 +835,20 @@ def read_or_build(
     """
     path = _cache_path(folder, name)
 
-    if os.path.isfile(path):
+    current = cache_record(name, settings)
+    if os.path.lexists(path):
         print(f"{name}: reading the cache", flush=True)
     else:
+        if tier is not None:
+            tiers = {
+                key: value for key, value in current["settings"].items()
+                if "tier" == key.split("/")[-1] and value is not None
+            }
+            if not tiers or any(value != tier for value in tiers.values()):
+                raise ValueError(
+                    f"{path} has the tier entries {tiers}; this notebook "
+                    f"runs the {tier!r} tier"
+                )
         print(f"{name}: no cache at {path}; computing it", flush=True)
         result = build()
         write_fisher_cache(

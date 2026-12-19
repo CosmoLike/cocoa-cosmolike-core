@@ -1087,15 +1087,20 @@ def _own_profile_response(
         # as keyword arguments of the same names.
         moments = interface.covariance_cluster_moments(**samples)
         number = moments['density']
-        if np.any(0.0 >= number):
-            raise ValueError(
-                "selected mass rule has an empty bin; check cluster_lnm_bounds",
-            )
+        if (not np.all(np.isfinite(number))
+                or not np.all(np.isfinite(moments['J11']))
+                or np.any(number < 0.0)):
+            raise ValueError("selected mass rule returned invalid moments")
+        if np.any((0.0 == number) & np.any(0.0 != moments['J11'], axis=2)):
+            raise ValueError("empty selection has a nonzero profile response")
 
-        # J11 is [state,richness,k] and number [state,richness]; the added
-        # None axis divides every k of a profile by its own abundance n.
-        # transpose(1, 0, 2) reorders to [richness,state,k], as in response.
-        own = moments['J11']/number[:, :, None]
+        # An empty richness bin at one shell has no profile response there.
+        # Positive bins keep the same elementwise division as before.
+        own = np.divide(
+            moments['J11'], number[:, :, None],
+            out=np.zeros_like(moments['J11']),
+            where=0.0 < number[:, :, None],
+        )
         response[:, states] = own.transpose(
             1,
             0,
@@ -1436,7 +1441,7 @@ def compute_forecast(
     """
     # --- 0. Resolved settings, model limits and input checks ---
 
-    model = _survey_gaussian(settings, mass_order="radial_nquad")
+    model = _survey_gaussian(settings, mass_order="halo_mass_nquad")
     if 0 != model.get("nonlimber_lowrank_rank", 0):
         raise ValueError("Joint cluster covariance requires FKEM for galaxy clustering")
     gaussian_order = settings.get("limber_nquad", settings["radial_nquad"])
@@ -1463,6 +1468,10 @@ def compute_forecast(
         raise ValueError("cluster forecast Gaussian spectra support ia=none only")
     nonlimber = model['nonlimber']
     rsd = model['rsd']
+    if 2 > settings['ell_max']:
+        raise ValueError("ell_max must be at least 2")
+    if nonlimber and 2 > settings['nonlimber_lmax']:
+        raise ValueError("nonlimber_lmax must be at least 2")
     if has_oneloop_bias(settings):
         raise ValueError(
             "joint cluster covariance requires zero bias2 and bias_s2; "

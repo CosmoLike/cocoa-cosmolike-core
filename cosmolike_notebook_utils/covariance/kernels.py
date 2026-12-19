@@ -839,7 +839,7 @@ def angular_rule(
 
     Raises:
         ValueError for an unsupported nquad, npanel outside 1..40, or a
-        node that rounds to theta=pi.
+        nonpositive complementary corner.
 
     When K approximately equals Q, the internal wavenumber |K+Q| changes
     rapidly near theta=pi. Panel edges are pi-pi/2^j for j=0..npanel-1,
@@ -893,13 +893,14 @@ def angular_rule(
         theta[rows] = lower+width*(nodes+1.0)/2.0
         measure[rows] = weights*width/(2.0*np.pi)
 
-        # 1+cos(theta) = 2 sin^2((pi-theta)/2). Near theta=pi, adding 1 to a
-        # cosine close to -1 would cancel most digits; the sine form carries
-        # only the rounding error of the small angle pi-theta.
-        corner[rows] = 2.0*np.sin((np.pi-theta[rows])/2.0)**2
+        # Use the panel's distance from pi directly. Subtracting theta
+        # from pi would lose digits near the final, narrow panels.
+        upper_gap = gaps[panel+1] if panel+1 < npanel else 0.0
+        delta = upper_gap+0.5*width*(1.0-nodes)
+        corner[rows] = 2.0*np.sin(0.5*delta)**2
 
-    # A node that rounds to pi gives corner=0, so |K+Q| would vanish for
-    # K=Q and P(|K+Q|) would be read at k=0, outside every power table.
+    # The complementary angle stays positive even if theta rounds to pi.
+    # A nonpositive corner would put diagonal |K+Q| outside the power table.
     if np.any(0.0 >= corner):
         raise ValueError("angular nodes round to pi; reduce npanel or nquad")
     return (
@@ -1337,13 +1338,33 @@ def shear_gaussian(
             or 0 > source):
         raise ValueError("source must be a nonnegative integer")
 
+    if (isinstance(ell_max, (bool, np.bool_))
+            or not isinstance(ell_max, (int, np.integer)) or ell_max < 2):
+        raise ValueError("ell_max must be an integer at least 2")
+    if (isinstance(mask_ell_max, (bool, np.bool_))
+            or not isinstance(mask_ell_max, (int, np.integer))
+            or mask_ell_max < 2):
+        raise ValueError("mask_ell_max must be an integer at least 2")
+    if not np.isfinite(area) or not 0.0 < area <= 4.0*np.pi:
+        raise ValueError("area must be finite and inside (0,4*pi]")
+    edges = np.asarray(edges_rad, dtype=float)
+    if (1 != edges.ndim or edges.size < 2
+            or not np.all(np.isfinite(edges))
+            or np.any(np.diff(edges) <= 0.0)
+            or edges[0] < 0.0 or edges[-1] > np.pi):
+        raise ValueError("edges_rad must increase within [0,pi]")
+    noise = np.asarray(noise, dtype=float)
+    if (1 != noise.ndim or 0 == noise.size
+            or not np.all(np.isfinite(noise)) or np.any(noise < 0.0)):
+        raise ValueError("noise must be a finite nonnegative vector")
+
     # np.arange excludes its stop value, so stop=ell_max+1 includes ell_max.
     ell = np.arange(
         start=2,
         stop=ell_max+1,
         dtype=float,
     )
-    edges = np.ascontiguousarray(edges_rad, dtype=float)
+    edges = np.ascontiguousarray(edges)
     snapshot = limber_spectra(
         interface=interface,
         ell=ell,
