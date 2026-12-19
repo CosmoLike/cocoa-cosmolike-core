@@ -953,13 +953,9 @@ void J_abJ1J2Jk(
 //   alpha=1 side: (1.5, 0.5), (3.5, 0.5)
 //   beta=-1 side: (1.5,-1.5), (3.5,-1.5)
 //
-// Each J_abl call resets the key count s_abl_gm_count, so every call
-// recomputes its g_m arrays and no key from an earlier call answers a
-// lookup. The arrays in s_abl_gm_data persist: a slot keeps its
-// allocation across calls and is refilled in place, until the cache
-// setup of J_abl frees every slot for a new grid. Within one call the 7
-// unique pairs are computed once and serve the 16 lookups (two per term
-// when alpha != beta).
+// The current term list is checked against this fixed-capacity cache
+// before parallel work. If old keys leave insufficient room, the slots
+// are reused for the current list. A grid change frees every slot.
 // ---------------------------------------------------------------------------
 #define GM_ABL_MAX 16
 static int    s_abl_gm_count = 0;
@@ -997,8 +993,8 @@ static double complex* get_cached_gm_abl(
   const int idx = s_abl_gm_count++;
   s_abl_gm_ell[idx] = ell_val;
   s_abl_gm_nu[idx]  = nu_param;
-  // The key count starts over on each call. Reuse the allocation for
-  // this slot until the grid changes, including after a shorter term list.
+  // A new list of terms can reuse an old slot. Keep its allocation
+  // until the grid changes, and fill it for the new pair below.
   if (NULL == s_abl_gm_data[idx]) {
     s_abl_gm_data[idx] = checked_malloc(sizeof(double complex) * len);
   }
@@ -1038,6 +1034,15 @@ void J_abl(
   // Frequency grids (depend only on N and dlnx)
   static double *s_abl_eta_m = NULL;   // eta_m[i] = 2*pi*i/(dlnx*N), i=0..halfN
   static double *s_abl_tau_l = NULL;   // tau_l[i] = 2*pi*i/(dlnx*N), i=0..N
+
+  // The phase depends on the frequency grid. f_z depends on p as well.
+  // Keep a bounded set of p values; uncommon extra values use the
+  // existing per-worker factor workspace.
+  enum { ABL_FACTOR_MAX = 32 };
+  static double complex *s_abl_phase = NULL;
+  static int s_abl_fz_count = 0;
+  static double s_abl_fz_p[ABL_FACTOR_MAX];
+  static double complex *s_abl_fz[ABL_FACTOR_MAX];
  
   // Precomputed c_window weights: tapering function applied to the
   // high-frequency end of the FFT output to suppress ringing.
@@ -1110,8 +1115,8 @@ void J_abl(
   // weights out of date. Reset s_abl_N to force the full cache setup.
   {
     static double s_x0 = 0, s_dlnx = 0, s_width = -1;
-    if (s_abl_N == N && (fabs(s_x0 - x0) > 1e-14 * fabs(x0) ||
-        fabs(s_dlnx - dlnx) > 1e-14 * fabs(dlnx) ||
+    if (s_abl_N == N && (s_x0 != x0 ||
+        s_dlnx != dlnx ||
         s_width != config->c_window_width))
     {
       s_abl_N = 0; // force rebuild
@@ -1138,7 +1143,14 @@ void J_abl(
       free(s_abl_eta_m);
       free(s_abl_tau_l);
       free(s_abl_c_win);
+      free(s_abl_phase);
+      s_abl_phase = NULL;
     }
+    for (int i = 0; i < ABL_FACTOR_MAX; i++) {
+      free(s_abl_fz[i]);
+      s_abl_fz[i] = NULL;
+    }
+    s_abl_fz_count = 0;
     for (int i = 0; i < GM_ABL_MAX; i++)
     {
       free(s_abl_gm_data[i]);
@@ -1209,6 +1221,10 @@ void J_abl(
     {
       s_abl_tau_l[i] = 2. * M_PI / dlnx / N * i;
     }
+    s_abl_phase = checked_malloc(sizeof(double complex) * (N + 1));
+    for (long i = 0; i <= N; i++) {
+      s_abl_phase[i] = cpow(2., I * s_abl_tau_l[i]);
+    }
  
     // -----------------------------------------------------------------------
     // c_window weights: smooth tapering applied to the high-frequency end
@@ -1275,19 +1291,55 @@ void J_abl(
   }
  
   // -------------------------------------------------------------------------
-  // INVALIDATE PER-CALL g_m CACHE
-  //
-  // The g_m cache is keyed by (ell_val, nu_param): ell = 0,1,2,3,4 and
-  // nu varying with alpha/beta across the 13 bias terms. Resetting the
-  // key count makes this call recompute every pair into the kept slot
-  // allocations: no key from an earlier call answers a lookup, and the
-  // table holds one call's pairs at most (GM_ABL_MAX slots).
-  //
-  // Within a single call, the cache hits for the 7 unique (ell, nu)
-  // pairs among the 16 lookups (one per term, two when alpha != beta),
-  // avoiding 9 redundant g_m_vals computations.
+  // Keep g_m across calls. Count the current list first so a list change
+  // cannot exhaust slots retained for terms that are no longer used.
   // -------------------------------------------------------------------------
-  s_abl_gm_count = 0;
+  double current_ell[GM_ABL_MAX];
+  double current_nu[GM_ABL_MAX];
+  int current_count = 0;
+  for (int i_term = 0; i_term < Nterms; i_term++) {
+    const double ell_val = ell[i_term] + 0.5;
+    for (int side = 0; side < 2; side++) {
+      if (1 == side && alpha[i_term] == beta[i_term]) {
+        continue;
+      }
+      const int exponent = 0 == side ? alpha[i_term] : beta[i_term];
+      const double nu_param = 1.5 + config->nu + exponent;
+      int found = 0;
+      for (int j = 0; j < current_count; j++) {
+        if (current_ell[j] == ell_val && current_nu[j] == nu_param) {
+          found = 1;
+          break;
+        }
+      }
+      if (0 == found) {
+        if (GM_ABL_MAX == current_count) {
+          log_fatal("J_abl: too many unique g_m_vals");
+          exit(1);
+        }
+        current_ell[current_count] = ell_val;
+        current_nu[current_count] = nu_param;
+        current_count++;
+      }
+    }
+  }
+  int missing_count = 0;
+  for (int i = 0; i < current_count; i++) {
+    int found = 0;
+    for (int j = 0; j < s_abl_gm_count; j++) {
+      if (current_ell[i] == s_abl_gm_ell[j] &&
+          current_nu[i] == s_abl_gm_nu[j]) {
+        found = 1;
+        break;
+      }
+    }
+    if (0 == found) {
+      missing_count++;
+    }
+  }
+  if (s_abl_gm_count + missing_count > GM_ABL_MAX) {
+    s_abl_gm_count = 0;
+  }
  
   // -------------------------------------------------------------------------
   // FORWARD FFT (shared across all terms)
@@ -1421,6 +1473,44 @@ void J_abl(
         s_abl_eta_m, halfN + 1);
     }
   }
+
+  if ((size_t)Nterms > SIZE_MAX / sizeof(int) / 2) {
+    log_fatal("J_abl: term index workspace exceeds supported range");
+    exit(1);
+  }
+  int *term_index = checked_malloc(sizeof(int) * (size_t)Nterms * 2);
+  int *owner = term_index;
+  int *factor_index = term_index + Nterms;
+  for (int i_term = 0; i_term < Nterms; i_term++) {
+    owner[i_term] = i_term;
+    factor_index[i_term] = -1;
+    for (int previous = 0; previous < i_term; previous++) {
+      if (alpha[previous] == alpha[i_term] &&
+          beta[previous] == beta[i_term] &&
+          ell[previous] == ell[i_term]) {
+        owner[i_term] = owner[previous];
+        break;
+      }
+    }
+    if (owner[i_term] != i_term) {
+      continue;
+    }
+    const double p = -5. - 2.*config->nu -
+      alpha[i_term] - beta[i_term];
+    for (int slot = 0; slot < s_abl_fz_count; slot++) {
+      if (s_abl_fz_p[slot] == p) {
+        factor_index[i_term] = slot;
+        break;
+      }
+    }
+    if (-1 == factor_index[i_term] && s_abl_fz_count < ABL_FACTOR_MAX) {
+      const int slot = s_abl_fz_count++;
+      s_abl_fz_p[slot] = p;
+      s_abl_fz[slot] = checked_malloc(sizeof(double complex) * (N + 1));
+      f_z(p + 1, s_abl_tau_l, s_abl_fz[slot], N + 1);
+      factor_index[i_term] = slot;
+    }
+  }
  
   // -------------------------------------------------------------------------
   // PER-TERM COMPUTATION (parallelized over terms)
@@ -1491,6 +1581,9 @@ void J_abl(
   #pragma omp parallel for
   for (int i_term = 0; i_term < Nterms; i_term++)
   {
+    if (owner[i_term] != i_term) {
+      continue;
+    }
     // --- Derive per-term pointers from contiguous blocks ---
     fftw_complex *pad1_buf = pad_block  + i_term * pad_stride;
     fftw_complex *pad2_buf = pad1_buf + (N + 1);
@@ -1596,13 +1689,18 @@ void J_abl(
 #ifdef _OPENMP
     worker = omp_get_thread_num();
 #endif
-    double complex *fz = factors + (size_t)worker * (N + 1);
-    f_z(p + 1, s_abl_tau_l, fz, N + 1);
+    double complex *fz;
+    if (-1 == factor_index[i_term]) {
+      fz = factors + (size_t)worker * (N + 1);
+      f_z(p + 1, s_abl_tau_l, fz, N + 1);
+    } else {
+      fz = s_abl_fz[factor_index[i_term]];
+    }
  
     for (long i = 0; i <= N; i++)
     {
       out_vary[i] = conv_out[i + N] * conj(fz[i]) *
-        cpow(2., I * s_abl_tau_l[i]);
+        s_abl_phase[i];
     }
 
     // -------------------------------------------------------------------------
@@ -1636,6 +1734,12 @@ void J_abl(
         prefactor * pow(x[i], -p - 2.);
     }
   }
+  for (int i_term = 0; i_term < Nterms; i_term++) {
+    if (owner[i_term] != i_term && Fy[i_term] != Fy[owner[i_term]]) {
+      memcpy(Fy[i_term], Fy[owner[i_term]],
+             sizeof(double) * (size_t)N_original);
+    }
+  }
  
   // ---------------------------------------------------------------------------
   // CLEANUP (only per-call allocations)
@@ -1646,4 +1750,5 @@ void J_abl(
   fftw_free(conv_block);
   fftw_free(vary_block);
   fftw_free(ifft_block);
+  free(term_index);
 }
