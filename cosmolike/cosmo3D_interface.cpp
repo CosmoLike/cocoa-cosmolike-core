@@ -24,21 +24,71 @@ namespace cosmolike_interface
 // whose spacings agree to 1e-9 belong to one uniform segment.
 static constexpr double GRID_SEGMENT_TOLERANCE = 1e-9;
 
-// All three setters read the same axes and a flattened power table.
-// Each span borrows the caller's numbers until the validation returns.
-// Reject a nonfinite value before replacing any part of the installed grid.
-static bool power_grid_is_finite(
-    std::span<const double> log10k,
-    std::span<const double> redshifts,
-    std::span<const double> ln_power
+struct PowerGridScan
+{
+  bool finite;
+  bool changed;
+};
+
+// All three setters borrow a flattened input table. Check every value
+// before the caller may replace the installed table. The reduction only
+// merges flags; each thread reads disjoint input and installed elements.
+static PowerGridScan scan_power_grid(
+    std::span<const double> log10k,    // k in h/Mpc, logarithmic
+    std::span<const double> redshifts, // redshift nodes
+    std::span<const double> ln_power,  // ln P, redshift varying fastest
+    double* const* installed,         // previous table, or NULL
+    const int installed_nk,           // previous wavenumber count
+    const int installed_nz,           // previous redshift count
+    const bool compare_axes           // P_cb checks the total axes itself
   )
 {
   const auto is_finite = [](double value) {
     return std::isfinite(value);
   };
-  return std::all_of(log10k.begin(), log10k.end(), is_finite) &&
-    std::all_of(redshifts.begin(), redshifts.end(), is_finite) &&
-    std::all_of(ln_power.begin(), ln_power.end(), is_finite);
+  if (!std::all_of(log10k.begin(), log10k.end(), is_finite) ||
+      !std::all_of(redshifts.begin(), redshifts.end(), is_finite)) {
+    return {false, false};
+  }
+
+  const int nk = static_cast<int>(log10k.size());
+  const int nz = static_cast<int>(redshifts.size());
+  const bool can_compare = (NULL != installed &&
+                            nk == installed_nk && nz == installed_nz);
+  int invalid = 0;
+  int changed = (can_compare) ? 0 : 1;
+  #pragma omp parallel for schedule(static) reduction(|:invalid,changed)
+  for (int i=0; i<nk; i++) {
+    for (int j=0; j<nz; j++) {
+      const double value = ln_power[static_cast<size_t>(i)*nz+j];
+      if (!std::isfinite(value)) {
+        invalid = 1;
+      }
+      // Each worker can stop comparing after its first mismatch,
+      // but must still reject nonfinite values later in the input.
+      else if (can_compare && 0 == changed && fdiff(installed[i][j], value)) {
+        changed = 1;
+      }
+    }
+  }
+  if (0 != invalid) {
+    return {false, false};
+  }
+  if (compare_axes && can_compare) {
+    for (int i=0; i<nk; i++) {
+      if (fdiff(installed[i][nz], log10k[i])) {
+        changed = 1;
+        break;
+      }
+    }
+    for (int j=0; j<nz; j++) {
+      if (fdiff(installed[nk][j], redshifts[j])) {
+        changed = 1;
+        break;
+      }
+    }
+  }
+  return {true, 0 != changed};
 }
 
 // ---------------------------------------------------------------------------
@@ -466,8 +516,8 @@ void set_growth(
 // log10k axis in column nz and the z axis in row nk.
 //
 // When sizes, values or either axis changed (fdiff scans): reallocates
-// cosmology.lnPL, writes lnPL_nk/lnPL_nz, NaN-scans during the parallel
-// fill, and bumps cosmology.random.
+// cosmology.lnPL, writes lnPL_nk/lnPL_nz, fills the validated table in
+// parallel, and bumps cosmology.random.
 //
 // It also drops the P_cb table of the replaced P_lin (cosmology.lnPL_cb:
 // it lives on lnPL's grid and belongs to that spectrum), which
@@ -508,47 +558,15 @@ void set_linear_power_spectrum(
     exit(1);
   }
 
-  if (!power_grid_is_finite(io_log10k, io_z, io_lnP)) [[unlikely]] {
+  const PowerGridScan scan = scan_power_grid(
+      io_log10k, io_z, io_lnP, cosmology.lnPL,
+      cosmology.lnPL_nk, cosmology.lnPL_nz, true);
+  if (!scan.finite) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
 
-  // Change detection: sizes, then the values (fdiff); the first
-  // difference jumps past the remaining scans.
-  int cache_update = 0;
-  if (cosmology.lnPL_nk != static_cast<int>(io_log10k.size()) ||
-      cosmology.lnPL_nz != static_cast<int>(io_z.size()) ||
-      NULL == cosmology.lnPL) {
-    cache_update = 1;
-  }
-  else {
-    for (int i=0; i<cosmology.lnPL_nk; i++) {
-      for (int j=0; j<cosmology.lnPL_nz; j++) {
-        if (fdiff(cosmology.lnPL[i][j], io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j])) {
-          cache_update = 1;
-          goto jump;
-        }
-      }
-    }
-
-    // then the two axes: log10 k sits in column nz, z in row nk
-    for (int i=0; i<cosmology.lnPL_nk; i++) {
-      if (fdiff(cosmology.lnPL[i][cosmology.lnPL_nz], io_log10k[i])) {
-        cache_update = 1;
-        goto jump;
-      }
-    }
-    for (int j=0; j<cosmology.lnPL_nz; j++) {
-      if (fdiff(cosmology.lnPL[cosmology.lnPL_nk][j], io_z[j])) {
-        cache_update = 1;
-        goto jump;
-      }
-    }
-  }
-
-  jump:
-
-  if (1 == cache_update || 1 == force_cache_update_test)
+  if (scan.changed || 1 == force_cache_update_test)
   {
     cosmology.lnPL_nk = static_cast<int>(io_log10k.size());
     cosmology.lnPL_nz = static_cast<int>(io_z.size());
@@ -589,25 +607,16 @@ void set_linear_power_spectrum(
     cosmology.lnPL = (double**) malloc2d(cosmology.lnPL_nk + 1,
                                         cosmology.lnPL_nz + 1);
 
-    // Copy the two axes and the values in one parallel region. The three
-    // loops write disjoint parts of the table, so nowait lets a thread
-    // move on without a barrier; the min reduction keeps the first NaN
-    // index for the message.
-    int invalid_index = INT_MAX;
-    #pragma omp parallel reduction(min:invalid_index)
+    // The scan rejected nonfinite inputs before any table replacement.
+    // These loops write disjoint axes and values, so no barrier is needed.
+    #pragma omp parallel
     {
       #pragma omp for schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
-        if (std::isnan(io_log10k[i])) {
-          invalid_index = std::min(invalid_index, i);
-        }
         cosmology.lnPL[i][cosmology.lnPL_nz] = io_log10k[i];
       }
       #pragma omp for schedule(static) nowait
       for (int j = 0; j < cosmology.lnPL_nz; j++) {
-        if (std::isnan(io_z[j])) {
-          invalid_index = std::min(invalid_index, j);
-        }
         cosmology.lnPL[cosmology.lnPL_nk][j] = io_z[j];
       }
 
@@ -615,17 +624,10 @@ void set_linear_power_spectrum(
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
         for (int j = 0; j < cosmology.lnPL_nz; j++) {
-          if (std::isnan(io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j])) {
-            invalid_index = std::min(invalid_index, i);
-          }
-          cosmology.lnPL[i][j] = io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j];
+          cosmology.lnPL[i][j] =
+              io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j];
         }
       }
-    }
-
-    if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
-      exit(1);
     }
     // the P_cb table of the replaced spectrum (structs.h: installed as a
     // pair with lnPL, after it)
@@ -650,7 +652,7 @@ void set_linear_power_spectrum(
 // lnPL's.
 //
 // When cosmology.lnPL_cb is not installed or any value changed (fdiff
-// scan): allocates it if needed, fills it (NaN scan) and bumps
+// scan): allocates it if needed, fills it and bumps
 // cosmology.random. Unchanged input leaves the cache key alone.
 //
 // An empty io_lnP removes the table: it frees an installed P_cb table
@@ -696,7 +698,11 @@ void set_linear_power_spectrum_cb(
     critical("{}: invalid power grid dimensions or data length", fname);
     exit(1);
   }
-  if (!power_grid_is_finite(io_log10k, io_z, io_lnP)) [[unlikely]] {
+  const PowerGridScan scan = scan_power_grid(
+      io_log10k, io_z, io_lnP,
+      (NULL != cosmology.lnPL) ? cosmology.lnPL_cb : NULL,
+      cosmology.lnPL_nk, cosmology.lnPL_nz, false);
+  if (!scan.finite) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
@@ -731,46 +737,18 @@ void set_linear_power_spectrum_cb(
     }
   }
 
-  // --- 2. CHANGE DETECTION ---
-  int cache_update = 0;
-  if (NULL == cosmology.lnPL_cb) {
-    cache_update = 1;
-  }
-  else {
-    for (int i=0; i<nk; i++) {
-      for (int j=0; j<nz; j++) {
-        if (fdiff(cosmology.lnPL_cb[i][j], io_lnP[static_cast<size_t>(i)*nz+j])) {
-          cache_update = 1;
-          goto jump;
-        }
-      }
-    }
-  }
-
-  jump:
-
-  // --- 3. FILL ---
-  if (1 == cache_update || 1 == force_cache_update_test) {
+  // --- 2. FILL ---
+  if (scan.changed || 1 == force_cache_update_test) {
     if (NULL == cosmology.lnPL_cb) {
       cosmology.lnPL_cb = (double**) malloc2d(nk, nz);
     }
 
-    // copy with a NaN scan: the min reduction keeps the first bad row
-    int invalid_index = INT_MAX;
-    #pragma omp parallel for collapse(2) schedule(static) \
-        reduction(min:invalid_index)
+    // Every value was checked before the installed table was modified.
+    #pragma omp parallel for collapse(2) schedule(static)
     for (int i=0; i<nk; i++) {
       for (int j=0; j<nz; j++) {
-        if (std::isnan(io_lnP[static_cast<size_t>(i)*nz+j])) {
-          invalid_index = std::min(invalid_index, i);
-        }
         cosmology.lnPL_cb[i][j] = io_lnP[static_cast<size_t>(i)*nz+j];
       }
-    }
-
-    if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
-      exit(1);
     }
     cosmology.random = RandomNumber::get_instance().get();
   }
@@ -782,9 +760,9 @@ void set_linear_power_spectrum_cb(
 // Install ln P_nonlin(log10k, z) from Cobaya.
 //
 // Same machinery as set_linear_power_spectrum, applied to cosmology.lnP /
-// lnP_nk / lnP_nz: fdiff change scans, uniform-grid metadata for
-// direct indexing (consumed by p_nonlin), NaN scan during
-// the parallel fill, and a cosmology.random bump on update.
+// lnP_nk / lnP_nz: a combined finite and fdiff scan, uniform-grid
+// metadata for direct indexing (consumed by p_nonlin), a parallel fill,
+// and a cosmology.random bump on update.
 //
 // Validation: the checks of set_linear_power_spectrum (nonempty axes
 // shorter than INT_MAX, io_lnP size = nk * nz, finite nodes and values),
@@ -816,47 +794,15 @@ void set_non_linear_power_spectrum(
     exit(1);
   }
 
-  if (!power_grid_is_finite(io_log10k, io_z, io_lnP)) [[unlikely]] {
+  const PowerGridScan scan = scan_power_grid(
+      io_log10k, io_z, io_lnP, cosmology.lnP,
+      cosmology.lnP_nk, cosmology.lnP_nz, true);
+  if (!scan.finite) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
   }
 
-  // Change detection, as in set_linear_power_spectrum: sizes, values,
-  // then the two axes.
-  int cache_update = 0;
-  if (cosmology.lnP_nk != static_cast<int>(io_log10k.size()) ||
-      cosmology.lnP_nz != static_cast<int>(io_z.size()) ||
-      NULL == cosmology.lnP) {
-    cache_update = 1;
-  }
-  else
-  {
-    for (int i=0; i<cosmology.lnP_nk; i++) {
-      for (int j=0; j<cosmology.lnP_nz; j++) {
-        if (fdiff(cosmology.lnP[i][j], io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j])) {
-          cache_update = 1;
-          goto jump;
-        }
-      }
-    }
-
-    for (int i=0; i<cosmology.lnP_nk; i++) {
-      if (fdiff(cosmology.lnP[i][cosmology.lnP_nz], io_log10k[i])) {
-        cache_update = 1;
-        goto jump;
-      }
-    }
-    for (int j=0; j<cosmology.lnP_nz; j++) {
-      if (fdiff(cosmology.lnP[cosmology.lnP_nk][j], io_z[j])) {
-        cache_update = 1;
-        goto jump;
-      }
-    }
-  }
-
-  jump:
-
-  if (1 == cache_update || 1 == force_cache_update_test)
+  if (scan.changed || 1 == force_cache_update_test)
   {
     cosmology.lnP_nk = static_cast<int>(io_log10k.size());
     cosmology.lnP_nz = static_cast<int>(io_z.size());
@@ -896,40 +842,26 @@ void set_non_linear_power_spectrum(
     }
     cosmology.lnP = (double**) malloc2d(cosmology.lnP_nk+1,cosmology.lnP_nz+1);
 
-    // Copy the axes and the values in one parallel region (the layout and
-    // the nowait reasoning of set_linear_power_spectrum).
-    int invalid_index = INT_MAX;
-    #pragma omp parallel reduction(min:invalid_index)
+    // The scan rejected nonfinite inputs before any table replacement.
+    // These loops write disjoint axes and values without a barrier.
+    #pragma omp parallel
     {
       #pragma omp for schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
-        if (std::isnan(io_log10k[i])) {
-          invalid_index = std::min(invalid_index, i);
-        }
         cosmology.lnP[i][cosmology.lnP_nz] = io_log10k[i];
       }
       #pragma omp for schedule(static) nowait
       for (int j = 0; j < cosmology.lnP_nz; j++) {
-        if (std::isnan(io_z[j])) {
-          invalid_index = std::min(invalid_index, j);
-        }
         cosmology.lnP[cosmology.lnP_nk][j] = io_z[j];
       }
 
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
         for (int j = 0; j < cosmology.lnP_nz; j++) {
-          if (std::isnan(io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j])) {
-            invalid_index = std::min(invalid_index, i);
-          }
-          cosmology.lnP[i][j] = io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j];
+          cosmology.lnP[i][j] =
+              io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j];
         }
       }
-    }
-
-    if (invalid_index != INT_MAX) {
-      critical("{}: {} at row {}", fname, interpolation_nonfinite, invalid_index);
-      exit(1);
     }
     cosmology.random = RandomNumber::get_instance().get();
   }
