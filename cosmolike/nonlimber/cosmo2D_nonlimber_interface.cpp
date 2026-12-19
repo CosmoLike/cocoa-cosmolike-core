@@ -109,6 +109,11 @@ void apply_nonlimber_accuracy_boost(const double accuracy_boost)
   }
   nl_accuracy_boost = accuracy_boost;
   set_nl_nchi();
+  // Above one, this boost also tightens the early-exit tolerances in
+  // nonlimber/cosmo2D_nonlimber.c. The final Ntable.random update invalidates
+  // the real-space spectra computed with the previous tolerances.
+  Ntable.accuracy_boost = accuracy_boost;
+  debug("{}: NL_Nchi = {}", "init_accuracy_boost", Ntable.NL_Nchi);
 }
 
 void reset_nonlimber_accuracy_baseline()

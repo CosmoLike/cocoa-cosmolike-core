@@ -316,15 +316,6 @@ class PointMass
 // ---------------------------------------------------------------------------
 
 
-// Integer multiplier of the intervals of the lensing-efficiency scale-factor
-// grid (Ntable.N_a), on top of the accuracy boost; 1 to 16, reset default 1.
-void init_lensing_efficiency_refinement(
-    const int refinement
-  );
-
-// Lensing-efficiency grid size, for tests. No side effects.
-int get_lensing_efficiency_nodes();
-
 // accuracy_boost scales the shared table sizes. integration_accuracy
 // picks a Gauss-Legendre order (nodes per panel) from each probe's
 // fixed ladder; only its absolute value is read (the emulator passes

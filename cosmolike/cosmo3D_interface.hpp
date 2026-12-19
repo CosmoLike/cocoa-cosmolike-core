@@ -50,4 +50,8 @@ void set_non_linear_power_spectrum(
     arma::Col<double> io_lnP
   );
 
+// Rescale the Gaussian variance and inverse-variance grids.
+void apply_cosmo3D_accuracy_boost(const double accuracy_boost);
+void reset_cosmo3D_accuracy_baseline();
+
 } // namespace cosmolike_interface

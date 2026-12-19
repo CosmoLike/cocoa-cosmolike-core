@@ -3,6 +3,8 @@
 
 #include "cosmolike/structs.h"
 
+#include <cmath>
+#include <utility>
 
 using namespace std::literals;
 using spdlog::debug;
@@ -187,6 +189,72 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
   like.adopt_limber[LIMBER_GG] = adopt_limber_gg;
   debug("{}: {}", fname, errends);
   return;
+}
+
+static struct {
+  int ell_dense;
+  int ell_coarse;
+  int dcdlnk_dense;
+  int dcdlnk_coarse;
+} angular_base = {};
+
+// Check the probe factors before writing the angular grids or orders.
+void apply_cosmo2D_accuracy_boost(
+    const double accuracy_boost,
+    const int integration_accuracy,
+    const double integration_accuracy_ss,
+    const double integration_accuracy_gs,
+    const double integration_accuracy_gg
+  )
+{
+  static constexpr std::string_view fname = "init_accuracy_boost"sv;
+  // Each probe factor paired with its yaml name, so one loop can check
+  // each one and name the bad one in the error message.
+  const std::pair<std::string_view, double> probe_factors[] = {
+    {"integration_accuracy_ss"sv, integration_accuracy_ss},
+    {"integration_accuracy_gs"sv, integration_accuracy_gs},
+    {"integration_accuracy_gg"sv, integration_accuracy_gg},
+  };
+  for (const auto& [name, factor] : probe_factors) {
+    if (!std::isfinite(factor) || factor <= 0.0) {
+      critical("{}: {} = {} must be finite and positive", fname, name, factor);
+      exit(1);
+    }
+  }
+
+  if (0 == angular_base.ell_dense) {
+    angular_base.ell_dense = Ntable.N_ell[NODES_DENSE];
+  }
+  Ntable.N_ell[NODES_DENSE] =
+      static_cast<int>(std::ceil(angular_base.ell_dense*accuracy_boost));
+
+  if (0 == angular_base.dcdlnk_dense) {
+    angular_base.dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
+  }
+  Ntable.dCX_dlnk_nlnk[NODES_DENSE] =
+      static_cast<int>(std::ceil(angular_base.dcdlnk_dense*accuracy_boost));
+
+  if (0 == angular_base.ell_coarse) {
+    angular_base.ell_coarse = Ntable.N_ell[NODES_COARSE];
+  }
+  Ntable.N_ell[NODES_COARSE] =
+      static_cast<int>(std::ceil(angular_base.ell_coarse*accuracy_boost));
+
+  if (0 == angular_base.dcdlnk_coarse) {
+    angular_base.dcdlnk_coarse = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
+  }
+  Ntable.dCX_dlnk_nlnk[NODES_COARSE] =
+      static_cast<int>(std::ceil(angular_base.dcdlnk_coarse*accuracy_boost));
+
+  Ntable.high_def_integration = int(integration_accuracy);
+  Ntable.integration_accuracy_ss = integration_accuracy_ss;
+  Ntable.integration_accuracy_gs = integration_accuracy_gs;
+  Ntable.integration_accuracy_gg = integration_accuracy_gg;
+}
+
+void reset_cosmo2D_accuracy_baseline()
+{
+  angular_base = {};
 }
 
 } // namespace cosmolike_interface

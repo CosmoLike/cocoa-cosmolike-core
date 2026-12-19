@@ -204,241 +204,29 @@ void initial_setup()
   return;
 }
 
-// ---------------------------------------------------------------------------
-// The baselines init_accuracy_boost multiplies by the boost:
-//   - boost_base: the unboosted table sizes, one named field per Ntable
-//     field (0 = not captured yet);
-//   - fpt_boost_base: the unboosted C-FAST-PT internal grid fraction
-//     (Ntable.FPT_internal_accuracy_boost).
-//
-// The first boost call after initial_setup captures them, and later
-// calls in the same setup reuse them, so calling the boost twice never
-// boosts an already boosted size.
-//
-// They last one setup, not the whole process: reset_boost_baselines,
-// called from initial_setup, clears them together with the non-Limber
-// radial-grid baseline (reset_nonlimber_accuracy_baseline,
-// nonlimber/cosmo2D_nonlimber_interface.cpp).
-//
-// A second likelihood built in the same process then scales its own
-// values, including a value a dedicated setter such as
-// init_fpt_internal_boost wrote before the boost call. Baselines kept
-// for the whole process would silently hand it the first build's values.
-struct BoostBaselines {
-  int n_a = 0;               // Ntable.N_a
-  int ell_dense = 0;         // Ntable.N_ell[NODES_DENSE]
-  int dcdlnk_dense = 0;      // Ntable.dCX_dlnk_nlnk[NODES_DENSE]
-  int nz_fine_factor = 0;    // Ntable.nz_fine_sampling_factor
-  int ell_coarse = 0;        // Ntable.N_ell[NODES_COARSE]
-  int dcdlnk_coarse = 0;     // Ntable.dCX_dlnk_nlnk[NODES_COARSE]
-  int halo_mass_coarse = 0;  // Ntable.N_M[NODES_COARSE]
-  int halo_uks_lnc = 0;      // Ntable.halo_uks_n[UKS_N_LNC]
-  int halo_uks_lnz = 0;      // Ntable.halo_uks_n[UKS_N_LNZ]
-  int halo_nfw = 0;          // Ntable.halo_nfw_n
-  int halo_na_lens = 0;      // Ntable.halo_na_lens
-  int halo_ia_na = 0;        // Ntable.halo_ia_na
-  int sigma_gauss_nr = 0;    // Ntable.sigma_gauss_nr
-  int sigma_gauss_na = 0;    // Ntable.sigma_gauss_na
-  int sigma_gauss_ninv = 0;  // Ntable.sigma_gauss_ninv
-};
-static BoostBaselines boost_base;
-static double fpt_boost_base = 0.0;
-// the last accuracy boost, which N_a reads together with
-// Ntable.N_a_refinement (set_n_a below)
-static double n_a_accuracy_boost = 1.0;
+static struct {
+  int mass_coarse;
+  int uks_lnc;
+  int uks_lnz;
+  int nfw;
+  int na_lens;
+  int ia_na;
+} halo_base = {};
 
-// Clear boost_base, fpt_boost_base, the non-Limber radial-grid baseline
-// and the last boost (called from initial_setup).
 static void reset_boost_baselines(void)
 {
-  boost_base = {};
-  fpt_boost_base = 0.0;
+  reset_cosmo2D_accuracy_baseline();
+  reset_redshift_spline_accuracy_baseline();
   reset_nonlimber_accuracy_baseline();
-  n_a_accuracy_boost = 1.0;
+  reset_cosmo3D_accuracy_baseline();
+  reset_pt_cfastpt_accuracy_baseline();
+  halo_base = {};
 }
 
-// ---------------------------------------------------------------------------
-// The size of the scale-factor grid of the lensing-efficiency tables,
-// Ntable.N_a, from its unboosted value boost_base.n_a, the last accuracy
-// boost and Ntable.N_a_refinement. init_accuracy_boost and
-// init_lensing_efficiency_refinement both call it, so the same rule holds
-// whichever of the two runs last.
-//
-// The grid is endpoint-inclusive, so N_a - 1 counts its intervals. The
-// boost multiplies them by m, a power of two up to 16; the refinement r
-// multiplies them once more. Both keep the nodes of every coarser grid,
-// and r = 1 gives the sizes of the accuracy boost alone.
-//
-// A boost at or below 1 keeps ceil(baseline * boost) nodes, and so
-// ceil(baseline * boost) - 1 intervals, before r multiplies them.
-// ---------------------------------------------------------------------------
-static void set_n_a(void)
-{
-  if (n_a_accuracy_boost > 1.0) {
-    const int m = static_cast<int>(
-      fmin(pow(2.0, ceil(log2(n_a_accuracy_boost))), 16.0));
-    Ntable.N_a = (boost_base.n_a - 1)*m*Ntable.N_a_refinement + 1;
-  }
-  else {
-    const int n = static_cast<int>(ceil(boost_base.n_a*n_a_accuracy_boost));
-    Ntable.N_a = (n - 1)*Ntable.N_a_refinement + 1;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Refine the scale-factor grid of the lensing-efficiency tables on top of
-// the accuracy boost: N_a - 1 = (baseline - 1) * m * refinement, with m
-// the boost rounded up to a power of two (the rule at set_n_a; 256
-// nodes = the baseline). The yaml key lensing_efficiency_refinement.
-//
-// Why a separate knob: g_tomo and its relatives (redshift_spline.c)
-// tabulate the lensing efficiencies on this grid and are read by linear
-// interpolation. A test of that grid alone keeps every other table at
-// accuracyboost 1. The same N_a also sizes the halo-model tables of
-// scale factor (halo_model/halo.c, the sigma^2 field of cosmo3D.c).
-//
-// Cache invalidation:
-// bumps Ntable.random.
-//
-// Validation: 1 <= refinement <= 16, else critical() + exit(1).
-//
-// Parameters:
-//   refinement - integer multiplier of the N_a - 1 intervals
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
-void init_lensing_efficiency_refinement(const int refinement)
-{
-  static constexpr std::string_view fname =
-      "init_lensing_efficiency_refinement"sv;
-  debug("{}: {}", fname, errbegins);
-  if (refinement < 1 || refinement > 16) {
-    critical("{}: refinement = {} must be an integer in [1, 16]",
-             fname, refinement);
-    exit(1);
-  }
-  // capture the unboosted size, as init_accuracy_boost does, when this
-  // setter runs first in the setup
-  if (0 == boost_base.n_a) {
-    boost_base.n_a = Ntable.N_a;
-  }
-  Ntable.N_a_refinement = refinement;
-  set_n_a();
-  debug("{}: N_a = {}", fname, Ntable.N_a);
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
-  debug("{}: {}", fname, errends);
-  return;
-}
-
-// Number of lensing-efficiency grid nodes, for tests. No state changes.
-int get_lensing_efficiency_nodes()
-{
-  return Ntable.N_a;
-}
-
-// ---------------------------------------------------------------------------
-// Scale every Cosmolike sampling knob with one accuracy boost (the
-// catch-all: a single call shifts them all).
-//
-// The first call after initial_setup snapshots the incoming values of
-// the knobs below in the file-scope baselines boost_base and
-// fpt_boost_base. initial_setup clears them, so every setup captures its
-// own.
-//
-// Later calls in the same setup rescale from those baselines, so
-// repeated calls do not compound:
-//
-//   Ntable.N_a                     -> (baseline - 1) * m + 1, m =
-//                                     2^ceil(log2(boost)) <= 16 (nested,
-//                                     see below); ceil(baseline * boost)
-//                                     at boost <= 1; then times the
-//                                     lensing-efficiency refinement
-//                                     (the rule at set_n_a)
-//
-//   Ntable.N_ell[NODES_DENSE]           -> ceil(baseline * boost)
-//   Ntable.N_ell[NODES_COARSE]          -> ceil(baseline * boost)
-//   Ntable.dCX_dlnk_nlnk[NODES_DENSE]   -> ceil(baseline * boost)
-//   Ntable.dCX_dlnk_nlnk[NODES_COARSE]  -> ceil(baseline * boost)
-//
-//   Ntable.N_M[NODES_COARSE]       -> ceil(baseline * boost)
-//   Ntable.halo_uks_n[UKS_N_LNC]   -> ceil(baseline * boost) (u_KS, not
-//   Ntable.halo_uks_n[UKS_N_LNZ]   -> ceil(baseline * boost)  compiled)
-//   Ntable.halo_nfw_n              -> ceil(baseline * boost)
-//   Ntable.halo_na_lens            -> ceil(baseline * boost)
-//   Ntable.halo_ia_na              -> ceil(baseline * boost)
-//
-//   Ntable.sigma_gauss_nr          -> (baseline - 1) * m + 1 (nested,
-//   Ntable.sigma_gauss_na             like N_a; interpolation grids of
-//   Ntable.sigma_gauss_ninv           the Gaussian variance tables)
-//
-//   Ntable.NL_Nchi                 -> nested interval doubling of the
-//                                     combined boost * NL_Nchi_boost
-//                                     (apply_nonlimber_accuracy_boost,
-//                                     nonlimber/cosmo2D_nonlimber_interface.cpp)
-//
-//   Ntable.nz_fine_sampling_factor -> ceil(baseline * boost)
-//   Ntable.FPT_internal_accuracy_boost -> baseline * boost (double)
-//
-// The internal coarse grids scale together with their dense tables,
-// so the coarse/dense ratios are boost-invariant, and a knob whose
-// baseline is 0 (disabled) stays 0 under any boost.
-//
-// Dedicated setters remain for individual overrides:
-//   - init_ntable_ell_internal and init_ntable_dcx_dlnk_nlnk_internal
-//     (cosmo2D_interface.cpp);
-//   - init_fpt_internal_boost (pt_cfastpt_interface.cpp).
-// Called before the setup's first boost call, they define the baseline;
-// called after it, they overwrite the boosted value.
-//
-// Also writes:
-//   - Ntable.FPTboost = int(boost - 1) for boost > 1, else 0; it
-//     enlarges the FAST-PT grids in pt_cfastpt.c;
-//   - Ntable.high_def_integration = integration_accuracy, which selects
-//     larger fixed-order quadrature tables downstream;
-//   - Ntable.accuracy_boost = boost; above 1 it divides the non-Limber
-//     early-exit tolerances by 1 + 2 (boost - 1)
-//     (nonlimber/cosmo2D_nonlimber.c; see init_nonlimber_tolerance).
-//
-// Per-probe quadrature factors. integration_accuracy picks one
-// Gauss-Legendre order (number of nodes per panel) from each probe's
-// ladder. The three integration_accuracy_* factors of this function
-// (ss, gs, gg) then multiply that order for one probe only.
-//
-// A convergence study can then refine, say, galaxy clustering without
-// paying for finer shear integrals. The order used is ceil(order *
-// factor), and never fewer than one node. Example: an order of 200
-// nodes with factor 1.5 becomes 300 nodes.
-//
-// The factors are copied to Ntable.integration_accuracy_*; the default 1
-// leaves every rule unchanged. They do not touch the shared tables
-// above (N_a, the halo and FFTLog grids), which follow accuracy_boost.
-//
-// The CMB and cluster probes have their own factors and setters
-// (init_accuracy_boost_cmb in cmb_data_vector/generic_interface_cmb.cpp,
-// init_accuracy_boost_cluster in
-// cluster_data_vector/generic_interface_cluster.cpp).
-//
-// Cache invalidation:
-// bumps Ntable.random so all tables keyed on it rebuild.
-//
-// Validation: accuracy_boost and every probe factor finite and > 0;
-// integration_accuracy in [-126, 126]; else critical() + exit(1).
-//
-// Parameters:
-//   accuracy_boost       - multiplier on the baseline table sizes (ceil)
-//   integration_accuracy - quadrature level, written to
-//                          Ntable.high_def_integration; the integrals
-//                          read its absolute value
-//   integration_accuracy_ss - factor for cosmic shear (shear x shear)
-//   integration_accuracy_gs - galaxy-galaxy lensing (lens x shear)
-//   integration_accuracy_gg - galaxy clustering (lens x lens), the
-//                             cross-bin pair rule and the chi step of
-//                             the white-noise correction included
-//
-// Returns:
-//   void
-// ---------------------------------------------------------------------------
+// The project calls this entry point once for all domains. Validate the
+// shared controls and optical factors before changing any table size.
+// Each interface scales the first values it saw in this setup. One
+// change of Ntable.random invalidates all tables after the last update.
 void init_accuracy_boost(
     const double accuracy_boost,
     const int integration_accuracy,
@@ -467,161 +255,49 @@ void init_accuracy_boost(
     exit(1);
   }
 
-  // Each probe factor paired with its yaml name, so one loop can check
-  // each one and name the bad one in the error message.
-  const std::pair<std::string_view, double> probe_factors[] = {
-    {"integration_accuracy_ss"sv, integration_accuracy_ss},
-    {"integration_accuracy_gs"sv, integration_accuracy_gs},
-    {"integration_accuracy_gg"sv, integration_accuracy_gg},
-  };
-  for (const auto& [name, factor] : probe_factors) {
-    if (!std::isfinite(factor) || factor <= 0.0) {
-      critical("{}: {} = {} must be finite and positive", fname, name, factor);
-      exit(1);
-    }
-  }
-
-  // N_a: the a grid of the lensing-efficiency tables (g_tomo and its
-  // relatives in redshift_spline.c, read by linear interpolation) and of
-  // the halo-model tables.
-  //
-  // Above boost 1 it refines dyadically with nested nodes,
-  // N_a - 1 = (baseline - 1)*m, so every coarser grid's nodes are a
-  // subset of every finer grid's and a higher boost tightens the same
-  // interpolation (the scheme of the P(k) z nodes in the likelihoods).
-  //
-  // ceil(baseline*boost) would move the nodes at every boost, so two
-  // boosts would compare different node placements, not only different
-  // resolutions, and chi2 could jump between boosts with no trend.
-  //
-  // Boost <= 1 (the emulator path asks for 0.35) keeps ceil(baseline*boost).
-  // set_n_a applies the rule, with the lensing-efficiency refinement on top.
-  if (0 == boost_base.n_a) {
-    boost_base.n_a = Ntable.N_a;
-  }
-  n_a_accuracy_boost = accuracy_boost;
-  set_n_a();
-
-  if (0 == boost_base.ell_dense) {
-    boost_base.ell_dense = Ntable.N_ell[NODES_DENSE];
-  }
-  Ntable.N_ell[NODES_DENSE] =
-      static_cast<int>(ceil(boost_base.ell_dense*accuracy_boost));
-
-  if (0 == boost_base.dcdlnk_dense) {
-    boost_base.dcdlnk_dense = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-  }
-  Ntable.dCX_dlnk_nlnk[NODES_DENSE] =
-      static_cast<int>(ceil(boost_base.dcdlnk_dense*accuracy_boost));
-
+  apply_cosmo2D_accuracy_boost(accuracy_boost, integration_accuracy,
+      integration_accuracy_ss, integration_accuracy_gs, integration_accuracy_gg);
+  apply_redshift_spline_accuracy_boost(accuracy_boost);
   apply_nonlimber_accuracy_boost(accuracy_boost);
-  // Above one, this boost also tightens the early-exit tolerances in
-  // nonlimber/cosmo2D_nonlimber.c. The final Ntable.random update invalidates
-  // the real-space spectra computed with the previous tolerances.
-  Ntable.accuracy_boost = accuracy_boost;
-  debug("{}: NL_Nchi = {}", fname, Ntable.NL_Nchi);
+  apply_cosmo3D_accuracy_boost(accuracy_boost);
+  apply_pt_cfastpt_accuracy_boost(accuracy_boost);
 
-  if (0 == boost_base.nz_fine_factor) {
-    boost_base.nz_fine_factor = Ntable.nz_fine_sampling_factor;
-  }
-  Ntable.nz_fine_sampling_factor =
-      static_cast<int>(ceil(boost_base.nz_fine_factor*accuracy_boost));
-
-  if (0 == boost_base.ell_coarse) {
-    boost_base.ell_coarse = Ntable.N_ell[NODES_COARSE];
-  }
-  Ntable.N_ell[NODES_COARSE] =
-      static_cast<int>(ceil(boost_base.ell_coarse*accuracy_boost));
-
-  if (0 == boost_base.dcdlnk_coarse) {
-    boost_base.dcdlnk_coarse = Ntable.dCX_dlnk_nlnk[NODES_COARSE];
-  }
-  Ntable.dCX_dlnk_nlnk[NODES_COARSE] =
-      static_cast<int>(ceil(boost_base.dcdlnk_coarse*accuracy_boost));
-
-  if (0 == boost_base.halo_mass_coarse) {
-    boost_base.halo_mass_coarse = Ntable.N_M[NODES_COARSE];
+  if (0 == halo_base.mass_coarse) {
+    halo_base.mass_coarse = Ntable.N_M[NODES_COARSE];
   }
   Ntable.N_M[NODES_COARSE] =
-      static_cast<int>(ceil(boost_base.halo_mass_coarse*accuracy_boost));
+      static_cast<int>(std::ceil(halo_base.mass_coarse*accuracy_boost));
 
-  if (0 == boost_base.halo_uks_lnc) {
-    boost_base.halo_uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];
+  if (0 == halo_base.uks_lnc) {
+    halo_base.uks_lnc = Ntable.halo_uks_n[UKS_N_LNC];
   }
   Ntable.halo_uks_n[UKS_N_LNC] =
-      static_cast<int>(ceil(boost_base.halo_uks_lnc*accuracy_boost));
+      static_cast<int>(std::ceil(halo_base.uks_lnc*accuracy_boost));
 
-  if (0 == boost_base.halo_uks_lnz) {
-    boost_base.halo_uks_lnz = Ntable.halo_uks_n[UKS_N_LNZ];
+  if (0 == halo_base.uks_lnz) {
+    halo_base.uks_lnz = Ntable.halo_uks_n[UKS_N_LNZ];
   }
   Ntable.halo_uks_n[UKS_N_LNZ] =
-      static_cast<int>(ceil(boost_base.halo_uks_lnz*accuracy_boost));
+      static_cast<int>(std::ceil(halo_base.uks_lnz*accuracy_boost));
 
-  if (0 == boost_base.halo_nfw) {
-    boost_base.halo_nfw = Ntable.halo_nfw_n;
+  if (0 == halo_base.nfw) {
+    halo_base.nfw = Ntable.halo_nfw_n;
   }
   Ntable.halo_nfw_n =
-      static_cast<int>(ceil(boost_base.halo_nfw*accuracy_boost));
+      static_cast<int>(std::ceil(halo_base.nfw*accuracy_boost));
 
-  if (0 == boost_base.halo_na_lens) {
-    boost_base.halo_na_lens = Ntable.halo_na_lens;
+  if (0 == halo_base.na_lens) {
+    halo_base.na_lens = Ntable.halo_na_lens;
   }
   Ntable.halo_na_lens =
-      static_cast<int>(ceil(boost_base.halo_na_lens*accuracy_boost));
+      static_cast<int>(std::ceil(halo_base.na_lens*accuracy_boost));
 
-  if (0 == boost_base.halo_ia_na) {
-    boost_base.halo_ia_na = Ntable.halo_ia_na;
+  if (0 == halo_base.ia_na) {
+    halo_base.ia_na = Ntable.halo_ia_na;
   }
   Ntable.halo_ia_na =
-      static_cast<int>(ceil(boost_base.halo_ia_na*accuracy_boost));
+      static_cast<int>(std::ceil(halo_base.ia_na*accuracy_boost));
 
-  // The Gaussian variance tables of cosmo3D.c are interpolation grids
-  // with fixed endpoints (the lnR window, [a_min, 1], and each row's
-  // ln sigma_G^2 span), so they refine with the N_a nested-doubling
-  // scheme: node counts (baseline - 1)*m + 1 keep every coarser grid's
-  // nodes a subset of every finer grid's, and a boost comparison sees
-  // only added resolution, never re-placed nodes.
-  if (0 == boost_base.sigma_gauss_nr) {
-    boost_base.sigma_gauss_nr = Ntable.sigma_gauss_nr;
-  }
-  if (0 == boost_base.sigma_gauss_na) {
-    boost_base.sigma_gauss_na = Ntable.sigma_gauss_na;
-  }
-  if (0 == boost_base.sigma_gauss_ninv) {
-    boost_base.sigma_gauss_ninv = Ntable.sigma_gauss_ninv;
-  }
-  if (accuracy_boost > 1.0) {
-    const int m = static_cast<int>(
-      fmin(pow(2.0, ceil(log2(accuracy_boost))), 16.0));
-    Ntable.sigma_gauss_nr = (boost_base.sigma_gauss_nr - 1)*m + 1;
-    Ntable.sigma_gauss_na = (boost_base.sigma_gauss_na - 1)*m + 1;
-    Ntable.sigma_gauss_ninv = (boost_base.sigma_gauss_ninv - 1)*m + 1;
-  }
-  else {
-    Ntable.sigma_gauss_nr =
-        static_cast<int>(ceil(boost_base.sigma_gauss_nr*accuracy_boost));
-    Ntable.sigma_gauss_na =
-        static_cast<int>(ceil(boost_base.sigma_gauss_na*accuracy_boost));
-    Ntable.sigma_gauss_ninv =
-        static_cast<int>(ceil(boost_base.sigma_gauss_ninv*accuracy_boost));
-  }
-
-  if (0 == fpt_boost_base) {
-    fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
-  }
-  Ntable.FPT_internal_accuracy_boost = fpt_boost_base*accuracy_boost;
-
-  if (accuracy_boost>1) {
-    Ntable.FPTboost = static_cast<int>(accuracy_boost-1.0);
-  }
-  else {
-    Ntable.FPTboost = 0;
-  }
-
-  Ntable.high_def_integration = int(integration_accuracy);
-  Ntable.integration_accuracy_ss = integration_accuracy_ss;
-  Ntable.integration_accuracy_gs = integration_accuracy_gs;
-  Ntable.integration_accuracy_gg = integration_accuracy_gg;
   Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);
   return;

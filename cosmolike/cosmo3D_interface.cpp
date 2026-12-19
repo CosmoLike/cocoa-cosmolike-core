@@ -869,4 +869,50 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   debug("{}: {}", fname, errends);
 }
 
+static struct {
+  int nr;
+  int na;
+  int ninv;
+} gaussian_base = {};
+
+// Rescale the Gaussian variance and inverse-variance grids.
+void apply_cosmo3D_accuracy_boost(const double accuracy_boost)
+{
+  // The Gaussian variance tables of cosmo3D.c are interpolation grids
+  // with fixed endpoints (the lnR window, [a_min, 1], and each row's
+  // ln sigma_G^2 span), so they refine with the N_a nested-doubling
+  // scheme: node counts (baseline - 1)*m + 1 keep every coarser grid's
+  // nodes a subset of every finer grid's, and a boost comparison sees
+  // only added resolution, never re-placed nodes.
+  if (0 == gaussian_base.nr) {
+    gaussian_base.nr = Ntable.sigma_gauss_nr;
+  }
+  if (0 == gaussian_base.na) {
+    gaussian_base.na = Ntable.sigma_gauss_na;
+  }
+  if (0 == gaussian_base.ninv) {
+    gaussian_base.ninv = Ntable.sigma_gauss_ninv;
+  }
+  if (accuracy_boost > 1.0) {
+    const int m = static_cast<int>(
+      std::fmin(std::pow(2.0, std::ceil(std::log2(accuracy_boost))), 16.0));
+    Ntable.sigma_gauss_nr = (gaussian_base.nr - 1)*m + 1;
+    Ntable.sigma_gauss_na = (gaussian_base.na - 1)*m + 1;
+    Ntable.sigma_gauss_ninv = (gaussian_base.ninv - 1)*m + 1;
+  }
+  else {
+    Ntable.sigma_gauss_nr =
+        static_cast<int>(std::ceil(gaussian_base.nr*accuracy_boost));
+    Ntable.sigma_gauss_na =
+        static_cast<int>(std::ceil(gaussian_base.na*accuracy_boost));
+    Ntable.sigma_gauss_ninv =
+        static_cast<int>(std::ceil(gaussian_base.ninv*accuracy_boost));
+  }
+}
+
+void reset_cosmo3D_accuracy_baseline()
+{
+  gaussian_base = {};
+}
+
 } // namespace cosmolike_interface

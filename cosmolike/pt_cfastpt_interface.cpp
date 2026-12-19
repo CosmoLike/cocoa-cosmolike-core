@@ -361,4 +361,29 @@ void set_bias_PS(
   set_FPT_bias_from_python();
 }
 
+// Capture the internal fraction once, after any project-specific setter.
+// A later explicit setter replaces the current fraction, as before.
+static double fpt_boost_base = 0.0;
+
+// Set the FAST-PT internal fraction and output grid boost.
+void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
+{
+  if (0 == fpt_boost_base) {
+    fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
+  }
+  Ntable.FPT_internal_accuracy_boost = fpt_boost_base*accuracy_boost;
+
+  if (accuracy_boost > 1.0) {
+    Ntable.FPTboost = static_cast<int>(accuracy_boost-1.0);
+  }
+  else {
+    Ntable.FPTboost = 0;
+  }
+}
+
+void reset_pt_cfastpt_accuracy_baseline()
+{
+  fpt_boost_base = 0.0;
+}
+
 } // namespace cosmolike_interface

@@ -1096,4 +1096,114 @@ void set_nuisance_clustering_photoz_stretch(vector photoz_stretch_l)
   debug("{}: Ends", "set_nuisance_clustering_photoz_stretch");
 }
 
+// The first call in a setup captures each grid size before scaling it.
+// The local lensing refinement and the global boost can arrive in either order.
+static int n_a_base = 0;
+static int nz_fine_base = 0;
+static double n_a_accuracy_boost = 1.0;
+
+// ---------------------------------------------------------------------------
+// The size of the scale-factor grid of the lensing-efficiency tables,
+// Ntable.N_a, from its unboosted value n_a_base, the last accuracy
+// boost and Ntable.N_a_refinement. init_accuracy_boost and
+// init_lensing_efficiency_refinement both call it, so the same rule holds
+// whichever of the two runs last.
+//
+// The grid is endpoint-inclusive, so N_a - 1 counts its intervals. The
+// boost multiplies them by m, a power of two up to 16; the refinement r
+// multiplies them once more. Both keep the nodes of every coarser grid,
+// and r = 1 gives the sizes of the accuracy boost alone.
+//
+// A boost at or below 1 keeps std::ceil(baseline * boost) nodes, and so
+// std::ceil(baseline * boost) - 1 intervals, before r multiplies them.
+// ---------------------------------------------------------------------------
+static void set_n_a(void)
+{
+  if (n_a_accuracy_boost > 1.0) {
+    const int m = static_cast<int>(
+      std::fmin(std::pow(2.0, std::ceil(std::log2(n_a_accuracy_boost))), 16.0));
+    Ntable.N_a = (n_a_base - 1)*m*Ntable.N_a_refinement + 1;
+  }
+  else {
+    const int n = static_cast<int>(std::ceil(n_a_base*n_a_accuracy_boost));
+    Ntable.N_a = (n - 1)*Ntable.N_a_refinement + 1;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Refine the scale-factor grid of the lensing-efficiency tables on top of
+// the accuracy boost: N_a - 1 = (baseline - 1) * m * refinement, with m
+// the boost rounded up to a power of two (the rule at set_n_a; 256
+// nodes = the baseline). The yaml key lensing_efficiency_refinement.
+//
+// Why a separate knob: g_tomo and its relatives (redshift_spline.c)
+// tabulate the lensing efficiencies on this grid and are read by linear
+// interpolation. A test of that grid alone keeps every other table at
+// accuracyboost 1. The same N_a also sizes the halo-model tables of
+// scale factor (halo_model/halo.c, the sigma^2 field of cosmo3D.c).
+//
+// Cache invalidation:
+// bumps Ntable.random.
+//
+// Validation: 1 <= refinement <= 16, else critical() + exit(1).
+//
+// Parameters:
+//   refinement - integer multiplier of the N_a - 1 intervals
+//
+// Returns:
+//   void
+// ---------------------------------------------------------------------------
+void init_lensing_efficiency_refinement(const int refinement)
+{
+  static constexpr std::string_view fname =
+      "init_lensing_efficiency_refinement"sv;
+  debug("{}: {}", fname, errbegins);
+  if (refinement < 1 || refinement > 16) {
+    critical("{}: refinement = {} must be an integer in [1, 16]",
+             fname, refinement);
+    exit(1);
+  }
+  // capture the unboosted size, as init_accuracy_boost does, when this
+  // setter runs first in the setup
+  if (0 == n_a_base) {
+    n_a_base = Ntable.N_a;
+  }
+  Ntable.N_a_refinement = refinement;
+  set_n_a();
+  debug("{}: N_a = {}", fname, Ntable.N_a);
+  Ntable.random = RandomNumber::get_instance().get(); // update cache
+  debug("{}: {}", fname, errends);
+  return;
+}
+
+// Number of lensing-efficiency grid nodes, for tests. No state changes.
+int get_lensing_efficiency_nodes()
+{
+  return Ntable.N_a;
+}
+
+
+// Scale the lensing-efficiency and redshift sampling grids.
+void apply_redshift_spline_accuracy_boost(const double accuracy_boost)
+{
+  if (0 == n_a_base) {
+    n_a_base = Ntable.N_a;
+  }
+  n_a_accuracy_boost = accuracy_boost;
+  set_n_a();
+
+  if (0 == nz_fine_base) {
+    nz_fine_base = Ntable.nz_fine_sampling_factor;
+  }
+  Ntable.nz_fine_sampling_factor =
+      static_cast<int>(std::ceil(nz_fine_base*accuracy_boost));
+}
+
+void reset_redshift_spline_accuracy_baseline()
+{
+  n_a_base = 0;
+  nz_fine_base = 0;
+  n_a_accuracy_boost = 1.0;
+}
+
 } // namespace cosmolike_interface
