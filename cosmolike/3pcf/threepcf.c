@@ -958,13 +958,15 @@ void threepcf_bridge_ia_from_core(
               "IA_MODEL = %d)", nuisance.IA, nuisance.IA_MODEL);
     exit(1);
   }
-  if (!(nuisance.oneplusz0_ia > 0.0)) {
+  if (!(isfinite(nuisance.oneplusz0_ia)
+        && nuisance.oneplusz0_ia > 0.0)) {
     log_fatal("threepcf bridge: nuisance.oneplusz0_ia = %e; install "
               "the IA amplitudes (set_nuisance_IA) before the "
               "translation", nuisance.oneplusz0_ia);
     exit(1);
   }
-  if (!(nuisance.c1rhocrit_ia > 0.0)) {
+  if (!(isfinite(nuisance.c1rhocrit_ia)
+        && nuisance.c1rhocrit_ia > 0.0)) {
     log_fatal("threepcf bridge: nuisance.c1rhocrit_ia = %e must be "
               "positive", nuisance.c1rhocrit_ia);
     exit(1);
@@ -1516,7 +1518,7 @@ void threepcf_core_set_cosmological_parameters(
   const double omega_nu_h2 // omega_nu h^2 of the massive neutrinos
 )
 {
-  // The negated form !(x > 0) is NaN-proof: every comparison with
+  // The negated form !(x > 0) is nonfinite-proof: every comparison with
   // NaN is false, so a NaN input fails the guard as well.
   if (!(isfinite(hubble) && hubble > 0.0)) {
     log_fatal("threepcf bridge: H0 = %e km/s/Mpc must be > 0", hubble);
@@ -1976,8 +1978,8 @@ void threepcf_core_set_nuisance_shear_photoz(
   }
   int cache_update = 0;
   for (int i=0; i<redshift.shear_nbin; i++) {
-    if (isnan(shifts[i])) {
-      log_fatal("threepcf bridge: photo-z shift %d is NaN", i);
+    if (!isfinite(shifts[i])) {
+      log_fatal("threepcf bridge: photo-z shift %d is nonfinite", i);
       exit(1);
     }
     if (fdiff(nuisance.photoz[0][0][i], shifts[i])) {
@@ -2083,10 +2085,10 @@ void threepcf_core_set_nuisance_ia(
   }
   if (IA_REDSHIFT_BINNING == nuisance.IA) {
     for (int i=0; i<redshift.shear_nbin; i++) {
-      if (isnan(A1[i])
-          || isnan(A2[i])
-          || isnan(BTA[i])) {
-        log_fatal("threepcf bridge: IA amplitude %d is NaN", i);
+      if (!isfinite(A1[i])
+          || !isfinite(A2[i])
+          || !isfinite(BTA[i])) {
+        log_fatal("threepcf bridge: IA amplitude %d is nonfinite", i);
         exit(1);
       }
       if (fdiff(nuisance.ia[0][i], A1[i]) ||
@@ -2106,12 +2108,12 @@ void threepcf_core_set_nuisance_ia(
                 "of A1 and A2 (amplitude, redshift exponent)");
       exit(1);
     }
-    if (isnan(A1[0])
-        || isnan(A1[1])
-        || isnan(A2[0])
-        || isnan(A2[1])
-        || isnan(BTA[0])) {
-      log_fatal("threepcf bridge: an IA power-law entry is NaN");
+    if (!isfinite(A1[0])
+        || !isfinite(A1[1])
+        || !isfinite(A2[0])
+        || !isfinite(A2[1])
+        || !isfinite(BTA[0])) {
+      log_fatal("threepcf bridge: an IA power-law entry is nonfinite");
       exit(1);
     }
     // The pivot of the (1 + z) power laws: 1 + z_pivot with
@@ -2153,8 +2155,8 @@ void threepcf_core_set_nuisance_ia_ct(
               "amplitude", nuisance.IA);
     exit(1);
   }
-  if (isnan(ct)) {
-    log_fatal("threepcf bridge: C_t is NaN");
+  if (!isfinite(ct)) {
+    log_fatal("threepcf bridge: C_t is nonfinite");
     exit(1);
   }
   int cache_update = 0;
@@ -2534,6 +2536,17 @@ void aperture_weights_3pcf(
   double* weights_imag          // out: Im of the same weights, same shape
 )
 {
+  if (nd2 < 1 || nd3 < 1 || nphi < 1 || nfilter < 1
+      || NULL == d2 || NULL == d3 || NULL == phi
+      || NULL == filters || NULL == weights_real || NULL == weights_imag) {
+    log_fatal("aperture_weights_3pcf: invalid dimensions or arrays");
+    exit(1);
+  }
+  if ((size_t)nd2 > SIZE_MAX/(size_t)nd3
+      || (size_t)nd2*(size_t)nd3 > SIZE_MAX/(size_t)nphi) {
+    log_fatal("aperture_weights_3pcf: triangle count overflows");
+    exit(1);
+  }
   const double two_pi = 2.0*M_PI;
   const size_t ntriangle = (size_t)nd2*(size_t)nd3*(size_t)nphi;
   int failed = 0;
@@ -2688,6 +2701,16 @@ void aperture_apply_3pcf(
   double* out                    // [nsample,nfilter]
 )
 {
+  if (nfilter < 1 || ntriangle < 1 || nsample < 1
+      || NULL == wr || NULL == wi || NULL == gamma_real
+      || NULL == gamma_imag || NULL == out) {
+    log_fatal("aperture_apply_3pcf: invalid dimensions or arrays");
+    exit(1);
+  }
+  if ((size_t)ntriangle > SIZE_MAX/4) {
+    log_fatal("aperture_apply_3pcf: row size overflows");
+    exit(1);
+  }
   const size_t row_size = 4*(size_t)ntriangle;
 
   // The number of lane pairs is the integer ceiling of nfilter/2, so

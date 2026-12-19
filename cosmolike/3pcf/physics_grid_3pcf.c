@@ -982,6 +982,18 @@ double physics_grid_projected_3pcf(
   }
 
   const physics_grid_settings_3pcf* settings = &grid->settings;
+  if (2 != component && (NULL == grid->log_baseline
+      || (settings->signed_baseline && NULL == grid->baseline_ratio))) {
+    log_fatal("physics_grid_3pcf: baseline table was released");
+    exit(1);
+  }
+  if (1 != component && grid->has_residual
+      && (NULL == grid->residual
+          || (settings->residual_scaling
+              && NULL == grid->log_residual_scale))) {
+    log_fatal("physics_grid_3pcf: residual table was released");
+    exit(1);
+  }
   const double maximum = fmax(ell1, fmax(ell2, ell3));
   const double minimum = fmin(ell1, fmin(ell2, ell3));
   const double perimeter = ell1 + ell2 + ell3;
@@ -990,7 +1002,7 @@ double physics_grid_projected_3pcf(
   // perimeter: quadrature callers build the closing side from the two
   // legs, and an exactly degenerate triangle would otherwise fail on
   // the last bit of that construction.
-  if (!(2.0*maximum <= perimeter*(1.0 + 32.0*DBL_EPSILON))) {
+  if (!(maximum <= 0.5*perimeter*(1.0 + 32.0*DBL_EPSILON))) {
     log_fatal("physics_grid_3pcf: projected-grid query is not a triangle");
     exit(1);
   }

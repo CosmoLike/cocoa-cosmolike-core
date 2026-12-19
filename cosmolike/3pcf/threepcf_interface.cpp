@@ -2311,15 +2311,18 @@ static py::tuple shear_power_rows_3pcf(
   const int nrow = bins.shape(0), nell = nodes.size(), nbin = even.shape(1);
   py::array_t<double> e({nrow,nell}), b({nrow,nell});
   for (int row=0; row<nrow; row++) {
-    const int first = std::min(bins.data()[2*row], bins.data()[2*row+1]);
-    const int second = std::max(bins.data()[2*row], bins.data()[2*row+1]);
+    const size_t offset = static_cast<size_t>(2)*row;
+    const int first = std::min(bins.data()[offset], bins.data()[offset+1]);
+    const int second = std::max(bins.data()[offset], bins.data()[offset+1]);
     if (first < 0 || second >= nbin) {
       throw py::value_error(
           "Requested shear bin is outside the current sample.");
     }
     for (int l=0; l<nell; l++) {
-      e.mutable_data()[row*nell+l] = even.data()[(l*nbin+first)*nbin+second];
-      b.mutable_data()[row*nell+l] = odd.data()[(l*nbin+first)*nbin+second];
+      e.mutable_data()[static_cast<size_t>(row)*nell+l] =
+          even.data()[(static_cast<size_t>(l)*nbin+first)*nbin+second];
+      b.mutable_data()[static_cast<size_t>(row)*nell+l] =
+          odd.data()[(static_cast<size_t>(l)*nbin+first)*nbin+second];
     }
   }
   finite_3pcf(e, "shear E power");
@@ -2378,17 +2381,18 @@ static py::array_t<double> nla_power_rows_3pcf(
   std::map<std::pair<int,int>, int> previous;
 
   for (int row=0; row<nrow; row++) {
-    const int first = std::min(bins.data()[2*row], bins.data()[2*row+1]);
-    const int second = std::max(bins.data()[2*row], bins.data()[2*row+1]);
+    const size_t offset = static_cast<size_t>(2)*row;
+    const int first = std::min(bins.data()[offset], bins.data()[offset+1]);
+    const int second = std::max(bins.data()[offset], bins.data()[offset+1]);
     const std::pair<int,int> pair(first,second);
     const auto found = previous.find(pair);
     if (found == previous.end()) {
       physics_nla_power_batch_3pcf(physical,&parameters,first,second,nell,
-        nodes.data(),result.mutable_data()+row*nell);
+        nodes.data(),result.mutable_data()+static_cast<size_t>(row)*nell);
       previous[pair]=row;
     } else {
-      std::copy_n(result.data()+found->second*nell,nell,
-        result.mutable_data()+row*nell);
+      std::copy_n(result.data()+static_cast<size_t>(found->second)*nell,nell,
+        result.mutable_data()+static_cast<size_t>(row)*nell);
     }
   }
   finite_3pcf(result, "NLA shear power");
@@ -2436,10 +2440,23 @@ void bind_threepcf(
   // reset_joint_data clears it, and the remaining
   // entries select rows, score a theory vector and expose the stored
   // quantities.
-  module.def("init_joint_data", [](const array_3pcf& data,
-      const array_3pcf& covariance, const int_array_3pcf& indices,
-      const array_3pcf& compression, const int mock_count,
+  module.def("init_joint_data", [](const py::object& raw_data,
+      const py::object& raw_covariance, const py::object& raw_indices,
+      const py::object& raw_compression, const int mock_count,
       const int parameter_count) {
+    const array_3pcf data = checked_float_3pcf(raw_data);
+    const array_3pcf covariance = checked_float_3pcf(raw_covariance);
+    reject_masked_3pcf(raw_indices);
+    const py::array indices_array = py::array::ensure(raw_indices);
+    if (!indices_array) {
+      throw py::type_error("Joint indices must be an integer array");
+    }
+    if (1 != indices_array.ndim() || 0 == indices_array.size()) {
+      throw py::value_error("Joint indices need a nonempty vector");
+    }
+    const int_array_3pcf indices = input_array_3pcf<int>(
+        indices_array, 1, true);
+    const array_3pcf compression = checked_float_3pcf(raw_compression);
     IP3PCF::get_instance().set_data(data, covariance, indices, compression,
       mock_count, parameter_count);
   }, py::arg("data"), py::arg("covariance"), py::arg("indices"),
@@ -2453,18 +2470,21 @@ void bind_threepcf(
   // Scoring a full prediction: select (and compress) its rows, then
   // contract the residual with the stored Cholesky factor. reshape
   // flattens CARMA's column export to a 1-D vector.
-  module.def("select_joint_data_vector", [](const array_3pcf& prediction) {
+  module.def("select_joint_data_vector", [](const py::object& raw_prediction) {
+    const array_3pcf prediction = checked_float_3pcf(raw_prediction);
     auto result = carma::col_to_arr(IP3PCF::get_instance().select(prediction));
     return result.reshape({result.size()});
   }, py::arg("prediction"),
     "Select and compress prediction rows in the stored joint-data order.");
-  module.def("compute_joint_chi2", [](const array_3pcf& prediction) {
+  module.def("compute_joint_chi2", [](const py::object& raw_prediction) {
+    const array_3pcf prediction = checked_float_3pcf(raw_prediction);
     const auto& ip = IP3PCF::get_instance();
     return ip.get_chi2(ip.select(prediction));
   }, py::arg("prediction"),
     "Return the chi-squared of a full prediction against the stored joint "
     "data.");
-  module.def("compute_joint_loglike", [](const array_3pcf& prediction) {
+  module.def("compute_joint_loglike", [](const py::object& raw_prediction) {
+    const array_3pcf prediction = checked_float_3pcf(raw_prediction);
     const auto& ip = IP3PCF::get_instance();
     const auto selected = ip.select(prediction);
     const double chi2 = ip.get_chi2(selected);
@@ -2473,7 +2493,8 @@ void bind_threepcf(
     "Return the normalized log likelihood of a full prediction.");
 
   // Scoring a mean that is already selected (and compressed).
-  module.def("score_joint_mean", [](const array_3pcf& mean) {
+  module.def("score_joint_mean", [](const py::object& raw_mean) {
+    const array_3pcf mean = checked_float_3pcf(raw_mean);
     if (1 != mean.ndim()) {
       throw py::value_error("Selected mean must be one-dimensional.");
     }

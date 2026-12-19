@@ -134,6 +134,43 @@ inline size_t input_count_3pcf(
 //   a C-order array of the requested type: a view of the caller's
 //   buffer in production, a private copy in notebook mode
 // ---------------------------------------------------------------------------
+// Check the original Python object before pybind11 can discard the
+// MaskedArray subclass while casting to a typed NumPy array.
+inline void reject_masked_3pcf(const pybind11::handle supplied)
+{
+  const pybind11::object masked =
+      pybind11::module_::import("numpy.ma").attr("MaskedArray");
+  if (pybind11::isinstance(supplied, masked)) {
+    throw pybind11::value_error("3pcf inputs cannot be MaskedArray objects");
+  }
+}
+
+// Keep the existing float caster for public mean helpers, but inspect
+// the original object first so its mask cannot disappear in conversion.
+inline array_3pcf checked_float_3pcf(const pybind11::object& supplied)
+{
+  reject_masked_3pcf(supplied);
+  return pybind11::cast<array_3pcf>(supplied);
+}
+
+// Notebook real-valued inputs keep float and integer NumPy dtypes,
+// including arrays made from lists, while refusing masks and non-real kinds.
+inline pybind11::array real_notebook_array_3pcf(
+    const pybind11::object& supplied)
+{
+  reject_masked_3pcf(supplied);
+  const pybind11::array original = pybind11::array::ensure(supplied);
+  if (!original) {
+    throw pybind11::type_error("3pcf input must be a real numeric array");
+  }
+  const char kind = original.dtype().kind();
+  if ('f' != kind && 'i' != kind && 'u' != kind) {
+    throw pybind11::type_error("3pcf input must be a real numeric array");
+  }
+  return pybind11::array_t<double, pybind11::array::forcecast>::ensure(
+      original);
+}
+
 template <typename Number>
 pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
   const pybind11::handle object, // Python buffer to validate or copy
@@ -147,6 +184,7 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
       "NumPy arrays");
     std::exit(1);
   }
+  reject_masked_3pcf(object);
   pybind11::array input = pybind11::reinterpret_borrow<pybind11::array>(object);
   const pybind11::dtype expected = pybind11::dtype::of<Number>();
   if (!input.dtype().is(expected)) {
@@ -345,6 +383,7 @@ Array notebook_input_3pcf(
     std::exit(1);
   }
 
+  reject_masked_3pcf(input);
   const py::array values = py::reinterpret_borrow<py::array>(input);
   rank_3pcf(values, rank, "notebook input");
 

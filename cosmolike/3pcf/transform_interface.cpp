@@ -28,6 +28,43 @@ namespace cosmolike_interface {
 using transform_array = py::array_t<double, py::array::c_style>;
 using transform_indices = py::array_t<int, py::array::c_style>;
 
+static transform_array original_transform_array(const py::object& supplied)
+{
+  reject_masked_3pcf(supplied);
+  if (!transform_array::check_(supplied)) {
+    throw py::type_error("Transform input needs C-order float64");
+  }
+  return py::reinterpret_borrow<transform_array>(supplied);
+}
+
+static transform_indices original_transform_indices(
+    const py::object& supplied)
+{
+  reject_masked_3pcf(supplied);
+  if (!transform_indices::check_(supplied)) {
+    throw py::type_error("Transform bins need C-order int32");
+  }
+  return py::reinterpret_borrow<transform_indices>(supplied);
+}
+
+static transform_array cast_transform_array(const py::object& supplied)
+{
+  reject_masked_3pcf(supplied);
+  return py::cast<transform_array>(supplied);
+}
+
+static transform_indices cast_transform_indices(
+    const py::object& supplied)
+{
+  reject_masked_3pcf(supplied);
+  const py::array original = py::array::ensure(supplied);
+  if (!original) {
+    throw py::type_error("Transform bins must be integer arrays");
+  }
+  return input_array_3pcf<int>(original, 2, true);
+}
+
+
 // ---------------------------------------------------------------------------
 // transform_interface.cpp: the pybind entry points of the transform stage
 // of the shear three-point pipeline.
@@ -227,10 +264,11 @@ static Array notebook_transform_input(
     const int rank // expected physical rank
   )
 {
+  reject_masked_3pcf(values);
   py::module_ numpy = py::module_::import("numpy");
   py::array raw = numpy.attr("asarray")(values).cast<py::array>();
   const char kind = raw.dtype().kind();
-  if ('c' == kind || 'O' == kind || 'S' == kind || 'U' == kind) {
+  if ('f' != kind && 'i' != kind && 'u' != kind) {
     throw py::value_error("Notebook transform input must be real numeric.");
   }
   py::object converted = raw.attr("astype")(
@@ -302,7 +340,7 @@ static Array notebook_transform_input(
 class bessel_owner_3pcf {
  public:
   bessel_owner_3pcf(
-      const transform_array& ell, // positive logarithmic Fourier grid
+      const py::object& raw_ell, // positive logarithmic Fourier grid
       const int max_order, // largest prepared cylindrical Bessel order
       const double nu1, // first FFTLog bias
       const double nu2, // second FFTLog bias
@@ -313,6 +351,7 @@ class bessel_owner_3pcf {
       const double window_width // tapered frequency fraction
     )
   {
+    const transform_array ell = original_transform_array(raw_ell);
     shape_transform(ell, 1);
     finite_transform(ell);
     this->initialize(static_cast<int>(ell.size()), ell.data(), max_order,
@@ -351,9 +390,10 @@ class bessel_owner_3pcf {
   // slice and recompute the forward FFT coefficients. Refuses a shape
   // that differs from this plan's grid and any nonfinite value.
   void forward(
-      const transform_array& integrand // [nell,nell], dln ell integrand
+      const py::object& raw_integrand // [nell,nell], dln ell integrand
     )
   {
+    const transform_array integrand = original_transform_array(raw_integrand);
     shape_transform(integrand, 2);
     if (!(integrand.shape(0) == this->nell_
           && integrand.shape(1) == this->nell_)) {
@@ -388,11 +428,12 @@ class bessel_owner_3pcf {
   // Forward and inverse in one call: replace the stored input, then
   // return its transform for a single order pair.
   transform_array evaluate(
-      const transform_array& integrand, // complete replacement input
+      const py::object& raw_integrand, // complete replacement input
       const int order1, // first cylindrical Bessel order
       const int order2 // second cylindrical Bessel order
     )
   {
+    const transform_array integrand = original_transform_array(raw_integrand);
     this->validate_orders(order1, order2);
     this->forward(integrand);
     return this->inverse(order1, order2);
@@ -548,9 +589,9 @@ class bessel_owner_3pcf {
 class transform_owner_3pcf {
  public:
   transform_owner_3pcf(
-      const transform_array& ell, // [nell], positive logarithmic grid
-      const transform_array& phi, // [nphi], opening angles in radians
-      const transform_indices& indices, // [ntheta], picks theta nodes
+      const py::object& raw_ell, // [nell], positive logarithmic grid
+      const py::object& raw_phi, // [nphi], opening angles in radians
+      const py::object& raw_indices, // [ntheta], picks theta nodes
       const int lmax, // Legendre cutoff of b_L
       const int mmax, // angular Fourier cutoff
       const double nu1, // first FFTLog bias (tilt)
@@ -567,6 +608,9 @@ class transform_owner_3pcf {
       const bool ordered_legs // general ordered-bin angular transform
     )
   {
+    const transform_array ell = original_transform_array(raw_ell);
+    const transform_array phi = original_transform_array(raw_phi);
+    const transform_indices indices = original_transform_indices(raw_indices);
     shape_transform(ell, 1);
     shape_transform(phi, 1);
     shape_transform(indices, 1);
@@ -641,9 +685,10 @@ class transform_owner_3pcf {
   // returned arrays hold the real and imaginary parts, with the four
   // natural components on the leading axis.
   py::tuple natural(
-      const transform_array& multipoles // b_L, [L,nell,nell]
+      const py::object& raw_multipoles // b_L, [L,nell,nell]
     )
   {
+    const transform_array multipoles = original_transform_array(raw_multipoles);
     this->validate(multipoles);
 
     transform_array real({4, this->ntheta_, this->ntheta_, this->nphi_});
@@ -700,11 +745,14 @@ class transform_owner_3pcf {
   // Gamma_3, Gamma_2], and contract with the caller's finite-bin
   // aperture weights, all inside the C engine.
   transform_array aperture(
-      const transform_array& multipoles, // b_L, [L,nell,nell]
-      const transform_array& real, // [filter,4,triangle], real weights
-      const transform_array& imag // matching imaginary weights
+      const py::object& raw_multipoles, // b_L, [L,nell,nell]
+      const py::object& raw_real, // [filter,4,triangle], real weights
+      const py::object& raw_imag // matching imaginary weights
     )
   {
+    const transform_array multipoles = original_transform_array(raw_multipoles);
+    const transform_array real = original_transform_array(raw_real);
+    const transform_array imag = original_transform_array(raw_imag);
     this->validate(multipoles);
     shape_transform(real, 3);
     shape_transform(imag, 3);
@@ -753,10 +801,12 @@ class transform_owner_3pcf {
   // query geometry and temporary storage.
   transform_array aperture_grid(
       const py::object& grid, // physical grid, kept alive by Python
-      const transform_array& real, // [filter,4,triangle], real weights
-      const transform_array& imag // same shape
+      const py::object& raw_real, // [filter,4,triangle], real weights
+      const py::object& raw_imag // same shape
     )
   {
+    const transform_array real = original_transform_array(raw_real);
+    const transform_array imag = original_transform_array(raw_imag);
     shape_transform(real, 3);
     shape_transform(imag, 3);
 
@@ -886,6 +936,7 @@ class transform_owner_3pcf {
     if (!side_keep.is_none()) {
       // ensure() converts the object to a NumPy array, or returns a null
       // handle instead of throwing; the bool ensure below gives C order.
+      reject_masked_3pcf(side_keep);
       auto raw = py::array::ensure(side_keep);
       if (!raw) {
         throw py::value_error("side_keep must be a Boolean array.");
@@ -1092,6 +1143,9 @@ class transform_owner_3pcf {
     const int component // total=0, NLA baseline=1, IA residual=2
   )
   {
+    if (component < 0 || component > 2) {
+      throw py::value_error("Aperture component must be 0, 1 or 2.");
+    }
     if (this->aperture_filter_.empty()) {
       throw py::value_error("Initialize aperture rows before evaluating them.");
     }
@@ -1105,6 +1159,7 @@ class transform_owner_3pcf {
     // the product over its three legs.
     std::vector<double> calibration_factors(nrow, 1.0);
     if (!calibration.is_none()) {
+      reject_masked_3pcf(calibration);
       auto shear = transform_array::ensure(calibration);
       if (!shear || 1 != shear.ndim()) {
         throw py::value_error(
@@ -1170,11 +1225,11 @@ class transform_owner_3pcf {
         // Components and notebook grids retain their projected tables.
         if (0 == component && this->aperture_settings_.prepare_multipoles) {
           physics_grid_create_many_aperture_3pcf(physical, &parameters,
-            count, this->aperture_triplets_.data()+3*start,
+            count, this->aperture_triplets_.data()+static_cast<size_t>(3)*start,
             &this->aperture_settings_, grids.data());
         } else {
           physics_grid_create_many_3pcf(physical, &parameters, count,
-            this->aperture_triplets_.data()+3*start,
+            this->aperture_triplets_.data()+static_cast<size_t>(3)*start,
             &this->aperture_settings_, grids.data());
         }
         for (int index=0; index<count; index++) {
@@ -1203,7 +1258,8 @@ class transform_owner_3pcf {
               component, multipoles.data());
           } else {
             physics_multipoles_3pcf(physical, &parameters,
-              this->aperture_triplets_.data()+3*triplet, this->nell_,
+              this->aperture_triplets_.data()
+                  +static_cast<size_t>(3)*triplet, this->nell_,
                   this->ell_.data(),
               this->lmax_, this->aperture_nmu_, component, multipoles.data());
           }
@@ -1301,7 +1357,7 @@ class transform_owner_3pcf {
         const transform_array part = this->aperture_vector(model, selected,
             calibration, 0);
         std::copy_n(part.data(), nrow,
-          values.mutable_data()+(op*8+place)*nrow);
+          values.mutable_data()+(static_cast<size_t>(op)*8+place)*nrow);
       }
     }
 
@@ -1312,7 +1368,7 @@ class transform_owner_3pcf {
     for (int row=0; row<nrow; row++) {
       double sum = 0.0;
       for (int term=0; term<40; term++) {
-        sum += values.data()[term*nrow+row];
+        sum += values.data()[static_cast<size_t>(term)*nrow+row];
       }
       closure.mutable_data()[row] = sum-total.data()[row];
     }
@@ -1450,13 +1506,14 @@ class transform_owner_3pcf {
 // that keeps the quadratic [nell, nell] transform stages affordable.
 // ---------------------------------------------------------------------------
 static py::tuple aligned_fft_grid_3pcf(
-  const transform_array& theta, // lower side edges in radians
+  const py::object& raw_theta, // lower side edges in radians
   const double dlnt, // common logarithmic bin width
   const double ell_min, // required smallest Fourier multipole
   const double ell_max, // required largest Fourier multipole
   const int minimum_size // minimum even FFT length
 )
 {
+  const transform_array theta = cast_transform_array(raw_theta);
   shape_transform(theta, 1);
   finite_transform(theta);
   if (!std::isfinite(dlnt) || dlnt <= 0.0
@@ -1544,10 +1601,10 @@ static py::tuple aligned_fft_grid_3pcf(
 // support.
 // ---------------------------------------------------------------------------
 static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
-  const transform_indices& bins, // [row,3], ordered source bins
-  const transform_array& filters, // [row,3], aperture radii in radians
-  const transform_array& theta_lower, // lower side edges in radians
-  const transform_array& phi, // opening-angle bin representatives
+  const py::object& raw_bins, // [row,3], ordered source bins
+  const py::object& raw_filters, // [row,3], aperture radii in radians
+  const py::object& raw_theta_lower, // lower side edges in radians
+  const py::object& raw_phi, // opening-angle bin representatives
   double dlnt, // logarithmic side-bin width
   double dphi, // angular integration width
   double ell_min, // required Fourier lower endpoint
@@ -1566,6 +1623,10 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
   double representative_offset // displacement as fraction of a lower bin edge
 )
 {
+  const transform_indices bins = cast_transform_indices(raw_bins);
+  const transform_array filters = cast_transform_array(raw_filters);
+  const transform_array theta_lower = cast_transform_array(raw_theta_lower);
+  const transform_array phi = cast_transform_array(raw_phi);
   // Resolve the accuracy multipliers first - fft_boost refines the
   // minimum FFT length and angular_boost the reference quadrature
   // count - so every later grid derives from the boosted values. The
@@ -1843,12 +1904,13 @@ static void bind_transform_notebook_3pcf(
 //   NumPy array [mmax+1, lmax+1, nquery] of coupling values.
 // ---------------------------------------------------------------------------
 static transform_array coupling_production(
-    const transform_array& psi, // [nquery], opening angles in radians
+    const py::object& raw_psi, // [nquery], opening angles in radians
     const int lmax, // largest Legendre degree
     const int mmax, // largest angular Fourier mode
     const int npsi // optional interpolation grid
   )
 {
+  const transform_array psi = original_transform_array(raw_psi);
   shape_transform(psi, 1);
   finite_transform(psi);
 
@@ -1889,8 +1951,8 @@ static transform_array coupling_production(
 //   NumPy array [nell, nell]: g on the theta = xy/reversed(ell) grid.
 // ---------------------------------------------------------------------------
 static transform_array bessel_production(
-    const transform_array& ell, // [nell], logarithmic Fourier grid
-    const transform_array& integrand, // [nell,nell], dln ell integrand
+    const py::object& raw_ell, // [nell], logarithmic Fourier grid
+    const py::object& raw_integrand, // [nell,nell], dln ell integrand
     const int order1, // first nonnegative cylindrical Bessel order
     const int order2, // second nonnegative cylindrical Bessel order
     const double nu1, // first FFTLog bias (tilt)
@@ -1902,6 +1964,8 @@ static transform_array bessel_production(
     const double window_width // tapered coefficient fraction
   )
 {
+  const transform_array ell = original_transform_array(raw_ell);
+  const transform_array integrand = original_transform_array(raw_integrand);
   shape_transform(ell, 1);
   shape_transform(integrand, 2);
   finite_transform(ell);
@@ -2001,7 +2065,7 @@ void bind_threepcf_transform(
   // TwoBesselPlan: a retained double-Bessel workspace on one grid.
   py::class_<bessel_owner_3pcf>(production, "TwoBesselPlan",
       "Reusable double-Bessel FFTLog plan on a fixed logarithmic ell grid.")
-      .def(py::init<const transform_array&, int, double, double, double,
+      .def(py::init<const py::object&, int, double, double, double,
           double, int, bool, double>(),
           "Retained double-Bessel FFTLog plan on one logarithmic grid ell: "
           "forward() stores an integrand's Fourier coefficients and inverse() "
@@ -2045,8 +2109,8 @@ void bind_threepcf_transform(
   py::class_<transform_owner_3pcf>(production, "TransformPlan",
       "Reusable projection plan for bispectrum multipoles and aperture "
       "moments on a fixed triangle grid.")
-      .def(py::init<const transform_array&, const transform_array&,
-                    const transform_indices&, int, int, double, double, double,
+      .def(py::init<const py::object&, const py::object&,
+                    const py::object&, int, int, double, double, double,
                     double, int, bool, double, int, double, const std::string&,
                     const std::string&, bool>(),
            "Transform plan: turns bispectrum multipoles b_L into the four "
@@ -2074,8 +2138,9 @@ void bind_threepcf_transform(
            py::arg("ordered_legs") = true)
       // Finite-SAS aperture route: for_aperture returns a plan whose rows
       // are prepared; the two methods below evaluate those rows.
-      .def_static("for_aperture", &aperture_plan_3pcf, py::arg("bins"),
-                  py::arg("filters"), py::arg("theta_lower"), py::arg("phi"),
+      .def_static("for_aperture", &aperture_plan_3pcf,
+                  py::arg("bins"), py::arg("filters"),
+                  py::arg("theta_lower"), py::arg("phi"),
                   py::arg("dlnt"), py::arg("dphi"), py::arg("ell_min"),
                   py::arg("ell_max"), py::arg("minimum_size"), py::arg("lmax"),
                   py::arg("mmax"), py::arg("nmu"),

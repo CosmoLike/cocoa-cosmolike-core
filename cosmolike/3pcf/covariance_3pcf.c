@@ -1076,8 +1076,9 @@ void covariance_halos_3pcf(
   // carries no leftover factor of h. Multiplied by Omega_m it is today's
   // comoving mean matter density, the rho_m of the M200m halo definition
   // (the mass inside the radius that encloses 200 rho_m).
-  if (!(model && input && redshifts && sigma2 && dndm && bias
-        && concentration && (0 == nk_profile || (k_profile && profile)))) {
+  if (!(model && input && input->mass && input->k && input->dk
+        && redshifts && sigma2 && dndm && bias && concentration
+        && (0 == nk_profile || (k_profile && profile)))) {
     log_fatal("physical 3pcf covariance: missing halo-table input or output");
     exit(1);
   }
@@ -4199,7 +4200,7 @@ void covariance_physical_3pcf(
         && input->nfield > 0
         && input->nrow > 0
         && input->ntheta > 0
-        && input->area > 0.0)) {
+        && isfinite(input->area) && input->area > 0.0)) {
     log_fatal("physical 3pcf covariance: invalid covariance dimensions or "
       "area");
     exit(1);

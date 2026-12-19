@@ -271,8 +271,9 @@ static array_3pcf gaussian_covariance_production_3pcf(
 
 // Stop when any element is not finite: a NaN or infinity in an input
 // or output marks a broken calculation, never valid physics.
+template <int Flags>
 static void covariance_finite(
-  const py::array_t<double>& array // real array whose entries must be finite
+  const py::array_t<double, Flags>& array // real finite input or output
 )
 {
   for (py::ssize_t index=0; index<array.size(); index++) {
@@ -1250,14 +1251,14 @@ static py::tuple halos_binding(
 // Refuses mismatched lengths and nonpositive densities or dispersions.
 // ---------------------------------------------------------------------------
 static py::array_t<double> shape_noise_3pcf(
-  const py::array_t<double>& density, // effective sources per square arcminute
-  const py::array_t<double>& dispersion // rms of one ellipticity component
+  const py::object& density, // effective sources per square arcminute
+  const py::object& dispersion // rms of one ellipticity component
 )
 {
   const py::array_t<double, py::array::c_style> n =
-      input_array_3pcf<double>(density, 1, true);
+      input_array_3pcf<double>(real_notebook_array_3pcf(density), 1, true);
   const py::array_t<double, py::array::c_style> sigma =
-      input_array_3pcf<double>(dispersion, 1, true);
+      input_array_3pcf<double>(real_notebook_array_3pcf(dispersion), 1, true);
   if (n.size() < 1 || sigma.size() != n.size()) {
     throw py::value_error("Shape-noise arrays must have matching source bins.");
   }
@@ -1338,9 +1339,9 @@ static py::array_t<double> shape_noise_3pcf(
 static py::dict covariance_inputs_3pcf(
   const std::vector<std::string>& kind, // measurement type per row
   // source-bin index of each leg, [nrow,3]
-  const py::array& bins,
-  const py::array_t<double>& angles, // [row,3], radians
-  const py::array_t<double>& noise, // [source,source], angular power
+  const py::object& bins,
+  const py::object& angles, // [row,3], radians
+  const py::object& noise, // [source,source], angular power
   const py::dict& grids, // baseline quadratures and profile radii
   const py::dict& physical, // physical covariance settings
   int theta_count, // baseline xi separation quadrature order
@@ -1352,10 +1353,15 @@ static py::dict covariance_inputs_3pcf(
   // Every row brings three slots for source bins and angles, whatever
   // its observable; xi rows leave the third slot unused.
   const int nrow = kind.size();
+  reject_masked_3pcf(bins);
+  const py::array original_bins = py::array::ensure(bins);
+  if (!original_bins) {
+    throw py::type_error("Covariance bins must be integer arrays");
+  }
   const py::array_t<int, py::array::c_style> indices =
-      input_array_3pcf<int>(bins, 2, true);
+      input_array_3pcf<int>(original_bins, 2, true);
   const py::array_t<double, py::array::c_style> radii =
-      input_array_3pcf<double>(angles, 2, true);
+      input_array_3pcf<double>(real_notebook_array_3pcf(angles), 2, true);
   if (indices.shape(0) != nrow || 3 != indices.shape(1)
       || radii.shape(0) != nrow || 3 != radii.shape(1) || 0 == nrow) {
     throw py::value_error("Covariance rows need [row,3] bins and angles.");
@@ -1417,21 +1423,28 @@ static py::dict covariance_inputs_3pcf(
 
   const double factor = py::cast<double>(controls["accuracy_boost"])*
     py::cast<double>(controls["profile_boost"]);
-  if (!std::isfinite(factor) || factor > 1024.0) {
+  if (!std::isfinite(factor) || factor <= 0.0
+      || factor > 1024.0) {
     throw py::value_error("Profile subdivision exceeds 1024.");
   }
   const int subdivision = std::pow(2.0, std::ceil(std::log2(factor)));
 
   // Each input interval contributes its left node and subdivision-1
   // equally spaced interior nodes; the last node follows the loop.
-  py::array_t<double> refined((profile.size()-1)*subdivision+1);
+  const size_t intervals = static_cast<size_t>(profile.size()-1);
+  const size_t samples = checked_product_3pcf(
+      {intervals, static_cast<size_t>(subdivision)});
+  if (samples >= static_cast<size_t>(PY_SSIZE_T_MAX)/sizeof(double)) {
+    throw py::value_error("Refined profile grid is too large");
+  }
+  py::array_t<double> refined(samples+1);
   for (int i=0; i<profile.size()-1; i++) {
     const double width = profile.data()[i+1]-profile.data()[i];
     if (!(std::isfinite(width) && width > 0.0)) {
       throw py::value_error("Profile radius must be finite and increasing.");
     }
     for (int j=0; j<subdivision; j++) {
-      refined.mutable_data()[i*subdivision+j] =
+      refined.mutable_data()[static_cast<size_t>(i)*subdivision+j] =
         profile.data()[i]+width*(double(j)/subdivision);
     }
   }
@@ -1466,7 +1479,10 @@ static py::dict covariance_inputs_3pcf(
   // The row tables record each row's observable code (1 = Map3,
   // 2 = xi+, 3 = xi-, the codes of covariance_3pcf.h) and the field
   // labels of its legs.
-  result["noise"] = input_array_3pcf<double>(noise, 2, true);
+  const auto noise_array = input_array_3pcf<double>(
+      real_notebook_array_3pcf(noise), 2, true);
+  covariance_finite(noise_array);
+  result["noise"] = noise_array;
 
   // One pass over the rows sets each observable code and appends the
   // field labels that have not appeared yet.
@@ -1491,7 +1507,8 @@ static py::dict covariance_inputs_3pcf(
       const size_t index = static_cast<size_t>(row)*3 + leg;
       const int source = indices.data()[index];
       const double radius = aperture ? radii.data()[index] : 0.0;
-      if (source < 0 || !std::isfinite(radius) || radius < 0.0) {
+      if (source < 0 || !std::isfinite(radius)
+          || (aperture && radius <= 0.0) || radius < 0.0) {
         throw py::value_error(
             "Covariance fields require nonnegative bins and finite radii.");
       }
@@ -1558,8 +1575,9 @@ static py::dict covariance_inputs_3pcf(
     for (int row=0; row<nrow; row++) {
       if (kind[row] != "map3") {
         const size_t first = static_cast<size_t>(row)*3;
-        edges.mutable_data()[2*row] = radii.data()[first];
-        edges.mutable_data()[2*row+1] = radii.data()[first+1];
+        edges.mutable_data()[static_cast<size_t>(2)*row] = radii.data()[first];
+        edges.mutable_data()[static_cast<size_t>(2)*row+1] =
+            radii.data()[first+1];
       }
     }
     result["theta_edges"] = edges;
