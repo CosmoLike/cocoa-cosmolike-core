@@ -89,11 +89,11 @@ void IPCMB::invalidate_kk_bandpower()
   this->params_->lbp_kk[RANGE_MIN] = 0;
   this->params_->lbp_kk[RANGE_MAX] = 0;
   this->params_->alpha_Hartlap_cov_kkkk = 1.0;
-  if (this->params_->binning_matrix_kk != NULL) {
+  if (NULL != this->params_->binning_matrix_kk) {
     free(this->params_->binning_matrix_kk);
     this->params_->binning_matrix_kk = NULL;
   }
-  if (this->params_->theory_offset_kk != NULL) {
+  if (NULL != this->params_->theory_offset_kk) {
     free(this->params_->theory_offset_kk);
     this->params_->theory_offset_kk = NULL;
   }
@@ -617,7 +617,7 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
   static constexpr std::string_view fname = "IPCMB::set_wxk_healpix_window"sv;
   debug("{}: {}", fname, errbegins);
   matrix table = read_table(healpixwin_filename);
-  bool valid = table.n_cols >= 2 && table.n_rows != 0 &&
+  bool valid = table.n_cols >= 2 && 0 != table.n_rows &&
                table.n_rows <= INT_MAX;
   if (valid) {
     const bool col_finite = table.col(1).is_finite();
@@ -628,7 +628,7 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
     exit(1);
   }
   this->params_->healpixwin_ncls = static_cast<int>(table.n_rows);
-  if (this->params_->healpixwin != NULL) {
+  if (NULL != this->params_->healpixwin) {
     free(this->params_->healpixwin);
   }
   this->params_->healpixwin =
@@ -675,7 +675,7 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
     critical(incompatible_input, fname, "bandpower binning matrix");
     exit(1);
   }
-  if (this->params_->binning_matrix_kk != NULL) {
+  if (NULL != this->params_->binning_matrix_kk) {
     free(this->params_->binning_matrix_kk);
   }
   this->params_->binning_matrix_kk = (double**) malloc2d(nbp, ncl);
@@ -730,7 +730,7 @@ void IPCMB::set_kk_theory_offset(std::string theory_offset_filename)
       exit(1);
     }
   }
-  if (this->params_->theory_offset_kk != NULL) {
+  if (NULL != this->params_->theory_offset_kk) {
     free(this->params_->theory_offset_kk);
   }
   this->params_->theory_offset_kk = (double*) malloc1d(nbp);
@@ -800,11 +800,11 @@ void IPCMB::set_kk_binning_bandpower (
   this->is_kk_binning_matrix_set_ = false;
   this->is_kk_offset_set_ = false;
   this->is_alpha_Hartlap_cov_kkkk_set_ = false;
-  if (this->params_->binning_matrix_kk != NULL) {
+  if (NULL != this->params_->binning_matrix_kk) {
     free(this->params_->binning_matrix_kk);
     this->params_->binning_matrix_kk = NULL;
   }
-  if (this->params_->theory_offset_kk != NULL) {
+  if (NULL != this->params_->theory_offset_kk) {
     free(this->params_->theory_offset_kk);
     this->params_->theory_offset_kk = NULL;
   }

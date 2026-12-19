@@ -103,10 +103,10 @@ static py::dict covariance_counts_shell(
   storage_cov(density, "density");
   storage_cov(derivative, "derivative");
 
-  if (distance.ndim() != 1
+  if (1 != distance.ndim()
       || distance.size() < 1
-      || density.ndim() != 2
-      || derivative.ndim() != 2
+      || 2 != density.ndim()
+      || 2 != derivative.ndim()
       || density.shape(0) < 1
       || density.shape(1) != distance.size()
       || derivative.shape(0) != density.shape(0)
@@ -244,18 +244,18 @@ static py::dict covariance_cluster_spectra(
   storage_cov(profile, "profile");
   storage_cov(richness, "richness");
 
-  if (ell.ndim() != 1
+  if (1 != ell.ndim()
       || ell.size() < 1
-      || distance.ndim() != 1
+      || 1 != distance.ndim()
       || distance.size() < 1
-      || dchi.ndim() != 1
+      || 1 != dchi.ndim()
       || dchi.size() != distance.size()
-      || base.ndim() != 2
-      || window.ndim() != 2
-      || bias.ndim() != 2
-      || power.ndim() != 2
-      || profile.ndim() != 3
-      || richness.ndim() != 1) {
+      || 2 != base.ndim()
+      || 2 != window.ndim()
+      || 2 != bias.ndim()
+      || 2 != power.ndim()
+      || 3 != profile.ndim()
+      || 1 != richness.ndim()) {
     critical("{}: ell/distance/dchi/richness must be "
       "vectors; base/window/bias/power matrices; profile a 3D "
       "array; ell/distance nonempty", "covariance_cluster_spectra");
@@ -470,9 +470,9 @@ static py::dict covariance_cluster_moments(
   storage_cov(bias, "bias");
   storage_cov(profile, "profile");
 
-  if (weight.ndim() != 3
-      || bias.ndim() != 2
-      || profile.ndim() != 3) {
+  if (3 != weight.ndim()
+      || 2 != bias.ndim()
+      || 3 != profile.ndim()) {
     critical("{}: need weight[state,selection,mass], "
       "bias[state,mass] and "
       "profile[state,k,mass]", "covariance_cluster_moments");
@@ -664,14 +664,14 @@ static py::dict covariance_cluster_halo_samples(
   storage_cov(lnm, "lnm");
   storage_cov(dlnm, "dlnm");
 
-  if (a.ndim() != 1
+  if (1 != a.ndim()
       || a.size() < 1
-      || k.ndim() != 2
+      || 2 != k.ndim()
       || k.shape(0) != a.size()
       || k.shape(1) < 1
-      || lnm.ndim() != 1
+      || 1 != lnm.ndim()
       || lnm.size() < 1
-      || dlnm.ndim() != 1
+      || 1 != dlnm.ndim()
       || dlnm.size() != lnm.size()) {
     critical("{}: need nonempty a[state], k[state,k], lnm[mass], dlnm[mass]",
       "covariance_cluster_halo_samples");
@@ -683,7 +683,7 @@ static py::dict covariance_cluster_halo_samples(
   // and pivots, without a further selection model. Omega_m and the
   // richness parameters must be finite, and set_cosmology must have
   // filled the linear power and growth tables.
-  if (cosmology.Omega_nu != 0.0
+  if (0.0 != cosmology.Omega_nu
       || !std::isfinite(cosmology.Omega_m)
       || cosmology.Omega_m <= 0.0
       || like.halo_model[0] != HMF_TINKER_2010
@@ -697,8 +697,8 @@ static py::dict covariance_cluster_halo_samples(
       || cluster.mor[2] <= 0.0
       || cluster.mor_pivot_mass <= 0.0
       || cluster.mor_pivot_1pz <= 0.0
-      || cosmology.lnPL == nullptr
-      || cosmology.G == nullptr) {
+      || nullptr == cosmology.lnPL
+      || nullptr == cosmology.G) {
     critical("{}: initialize massless cosmology, NFW "
       "halos, richness bins and a lognormal MOR with positive "
       "scatter and selection_model=0", "covariance_cluster_halo_samples");
@@ -824,7 +824,7 @@ static void bind_production_catalog_cov(py::module_& module)
   module.def("phi_cluster", [](const cluster_cov_array& z) {
     storage_cov(z, "z");
 
-    if (z.ndim() != 1
+    if (1 != z.ndim()
         || z.size() < 1
         || cluster.zdist_nbin < 1) {
       critical("{}: initialize cluster bins and supply z[node]",
@@ -866,7 +866,7 @@ static void bind_production_catalog_cov(py::module_& module)
     const char* name = bias ? "bcl_richness" : "ncl_richness";
     module.def(name, [bias, name](const cluster_cov_array& a) {
       storage_cov(a, "a");
-      if (a.ndim() != 1
+      if (1 != a.ndim()
           || a.size() < 1
           || cluster.richness_nbin < 1) {
         critical("{}: initialize richness bins and supply a[node]",
@@ -887,8 +887,8 @@ static void bind_production_catalog_cov(py::module_& module)
 
       // Build the lazy cluster tables on this thread, then read them.
       // They are built from the cosmology tables, which must exist.
-      if (cosmology.lnPL == nullptr || cosmology.G == nullptr
-          || cosmology.chi == nullptr) {
+      if (nullptr == cosmology.lnPL || nullptr == cosmology.G
+          || nullptr == cosmology.chi) {
         critical("{}: initialize cosmology tables", name);
         exit(1);
       }
@@ -915,8 +915,8 @@ static void bind_production_catalog_cov(py::module_& module)
     storage_cov(k, "k");
     storage_cov(a, "a");
 
-    if (k.ndim() != 1
-        || a.ndim() != 1
+    if (1 != k.ndim()
+        || 1 != a.ndim()
         || k.size() < 1
         || a.size() < 1
         || cluster.richness_nbin < 1) {
@@ -948,8 +948,8 @@ static void bind_production_catalog_cov(py::module_& module)
     // Build the lazy cluster tables on this thread; the three read loops
     // then visit every (k, a, richness) combination once. The cosmology
     // tables they are built from must exist.
-    if (cosmology.lnPL == nullptr || cosmology.G == nullptr
-        || cosmology.chi == nullptr) {
+    if (nullptr == cosmology.lnPL || nullptr == cosmology.G
+        || nullptr == cosmology.chi) {
       critical("{}: initialize cosmology tables", "pcm_1h_richness");
       exit(1);
     }
@@ -1095,7 +1095,7 @@ Model:
         storage_cov(a_edges, "a_edges");
 
         // The panel count a_edges.size()-1 must fit the C int argument.
-        if (a_edges.ndim() != 1
+        if (1 != a_edges.ndim()
             || a_edges.size() < 2
             || a_edges.size() > INT_MAX
             || nwindow < 2) {
@@ -1120,7 +1120,7 @@ Model:
         // number of log-distance intervals, nchi-1 = 2^n >= 64.
         if (nonlimber_lmax < 2
             || nonlimber_nchi < 65
-            || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
+            || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
             || !std::isfinite(nonlimber_chi_min)
             || nonlimber_chi_min <= 0.0) {
           critical("{}: non-Limber requires lmax >= 2, nchi=2^n+1 >= 65, "
@@ -1130,9 +1130,9 @@ Model:
 
         // The windows read the distance, growth and linear power tables,
         // and every field family needs at least one bin.
-        if (cosmology.chi == nullptr
-            || cosmology.G == nullptr
-            || cosmology.lnPL == nullptr
+        if (nullptr == cosmology.chi
+            || nullptr == cosmology.G
+            || nullptr == cosmology.lnPL
             || redshift.clustering_nbin < 1
             || redshift.shear_nbin < 1
             || cluster.zdist_nbin < 1
@@ -1145,8 +1145,8 @@ Model:
         // The separable field D(a) delta(k,1) excludes massive neutrinos,
         // and insert_clusters (covariances/cluster_cov.c) gives the cluster
         // fields a density window only, with no magnification term.
-        if (cosmology.Omega_nu != 0.0
-            || cluster.magnification != 0.0) {
+        if (0.0 != cosmology.Omega_nu
+            || 0.0 != cluster.magnification) {
           critical("{}: non-Limber requires massless neutrinos and zero "
             "cluster magnification", "covariance_cluster_nonlimber");
           exit(1);

@@ -356,7 +356,7 @@ void set_nuisance_ia_halo_cpp(
 
   // --- 1. SIZES AND VALUES ---
 
-  if (ia_halo.n_elem != 3 || ia_red.n_elem != 4 || ia_hod.n_elem != 6) {
+  if (3 != ia_halo.n_elem || 4 != ia_red.n_elem || 6 != ia_hod.n_elem) {
     spdlog::critical("{}: sizes (ia_halo, ia_red, ia_hod) = ({}, {}, {}); "
                      "expected (3, 4, 6)", fname, ia_halo.n_elem,
                      ia_red.n_elem, ia_hod.n_elem);

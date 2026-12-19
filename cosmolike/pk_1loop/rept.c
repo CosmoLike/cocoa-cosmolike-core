@@ -478,7 +478,7 @@ double sigma8_rept(int n, const double* power)
     exit(EXIT_FAILURE);
   }
 #endif
-  if (power == NULL || n < 4 || n > INT_MAX / 4) {
+  if (NULL == power || n < 4 || n > INT_MAX / 4) {
     log_fatal("sigma8_rept: missing power or invalid grid count %d", n);
     exit(EXIT_FAILURE);
   }
@@ -698,10 +698,10 @@ static rept_workspace rept;
 
 void reset_pt_rept(void)
 {
-  if (rept.forward != NULL) {
+  if (NULL != rept.forward) {
     fftw_destroy_plan(rept.forward);
   }
-  if (rept.inverse != NULL) {
+  if (NULL != rept.inverse) {
     fftw_destroy_plan(rept.inverse);
   }
   fftw_free(rept.freq);
@@ -909,10 +909,10 @@ static void rept_prepare(int n, double kmin, double kmax, int workers)
       for (int i = 0; i < n; i++) {
         const double x = axis[i];
         const double y = dual[i] * rept.shift[ell];
-        if (ell == 0) {
+        if (0 == ell) {
           weight_in[i] = x * sqrt(x);
           weight_out[i] = normalization / (y * sqrt(y));
-        } else if (ell == 1) {
+        } else if (1 == ell) {
           weight_in[i] = x * x * sqrt(x);
           weight_out[i] = normalization / sqrt(y);
         } else {
@@ -1254,9 +1254,9 @@ static void rept_assemble_moments(int shape)
       double raw[5];
       for (int b = 0; b < 5; b++) {
         const double monopole = trace[b] / 3;
-        raw[b] = multipole == 0 ? monopole : longitudinal[b] - monopole;
+        raw[b] = 0 == multipole ? monopole : longitudinal[b] - monopole;
       }
-      const int start = multipole == 0 ? DISP0 : DISP2;
+      const int start = 0 == multipole ? DISP0 : DISP2;
       double* dispersion = out + (size_t)start * row_stride;
       dispersion[0] =
           raw[0] - raw[1] + raw[2] + 8.0 / 21 * raw[3] - 2.0 / 7 * raw[4];
@@ -1483,8 +1483,8 @@ void pt_rept_moments(int n,
     // in P contribute P, -2 P/k, -2 P/(3 k^2) and -4 P/(3 k^2).
     // Remove these tree terms using the caller's P at the requested k.
     // The redshift-space projection adds them back once.
-    const double* plin = shape == 0 ? plin_full_out : plin_smooth_out;
-    double* output = shape == 0 ? out_full : out_smooth;
+    const double* plin = 0 == shape ? plin_full_out : plin_smooth_out;
+    double* output = 0 == shape ? out_full : out_smooth;
     // Linear interpolation from the internal log grid to kout. Both
     // increase, so one forward sweep of j finds every cell.
     int j = 0;
@@ -1602,7 +1602,7 @@ static void factor_spline_pk(
     double lower = left;
     double diagonal = 2.0*(left+right);
     double upper = right;
-    if (index == 1) {
+    if (1 == index) {
       diagonal += left*(left+right)/right;
       upper -= left*left/right;
     }

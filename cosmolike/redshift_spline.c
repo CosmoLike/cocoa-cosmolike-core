@@ -171,7 +171,7 @@ static int last_source_interval(const double* y, const double* c,
 double zmax_ss_limber(void)
 {
   const double full = zmax_source_photoz();
-  if (Ntable.photoz_histogram_akima || redshift.shear_nbin == 0) {
+  if (Ntable.photoz_histogram_akima || 0 == redshift.shear_nbin) {
     return full;
   }
 
@@ -181,7 +181,7 @@ double zmax_ss_limber(void)
   double support = 0.;
   for (int j = 0; j < redshift.shear_nbin; j++) {
     const double shift = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][j];
-    if (redshift.shear_zdist_table[j][last] != 0.) {
+    if (0. != redshift.shear_zdist_table[j][last]) {
       edge = fmax(edge, source_spline_end + shift);
     }
     support = fmax(support, source_tail_end[j] + shift);
@@ -422,7 +422,7 @@ double amax_lens(int ni)
       *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
 
-  if (gbmag(0.0, ni) != 0) {
+  if (0 != gbmag(0.0, ni)) {
     return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
   }
   return 1. / (1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]), 0.001));
@@ -538,7 +538,7 @@ int test_zoverlap(int ni, int nj)
 
   // With an exclusion list, read the static map N[lens][source]; without
   // one, every pair is admitted.
-  if (tomo.ggl_exclude != NULL) {
+  if (NULL != tomo.ggl_exclude) {
     static int N[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS] = {{-42}};
     static uint64_t cache = 0; // tomo.random_ggl the map was built with
     if (N[0][0] < -1 || fdiff2(cache, tomo.random_ggl)) {
@@ -1044,7 +1044,7 @@ int N_CL(int ni, int nj)
 // ---------------------------------------------------------------------------
 double zdistr_histo_n(double z, const int ni)
 {
-  if (redshift.shear_zdist_table == NULL) {
+  if (NULL == redshift.shear_zdist_table) {
     log_fatal("redshift n(z) not loaded");
     exit(1);
   } 
@@ -1770,7 +1770,9 @@ double nz_source_photoz(double zz, const int nj)
                                    table[i],
                                    nzbins);
       if (status) {
-        if (i < bad_bin) bad_bin = i;
+        if (i < bad_bin) {
+          bad_bin = i;
+        }
         continue;
       }
 
@@ -1783,14 +1785,18 @@ double nz_source_photoz(double zz, const int nj)
                                        table[ntomo+1], table[i],
                                        z, NULL, &fine[0][i][k]);
         if (status) {
-          if (i < bad_bin) bad_bin = i;
+          if (i < bad_bin) {
+            bad_bin = i;
+          }
           break;
         }
       }
 
       // natural cubic coefficients of the fine samples, then the last
       // resolved interval of each bin (used by zmax_ss_limber)
-      if (i >= bad_bin) continue;
+      if (i >= bad_bin) {
+        continue;
+      }
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
       if (i > 0) { // row 0 is the sum over bins
         const int last = last_source_interval(fine[0][i], fine[1][i],
@@ -1929,12 +1935,12 @@ double zmean_source(int ni)
   static double* table = NULL;
   static gsl_integration_glfixed_table* w = NULL;
 
-  if (table == NULL || bins != redshift.shear_nbin ||
+  if (NULL == table || bins != redshift.shear_nbin ||
       fdiff2(cache[0], Ntable.random) ||
       fdiff2(cache[1], redshift.random_shear) ||
       fdiff2(cache[2], nuisance.random_photoz_shear))
   {    
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
 
@@ -1944,7 +1950,7 @@ double zmean_source(int ni)
     // edges must be refinable here too. Keeping the old low-order rule
     // would hide moment error behind an otherwise refined projection.
     const size_t szint = redshift_moment_gl_order(hdi);
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
 
@@ -2005,7 +2011,7 @@ double zmean_source(int ni)
 double pf_histo_n(double z, const int ni)
 {
 
-  if (redshift.clustering_zdist_table == NULL) 
+  if (NULL == redshift.clustering_zdist_table)
   {
     log_fatal("redshift n(z) not loaded");
     exit(1);
@@ -2293,7 +2299,9 @@ double nz_lens_photoz(double zz, int nj)
                                    table[i],
                                    nzbins);
       if (status) {
-        if (i < bad_bin) bad_bin = i;
+        if (i < bad_bin) {
+          bad_bin = i;
+        }
         continue;
       }
     }
@@ -2343,11 +2351,15 @@ double nz_lens_photoz(double zz, int nj)
                           table[ntomo+1], table[i],
                           z, NULL, &fine[0][i][k]);
         if (status) {
-          if (i < bad_bin) bad_bin = i;
+          if (i < bad_bin) {
+            bad_bin = i;
+          }
           break;
         }
       }
-      if (i >= bad_bin) continue;
+      if (i >= bad_bin) {
+        continue;
+      }
       spline_coeffs_uniform(fine[0][i], nzbins_fine, dz_fine, fine[1][i]);
     }
     if (bad_bin <= ntomo) {
@@ -2539,7 +2551,9 @@ void zmean_all(double* out)
                                         redshift.clustering_zdist_z[RANGE_MIN][i],
                                         redshift.clustering_zdist_z[RANGE_MAX][i], w);
     if (!(den > 0.0)) {
-      if (i < bad_bin) bad_bin = i;
+      if (i < bad_bin) {
+        bad_bin = i;
+      }
       continue;
     }
     out[i] = num/den;
@@ -2679,17 +2693,17 @@ double g_tomo(double ainput, const int ni) {
   if (NULL == table ||
       fdiff2(cache[0], Ntable.random) ||
       cache[4] != (uint64_t) redshift.shear_nbin)  { 
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
 
     table = (double**) malloc2d(redshift.shear_nbin, Ntable.N_a);
-    if (Pint != NULL) {
+    if (NULL != Pint) {
       free(Pint);
     }
 
     Pint = (double**) malloc2d(redshift.shear_nbin, Na);
-    if (Qint != NULL) {
+    if (NULL != Qint) {
       free(Qint);
     }
 
@@ -2715,7 +2729,9 @@ double g_tomo(double ainput, const int ni) {
         Pint[j][i] = nz_source_photoz(1./a-1., j) / (a * a);
         const double c = chi(amin + i*da);
         if (!(c > 0.0)) {
-          if (i < bad_node) bad_node = i;
+          if (i < bad_node) {
+            bad_node = i;
+          }
           continue;
         }
         Qint[j][i] = Pint[j][i] / c;
@@ -2740,7 +2756,7 @@ double g_tomo(double ainput, const int ni) {
         Q += 0.5 * da * (Qint[j][i-1] + Qint[j][i]);
         // every x-th fine step lands on coarse node k; assemble the
         // kernel there from the running sums: g = P - chi * Q
-        if (i % x == 0) {
+        if (0 == i % x) {
           const int k = i / x;
           table[j][k] = P - chi(amin+i*da) * Q; // the lensing efficiency
         }
@@ -2865,19 +2881,19 @@ double g2_tomo(double a, int ni)
   if (NULL == table ||
       fdiff2(cache[0], Ntable.random) ||
       cache[4] != (uint64_t) redshift.shear_nbin) {
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
 
-    if (Pint  != NULL) {
+    if (NULL != Pint) {
       free(Pint);
     }
 
-    if (Qint  != NULL) {
+    if (NULL != Qint) {
       free(Qint);
     }
 
-    if (Rint  != NULL) {
+    if (NULL != Rint) {
       free(Rint);
     }
     table = (double**) malloc2d(redshift.shear_nbin, Ntable.N_a);
@@ -2930,7 +2946,7 @@ double g2_tomo(double a, int ni)
         P += 0.5 * da * (Pint[j][i-1] + Pint[j][i]);
         Q += 0.5 * da * (Qint[j][i-1] + Qint[j][i]);
         R += 0.5 * da * (Rint[j][i-1] + Rint[j][i]);
-        if (i % x == 0) {
+        if (0 == i % x) {
           const int k = i / x;
           const double c = chia[i];
           table[j][k] = P - 2.0*c*Q + c*c*R;
@@ -3053,18 +3069,18 @@ double g_lens(double a, int ni)
   const double amax = 0.999999;
 
   // one row per lens bin: cache[4] holds the bin count of the tables
-  if (table == NULL ||
+  if (NULL == table ||
       fdiff2(cache[0], Ntable.random) ||
       cache[4] != (uint64_t) redshift.clustering_nbin) {
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
 
-    if (Pint  != NULL) {
+    if (NULL != Pint) {
       free(Pint);
     }
 
-    if (Qint  != NULL) {
+    if (NULL != Qint) {
       free(Qint);
     }
     table = (double**) malloc2d(redshift.clustering_nbin, Ntable.N_a);
@@ -3093,7 +3109,9 @@ double g_lens(double a, int ni)
         Pint[j][i] = nz_lens_photoz(z, j) / (ap * ap);
         const double c = chi(amin + i * da);
         if (!(c > 0.0)) {
-          if (i < bad_node) bad_node = i;
+          if (i < bad_node) {
+            bad_node = i;
+          }
           continue;
         }
         Qint[j][i] = Pint[j][i] / c;
@@ -3115,7 +3133,7 @@ double g_lens(double a, int ni)
       for (int i = 1; i < Na; i++) {
         P += 0.5 * da * (Pint[j][i-1] + Pint[j][i]);
         Q += 0.5 * da * (Qint[j][i-1] + Qint[j][i]);
-        if (i % x == 0) {
+        if (0 == i % x) {
           const int k = i / x;
           table[j][k] = P - chi(amin + i * da) * Q;
         }

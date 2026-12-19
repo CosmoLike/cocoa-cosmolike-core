@@ -303,7 +303,7 @@ static void increasing_physics(
   const int positive // 1 also requires every node to be positive
 )
 {
-  if (!(values != NULL && count >= 2)) {
+  if (!(NULL != values && count >= 2)) {
     log_fatal("physics_3pcf: missing grid");
     exit(1);
   }
@@ -317,7 +317,7 @@ static void increasing_physics(
       log_fatal("physics_3pcf: grid must be positive");
       exit(1);
     }
-    if (!(index == 0 || values[index] > values[index - 1])) {
+    if (!(0 == index || values[index] > values[index - 1])) {
       log_fatal("physics_3pcf: grid must be strictly increasing");
       exit(1);
     }
@@ -398,8 +398,11 @@ static physics_spline make_natural_spline(
 {
   increasing_physics(x, count, 0);
   for (int index=0; index<count; index++) {
-    if (!isfinite(y[index])) { log_fatal(
-      "physics_3pcf: nonfinite uniform spline sample"); exit(1); }
+    if (!isfinite(y[index])) {
+      log_fatal(
+        "physics_3pcf: nonfinite uniform spline sample");
+      exit(1);
+    }
   }
 
   physics_spline result = {0};
@@ -514,7 +517,7 @@ static double read_log_power(
     const int index = logk < spline->x[0] ? 0 : last - 1;
     const double slope = logk < spline->x[0]
       ? spline->slope_low : spline->slope_high;
-    const int endpoint = index == 0 ? 0 : last;
+    const int endpoint = 0 == index ? 0 : last;
     return spline->y[endpoint] + slope*(logk - spline->x[endpoint]);
   }
 
@@ -657,7 +660,7 @@ static void prepare_uniform_readers(physics_model_3pcf* model)
 
   physics_spline* dense = calloc((size_t)new_count,
     sizeof(physics_spline));
-  if (dense == NULL) {
+  if (NULL == dense) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
@@ -984,7 +987,7 @@ static void prepare_radial(physics_model_3pcf* model)
       // that endpoint stores zero. A source grid may instead begin at
       // a positive midpoint and then keeps its first density. The LOS
       // nodes themselves are strictly positive.
-      source_shape[source] = source_chi[source] == 0.0 ? 0.0 : integrand[source]
+      source_shape[source] = 0.0 == source_chi[source] ? 0.0 : integrand[source]
         /(shape_norm*source_chi[source]*(1.0 + source_z[source]));
     }
 
@@ -1027,7 +1030,7 @@ static void prepare_radial(physics_model_3pcf* model)
 // Every worker subsequently reads immutable storage owned by this model.
 physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
 {
-  if (!(input != NULL)) {
+  if (!(NULL != input)) {
     log_fatal("physics_3pcf: missing model input");
     exit(1);
   }
@@ -1041,7 +1044,7 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   increasing_physics(input->z, input->nz, 0);
   increasing_physics(input->chi, input->nz, 0);
 
-  if (!(input->z[0] == 0.0 && input->chi[0] == 0.0)) {
+  if (!(0.0 == input->z[0] && 0.0 == input->chi[0])) {
     log_fatal("physics_3pcf: background tables must start at z=chi=0");
     exit(1);
   }
@@ -1065,24 +1068,33 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   if ((NULL != input->omega_m_redshift && NULL == input->omega_m_z)
       || (NULL == input->omega_m_redshift && 0 != input->nomega)) {
     log_fatal("physics_3pcf: an independent matter-fraction axis needs "
-      "both coordinates and fraction values"); exit(1);
+      "both coordinates and fraction values");
+    exit(1);
   }
   // The theory provider owns the full matter bispectrum and its
   // background. Missing B is an input error, never a request to fit it
   // locally from power. Linear power is still needed by the TATT vertices.
-  if (NULL == input->baseline) { log_fatal(
-    "physics_3pcf: a theory-supplied matter bispectrum is required");
-    exit(1); }
-  if (!isfinite(input->omega_m) || 0.0 >= input->omega_m) { log_fatal(
-    "physics_3pcf: Omega_m0 must be finite and positive"); exit(1); }
-  if (NULL == input->omega_m_z) { log_fatal(
-    "physics_3pcf: supplied B requires tabulated Omega_m(z)"); exit(1); }
+  if (NULL == input->baseline) {
+    log_fatal(
+      "physics_3pcf: a theory-supplied matter bispectrum is required");
+    exit(1);
+  }
+  if (!isfinite(input->omega_m) || 0.0 >= input->omega_m) {
+    log_fatal(
+      "physics_3pcf: Omega_m0 must be finite and positive");
+    exit(1);
+  }
+  if (NULL == input->omega_m_z) {
+    log_fatal(
+      "physics_3pcf: supplied B requires tabulated Omega_m(z)");
+    exit(1);
+  }
 
-  if (!(input->source_readers == 0 || input->source_readers == 1)) {
+  if (!(0 == input->source_readers || 1 == input->source_readers)) {
     log_fatal("physics_3pcf: source_readers must be zero or one");
     exit(1);
   }
-  if (!(input->source_z != NULL || input->nsource == 0)) {
+  if (!(NULL != input->source_z || 0 == input->nsource)) {
     log_fatal("physics_3pcf: nsource requires an independent source_z array");
     exit(1);
   }
@@ -1101,13 +1113,13 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   }
 
   physics_model_3pcf* model = calloc(1, sizeof(*model));
-  if (model == NULL) {
+  if (NULL == model) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
 
-  if (!(input->nwindow == 0
-        || (input->nwindow >= 2 && input->window != NULL))) {
+  if (!(0 == input->nwindow
+        || (input->nwindow >= 2 && NULL != input->window))) {
     log_fatal("physics_3pcf: pixel window needs at least two integer-ell "
       "samples or count zero");
     exit(1);
@@ -1135,7 +1147,7 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   model->los_zmin = input->los_zmin;
   model->kernel_nz = input->kernel_nz;
   model->source_readers = input->source_readers;
-  model->table_boost = input->table_boost == 0 ? 8 : input->table_boost;
+  model->table_boost = 0 == input->table_boost ? 8 : input->table_boost;
   if (!(model->table_boost >= 1)) {
     log_fatal("physics_3pcf: table_boost must be positive");
     exit(1);
@@ -1173,8 +1185,11 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   wave_axis.count = detect_uniform_segments(logk, nk, 1.0e-9,
     MAX_GRID_SEGMENTS, wave_axis.start, wave_axis.length,
     wave_axis.lower, wave_axis.inverse, "3pcf log k");
-  if (1 != wave_axis.count) { log_fatal(
-    "physics_3pcf: power requires one uniform log-k segment"); exit(1); }
+  if (1 != wave_axis.count) {
+    log_fatal(
+      "physics_3pcf: power requires one uniform log-k segment");
+    exit(1);
+  }
 
   model->linear = model->source_readers
     ? make_reference_spline(logk, logpower, nk)
@@ -1183,7 +1198,7 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   // Model construction never changes that spectrum's amplitude.
 
   model->nonlinear = calloc((size_t)nz, sizeof(physics_spline));
-  if (model->nonlinear == NULL) {
+  if (NULL == model->nonlinear) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
@@ -1228,7 +1243,7 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   // background splines on its nodes here, once, before any triangle or
   // covariance worker starts.
   const int same_source_grid = nsource == nz
-    && memcmp(source_z, input->z, (size_t)nz*sizeof(double)) == 0;
+    && 0 == memcmp(source_z, input->z, (size_t)nz*sizeof(double));
   for (int index=0; index<nsource; index++) {
     model->source_chi[index] = same_source_grid ? input->chi[index]
       : read_spline(&model->distance, source_z[index], 0);
@@ -1264,8 +1279,8 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   }
 
   for (int bin=0; bin<input->nbin; bin++) {
-    if (!(source_z[0] != 0.0
-          || model->sources[(size_t)bin*nsource] == 0.0)) {
+    if (!(0.0 != source_z[0]
+          || 0.0 == model->sources[(size_t)bin*nsource])) {
       log_fatal("physics_3pcf: source density must vanish at z=0");
       exit(1);
     }
@@ -1278,19 +1293,28 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
     const int count = input->omega_m_redshift ? input->nomega : input->nz;
     const double* axis = input->omega_m_redshift
       ? input->omega_m_redshift : input->z;
-    if (4 > count) { log_fatal(
-      "physics_3pcf: Omega_m(z) needs at least four nodes"); exit(1); }
+    if (4 > count) {
+      log_fatal(
+        "physics_3pcf: Omega_m(z) needs at least four nodes");
+      exit(1);
+    }
     increasing_physics(axis, count, 0);
-    if (0.0 != axis[0] || model->zmax > axis[count - 1]) { log_fatal(
-      "physics_3pcf: Omega_m(z) must cover [0,zmax]"); exit(1); }
+    if (0.0 != axis[0] || model->zmax > axis[count - 1]) {
+      log_fatal(
+        "physics_3pcf: Omega_m(z) must cover [0,zmax]");
+      exit(1);
+    }
     physics_axis segments;
     segments.count = detect_uniform_segments(axis, count, 1.0e-9,
       MAX_GRID_SEGMENTS, segments.start, segments.length, segments.lower,
       segments.inverse, "3pcf matter fraction");
     for (int node=0; node<count; node++) {
       if (!isfinite(input->omega_m_z[node])
-          || 0.0 >= input->omega_m_z[node]) { log_fatal(
-        "physics_3pcf: Omega_m(z) must be finite and positive"); exit(1); }
+          || 0.0 >= input->omega_m_z[node]) {
+        log_fatal(
+          "physics_3pcf: Omega_m(z) must be finite and positive");
+        exit(1);
+      }
     }
     model->omega_m_z = model->source_readers
       ? make_reference_spline(axis, input->omega_m_z, count)
@@ -1305,7 +1329,7 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
   // identical redshift.
   model->los_power = calloc((size_t)3*model->nlos,
     sizeof(physics_power_row));
-  if (model->los_power == NULL) {
+  if (NULL == model->los_power) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
@@ -1340,7 +1364,7 @@ double physics_model_zmax_3pcf(const physics_model_3pcf* model)
 // physics_destroy_3pcf: free every owned table; a NULL model is a no-op.
 void physics_destroy_3pcf(physics_model_3pcf* model)
 {
-  if (model == NULL) {
+  if (NULL == model) {
     return;
   }
 
@@ -1390,7 +1414,7 @@ void physics_destroy_3pcf(physics_model_3pcf* model)
 // All amplitudes stay zero, so the default model has no intrinsic alignment.
 void physics_default_ia_3pcf(physics_ia_3pcf* parameters)
 {
-  if (!(parameters != NULL)) {
+  if (!(NULL != parameters)) {
     log_fatal("physics_3pcf: missing alignment parameters");
     exit(1);
   }
@@ -1415,11 +1439,11 @@ double physics_window_value_3pcf(
   const double ell // real multipole to read
 )
 {
-  if (!(count >= 0 && isfinite(ell) && (count == 0 || window != NULL))) {
+  if (!(count >= 0 && isfinite(ell) && (0 == count || NULL != window))) {
     log_fatal("physics_3pcf: window query needs finite ell and valid samples");
     exit(1);
   }
-  if (count == 0) {
+  if (0 == count) {
     return 1.0;
   }
   if (ell < 0.0) {
@@ -1473,7 +1497,7 @@ static physics_power_row prepare_power_row(
 {
   physics_power_row row = {0};
   if (mode < 2) {
-    row.lower = mode == 0 ? &model->linear : model->nonlinear;
+    row.lower = 0 == mode ? &model->linear : model->nonlinear;
     row.growth = read_spline(&model->growth, z, 0);
     return row;
   }
@@ -1503,7 +1527,7 @@ static double read_power_row_log(
   const double logk // natural log of the wave number
 )
 {
-  if (row->upper == NULL) {
+  if (NULL == row->upper) {
     return exp(read_log_power(row->lower, logk))*row->growth*row->growth;
   }
 
@@ -1924,7 +1948,7 @@ static double baryon_physics(
   const int suppress_only // 1 caps the fitted ratio at one
 )
 {
-  if (fb == 0.0 || z >= 5.0) {
+  if (0.0 == fb || z >= 5.0) {
     return 1.0;
   }
 
@@ -1972,9 +1996,12 @@ static double matter_prepared(
   const physics_triangle_geometry* prepared_geometry // optional shape
 )
 {
-  if (!(component <= 1)) { log_fatal(
-    "physics_3pcf: supplied full B has no fitted one-/three-halo "
-    "components"); exit(1); }
+  if (!(component <= 1)) {
+    log_fatal(
+      "physics_3pcf: supplied full B has no fitted one-/three-halo "
+      "components");
+    exit(1);
+  }
   if (0 == component) {
     return baseline_bispectrum_3pcf(model->baseline, sides, z);
   }
@@ -2106,7 +2133,7 @@ static physics_ia_coefficients ia_coefficients(
     *parameters->c1rho*model->omega_m/growth;
   const double c2 = parameters->a2*pow(ratio, parameters->eta2)
     *5.0*parameters->c1rho*model->omega_m/(growth*growth);
-  const double ct = parameters->ct_mode == 0
+  const double ct = 0 == parameters->ct_mode
     ? c1*parameters->ct : parameters->ct;
   coefficients.c1 = c1;
   coefficients.linear = 2.0*c1;
@@ -2120,14 +2147,14 @@ static physics_ia_coefficients ia_coefficients(
   // tidal-torque diagnostic (3) therefore keeps -4 C_2/3 in the
   // density weight. Every residual keeps the same linear shapes on
   // its remaining intrinsic legs.
-  if (parameters->operator_component != 0) {
-    coefficients.velocity = parameters->operator_component == 4
+  if (0 != parameters->operator_component) {
+    coefficients.velocity = 4 == parameters->operator_component
       ? -4.0*ct/5.0 : 0.0;
-    coefficients.quadratic = parameters->operator_component == 3 
+    coefficients.quadratic = 3 == parameters->operator_component
       ? 2.0*c2 : 0.0;
-    coefficients.density = parameters->operator_component == 2
+    coefficients.density = 2 == parameters->operator_component
       ? 2.0*parameters->bta*c1 : 0.0;
-    if (parameters->operator_component == 3) {
+    if (3 == parameters->operator_component) {
       coefficients.density = -4.0*c2/3.0;
     }
   }
@@ -2226,7 +2253,7 @@ static double tensor002(
   const int helicity // tensor component of the single shape leg
 )
 {
-  return vertices[cyclic][helicity] + (helicity == 0
+  return vertices[cyclic][helicity] + (0 == helicity
     ? sqrt(2.0/3.0)*linear*(tree[(cyclic + 1)%3] + tree[(cyclic + 2)%3])
     : 0.0);
 }
@@ -2274,8 +2301,8 @@ static double tensor022(
   const int helicity3 // tensor component of the second shape leg
 )
 {
-  const double delta2 = helicity2 == 0 ? sqrt(2.0/3.0) : 0.0;
-  const double delta3 = helicity3 == 0 ? sqrt(2.0/3.0) : 0.0;
+  const double delta2 = 0 == helicity2 ? sqrt(2.0/3.0) : 0.0;
+  const double delta3 = 0 == helicity3 ? sqrt(2.0/3.0) : 0.0;
   return delta2*linear*vertices[cyclic][helicity3]
     + delta2*delta3*linear*linear*tree[(cyclic + 1)%3]
     + delta3*linear*vertices[(cyclic + 2)%3][helicity2];
@@ -2314,9 +2341,9 @@ static double tensor222(
   const int helicity3 // tensor component of the third shape leg
 )
 {
-  const double delta1 = helicity1 == 0 ? sqrt(2.0/3.0) : 0.0;
-  const double delta2 = helicity2 == 0 ? sqrt(2.0/3.0) : 0.0;
-  const double delta3 = helicity3 == 0 ? sqrt(2.0/3.0) : 0.0;
+  const double delta1 = 0 == helicity1 ? sqrt(2.0/3.0) : 0.0;
+  const double delta2 = 0 == helicity2 ? sqrt(2.0/3.0) : 0.0;
+  const double delta3 = 0 == helicity3 ? sqrt(2.0/3.0) : 0.0;
   return linear*linear*(delta1*delta2*vertices[cyclic][helicity3]
     + delta2*delta3*vertices[(cyclic + 1)%3][helicity1]
     + delta3*delta1*vertices[(cyclic + 2)%3][helicity2]);
@@ -2345,9 +2372,9 @@ static void ia_prepared(
   const int e_only // output[0..6] only; the public 19-component API uses zero
 )
 {
-  if (coefficients->quadratic == 0.0 && coefficients->density == 0.0
-      && coefficients->velocity == 0.0
-      && (remove_alignment || coefficients->linear == 0.0)) {
+  if (0.0 == coefficients->quadratic && 0.0 == coefficients->density
+      && 0.0 == coefficients->velocity
+      && (remove_alignment || 0.0 == coefficients->linear)) {
     // With no quadratic shape vertex, subtracting the linear
     // alignment leaves exactly zero. This common NLA case needs no
     // power-spectrum reads.
@@ -2374,7 +2401,7 @@ static void ia_prepared(
   // returns.
   physics_triangle_geometry local_geometry;
   const physics_triangle_geometry* geometry = prepared_geometry;
-  if (geometry == NULL) {
+  if (NULL == geometry) {
     local_geometry = triangle_geometry(sides, 1);
     geometry = &local_geometry;
   }
@@ -2486,8 +2513,8 @@ void physics_ia_bispectra_3pcf(
         && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
         && parameters->c1rho > 0.0 && isfinite(parameters->fb)
         && isfinite(parameters->feedback_amplitude)
-        && (parameters->fb == 0.0
-            || parameters->feedback_amplitude == 0.0)
+        && (0.0 == parameters->fb
+            || 0.0 == parameters->feedback_amplitude)
         && parameters->power_mode >= 0 && parameters->power_mode <= 2
         && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
         && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
@@ -2540,8 +2567,8 @@ void physics_ia_same_shape_3pcf(
         && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
         && parameters->c1rho > 0.0 && isfinite(parameters->fb)
         && isfinite(parameters->feedback_amplitude)
-        && (parameters->fb == 0.0
-            || parameters->feedback_amplitude == 0.0)
+        && (0.0 == parameters->fb
+            || 0.0 == parameters->feedback_amplitude)
         && parameters->power_mode >= 0 && parameters->power_mode <= 2
         && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
         && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
@@ -2640,8 +2667,8 @@ static void field_kernel_physics(
         && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
         && parameters->c1rho > 0.0 && isfinite(parameters->fb)
         && isfinite(parameters->feedback_amplitude)
-        && (parameters->fb == 0.0
-            || parameters->feedback_amplitude == 0.0)
+        && (0.0 == parameters->fb
+            || 0.0 == parameters->feedback_amplitude)
         && parameters->power_mode >= 0 && parameters->power_mode <= 2
         && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
         && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
@@ -2661,9 +2688,9 @@ static void field_kernel_physics(
     const size_t index = (size_t)bin*count + node;
     kernel[node] = model->kernel_lens[index]
       + coefficients.c1*model->kernel_shape[index];
-    if (field == 0) {
+    if (0 == field) {
       kernel[node] = model->kernel_lens[index];
-    } else if (field == 1) {
+    } else if (1 == field) {
       kernel[node] = coefficients.c1*model->kernel_shape[index];
     }
   }
@@ -2753,8 +2780,8 @@ physics_projection_3pcf* physics_projector_create_3pcf(
         && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
         && parameters->c1rho > 0.0 && isfinite(parameters->fb)
         && isfinite(parameters->feedback_amplitude)
-        && (parameters->fb == 0.0
-            || parameters->feedback_amplitude == 0.0)
+        && (0.0 == parameters->fb
+            || 0.0 == parameters->feedback_amplitude)
         && parameters->power_mode >= 0 && parameters->power_mode <= 2
         && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
         && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
@@ -2765,7 +2792,7 @@ physics_projection_3pcf* physics_projector_create_3pcf(
     log_fatal("physics_3pcf: invalid alignment or baryon parameters");
     exit(1);
   }
-  if (!(model->feedback || parameters->feedback_amplitude == 0.0)) {
+  if (!(model->feedback || 0.0 == parameters->feedback_amplitude)) {
     log_fatal("physics_3pcf: nonzero paired feedback needs response tables "
       "in the physical model");
     exit(1);
@@ -2786,7 +2813,7 @@ physics_projection_3pcf* physics_projector_create_3pcf(
 
   physics_projection_3pcf* projection = calloc(1,
     sizeof(*projection));
-  if (projection == NULL) {
+  if (NULL == projection) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
@@ -2795,7 +2822,7 @@ physics_projection_3pcf* physics_projector_create_3pcf(
   projection->weights = calloc1d((int)((size_t)8*count));
   projection->coefficients = calloc((size_t)count,
     sizeof(physics_ia_coefficients));
-  if (projection->coefficients == NULL) {
+  if (NULL == projection->coefficients) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
@@ -2877,7 +2904,7 @@ physics_projection_3pcf* physics_projector_create_3pcf(
 // coefficients; a NULL projection is a no-op.
 void physics_projector_destroy_3pcf(physics_projection_3pcf* projection)
 {
-  if (projection != NULL) {
+  if (NULL != projection) {
     free(projection->weights);
     free(projection->coefficients);
     free(projection);
@@ -2909,7 +2936,7 @@ double physics_projected_3pcf(
   const int count = model->nlos;
   const double angular_sides[3] = {ell1, ell2, ell3};
   const physics_triangle_geometry geometry = triangle_geometry(angular_sides,
-    component != 1);
+    1 != component);
 
   double baseline = 0.0;
   double residual = 0.0;
@@ -2924,7 +2951,7 @@ double physics_projected_3pcf(
     const double redshift = model->los_z[node];
     const double sides[3] = {ell1/distance, ell2/distance, ell3/distance};
 
-    if (component != 2) {
+    if (2 != component) {
       baseline += projection->weights[node]*matter_prepared(model,
         sides, redshift, 0,
         model->los_power + node,
@@ -2935,7 +2962,7 @@ double physics_projected_3pcf(
         projection->ia.feedback_amplitude);
     }
 
-    if (component != 1) {
+    if (1 != component) {
       double intrinsic[19];
       ia_prepared(model, &projection->ia, projection->coefficients + node,
         sides, redshift, 1, intrinsic, model->los_power
@@ -2971,7 +2998,7 @@ double physics_projected_puv_extension_3pcf(
     exit(1);
   }
 
-  if (ell3 == 0.0) {
+  if (0.0 == ell3) {
     return 0.0;
   }
 
@@ -3073,7 +3100,7 @@ physics_projection_batch_3pcf* physics_projection_batch_create_3pcf(
   }
 
   physics_projection_batch_3pcf* batch = calloc(1, sizeof(*batch));
-  if (batch == NULL) {
+  if (NULL == batch) {
     log_fatal("physics_3pcf: allocation failed");
     exit(1);
   }
@@ -3107,7 +3134,7 @@ void physics_projection_batch_destroy_3pcf(
   physics_projection_batch_3pcf* batch // borrowed projector/model stay owned
 )
 {
-  if (batch != NULL) {
+  if (NULL != batch) {
     free(batch->weights);
     free(batch);
   }
@@ -3138,7 +3165,7 @@ static double projected_node_physics(
     angular_sides[1]/distance, angular_sides[2]/distance};
 
   double baseline = 0.0;
-  if (component != 2) {
+  if (2 != component) {
     baseline = matter_prepared(model,
       sides, redshift, 0, model->los_power + node, geometry)
       *baryon_physics(sides, redshift,
@@ -3147,7 +3174,7 @@ static double projected_node_physics(
       first->ia.feedback_amplitude);
   }
 
-  if (component != 1) {
+  if (1 != component) {
     ia_prepared(model, &first->ia, first->coefficients + node,
       sides, redshift, 1, intrinsic, model->los_power
       + (size_t)first->ia.power_mode*count + node, geometry, 1);
@@ -3191,14 +3218,14 @@ void physics_projected_batch_3pcf(
     exit(1);
   }
   const physics_projection_3pcf* first = projections[0];
-  if (!(first != NULL)) {
+  if (!(NULL != first)) {
     log_fatal("physics_3pcf: missing batch projection");
     exit(1);
   }
   if (!puv_extension) {
     triangle_physics(ell1, ell2, ell3);
   } else {
-    if (!(component == 2 && isfinite(ell1) && isfinite(ell2)
+    if (!(2 == component && isfinite(ell1) && isfinite(ell2)
           && isfinite(ell3) && ell1 > 0.0 && ell2 > 0.0 && ell3 >= 0.0)) {
       log_fatal("physics_3pcf: invalid batch PUV corner");
       exit(1);
@@ -3216,7 +3243,7 @@ void physics_projected_batch_3pcf(
     out[triplet] = 0.0;
   }
 
-  if (puv_extension && ell3 == 0.0) {
+  if (puv_extension && 0.0 == ell3) {
     return;
   }
 
@@ -3224,7 +3251,7 @@ void physics_projected_batch_3pcf(
   const int count = model->nlos;
   const double angular_sides[3] = {ell1, ell2, ell3};
   const physics_triangle_geometry geometry = triangle_geometry(angular_sides,
-    component != 1);
+    1 != component);
   for (int node=0; node<count; node++) {
     double intrinsic[19] = {0.0};
     const double baseline = projected_node_physics(first, angular_sides,
@@ -3256,7 +3283,7 @@ void physics_projected_batch_3pcf(
       // Load the two running sums out[triplet] and out[triplet + 1];
       // loadu needs no vector-aligned address.
       v2d sum = simde_mm_loadu_pd(out + triplet);
-      if (component != 2) {
+      if (2 != component) {
         // Pair the two triplets' baseline weights at this node;
         // set_pd places its first argument in the high lane, so lane 1
         // holds triplet t + 1 and lane 0 holds triplet t.
@@ -3270,7 +3297,7 @@ void physics_projected_batch_3pcf(
         // Add each matter contribution to its own triplet's radial sum.
         sum = simde_mm_add_pd(sum, contribution);
       }
-      if (component != 1) {
+      if (1 != component) {
         for (int term=0; term<7; term++) {
           const size_t index = (size_t)(term + 1)*count + node;
           // Gather one radial weight per triplet; both share this
@@ -3292,14 +3319,14 @@ void physics_projected_batch_3pcf(
 
     if (triplet < nprojection) {
       const double* restrict weights = projections[triplet]->weights;
-      if (component != 2) {
+      if (2 != component) {
         // Round the product before the addition, as a vector lane does
         // (volatile; see the note at v2d), so adding another
         // triplet cannot change this triplet's value.
         volatile double term = weights[node]*baseline;
         out[triplet] += term;
       }
-      if (component != 1) {
+      if (1 != component) {
         for (int term=0; term<7; term++) {
           volatile double contribution =
             weights[(size_t)(term + 1)*count + node]*intrinsic[term];
@@ -3333,7 +3360,7 @@ void physics_projection_batch_evaluate_3pcf(
   if (!puv_extension) {
     triangle_physics(ell1, ell2, ell3);
   } else {
-    if (!(component == 2 && isfinite(ell1) && isfinite(ell2)
+    if (!(2 == component && isfinite(ell1) && isfinite(ell2)
           && isfinite(ell3) && ell1 > 0.0 && ell2 > 0.0 && ell3 >= 0.0)) {
       log_fatal("physics_3pcf: invalid batch PUV corner");
       exit(1);
@@ -3345,7 +3372,7 @@ void physics_projection_batch_evaluate_3pcf(
     out[triplet] = 0.0;
   }
 
-  if (puv_extension && ell3 == 0.0) {
+  if (puv_extension && 0.0 == ell3) {
     return;
   }
 
@@ -3353,7 +3380,7 @@ void physics_projection_batch_evaluate_3pcf(
   const int count = first->model->nlos;
   const double angular_sides[3] = {ell1, ell2, ell3};
   const physics_triangle_geometry geometry = triangle_geometry(angular_sides,
-    component != 1);
+    1 != component);
   for (int node=0; node<count; node++) {
     double intrinsic[19] = {0.0};
     const double baseline = projected_node_physics(first, angular_sides,
@@ -3381,7 +3408,7 @@ void physics_projection_batch_evaluate_3pcf(
       // Each lane continues one triplet's existing sum: load
       // out[triplet] and out[triplet + 1] with one unaligned read.
       v2d sum = simde_mm_loadu_pd(out + triplet);
-      if (component != 2) {
+      if (2 != component) {
         // One contiguous load reads the two adjacent baseline weights
         // weights[triplet] and weights[triplet + 1].
         const v2d weight = simde_mm_loadu_pd(weights + triplet);
@@ -3393,7 +3420,7 @@ void physics_projection_batch_evaluate_3pcf(
         // Add the two products to their respective triplet sums.
         sum = simde_mm_add_pd(sum, contribution);
       }
-      if (component != 1) {
+      if (1 != component) {
         for (int term=0; term<7; term++) {
           const size_t index = (size_t)(term + 1)*nprojection + triplet;
           // Term planes keep contiguous triplets, including in odd
@@ -3412,14 +3439,14 @@ void physics_projection_batch_evaluate_3pcf(
     }
 
     if (triplet < nprojection) {
-      if (component != 2) {
+      if (2 != component) {
         // The odd triplet rounds its product before adding, exactly as
         // the separate multiply/add SIMD instructions do for a full pair
         // (volatile; see the note at v2d).
         volatile double term = weights[triplet]*baseline;
         out[triplet] += term;
       }
-      if (component != 1) {
+      if (1 != component) {
         for (int term=0; term<7; term++) {
           volatile double contribution =
             weights[(size_t)(term + 1)*nprojection + triplet]*intrinsic[term];
@@ -3650,7 +3677,7 @@ void physics_radial_3pcf(
 // physics_omega_m_3pcf: today's matter density fraction of the model.
 double physics_omega_m_3pcf(const physics_model_3pcf* model)
 {
-  if (!(model != NULL)) {
+  if (!(NULL != model)) {
     log_fatal("physics_3pcf: missing model");
     exit(1);
   }
@@ -3673,12 +3700,17 @@ double physics_omega_m_z_3pcf(
     log_fatal("physics_3pcf: invalid background matter-fraction query");
     exit(1);
   }
-  if (!(z <= model->zmax)) { log_fatal(
-    "physics_3pcf: Omega_m(z) query exceeds supplied background"); exit(1); }
+  if (!(z <= model->zmax)) {
+    log_fatal(
+      "physics_3pcf: Omega_m(z) query exceeds supplied background");
+    exit(1);
+  }
   const double value = read_spline(&model->omega_m_z, z, 0);
-  if (!isfinite(value) || 0.0 >= value) { log_fatal(
-    "physics_3pcf: interpolated Omega_m(z) must be finite and positive");
-    exit(1); }
+  if (!isfinite(value) || 0.0 >= value) {
+    log_fatal(
+      "physics_3pcf: interpolated Omega_m(z) must be finite and positive");
+    exit(1);
+  }
   return value;
 }
 
@@ -3821,8 +3853,8 @@ void physics_nla_power_batch_3pcf(
         && parameters->zpivot > -1.0 && isfinite(parameters->c1rho)
         && parameters->c1rho > 0.0 && isfinite(parameters->fb)
         && isfinite(parameters->feedback_amplitude)
-        && (parameters->fb == 0.0
-            || parameters->feedback_amplitude == 0.0)
+        && (0.0 == parameters->fb
+            || 0.0 == parameters->feedback_amplitude)
         && parameters->power_mode >= 0 && parameters->power_mode <= 2
         && parameters->ct_mode >= 0 && parameters->ct_mode <= 1
         && parameters->suppress_only >= 0 && parameters->suppress_only <= 1
@@ -3837,13 +3869,13 @@ void physics_nla_power_batch_3pcf(
     log_fatal("physics_3pcf: invalid angular power buffers");
     exit(1);
   }
-  if (!(model->feedback || parameters->feedback_amplitude == 0.0)) {
+  if (!(model->feedback || 0.0 == parameters->feedback_amplitude)) {
     log_fatal("physics_3pcf: nonzero paired feedback needs response tables "
       "in the physical model");
     exit(1);
   }
-  if (!(parameters->a2 == 0.0 && parameters->bta == 0.0
-        && parameters->ct == 0.0 && parameters->fb == 0.0)) {
+  if (!(0.0 == parameters->a2 && 0.0 == parameters->bta
+        && 0.0 == parameters->ct && 0.0 == parameters->fb)) {
     log_fatal("physics_3pcf: NLA power rejects TATT loops and legacy "
       "bispectrum-only fb");
     exit(1);
@@ -3936,7 +3968,7 @@ void physics_nla_power_batch_3pcf(
           + node;
         v2d power = nla_power_pair(row, indices + cell,
           fractions + cell);
-        if (parameters->feedback_amplitude != 0.0) {
+        if (0.0 != parameters->feedback_amplitude) {
           const double first_ratio = feedback_power_3pcf(model->feedback,
             ell[start + index]/model->los_chi[node], model->los_z[node],
             parameters->feedback_amplitude);
@@ -3965,7 +3997,7 @@ void physics_nla_power_batch_3pcf(
       simde_mm_storeu_pd(out + start + index, sum);
     }
 
-    if (length%2 != 0) {
+    if (0 != length%2) {
       const int index = length - 1;
       // Duplicate the final coordinate into both lanes. Reusing the
       // prepared reader preserves its interpolation arithmetic as well
@@ -3979,7 +4011,7 @@ void physics_nla_power_batch_3pcf(
           + node;
         v2d power = nla_power_pair(row, pair_indices,
           pair_fractions);
-        if (parameters->feedback_amplitude != 0.0) {
+        if (0.0 != parameters->feedback_amplitude) {
           const double ratio = feedback_power_3pcf(model->feedback,
             ell[start + index]/model->los_chi[node], model->los_z[node],
             parameters->feedback_amplitude);
@@ -4111,7 +4143,7 @@ void physics_aperture_integrate_3pcf(
   for (int node=0; node<nell; node++) {
     if (!(isfinite(ell[node]) && ell[node] > 0.0
           && isfinite(dell[node]) && dell[node] > 0.0
-          && (node == 0 || ell[node] > ell[node - 1]))) {
+          && (0 == node || ell[node] > ell[node - 1]))) {
       log_fatal("physics_3pcf: invalid full-aperture ell quadrature");
       exit(1);
     }
@@ -4122,7 +4154,7 @@ void physics_aperture_integrate_3pcf(
     if (!(isfinite(phi[node]) && phi[node] >= 0.0
           && phi[node] <= (2.0*M_PI)
           && isfinite(dphi[node]) && dphi[node] > 0.0
-          && (node == 0 || phi[node] > phi[node - 1]))) {
+          && (0 == node || phi[node] > phi[node - 1]))) {
       log_fatal("physics_3pcf: invalid full-aperture angular quadrature");
       exit(1);
     }
@@ -4194,7 +4226,7 @@ void physics_aperture_integrate_3pcf(
       // The compensation U(0) = 0 removes this isolated degenerate
       // triangle, so the reader never receives a zero closing side;
       // the bispectrum readers take three positive sides, never a zero.
-      values[offset] = third == 0.0 ? 0.0
+      values[offset] = 0.0 == third ? 0.0
         : reader(context, ell[first], ell[second], third)
         *ell[first]*dell[first]*ell[second]*dell[second]*dphi[angle]
         *INV_EIGHT_PI_CUBED;
@@ -4368,10 +4400,10 @@ static void reference_spline_coeffs_3pcf(
   double* curvature // caller-owned zero-initialized second derivatives
 )
 {
-  if (count == 2) {
+  if (2 == count) {
     return;
   }
-  if (count == 3) {
+  if (3 == count) {
     const double slope0 = (y[1] - y[0])/(x[1] - x[0]);
     const double slope1 = (y[2] - y[1])/(x[2] - x[1]);
     const double second = 2.0*(slope1 - slope0)/(x[2] - x[0]);
@@ -4398,7 +4430,7 @@ static void reference_spline_coeffs_3pcf(
     upper[row] = right;
     rhs[row] = 6.0*((y[index + 1] - y[index])/right
       - (y[index] - y[index - 1])/left);
-    if (row == 0) {
+    if (0 == row) {
       // First interior row: the not-a-knot condition expresses M[0]
       // through M[1] and M[2]; substituting it modifies this row's
       // diagonal and upper entries and removes its subdiagonal.

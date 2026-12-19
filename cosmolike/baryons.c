@@ -56,22 +56,22 @@ void reset_bary_struct(void)
 
   // Release the tables and the interpolator. Each pointer is set to NULL
   // after its free, so a second call (nothing loaded) frees nothing.
-  if((bary.a_bins != NULL))
+  if((NULL != bary.a_bins))
   {
     free(bary.a_bins);
     bary.a_bins = NULL;
   }
-  if((bary.logk_bins != NULL))
+  if((NULL != bary.logk_bins))
   {
     free(bary.logk_bins);
     bary.logk_bins = NULL;
   }
-  if((bary.log_PkR != NULL))
+  if((NULL != bary.log_PkR))
   {
     free(bary.log_PkR);
     bary.log_PkR = NULL;
   }
-  if((bary.interp2d != NULL))
+  if((NULL != bary.interp2d))
   {
     gsl_interp2d_free(bary.interp2d);
     bary.interp2d = NULL;
@@ -9677,7 +9677,7 @@ static void set_baryon_arrays_generic(
 {
   bary.a_bins = (double*) malloc(sizeof(double)*bary.Na_bins);
  
-  if (bary.a_bins == NULL)
+  if (NULL == bary.a_bins)
   {
     log_fatal("array allocation failed");
     exit(1);
@@ -9685,7 +9685,7 @@ static void set_baryon_arrays_generic(
   
   bary.logk_bins = (double*) malloc(sizeof(double)*bary.Nk_bins);
 
-  if (bary.logk_bins == NULL)
+  if (NULL == bary.logk_bins)
   {
     log_fatal("array allocation failed");
     exit(1);
@@ -9693,7 +9693,7 @@ static void set_baryon_arrays_generic(
  
   bary.log_PkR = (double*) malloc(sizeof(double)*bary.Nk_bins*bary.Na_bins);
 
-  if (bary.log_PkR == NULL)
+  if (NULL == bary.log_PkR)
   {
     log_fatal("array allocation failed");
     exit(1);
@@ -9707,7 +9707,7 @@ static void set_baryon_arrays_generic(
       bary.Na_bins
     );
     
-  if (bary.interp2d == NULL)
+  if (NULL == bary.interp2d)
   {
     log_fatal("array allocation failed");
     exit(1);
@@ -9783,7 +9783,7 @@ void init_baryons(const char* sim)
   // set_baryon_arrays_generic.
 
   // IllustrisTNG, TNG100 box
-  if (strcmp(sim, "TNG100-1") == 0) {
+  if (0 == strcmp(sim, "TNG100-1")) {
     bary.Nk_bins = 325;
     bary.Na_bins = 13;
     set_baryon_arrays_generic(
@@ -9794,7 +9794,7 @@ void init_baryons(const char* sim)
       );
   }
   // Horizon-AGN
-  else if (strcmp(sim, "HzAGN-1") == 0) {
+  else if (0 == strcmp(sim, "HzAGN-1")) {
     bary.Nk_bins = 675;
     bary.Na_bins = 11;
     set_baryon_arrays_generic(
@@ -9805,7 +9805,7 @@ void init_baryons(const char* sim)
       );
   }
   // MassiveBlack-II
-  else if (strcmp(sim, "mb2-1") == 0) {
+  else if (0 == strcmp(sim, "mb2-1")) {
     bary.Nk_bins = 350;
     bary.Na_bins = 21;
     set_baryon_arrays_generic(
@@ -9816,7 +9816,7 @@ void init_baryons(const char* sim)
       );
   }
   // Illustris
-  else if (strcmp(sim, "illustris-1") == 0) {
+  else if (0 == strcmp(sim, "illustris-1")) {
     bary.Nk_bins = 323;
     bary.Na_bins = 23;
     set_baryon_arrays_generic(
@@ -9827,7 +9827,7 @@ void init_baryons(const char* sim)
       );
   }
   // EAGLE
-  else if (strcmp(sim, "eagle-1") == 0) {
+  else if (0 == strcmp(sim, "eagle-1")) {
     bary.Nk_bins = 309;
     bary.Na_bins = 13;
     set_baryon_arrays_generic(
@@ -9839,7 +9839,7 @@ void init_baryons(const char* sim)
   }
   // cosmo-OWLS AGN, Delta T_heat = 10^8.0 K; the three cosmo-OWLS
   // variants share the redshift array zBins_cowls_AGN
-  else if (strcmp(sim, "owls_AGN-1") == 0) { // owls_AGN_T80 = owls_AGN-1
+  else if (0 == strcmp(sim, "owls_AGN-1")) { // owls_AGN_T80 = owls_AGN-1
     bary.Nk_bins = 326;
     bary.Na_bins = 15;
     set_baryon_arrays_generic(
@@ -9850,7 +9850,7 @@ void init_baryons(const char* sim)
       );
   }
   // cosmo-OWLS AGN, Delta T_heat = 10^8.5 K
-  else if (strcmp(sim, "owls_AGN-2") == 0) { // owls_AGN_T85 = owls_AGN-2
+  else if (0 == strcmp(sim, "owls_AGN-2")) { // owls_AGN_T85 = owls_AGN-2
     bary.Nk_bins = 326;
     bary.Na_bins = 15;
     set_baryon_arrays_generic(
@@ -9861,7 +9861,7 @@ void init_baryons(const char* sim)
       );
   }
   // cosmo-OWLS AGN, Delta T_heat = 10^8.7 K
-  else if (strcmp(sim, "owls_AGN-3") == 0) { // owls_AGN_T87 = owls_AGN-3
+  else if (0 == strcmp(sim, "owls_AGN-3")) { // owls_AGN_T87 = owls_AGN-3
     bary.Nk_bins = 326;
     bary.Na_bins = 15;
     set_baryon_arrays_generic(
@@ -9873,7 +9873,7 @@ void init_baryons(const char* sim)
   }
   // BAHAMAS, Delta T_heat = 10^7.6 K; the three BAHAMAS variants share
   // the redshift array zBins_BAHAMAS
-  else if (strcmp(sim, "BAHAMAS-2") == 0) { // "BAHAMAS_T76" = "BAHAMAS-2"
+  else if (0 == strcmp(sim, "BAHAMAS-2")) { // "BAHAMAS_T76" = "BAHAMAS-2"
     bary.Nk_bins = 380;
     bary.Na_bins = 15;
     set_baryon_arrays_generic(
@@ -9884,7 +9884,7 @@ void init_baryons(const char* sim)
       );
   }
   // BAHAMAS, Delta T_heat = 10^7.8 K (the BAHAMAS fiducial)
-  else if (strcmp(sim, "BAHAMAS-1") == 0) { // "BAHAMAS_T78" = "BAHAMAS-1"
+  else if (0 == strcmp(sim, "BAHAMAS-1")) { // "BAHAMAS_T78" = "BAHAMAS-1"
     bary.Nk_bins = 380;
     bary.Na_bins = 15;
     set_baryon_arrays_generic(
@@ -9895,7 +9895,7 @@ void init_baryons(const char* sim)
       );
   }
   // BAHAMAS, Delta T_heat = 10^8.0 K
-  else if (strcmp(sim, "BAHAMAS-3") == 0) { // BAHAMAS_T80 = BAHAMAS-3
+  else if (0 == strcmp(sim, "BAHAMAS-3")) { // BAHAMAS_T80 = BAHAMAS-3
     bary.Nk_bins = 380;
     bary.Na_bins = 15;
     set_baryon_arrays_generic(
@@ -9984,7 +9984,11 @@ static int baryon_shape_matches(hid_t dataset, int rows, int columns)
 void init_baryons_from_hdf5_file(const char* sim, int tag, const char* allsims)
 {
   char ch[1000]; 
-  float* tmp; hid_t fid; herr_t status; hid_t dtset; hid_t att;  
+  float* tmp;
+  hid_t fid;
+  herr_t status;
+  hid_t dtset;
+  hid_t att;
   reset_bary_struct();
   
   fid = H5Fopen(allsims, H5F_ACC_RDONLY, H5P_DEFAULT);

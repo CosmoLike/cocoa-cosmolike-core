@@ -164,7 +164,7 @@ static void validate_fftlog_shape(
 //   fx      - input functions fx[SIZE1][SIZE2][Nx]
 //   Nx      - number of chi grid points
 //   cfg     - FFTLog config per component (nu, c_window_width, N_pad)
-//   toutfwd - output forward FFT coefficients [SIZE1*SIZE2][Nmax/2+1]
+//   toutfwd - FFT rows [SIZE1*SIZE2][Nmax/2+1]
 //   eta_m   - output Fourier frequencies [SIZE2][Nmax/2+1]
 //   N       - per-component sizes: N[j][0] = N_pad, N[j][1] = Nx,
 //             N[j][2] = FFT size
@@ -183,14 +183,14 @@ void cfftlog_ells_p1(
     double* const x,                        // chi grid values, length Nx (log-spaced)
     double* const* const* const fx,         // input functions fx[SIZE1][SIZE2][Nx]
     int const Nx,                           // number of chi grid points
-    config* const cfg,                      // FFTLog config per component (nu, c_window_width, derivative, N_pad)
-    fftw_complex* const* const toutfwd,     // output forward FFT coefficients [SIZE1*SIZE2][Nmax/2+1]
+    config* const cfg,                      // FFTLog settings per component
+    fftw_complex* const* const toutfwd,     // FFT rows [SIZE1*SIZE2][Nmax/2+1]
     double* const* const eta_m,             // output Fourier frequencies [SIZE2][Nmax/2+1]
-    int N[][3],                             // per-component sizes: N[j][0]=N_pad, N[j][1]=Nx, N[j][2]=FFT size
+    int N[][3],                             // component {N_pad, Nx, FFT size}
     int const Nmax,                         // max(N[j][2]) across all components
     const int* const* const active,         // activity mask [SIZE1][SIZE2]; NULL = all active
     int const SIZE1,                        // number of radial rows (bins)
-    int const SIZE2                         // number of radial components (2 without magnification, 3 with)
+    int const SIZE2                         // radial components, 3 with mag.
   )
 {
   validate_fftlog_shape(Nx, cfg, N, Nmax, SIZE1, SIZE2, __func__);
@@ -201,10 +201,12 @@ void cfftlog_ells_p1(
   static double** W_table = NULL;
   static int* W_kmax = NULL;
 
-  int rebuild = (planf == NULL || SIZE2 != cache[0]);
+  int rebuild = (NULL == planf || SIZE2 != cache[0]);
   for (int j = 0; j < SIZE2 && !rebuild; j++) {
     if (cached_N2[j] != N[j][2] ||
-        cached_window[j] != cfg[j].c_window_width) rebuild = 1;
+        cached_window[j] != cfg[j].c_window_width) {
+      rebuild = 1;
+    }
   }
 
   // Bias each active row by x^-nu and zero-pad it into fb: N[j][0]
@@ -213,7 +215,7 @@ void cfftlog_ells_p1(
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<SIZE1; i++) {
     for(int j=0; j<SIZE2; j++) {
-      if (active != NULL && !active[i][j]) {
+      if (NULL != active && !active[i][j]) {
         continue; // slot skipped: fb never read (the FFT below skips too)
       }
       for(int k=0; k<N[j][0]; k++) {
@@ -232,30 +234,36 @@ void cfftlog_ells_p1(
   // FFTW forward plans and the c-window taper table: rebuilt only when
   // SIZE2, an FFT size or a window width changed, never per cosmology.
   if (rebuild) {
-    if (planf != NULL) {
+    if (NULL != planf) {
       for (int j = 0; j < cache[0]; j++) {
         fftw_destroy_plan(planf[j]);
       }
       free(planf);
     }
     planf = (fftw_plan*) malloc(sizeof(fftw_plan) * SIZE2);
-    if (!planf) { log_fatal("FFTW plan allocation failed"); exit(1); }
+    if (!planf) {
+      log_fatal("FFTW plan allocation failed");
+      exit(1);
+    }
     for (int j=0; j<SIZE2; j++) {
       planf[j] = fftw_plan_dft_r2c_1d(N[j][2],
                                       fb[0][j],
                                       toutfwd[0*SIZE2+j],
                                       FFTW_ESTIMATE);
-      if (!planf[j]) { log_fatal("FFTW forward plan failed"); exit(1); }
+      if (!planf[j]) {
+        log_fatal("FFTW forward plan failed");
+        exit(1);
+      }
       cached_N2[j] = N[j][2];
       cached_window[j] = cfg[j].c_window_width;
     }
     cache[0] = SIZE2;
 
-    if (W_table != NULL) {
+    if (NULL != W_table) {
         free(W_table);
     }
     W_table = (double**) malloc2d(SIZE2, Nmax/2 + 1);
-    if (W_kmax != NULL) {
+    if (NULL != W_kmax) {
       free(W_kmax);
     }
     W_kmax  = (int*) malloc1d_int(SIZE2);
@@ -271,12 +279,14 @@ void cfftlog_ells_p1(
     for (int j=0; j<SIZE2; j++) {
       const double cww = cfg[j].c_window_width;
       if (!(cww > 0) || !(cww < 1)) {
-          log_fatal("improper window width"); exit(1);
+          log_fatal("improper window width");
+          exit(1);
       }
       const int halfN = N[j][2] / 2;
       const int kmax = (int)(halfN * cww);
       if (kmax <= 0) {
-          log_fatal("kmax <= 0 in c-window"); exit(1);
+          log_fatal("kmax <= 0 in c-window");
+          exit(1);
       }
       W_kmax[j] = kmax;
       for (int k = 0; k < kmax + 1; k++) {
@@ -288,7 +298,7 @@ void cfftlog_ells_p1(
   #pragma omp parallel for collapse(2) schedule(static)
   for(int i=0; i<SIZE1; i++) {
     for(int j=0; j<SIZE2; j++) {
-      if (active != NULL && !active[i][j]) { // zero coefficients, no FFT
+      if (NULL != active && !active[i][j]) { // zero coefficients, no FFT
         for (int q=0; q<Nmax/2+1; q++) {
           toutfwd[i*SIZE2+j][q] = 0.0;
         }
@@ -615,7 +625,7 @@ static void fill_gamma_kernel(
 //   y         - out: wavenumber grid y = (l+1)/x, in the inverse units
 //               of x, y[SIZE1][LMAX][Nx]
 //   Fy        - out: projected functions Fy[SIZE1][SIZE2][LMAX][Nx]
-//   toutfwd   - forward FFT coefficients from p1 [SIZE1*SIZE2][Nmax/2+1]
+//   toutfwd   - p1 output [SIZE1*SIZE2][Nmax/2+1]
 //   eta_m     - Fourier frequencies from p1 [SIZE2][Nmax/2+1]
 //   N         - per-component sizes: N[j][0] = N_pad, N[j][1] = Nx,
 //               N[j][2] = FFT size
@@ -640,9 +650,9 @@ void cfftlog_ells_p2(
     int const LMAX,                         // maximum multipole for convergence clipping
     double* const* const* const y,          // output wavenumber grid y[SIZE1][LMAX][Nx]
     double* const* const* const* const Fy,  // output projected functions Fy[SIZE1][SIZE2][LMAX][Nx]
-    fftw_complex* const* const toutfwd,     // forward FFT coefficients from p1 [SIZE1*SIZE2][Nmax/2+1]
+    fftw_complex* const* const toutfwd,     // p1 output [SIZE1*SIZE2][Nmax/2+1]
     double* const* const eta_m,             // Fourier frequencies from p1 [SIZE2][Nmax/2+1]
-    int  N[][3],                            // per-component sizes: N[j][0]=N_pad, N[j][1]=Nx, N[j][2]=FFT size
+    int  N[][3],                            // component {N_pad, Nx, FFT size}
     int const Nmax,                         // max(N[j][2]) across all components
     int const ks,                           // first multipole in this block (inclusive)
     int const ke,                           // last multipole in this block (exclusive)
@@ -666,7 +676,8 @@ void cfftlog_ells_p2(
   static double* base_j = NULL;
 
   if (SIZE1 < 1 || SIZE2 < 1) {
-    log_fatal("SIZE1 and SIZE2 must be >= 1"); exit(1);
+    log_fatal("SIZE1 and SIZE2 must be >= 1");
+    exit(1);
   }
 
   const int kmax = (ke < LMAX) ? ke : LMAX;
@@ -683,41 +694,59 @@ void cfftlog_ells_p2(
   const double complex clogpi = clog(M_PI);
   const double ln2pio2 = 0.5*log(2*M_PI);
 
-  int rebuild = (outfwd == NULL   ||
+  int rebuild = (NULL == outfwd   ||
       NTHREADS != cache[0] ||
       Nmax != cache[1] ||
       BLOCK > cache[2] ||
       SIZE2 != cache[3]);
   for (int j=0; j<SIZE2 && !rebuild; j++) {
-    if (cached_N2[j] != N[j][2]) rebuild = 1;
+    if (cached_N2[j] != N[j][2]) {
+      rebuild = 1;
+    }
   }
 
   if (rebuild)
   {
-    if (gl != NULL) free((void*) gl);
+    if (NULL != gl) {
+      free((void*) gl);
+    }
     gl = (double complex***) malloc3d_complex(SIZE2, BLOCK, Nmax/2+1);
 
-    if (outfwd != NULL) free((void*) outfwd);
+    if (NULL != outfwd) {
+      free((void*) outfwd);
+    }
     outfwd = (fftw_complex**) malloc2d_fftwc(NTHREADS, Nmax/2+1);
 
-    if (outbcw != NULL) free((void*) outbcw);
+    if (NULL != outbcw) {
+      free((void*) outbcw);
+    }
     outbcw = (double**) malloc2d(NTHREADS, Nmax);
 
-    if (planb != NULL) {
-      for (int j=0; j<cache[3]; j++) fftw_destroy_plan(planb[j]);
+    if (NULL != planb) {
+      for (int j=0; j<cache[3]; j++) {
+        fftw_destroy_plan(planb[j]);
+      }
       free(planb);
     }
     planb = (fftw_plan*) malloc(sizeof(fftw_plan)*SIZE2);
-    if (!planb) { log_fatal("FFTW plan allocation failed"); exit(1); }
+    if (!planb) {
+      log_fatal("FFTW plan allocation failed");
+      exit(1);
+    }
     for(int j=0; j<SIZE2; j++) {
       planb[j] = fftw_plan_dft_c2r_1d(N[j][2],
                                       outfwd[0],
                                       outbcw[0],
                                       FFTW_ESTIMATE);
-      if (!planb[j]) { log_fatal("FFTW inverse plan failed"); exit(1); }
+      if (!planb[j]) {
+        log_fatal("FFTW inverse plan failed");
+        exit(1);
+      }
     }
 
-    if (base_j != NULL) free((void*) base_j);
+    if (NULL != base_j) {
+      free((void*) base_j);
+    }
     base_j = (double*) malloc1d(SIZE2);
 
     cache[0] = NTHREADS;
@@ -816,7 +845,7 @@ void cfftlog_ells_p2(
   for (int j=0; j<SIZE2; j++) {
     for (int q=0; q<Nx; q++) {
       const double xr = x[Nx - 1 - q];
-      x_pow_nu[j][q] = (cfg[j].nu == 1.0) ? xr : pow(xr, cfg[j].nu);
+      x_pow_nu[j][q] = (1.0 == cfg[j].nu) ? xr : pow(xr, cfg[j].nu);
     }
   }
 
@@ -857,7 +886,7 @@ void cfftlog_ells_p2(
       double phasor_im = 0.0; // Phasor starts at exp(i * 0) = 1 + 0i.
       for(int q=0; q<(N[j][2]/2+1); q++) {
         fftw_complex val = toutfwd[i*SIZE2+j][q];
-        if (q > 0 && (q % 1024) == 0) {
+        if (q > 0 && 0 == (q % 1024)) {
           // recompute the phasor exactly every 1024 steps, bounding the
           // rounding drift of the repeated complex multiply; at the
           // default grid sizes N/2 + 1 < 1024, so only boosted grids
@@ -949,7 +978,7 @@ void cfftlog_ells_p2(
 // ---------------------------------------------------------------------------
 void set_nonlinear_kaiser_GG(const int flag)
 {
-  if (flag != 0 && flag != 1) {
+  if (0 != flag && 1 != flag) {
     log_fatal("invalid use_nonlinear_kaiser_GG = %d (0 or 1)", flag);
     exit(1);
   }
@@ -1086,7 +1115,8 @@ void cfftlog_ells_p2_lowrank(
   static double* base_j = NULL;
 
   if (SIZE1 < 1 || SIZE2 < 1) {
-    log_fatal("SIZE1 and SIZE2 must be >= 1"); exit(1);
+    log_fatal("SIZE1 and SIZE2 must be >= 1");
+    exit(1);
   }
 
   const int kmax = (ke < LMAX) ? ke : LMAX;
@@ -1103,41 +1133,59 @@ void cfftlog_ells_p2_lowrank(
   const double complex clogpi = clog(M_PI);
   const double ln2pio2 = 0.5*log(2*M_PI);
 
-  int rebuild = (outfwd == NULL   ||
+  int rebuild = (NULL == outfwd   ||
       NTHREADS != cache[0] ||
       Nmax != cache[1] ||
       BLOCK > cache[2] ||
       SIZE2 != cache[3]);
   for (int j=0; j<SIZE2 && !rebuild; j++) {
-    if (cached_N2[j] != N[j][2]) rebuild = 1;
+    if (cached_N2[j] != N[j][2]) {
+      rebuild = 1;
+    }
   }
 
   if (rebuild)
   {
-    if (gl != NULL) free((void*) gl);
+    if (NULL != gl) {
+      free((void*) gl);
+    }
     gl = (double complex***) malloc3d_complex(SIZE2, BLOCK, Nmax/2+1);
 
-    if (outfwd != NULL) free((void*) outfwd);
+    if (NULL != outfwd) {
+      free((void*) outfwd);
+    }
     outfwd = (fftw_complex**) malloc2d_fftwc(NTHREADS, Nmax/2+1);
 
-    if (outbcw != NULL) free((void*) outbcw);
+    if (NULL != outbcw) {
+      free((void*) outbcw);
+    }
     outbcw = (double**) malloc2d(NTHREADS, Nmax);
 
-    if (planb != NULL) {
-      for (int j=0; j<cache[3]; j++) fftw_destroy_plan(planb[j]);
+    if (NULL != planb) {
+      for (int j=0; j<cache[3]; j++) {
+        fftw_destroy_plan(planb[j]);
+      }
       free(planb);
     }
     planb = (fftw_plan*) malloc(sizeof(fftw_plan)*SIZE2);
-    if (!planb) { log_fatal("FFTW plan allocation failed"); exit(1); }
+    if (!planb) {
+      log_fatal("FFTW plan allocation failed");
+      exit(1);
+    }
     for(int j=0; j<SIZE2; j++) {
       planb[j] = fftw_plan_dft_c2r_1d(N[j][2],
                                       outfwd[0],
                                       outbcw[0],
                                       FFTW_ESTIMATE);
-      if (!planb[j]) { log_fatal("FFTW inverse plan failed"); exit(1); }
+      if (!planb[j]) {
+        log_fatal("FFTW inverse plan failed");
+        exit(1);
+      }
     }
 
-    if (base_j != NULL) free((void*) base_j);
+    if (NULL != base_j) {
+      free((void*) base_j);
+    }
     base_j = (double*) malloc1d(SIZE2);
 
     cache[0] = NTHREADS;
@@ -1187,7 +1235,7 @@ void cfftlog_ells_p2_lowrank(
   for (int j=0; j<SIZE2; j++) {
     for (int q=0; q<Nx; q++) {
       const double xr = x[Nx - 1 - q];
-      x_pow_nu[j][q] = (cfg[j].nu == 1.0) ? xr : pow(xr, cfg[j].nu);
+      x_pow_nu[j][q] = (1.0 == cfg[j].nu) ? xr : pow(xr, cfg[j].nu);
     }
   }
 
@@ -1216,14 +1264,15 @@ void cfftlog_ells_p2_lowrank(
   int* work_ij = (int*) malloc(sizeof(int)*2*SIZE1*SIZE2);
   int* zero_ij = (int*) malloc(sizeof(int)*2*SIZE1*SIZE2);
   if (NULL == work_ij || NULL == zero_ij) {
-    log_fatal("array allocation failed"); exit(1);
+    log_fatal("array allocation failed");
+    exit(1);
   }
   for (int i=0; i<SIZE1; i++) {
     if (converged[i]) {
       continue;
     }
     for (int j=0; j<SIZE2; j++) {
-      if (active != NULL && !active[i][j]) {
+      if (NULL != active && !active[i][j]) {
         zero_ij[2*nzero] = i;
         zero_ij[2*nzero + 1] = j;
         nzero++;
@@ -1276,7 +1325,7 @@ void cfftlog_ells_p2_lowrank(
       double phasor_im = 0.0; // Phasor starts at exp(i * 0) = 1 + 0i.
       for(int q=0; q<(N[j][2]/2+1); q++) {
         fftw_complex val = toutfwd[i*SIZE2+j][q];
-        if (q > 0 && (q % 1024) == 0) {
+        if (q > 0 && 0 == (q % 1024)) {
           const double exact_phase = -eta_m[j][q] * lnbase;
           cosmo_sincos(exact_phase, &phasor_im, &phasor_re);
         }
@@ -1368,10 +1417,10 @@ void ggx_stash_store(
     double* const* const Clx      // pair corrections [npairs][LNL] (or NULL)
   )
 {
-  if (ggx_stash == NULL ||
+  if (NULL == ggx_stash ||
       ggx_stash_key[2] != (uint64_t) npairs ||
       ggx_stash_key[3] != (uint64_t) nell) {
-    if (ggx_stash != NULL) {
+    if (NULL != ggx_stash) {
       free((void*) ggx_stash);
     }
     ggx_stash = (double**) malloc2d(npairs, nell);

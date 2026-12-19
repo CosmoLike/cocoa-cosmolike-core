@@ -440,7 +440,7 @@ void**** malloc4d(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("posix_memalign failed in malloc4d");
     exit(EXIT_FAILURE);
   }
@@ -517,7 +517,7 @@ void*** malloc3d(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("posix_memalign failed in malloc3d");
     exit(EXIT_FAILURE);
   }
@@ -565,7 +565,7 @@ void** malloc2d_int(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("array allocation failed (malloc2d_int)");
     exit(EXIT_FAILURE);
   }
@@ -611,7 +611,7 @@ void** malloc2d(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("posix_memalign failed for malloc2d");
     exit(EXIT_FAILURE);
   }
@@ -648,7 +648,7 @@ void* malloc1d_int(
   }
   nxp = pad_to_64(nxp);
   void* vec = NULL;
-  if (posix_memalign(&vec, align, nxp) != 0) {
+  if (0 != posix_memalign(&vec, align, nxp)) {
     log_fatal("array allocation failed (malloc1d_int)");
     exit(EXIT_FAILURE);
   }
@@ -675,7 +675,7 @@ void* malloc1d(
   }
   nxp = pad_to_64(nxp);
   void* vec = NULL;
-  if (posix_memalign(&vec, align, nxp) != 0) {
+  if (0 != posix_memalign(&vec, align, nxp)) {
     log_fatal("array allocation failed (malloc1d)");
     exit(EXIT_FAILURE);
   }
@@ -702,7 +702,7 @@ void* calloc1d(
     nbytes = 64;
   }
   void* vec = NULL;
-  if (posix_memalign(&vec, 64, nbytes) != 0) {
+  if (0 != posix_memalign(&vec, 64, nbytes)) {
     log_fatal("array allocation failed (calloc1d)");
     exit(EXIT_FAILURE);
   }
@@ -741,7 +741,7 @@ void* malloc1d_generic(
   }
   nxp = pad_to_64(nxp);
   void* vec = NULL;
-  if (posix_memalign(&vec, align, nxp) != 0) {
+  if (0 != posix_memalign(&vec, align, nxp)) {
     log_fatal("array allocation failed (malloc1d_generic)");
     exit(EXIT_FAILURE);
   }
@@ -779,7 +779,7 @@ void* calloc1d_generic(
     total = 64;
   }
   void* vec = NULL;
-  if (posix_memalign(&vec, 64, total) != 0) {
+  if (0 != posix_memalign(&vec, 64, total)) {
     log_fatal("array allocation failed (calloc1d_generic)");
     exit(EXIT_FAILURE);
   }
@@ -821,7 +821,7 @@ void** malloc2d_fftwc(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("array allocation failed (malloc2d_fftwc)");
     exit(1);
   }
@@ -868,7 +868,7 @@ void** malloc2d_fftwp(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("array allocation failed (malloc2d_fftwp)");
     exit(1);
   }
@@ -915,7 +915,7 @@ void*** malloc2d_ptr(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("array allocation failed (malloc2d_ptr)");
     exit(1);
   }
@@ -964,7 +964,7 @@ void**** malloc3d_ptr(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("array allocation failed (malloc3d_ptr)");
     exit(1);
   }
@@ -1027,7 +1027,7 @@ void*** malloc3d_complex(
     nbytes = align;
   }
   void* raw_block = NULL;
-  if (posix_memalign(&raw_block, align, nbytes) != 0) {
+  if (0 != posix_memalign(&raw_block, align, nbytes)) {
     log_fatal("array allocation failed (malloc3d_complex)");
     exit(1);
   }
@@ -2255,21 +2255,21 @@ static long next_fft_size_scan(const long start, const long step,
 {
   for (long candidate = start; candidate < bound; candidate += step) {
     long remainder = candidate;
-    while (remainder % 2 == 0) {
+    while (0 == remainder % 2) {
       remainder /= 2;
     }
-    while (remainder % 3 == 0) {
+    while (0 == remainder % 3) {
       remainder /= 3;
     }
-    while (remainder % 5 == 0) {
+    while (0 == remainder % 5) {
       remainder /= 5;
     }
     if (radix7) {
-      while (remainder % 7 == 0) {
+      while (0 == remainder % 7) {
         remainder /= 7;
       }
     }
-    if (remainder == 1) {
+    if (1 == remainder) {
       return candidate;
     }
   }
@@ -2288,7 +2288,7 @@ long next_fft_size(const long n)
     exit(1);
   }
   const long found = next_fft_size_scan(n, 1, LONG_MAX, 1);
-  if (found == 0) {
+  if (0 == found) {
     log_fatal("next_fft_size: no representable FFT length at or above %ld",
               n);
     exit(1);
@@ -2307,7 +2307,7 @@ int next_even_fft_size(const int minimum)
   // only, since an odd candidate can never satisfy the evenness rule.
   const long found = next_fft_size_scan(minimum + (minimum%2), 2,
                                         (long) INT_MAX - 2, 0);
-  if (found == 0) {
+  if (0 == found) {
     log_fatal("next_even_fft_size: no representable FFT length");
     exit(1);
   }
@@ -2336,7 +2336,7 @@ long next_even_fft_size_radix7(const long minimum)
   // never be returned anyway.
   const long found = next_fft_size_scan(minimum + (minimum%2), 2,
                                         LONG_MAX - 1, 1);
-  if (found == 0) {
+  if (0 == found) {
     log_fatal("next_even_fft_size_radix7: no representable FFT length "
               "at or above %ld", minimum);
     exit(1);

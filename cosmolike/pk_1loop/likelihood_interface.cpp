@@ -112,7 +112,7 @@ arma::vec IPk::compute_data_vector(
       "IPk: call set_data before computing the windowed model");
   }
   if (poles.n_rows != this->k_.n_elem ||
-      (!this->k_.is_empty() && poles.n_cols != 3) ||
+      (!this->k_.is_empty() && 3 != poles.n_cols) ||
       bao.n_elem != this->nbao_) {
     throw std::invalid_argument(
       "IPk: expected P0, P2, P4 on the survey k grid and the installed "

@@ -255,8 +255,8 @@ arma::Col<double> covariance_gaussian_wick_cpp(
   }
   matrix_cov(cross_spectra, "cross_spectra");
   vector_cov(cross_noise, "cross_noise");
-  if (cross_spectra.n_rows != 4
-      || cross_noise.n_elem != 4
+  if (4 != cross_spectra.n_rows
+      || 4 != cross_noise.n_elem
       || ell_min < 0
       || !std::isfinite(fsky)
       || fsky <= 0.0
@@ -424,8 +424,8 @@ double covariance_noise_pair_cpp(
   )
 {
   vector_cov(noise_ab, "noise_ab");
-  if (fields.n_elem != 4
-      || noise_ab.n_elem != 2
+  if (4 != fields.n_elem
+      || 2 != noise_ab.n_elem
       || probe_left < 0
       || probe_left > 3
       || probe_right < 0
@@ -714,7 +714,7 @@ static arma::Mat<double> gaussian_matrix_cpp(
     for (int second=0; second<nfield; second++) {
       for (int ell=0; ell<nell; ell++) {
         power[first*nfield+second][ell] = spectra(ell, first, second);
-        if (b_power != nullptr) {
+        if (nullptr != b_power) {
           b_power[first*nfield+second][ell] = b_spectra(ell, first, second);
         }
       }

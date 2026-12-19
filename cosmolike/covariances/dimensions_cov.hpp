@@ -36,9 +36,9 @@ namespace cosmolike_interface {
 // accuracy ladder.
 inline void require_quadrature_cov(const int nquad, const char* context)
 {
-  if (nquad != 64 && nquad != 96 && nquad != 128 && nquad != 256 &&
-      nquad != 512 && nquad != 1024 && nquad != 2048 &&
-      nquad != 4096 && nquad != 8192) {
+  if (64 != nquad && 96 != nquad && 128 != nquad && 256 != nquad &&
+      512 != nquad && 1024 != nquad && 2048 != nquad &&
+      4096 != nquad && 8192 != nquad) {
     spdlog::critical("{}: unsupported quadrature rule", context);
     std::exit(1);
   }
@@ -77,7 +77,7 @@ inline void require_scale_edges_cov(const double* edges,
   }
   for (std::size_t edge=0; edge<count; edge++) {
     if (!std::isfinite(edges[edge]) || edges[edge] <= 0.0 ||
-        edges[edge] >= 1.0 || (edge == 0 && edges[edge] < a_min) ||
+        edges[edge] >= 1.0 || (0 == edge && edges[edge] < a_min) ||
         (edge > 0 && edges[edge] <= edges[edge-1])) {
       spdlog::critical("{}: a_edges must increase strictly inside (0,1)", context);
       std::exit(1);
@@ -116,7 +116,7 @@ inline void require_finite_shift_cov(const double* logk,
 inline void require_raw_mask_cov(const double* mask, const std::size_t count,
                                  const double area)
 {
-  if (count == 0 || !std::isfinite(area) || area <= 0.0 || area > 4.0*M_PI) {
+  if (0 == count || !std::isfinite(area) || area <= 0.0 || area > 4.0*M_PI) {
     spdlog::critical("raw_mask_cov: area_sr must lie in (0,4*pi]");
     std::exit(1);
   }

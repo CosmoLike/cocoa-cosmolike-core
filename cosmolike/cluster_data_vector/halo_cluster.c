@@ -473,7 +473,7 @@ static void cluster_nfw_table(void)
               Ntable.halo_nfw_n);
     exit(1);
   }
-  if (cluster_nfw_.tab == NULL ||
+  if (NULL == cluster_nfw_.tab ||
       fdiff2(cluster_nfw_.cache, Ntable.random) ||
       cluster_nfw_.n_nodes != Ntable.halo_nfw_n) {
     nfw_profile_prepare(&cluster_nfw_, Ntable.halo_nfw_n, Ntable.random);
@@ -772,7 +772,7 @@ static void cluster_mass_tables(void)
       cl_.n_a != Ntable.halo_na_lens ||
       cl_.pad != Ntable.halo_spline_pad)
   {
-    if (cl_.ln_n != NULL) {
+    if (NULL != cl_.ln_n) {
       free(cl_.gl);
       free(cl_.mass_node);
       free(cl_.a_row);
@@ -1333,7 +1333,7 @@ static void cluster_p1h_table(void)
       p1h_.n_k != n_k ||
       p1h_.k_last != k_pad + n_inside - 1)
   {
-    if (p1h_.ln_p != NULL) {
+    if (NULL != p1h_.ln_p) {
       free(p1h_.ln_p);
       free(p1h_.curv);
       free(p1h_.node);
@@ -1843,7 +1843,7 @@ void pcm_1h_richness_fill(
 {
   const int nl_bins = cluster.richness_nbin;
 
-  if (n < 0 || (n > 0 && (k == NULL || a == NULL || out == NULL))) {
+  if (n < 0 || (n > 0 && (NULL == k || NULL == a || NULL == out))) {
     log_fatal("pcm_1h_richness_fill received invalid array arguments");
     exit(1);
   }

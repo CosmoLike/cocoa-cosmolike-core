@@ -443,7 +443,7 @@ py::dict covariance_cluster_nonlimber_cpp(
   // number of log-distance intervals, nchi-1 = 2^n >= 64.
   if (nonlimber_lmax < 2
       || nonlimber_nchi < 65
-      || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
+      || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
       || !std::isfinite(nonlimber_chi_min)
       || nonlimber_chi_min <= 0.0) {
     critical("{}: non-Limber requires lmax >= 2, nchi=2^n+1 >= 65, "
@@ -453,9 +453,9 @@ py::dict covariance_cluster_nonlimber_cpp(
 
   // The windows read the distance, growth and linear power tables, and
   // every field family needs at least one bin.
-  if (cosmology.chi == nullptr
-      || cosmology.G == nullptr
-      || cosmology.lnPL == nullptr
+  if (nullptr == cosmology.chi
+      || nullptr == cosmology.G
+      || nullptr == cosmology.lnPL
       || redshift.clustering_nbin < 1
       || redshift.shear_nbin < 1
       || cluster.zdist_nbin < 1
@@ -468,8 +468,8 @@ py::dict covariance_cluster_nonlimber_cpp(
   // The separable field D(a) delta(k,1) excludes massive neutrinos, and
   // insert_clusters (covariances/cluster_cov.c) gives the cluster fields a
   // density window only, with no magnification term.
-  if (cosmology.Omega_nu != 0.0
-      || cluster.magnification != 0.0) {
+  if (0.0 != cosmology.Omega_nu
+      || 0.0 != cluster.magnification) {
     critical("{}: non-Limber requires massless neutrinos and zero "
       "cluster magnification", "covariance_cluster_nonlimber_cpp");
     exit(1);
@@ -722,7 +722,7 @@ py::dict covariance_cluster_halo_samples_cpp(
   // mass-richness relation with positive scatter and no extra selection.
   // Omega_m and the richness parameters must be finite, and
   // set_cosmology must have filled the linear power and growth tables.
-  if (cosmology.Omega_nu != 0.0
+  if (0.0 != cosmology.Omega_nu
       || !std::isfinite(cosmology.Omega_m)
       || cosmology.Omega_m <= 0.0
       || like.halo_model[0] != HMF_TINKER_2010
@@ -736,8 +736,8 @@ py::dict covariance_cluster_halo_samples_cpp(
       || cluster.mor[2] <= 0.0
       || cluster.mor_pivot_mass <= 0.0
       || cluster.mor_pivot_1pz <= 0.0
-      || cosmology.lnPL == nullptr
-      || cosmology.G == nullptr) {
+      || nullptr == cosmology.lnPL
+      || nullptr == cosmology.G) {
     critical("{}: initialize massless cosmology, NFW "
       "halos, richness bins and a lognormal MOR with positive "
       "scatter and selection_model=0", "covariance_cluster_halo_samples_cpp");

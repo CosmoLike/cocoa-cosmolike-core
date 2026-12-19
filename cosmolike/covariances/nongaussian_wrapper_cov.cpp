@@ -226,8 +226,8 @@ py::tuple covariance_halo_moments_cpp(
 
   // The C routine reads the linear power, growth, sigma(M) and NFW
   // (Navarro-Frenk-White) halo profile tables.
-  if (cosmology.lnPL == nullptr
-      || cosmology.G == nullptr
+  if (nullptr == cosmology.lnPL
+      || nullptr == cosmology.G
       || like.halo_model[3] != HALO_PROFILE_NFW) {
     critical("{}: initialize cosmology and NFW halo profiles",
       "covariance_halo_moments_cpp");
@@ -346,9 +346,9 @@ arma::Mat<double> covariance_power_cpp(
   if (!std::isfinite(a)
       || a < limits.a_min
       || a >= 1.0
-      || cosmology.lnPL == nullptr
+      || nullptr == cosmology.lnPL
       || (!linear
-          && cosmology.lnP == nullptr)) {
+          && nullptr == cosmology.lnP)) {
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_power_cpp");
     exit(1);
@@ -423,7 +423,7 @@ arma::Mat<double> covariance_power_logk_cpp(
       || a < limits.a_min
       || a >= 1.0
       || !std::isfinite(shift)
-      || cosmology.lnPL == nullptr) {
+      || nullptr == cosmology.lnPL) {
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_power_logk_cpp");
     exit(1);
@@ -484,8 +484,8 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
   matrix_cov(log10s, "log10s");
   vector_cov(corner, "corner");
   vector_cov(weight, "weight");
-  if (k.n_rows != 2
-      || pk.n_rows != 2
+  if (2 != k.n_rows
+      || 2 != pk.n_rows
       || pk.n_cols != k.n_cols
       || log10s.n_rows != k.n_cols
       || log10s.n_cols != corner.n_elem
@@ -500,7 +500,7 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
       || a < limits.a_min
       || a >= 1.0
       || !std::isfinite(shift)
-      || cosmology.lnPL == nullptr) {
+      || nullptr == cosmology.lnPL) {
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_tree_averages_logk_cpp");
     exit(1);
@@ -610,8 +610,8 @@ arma::Mat<double> covariance_tree_averages_cpp(
   matrix_cov(ps, "ps");
   vector_cov(corner, "corner");
   vector_cov(weight, "weight");
-  if (k.n_rows != 2
-      || pk.n_rows != 2
+  if (2 != k.n_rows
+      || 2 != pk.n_rows
       || pk.n_cols != k.n_cols
       || ps.n_rows != k.n_cols
       || ps.n_cols != corner.n_elem
@@ -717,10 +717,10 @@ arma::Mat<double> covariance_halo_trispectrum_cpp(
   matrix_cov(moments, "moments");
   matrix_cov(tree, "tree");
   const arma::uword npoint = pk.n_cols;
-  if (pk.n_rows != 2
-      || i11.n_rows != 2
-      || moments.n_rows != 5
-      || tree.n_rows != 3
+  if (2 != pk.n_rows
+      || 2 != i11.n_rows
+      || 5 != moments.n_rows
+      || 3 != tree.n_rows
       || i11.n_cols != npoint
       || moments.n_cols != npoint
       || tree.n_cols != npoint) {
@@ -788,7 +788,7 @@ arma::Mat<double> covariance_halo_response_cpp(
   )
 {
   matrix_cov(inputs, "inputs");
-  if (inputs.n_rows != 6
+  if (6 != inputs.n_rows
       || !std::isfinite(growth_coefficient)
       || !std::isfinite(dilation_coefficient)) {
     critical("{}: need six response rows and finite coefficients",
@@ -869,7 +869,7 @@ arma::Mat<double> covariance_project_connected_cpp(
       || pair_window.n_rows != probes.n_elem
       || pair_window.n_cols != measure.n_elem
       || projected.n_rows < 4
-      || projected.n_rows%4 != 0
+      || 0 != projected.n_rows%4
       || projected.n_cols != projected.n_rows
       || projected.n_slices != measure.n_elem
       || !pair_window.is_finite()
@@ -1043,7 +1043,7 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
   module.def("covariance_power",
       [](const double a, const py::object& k,
          const bool linear) -> py::object {
-        if (py::cast<int>(k.attr("ndim")) == 1) {
+        if (1 == py::cast<int>(k.attr("ndim"))) {
           const arma::Col<double> grid =
               notebook_input_cov<arma::Col<double>>(k, 1);
           const arma::Col<double> result =

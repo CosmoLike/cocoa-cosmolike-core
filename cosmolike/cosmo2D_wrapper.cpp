@@ -520,7 +520,7 @@ arma::Cube<double> C_gg_tomo_limber_cpp(
     }
   }
 
-  if (l.n_elem == 0) {
+  if (0 == l.n_elem) {
     spdlog::critical("{}: l array size = {}", 
                      "C_gg_tomo_limber_cpp", 
                      l.n_elem);

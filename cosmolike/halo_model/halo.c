@@ -599,7 +599,7 @@ double tinker_alpha(
 
     // --- 5. DENSE LOOKUP TABLE ---
     // n_dense nodes uniform on [0.25, 1], both ends included.
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double*) malloc1d(n_dense);
@@ -798,10 +798,10 @@ double bias_norm(
   if (rebuilt) {
     // a_i = a_min + i da, both ends included; the top stays below 1
     // because fnu_params_at needs 0 < a < 1
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
-    if (agrid != NULL) {
+    if (NULL != agrid) {
       free(agrid);
     }
     table = (double*) malloc1d(Ntable.N_a);
@@ -815,7 +815,7 @@ double bias_norm(
 
     // x_q, w_q on [-1, 1]; the refill maps them onto [nu_min, nu_max].
     // The node count grows with the accuracy switch.
-    if (gl_node != NULL) {
+    if (NULL != gl_node) {
       free(gl_node);
       free(gl_weight);
     }
@@ -1189,7 +1189,7 @@ double HOD_fc(
 
   // slot [5] left at 0 means unset: read it as f_c = 1
   const double f_c = nuisance.hod[ni][5];
-  if (f_c != 0.0) {
+  if (0.0 != f_c) {
     return f_c;
   }
   return 1.0;
@@ -1301,7 +1301,7 @@ static void hod_tables(void)
   // the refill block below, as the header says.
   if (rebuilt)
   {
-    if (hod_.tab != NULL) {
+    if (NULL != hod_.tab) {
       free(hod_.tab);
       free(hod_.node_data);
       free(hod_.gauss_legendre);
@@ -2047,7 +2047,7 @@ double p_gm(
       // (set_omp_threads) reallocates, then refills below
       cache[6] != (uint64_t) omp_get_max_threads())
   {
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
       free(lim);
       free(gl);
@@ -2451,7 +2451,9 @@ double p_gm(
           ln_coarse[ck] = log(gm02);
         }
 
-        if (bad_sum) continue;
+        if (bad_sum) {
+          continue;
+        }
         ln_k_spline_upsample(ln_coarse, n_coarse, k_step, K_PAD, dlnk,
                              Ntable.N_k_nlin, k_mult, curv, ln_dense);
 
@@ -2613,7 +2615,7 @@ double p_gg(
       // (set_omp_threads) reallocates, then refills below
       cache[6] != (uint64_t) omp_get_max_threads())
   {
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
       free(lim);
       free(mass_tab);
@@ -2927,7 +2929,9 @@ double p_gg(
           ln_coarse[ck] = log(g02);
         }
 
-        if (bad_sum) continue;
+        if (bad_sum) {
+          continue;
+        }
         ln_k_spline_upsample(ln_coarse, n_coarse, k_step, K_PAD, dlnk,
                              Ntable.N_k_nlin, k_mult, curv, ln_dense);
 

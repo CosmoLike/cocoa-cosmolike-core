@@ -3441,14 +3441,26 @@ void baseline_validate_3pcf(
 )
 {
   // Refuse an incomplete descriptor before touching any array.
-  if (!(NULL != input)) { log_fatal("baseline_3pcf: missing table"); exit(1); }
-  if (!(1 <= input->boost)) { log_fatal(
-    "baseline_3pcf: boost must be >=1"); exit(1); }
+  if (!(NULL != input)) {
+    log_fatal("baseline_3pcf: missing table");
+    exit(1);
+  }
+  if (!(1 <= input->boost)) {
+    log_fatal(
+      "baseline_3pcf: boost must be >=1");
+    exit(1);
+  }
   if (!(0 == input->clamp
-        || 1 == input->clamp)) { log_fatal(
-    "baseline_3pcf: clamp must be 0 or 1"); exit(1); }
-  if (!(NULL != input->log_bispectrum)) { log_fatal(
-    "baseline_3pcf: missing ln B table"); exit(1); }
+        || 1 == input->clamp)) {
+    log_fatal(
+      "baseline_3pcf: clamp must be 0 or 1");
+    exit(1);
+  }
+  if (!(NULL != input->log_bispectrum)) {
+    log_fatal(
+      "baseline_3pcf: missing ln B table");
+    exit(1);
+  }
 
   // prepare_axes repeats the axis checks of creation - uniform,
   // strictly increasing, at least four nodes, representable dense
@@ -3467,14 +3479,26 @@ void baseline_validate_3pcf(
   // z >= 0, the side ratio u = a/b of sorted sides a <= b never
   // exceeds one so log(u) <= 0, and the folding parameter
   // v = (c - b)/a lies in [0, 1].
-  if (!(0.0 <= input->z[0])) { log_fatal(
-    "baseline_3pcf: negative redshift axis"); exit(1); }
-  if (!(0.0 >= input->logu[input->nu - 1])) { log_fatal(
-    "baseline_3pcf: log(u) must be <=0"); exit(1); }
-  if (!(0.0 <= input->v[0])) { log_fatal(
-    "baseline_3pcf: v must be >=0"); exit(1); }
-  if (!(1.0 >= input->v[input->nv - 1])) { log_fatal(
-    "baseline_3pcf: v must be <=1"); exit(1); }
+  if (!(0.0 <= input->z[0])) {
+    log_fatal(
+      "baseline_3pcf: negative redshift axis");
+    exit(1);
+  }
+  if (!(0.0 >= input->logu[input->nu - 1])) {
+    log_fatal(
+      "baseline_3pcf: log(u) must be <=0");
+    exit(1);
+  }
+  if (!(0.0 <= input->v[0])) {
+    log_fatal(
+      "baseline_3pcf: v must be >=0");
+    exit(1);
+  }
+  if (!(1.0 >= input->v[input->nv - 1])) {
+    log_fatal(
+      "baseline_3pcf: v must be <=1");
+    exit(1);
+  }
 
   // Every loaded ln B must be finite. Creation would stop on the same
   // value inside the spline passes, but a loader wants the refusal
@@ -3482,8 +3506,11 @@ void baseline_validate_3pcf(
   const size_t size = table_size(counts, 4);
   (void)table_size(dense_count, 4);
   for (size_t index=0; index<size; index++) {
-    if (!(isfinite(input->log_bispectrum[index]))) { log_fatal(
-      "baseline_3pcf: ln B contains a nonfinite value"); exit(1); }
+    if (!(isfinite(input->log_bispectrum[index]))) {
+      log_fatal(
+        "baseline_3pcf: ln B contains a nonfinite value");
+      exit(1);
+    }
   }
 }
 
@@ -3512,13 +3539,22 @@ baseline_3pcf* baseline_create_3pcf(
   if (NULL == input) {
     return NULL;
   }
-  if (!(1 <= input->boost)) { log_fatal(
-    "baseline_3pcf: boost must be >=1"); exit(1); }
+  if (!(1 <= input->boost)) {
+    log_fatal(
+      "baseline_3pcf: boost must be >=1");
+    exit(1);
+  }
   if (!(0 == input->clamp
-        || 1 == input->clamp)) { log_fatal(
-    "baseline_3pcf: clamp must be 0 or 1"); exit(1); }
-  if (!(NULL != input->log_bispectrum)) { log_fatal(
-    "baseline_3pcf: missing ln B table"); exit(1); }
+        || 1 == input->clamp)) {
+    log_fatal(
+      "baseline_3pcf: clamp must be 0 or 1");
+    exit(1);
+  }
+  if (!(NULL != input->log_bispectrum)) {
+    log_fatal(
+      "baseline_3pcf: missing ln B table");
+    exit(1);
+  }
 
   // prepare_axes validates the axes and fills the owner's per-axis
   // query constants in one step.
@@ -3530,14 +3566,26 @@ baseline_3pcf* baseline_create_3pcf(
 
   // The same physical sorted-triangle ranges as in validation: z >= 0,
   // log(u) <= 0 and v inside [0, 1].
-  if (!(0.0 <= input->z[0])) { log_fatal(
-    "baseline_3pcf: negative redshift axis"); exit(1); }
-  if (!(0.0 >= input->logu[input->nu - 1])) { log_fatal(
-    "baseline_3pcf: log(u) must be <=0"); exit(1); }
-  if (!(0.0 <= input->v[0])) { log_fatal(
-    "baseline_3pcf: v must be >=0"); exit(1); }
-  if (!(1.0 >= input->v[input->nv - 1])) { log_fatal(
-    "baseline_3pcf: v must be <=1"); exit(1); }
+  if (!(0.0 <= input->z[0])) {
+    log_fatal(
+      "baseline_3pcf: negative redshift axis");
+    exit(1);
+  }
+  if (!(0.0 >= input->logu[input->nu - 1])) {
+    log_fatal(
+      "baseline_3pcf: log(u) must be <=0");
+    exit(1);
+  }
+  if (!(0.0 <= input->v[0])) {
+    log_fatal(
+      "baseline_3pcf: v must be >=0");
+    exit(1);
+  }
+  if (!(1.0 >= input->v[input->nv - 1])) {
+    log_fatal(
+      "baseline_3pcf: v must be <=1");
+    exit(1);
+  }
 
   // Prove the final dense count fits before allocating any intermediate
   // spline pass. The spline code still checks each intermediate size.
@@ -3588,8 +3636,11 @@ double baseline_bispectrum_3pcf(
   const double z // redshift
 )
 {
-  if (!(NULL != baseline)) { log_fatal(
-    "baseline_3pcf: missing prepared B table"); exit(1); }
+  if (!(NULL != baseline)) {
+    log_fatal(
+      "baseline_3pcf: missing prepared B table");
+    exit(1);
+  }
 
   double small, middle, large;
   sorted_triangle_3pcf(sides, &small, &middle, &large);
@@ -3607,9 +3658,15 @@ double baseline_bispectrum_3pcf(
   // or overflows to infinity; either extreme would poison every later
   // product, so both are refused here with the table's name attached.
   const double value = exp(logarithm);
-  if (!(isfinite(value))) { log_fatal(
-    "baseline_3pcf: B overflows floating-point storage"); exit(1); }
-  if (!(0.0 < value)) { log_fatal(
-    "baseline_3pcf: B must remain strictly positive"); exit(1); }
+  if (!(isfinite(value))) {
+    log_fatal(
+      "baseline_3pcf: B overflows floating-point storage");
+    exit(1);
+  }
+  if (!(0.0 < value)) {
+    log_fatal(
+      "baseline_3pcf: B must remain strictly positive");
+    exit(1);
+  }
   return value;
 }

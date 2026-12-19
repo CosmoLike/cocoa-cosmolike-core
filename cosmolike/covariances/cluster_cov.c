@@ -520,7 +520,7 @@ void halo_samples_cluster_cov(
         double* restrict selected = weight[state][bin];
         const double first = prob_richness_bin_given_m(
             lnm[node], 1.0/a[state]-1.0, bin);
-        if (count == 2) {
+        if (2 == count) {
           const double second = prob_richness_bin_given_m(
               lnm[node+1], 1.0/a[state]-1.0, bin);
 
@@ -582,7 +582,7 @@ void halo_samples_cluster_cov(
         // the truncated NFW profile, and the sample is M/rho_m. u_nfw_c is
         // read only for positive k: it takes ln(k r_s), which diverges at
         // k = 0 and would give NaN there.
-        if (k[state][mode] == 0.0) {
+        if (0.0 == k[state][mode]) {
           output[node] = volume[node];
           if (node+1 < nmass) {
             output[node+1] = volume[node+1];
@@ -1354,8 +1354,8 @@ void limber_cluster_cov(
         // scalar: halo = own[s] == NULL ? 0 : own[s][node]. A density
         // partner has no own-profile term; a source partner reads
         // P_cm^1h of its lane's cluster category at this shell.
-        const double halo0 = own0 == NULL ? 0.0 : own0[node];
-        const double halo1 = own1 == NULL ? 0.0 : own1[node];
+        const double halo0 = NULL == own0 ? 0.0 : own0[node];
+        const double halo1 = NULL == own1 ? 0.0 : own1[node];
 
         // scalar: large = qb[s][node]*pk[node]
 
@@ -1475,7 +1475,7 @@ static struct radial_cov* insert_clusters(
   )
 {
   struct radial_cov* joint = malloc(sizeof(*joint));
-  if (joint == NULL) {
+  if (NULL == joint) {
     log_fatal("cluster_nonlimber_cov: snapshot allocation failed");
     exit(1);
   }
@@ -1572,12 +1572,12 @@ void cluster_nonlimber_cov(
   const int intervals = nchi-1;
   if (lmax < 2
       || intervals < 64
-      || (intervals & (intervals-1)) != 0
+      || 0 != (intervals & (intervals-1))
       || !isfinite(chi_min)
       || chi_min <= 0.0
-      || (include_rsd != 0
-          && include_rsd != 1)
-      || cosmology.Omega_nu != 0.0
+      || (0 != include_rsd
+          && 1 != include_rsd)
+      || 0.0 != cosmology.Omega_nu
       || fabs(cosmology.Omega_m+cosmology.Omega_v-1.0) > 1.e-10) {
     log_fatal("cluster_nonlimber_cov needs flat massless cosmology, "
               "lmax >= 2, nchi=2^n+1 >= 65, chi_min > 0 and RSD 0/1");
@@ -1585,7 +1585,7 @@ void cluster_nonlimber_cov(
   }
   if (cluster.zdist_nbin < 1
       || cluster.richness_nbin < 1
-      || cluster.magnification != 0.0) {
+      || 0.0 != cluster.magnification) {
     log_fatal("cluster_nonlimber_cov: initialize the cluster bins, "
               "with cluster magnification 0");
     exit(1);
@@ -1605,7 +1605,7 @@ void cluster_nonlimber_cov(
 
   for (int source=0; source<radial->nsource; source++) {
     for (int node=0; node<radial->nnode; node++) {
-      if (radial->window[2][radial->nlens+source][node] != 0.0) {
+      if (0.0 != radial->window[2][radial->nlens+source][node]) {
         log_fatal("cluster_nonlimber_cov: build the snapshot without IA");
         exit(1);
       }

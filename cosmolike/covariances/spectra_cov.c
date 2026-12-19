@@ -646,8 +646,10 @@ static double** lensing_efficiency_cov(
       double inverse_distance = 0.0;
       if (node < nwindow-1) {
         inverse_distance = 1.0/distance;
-      } else if (density != 0.0) {
-        if (field < bad_field) bad_field = field;
+      } else if (0.0 != density) {
+        if (field < bad_field) {
+          bad_field = field;
+        }
         break;
       }
 
@@ -842,7 +844,9 @@ static void fill_radial_cov(
     // comparison is false.
     if (!(fk > 0.0)
         || !(distance.dchida > 0.0)) {
-      if (node < bad_node) bad_node = node;
+      if (node < bad_node) {
+        bad_node = node;
+      }
       continue;
     }
 
@@ -994,8 +998,8 @@ struct radial_cov* radial_inputs_cov(
       || nwindow < 2
       || redshift.clustering_nbin < 1
       || redshift.shear_nbin < 1
-      || (include_ia != 0
-          && include_ia != 1)) {
+      || (0 != include_ia
+          && 1 != include_ia)) {
     log_fatal("radial_inputs_cov needs panels, nwindow >= 2, bins, "
               "and include_ia = 0 or 1");
     exit(1);
@@ -1004,15 +1008,15 @@ struct radial_cov* radial_inputs_cov(
     log_fatal("radial_inputs_cov lensing efficiency requires flat geometry");
     exit(1);
   }
-  if (nquad != 64
-      && nquad != 96
-      && nquad != 128
-      && nquad != 256
-      && nquad != 512
-      && nquad != 1024
-      && nquad != 2048
-      && nquad != 4096
-      && nquad != 8192) {
+  if (64 != nquad
+      && 96 != nquad
+      && 128 != nquad
+      && 256 != nquad
+      && 512 != nquad
+      && 1024 != nquad
+      && 2048 != nquad
+      && 4096 != nquad
+      && 8192 != nquad) {
     log_fatal("radial_inputs_cov: nquad=%d is not a supported "
               "fixed rule (64,96,128,256,512,1024,2048,4096,8192)", nquad);
     exit(1);
@@ -1045,7 +1049,7 @@ struct radial_cov* radial_inputs_cov(
   // rows. Free each parent once, and never treat the block as one flat
   // array for memset or memcpy (zero3d skips the padding).
   struct radial_cov* radial = malloc(sizeof(*radial));
-  if (radial == NULL) {
+  if (NULL == radial) {
     log_fatal("radial_inputs_cov: cannot allocate the snapshot");
     exit(1);
   }
@@ -1158,7 +1162,7 @@ struct radial_cov* radial_logchi_cov(
   // Same grouped layout as radial_inputs_cov: geometry[4][node] and
   // window[5][field][node], with unused roles left at zero.
   struct radial_cov* radial = malloc(sizeof(*radial));
-  if (radial == NULL) {
+  if (NULL == radial) {
     log_fatal("radial_logchi_cov: workspace allocation failed");
     exit(1);
   }
@@ -1283,11 +1287,11 @@ void limber_spectra_cov(
   // below 1, where the spin-2 factor would take the square root of a
   // negative number.
   if (nell < 1
-      || (linear != 0
-          && linear != 1
-          && linear != 2)
-      || (include_rsd != 0
-          && include_rsd != 1)) {
+      || (0 != linear
+          && 1 != linear
+          && 2 != linear)
+      || (0 != include_rsd
+          && 1 != include_rsd)) {
     log_fatal("limber_spectra_cov needs nell > 0, power mode 0..2 and RSD 0/1");
     exit(1);
   }
@@ -1396,7 +1400,7 @@ void limber_spectra_cov(
       k[index] = (ell[index]+0.5)/fk;
     }
 
-    if (linear == 2) {
+    if (2 == linear) {
       // Subtract precisely the separable field used by FFTLog: its
       // anchor spectrum at a=1 times the same supplied growth squared,
       // with growfac normalized to D(1)=1. Using p_lin(k,a) instead would
@@ -1440,7 +1444,9 @@ void limber_spectra_cov(
         const double chi_shift = radial->geometry[1][node]
                                  *(ell_shift+1.0)/ell_shift;
         if (chi_shift > chi_max) {
-          if (chi_shift > outside) outside = chi_shift;
+          if (chi_shift > outside) {
+            outside = chi_shift;
+          }
           continue;
         }
         a_shift = a_chi(chi_shift);
@@ -1742,8 +1748,8 @@ void oneloop_bias_spectra_cov(
       const double z = 1.0/radial->geometry[0][node]-1.0;
       const double b3 = gb3(z, field);
       const double bk = gbK(z, field);
-      if (b3 != 0.0
-          || bk != 0.0) {
+      if (0.0 != b3
+          || 0.0 != bk) {
         log_fatal("oneloop_bias_spectra_cov models b2 and bs2 only; lens "
                   "bin %d has b3 = %g and bK = %g", field, b3, bk);
         exit(1);
@@ -2198,10 +2204,10 @@ void nonlimber_spectra_cov(
   const int intervals = nchi-1;
   if (lmax < 2
       || intervals < 64
-      || (intervals & (intervals-1)) != 0
+      || 0 != (intervals & (intervals-1))
       || !isfinite(chi_min)
       || chi_min <= 0.0
-      || cosmology.Omega_nu != 0.0
+      || 0.0 != cosmology.Omega_nu
       || fabs(cosmology.Omega_m+cosmology.Omega_v-1.0) > 1.e-10) {
     log_fatal("nonlimber_spectra_cov needs flat massless cosmology, "
               "lmax >= 2, nchi=2^n+1 >= 65 and positive chi_min");
@@ -2323,7 +2329,7 @@ void nonlimber_pairs_cov(
   //                appended after the spin inputs
   //   npair      = unordered field pairs, crosses included
   const int nfield = radial->nlens+radial->nsource;
-  const int nrsd = rsd == NULL ? 0 : radial->nlens;
+  const int nrsd = NULL == rsd ? 0 : radial->nlens;
   const int ncomponent = radial->nlens+nfield+nrsd;
   const int npair = nfield*(nfield+1)/2;
 
@@ -2477,7 +2483,7 @@ void nonlimber_pairs_cov(
       for (int node=0; node<nk; node++) {
         const double k = waves[0][index][node];
         double measure = (2.0/M_PI)*dlnchi*k*k*k;
-        if (node == 0
+        if (0 == node
             || node == nk-1) {
           measure *= 0.5;
         }
@@ -2924,7 +2930,7 @@ void apply_svd_gg_cov(
       || lmax < 2
       || nlens < 1
       || intervals < 64
-      || (intervals & (intervals-1)) != 0
+      || 0 != (intervals & (intervals-1))
       || !isfinite(chi_min)
       || chi_min <= 0.0) {
     log_fatal("Invalid density SVD rank, multipoles or distance grid");
@@ -3017,7 +3023,7 @@ void apply_svd_gg_cov(
             sum += transfer[multipole_offset][row][wavenumber_index]*factor;
           }
           const double wavenumber = wave[multipole_offset][wavenumber_index];
-          const double endpoint = wavenumber_index == 0
+          const double endpoint = 0 == wavenumber_index
               || wavenumber_index == nk-1 ? 0.5 : 1.0;
           result[wavenumber_index] = sum
               *sqrt(result[wavenumber_index]*endpoint*(2.0/M_PI)
@@ -3211,7 +3217,7 @@ struct fftlog_workspace_cov* fftlog_create_cov(
       || padding < 1
       || nfft < 8
       || nfft < nchi+2*padding
-      || nfft%2 != 0
+      || 0 != nfft%2
       || extra < 0
       || extra > padding
       || nfield < 1
@@ -3236,17 +3242,17 @@ struct fftlog_workspace_cov* fftlog_create_cov(
   int remaining = nfft;
   const int factors[4] = {2, 3, 5, 7};
   for (int factor=0; factor<4; factor++) {
-    while (remaining%factors[factor] == 0) {
+    while (0 == remaining%factors[factor]) {
       remaining /= factors[factor];
     }
   }
-  if (remaining != 1) {
+  if (1 != remaining) {
     log_fatal("fftlog_create_cov: FFT length needs only 2/3/5/7 factors");
     exit(1);
   }
 
   struct fftlog_workspace_cov* work = malloc(sizeof(*work));
-  if (work == NULL) {
+  if (NULL == work) {
     log_fatal("fftlog_create_cov: workspace allocation failed");
     exit(1);
   }
@@ -3285,8 +3291,8 @@ struct fftlog_workspace_cov* fftlog_create_cov(
       work->scratch[0], FFTW_ESTIMATE);
   work->inverse = fftw_plan_dft_c2r_1d(nfft, work->scratch[0],
       work->real[0], FFTW_ESTIMATE);
-  if (forward == NULL
-      || work->inverse == NULL) {
+  if (NULL == forward
+      || NULL == work->inverse) {
     log_fatal("fftlog_create_cov: FFTW plan creation failed");
     exit(1);
   }
@@ -3301,8 +3307,8 @@ struct fftlog_workspace_cov* fftlog_create_cov(
   // fully clears its row before inserting the physical samples, including
   // the unused tail left by rounding the FFT size upward.
   for (int field=0; field<nfield; field++) {
-    if (inverse_power[field] != 0
-        && inverse_power[field] != 2
+    if (0 != inverse_power[field]
+        && 2 != inverse_power[field]
         && inverse_power[field] != FFTLOG_RSD_COV) {
       log_fatal(
           "fftlog_create_cov: kernel must be power 0, 2 or FFTLOG_RSD_COV");
@@ -3578,7 +3584,7 @@ void fftlog_execute_cov(
       // reset it every 64 nodes to bound roundoff in that recurrence.
       // One iteration prepares the inverse coefficient of frequency node.
       for (int node=0; node<nfreq; node++) {
-        if (node%64 == 0) {
+        if (0 == node%64) {
           phase = cexp(I*(node*phase_step));
         }
 
@@ -3596,7 +3602,7 @@ void fftlog_execute_cov(
         // (s-1)(s-2), the same factors the data-vector FFTLog carries in
         // its derivative-2 configuration.
         double complex kernel = work->kernel[index][node];
-        if (work->inverse_power[field] != 0) {
+        if (0 != work->inverse_power[field]) {
           const double complex s = 1.0+I*(2.0*M_PI*node/period);
           kernel /= (ell+s-2.0)*(ell+3.0-s);
           if (work->inverse_power[field] == FFTLOG_RSD_COV) {

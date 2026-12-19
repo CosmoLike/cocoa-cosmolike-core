@@ -519,7 +519,7 @@ ReptAnchor prepare_rept_interface(const arma::vec& redshifts,
     data.sigma8[iz] = sigma8_rept(norm_count, norm_density.memptr());
     data.fsigma8[iz] = sigma8_rept(norm_count, norm_velocity.memptr());
 
-    if (iz == 0) {
+    if (0 == iz) {
       // EPT uses a natural P(ln k) spline for the exterior tree subtraction
       // and loop continuation. Projection uses the separate log-log cubic.
       arma::vec full_loop(loop_count);

@@ -103,44 +103,66 @@ double threepcf_core_variance_snapshot(
 )
 {
 #ifdef _OPENMP
-  if (0 != omp_in_parallel()) { log_fatal(
-    "threepcf variance snapshot must run outside OpenMP regions"); exit(1); }
+  if (0 != omp_in_parallel()) {
+    log_fatal(
+      "threepcf variance snapshot must run outside OpenMP regions");
+    exit(1);
+  }
 #endif
   if (1 > nz
       || NULL == z
       || 0 > nmass
       || (0 != include_fit
-          && 1 != include_fit)) { log_fatal(
-    "threepcf variance snapshot needs redshifts, nonnegative mass count "
-    "and include_fit equal to zero or one"); exit(1); }
+          && 1 != include_fit)) {
+    log_fatal(
+      "threepcf variance snapshot needs redshifts, nonnegative mass count "
+      "and include_fit equal to zero or one");
+    exit(1);
+  }
   if (0 == nmass
-      && 0 == include_fit) { log_fatal(
-    "threepcf variance snapshot requests no output"); exit(1); }
+      && 0 == include_fit) {
+    log_fatal(
+      "threepcf variance snapshot requests no output");
+    exit(1);
+  }
   if (1 == include_fit
       && (NULL == rnl
           || NULL == neff
-          || NULL == sigma8)) { log_fatal(
-    "threepcf variance snapshot needs all three fit output buffers"); exit(1); }
+          || NULL == sigma8)) {
+    log_fatal(
+      "threepcf variance snapshot needs all three fit output buffers");
+    exit(1);
+  }
   if (0 < nmass
       && (NULL == mass
           || NULL == halo_sigma2
-          || NULL == halo_dlnsigma_dlnm)) { log_fatal(
-    "threepcf variance snapshot needs masses and both halo outputs"); exit(1); }
-  if (nmass > 0 && nz > INT_MAX/nmass) { log_fatal(
-    "threepcf variance snapshot exceeds the allocator count"); exit(1); }
+          || NULL == halo_dlnsigma_dlnm)) {
+    log_fatal(
+      "threepcf variance snapshot needs masses and both halo outputs");
+    exit(1);
+  }
+  if (nmass > 0 && nz > INT_MAX/nmass) {
+    log_fatal(
+      "threepcf variance snapshot exceeds the allocator count");
+    exit(1);
+  }
   if (!isfinite(reference_rho)
       || 0.0 > reference_rho
       || NULL == cosmology.lnPL
       || 2 > cosmology.lnPL_nk
-      || 2 > cosmology.lnPL_nz) { log_fatal(
-    "threepcf variance snapshot needs finite nonnegative reference_rho "
-    "and an installed linear power table"); exit(1); }
+      || 2 > cosmology.lnPL_nz) {
+    log_fatal(
+      "threepcf variance snapshot needs finite nonnegative reference_rho "
+      "and an installed linear power table");
+    exit(1);
+  }
 
   const double core_rho = cosmology.rho_crit
     /pow(cosmology.coverH0, 3.0)*cosmology.Omega_m;
   if (!isfinite(core_rho)
-      || 0.0 >= core_rho) { log_fatal(
-    "threepcf variance snapshot needs a positive core matter density");
+      || 0.0 >= core_rho) {
+    log_fatal(
+      "threepcf variance snapshot needs a positive core matter density");
     exit(1);
   }
   const double mass_factor = 0.0 == reference_rho
@@ -151,9 +173,12 @@ double threepcf_core_variance_snapshot(
         || 0.0 > z[iz]
         || zmax < z[iz]
         || (0 < iz
-            && z[iz - 1] >= z[iz])) { log_fatal(
-      "threepcf variance snapshot redshifts must increase within [0,%g]",
-      zmax); exit(1); }
+            && z[iz - 1] >= z[iz])) {
+      log_fatal(
+        "threepcf variance snapshot redshifts must increase within [0,%g]",
+        zmax);
+      exit(1);
+    }
   }
   for (int im=0; im<nmass; im++) {
     const double query_mass = mass[im]*mass_factor;
@@ -163,10 +188,13 @@ double threepcf_core_variance_snapshot(
             && mass[im - 1] >= mass[im])
         || !isfinite(query_mass)
         || limits.halo_sigma_min > query_mass
-        || limits.halo_m[RANGE_MAX] < query_mass) { log_fatal(
-      "threepcf variance snapshot masses must increase and their density-"
-      "adjusted values must lie in [%g,%g] Msun/h",
-      limits.halo_sigma_min, limits.halo_m[RANGE_MAX]); exit(1); }
+        || limits.halo_m[RANGE_MAX] < query_mass) {
+      log_fatal(
+        "threepcf variance snapshot masses must increase and their density-"
+        "adjusted values must lie in [%g,%g] Msun/h",
+        limits.halo_sigma_min, limits.halo_m[RANGE_MAX]);
+      exit(1);
+    }
   }
 
   // Reading on this thread builds each required table once. All returned
@@ -236,21 +264,30 @@ void threepcf_core_set_variance_sampling(
 )
 {
 #ifdef _OPENMP
-  if (0 != omp_in_parallel()) { log_fatal(
-    "variance sampling must be set outside OpenMP regions"); exit(1); }
+  if (0 != omp_in_parallel()) {
+    log_fatal(
+      "variance sampling must be set outside OpenMP regions");
+    exit(1);
+  }
 #endif
-  if (NULL == sampling) { log_fatal(
-    "variance sampling requires all five node counts"); exit(1); }
+  if (NULL == sampling) {
+    log_fatal(
+      "variance sampling requires all five node counts");
+    exit(1);
+  }
   if (2 > sampling->mass_nodes
       || 2 > sampling->scale_factor_nodes
       || 2 > sampling->gaussian_radius_nodes
       || 2 > sampling->gaussian_scale_factor_nodes
-      || 2 > sampling->gaussian_inverse_nodes) { log_fatal(
-    "variance sampling counts must each be at least two; received "
-    "%d, %d, %d, %d, %d", sampling->mass_nodes,
-    sampling->scale_factor_nodes, sampling->gaussian_radius_nodes,
-    sampling->gaussian_scale_factor_nodes,
-    sampling->gaussian_inverse_nodes); exit(1); }
+      || 2 > sampling->gaussian_inverse_nodes) {
+    log_fatal(
+      "variance sampling counts must each be at least two; received "
+      "%d, %d, %d, %d, %d", sampling->mass_nodes,
+      sampling->scale_factor_nodes, sampling->gaussian_radius_nodes,
+      sampling->gaussian_scale_factor_nodes,
+      sampling->gaussian_inverse_nodes);
+    exit(1);
+  }
   if (Ntable.N_M[NODES_DENSE] == sampling->mass_nodes
       && Ntable.N_a == sampling->scale_factor_nodes
       && Ntable.sigma_gauss_nr == sampling->gaussian_radius_nodes
@@ -761,19 +798,37 @@ void threepcf_bridge_set_baseline_bispectrum(
     return;
   }
   baseline_validate_3pcf(baseline);
-  if (!(NULL != omega_m_z)) { log_fatal(
-    "threepcf bridge: supplied B needs Omega_m(z)"); exit(1); }
-  if (!(4 <= nz)) { log_fatal(
-    "threepcf bridge: Omega_m(z) needs at least four samples"); exit(1); }
-  if (!(isfinite(sigma8))) { log_fatal(
-    "threepcf bridge: sigma8 must be finite"); exit(1); }
-  if (!(0.0 < sigma8)) { log_fatal(
-    "threepcf bridge: sigma8 must be positive"); exit(1); }
+  if (!(NULL != omega_m_z)) {
+    log_fatal(
+      "threepcf bridge: supplied B needs Omega_m(z)");
+    exit(1);
+  }
+  if (!(4 <= nz)) {
+    log_fatal(
+      "threepcf bridge: Omega_m(z) needs at least four samples");
+    exit(1);
+  }
+  if (!(isfinite(sigma8))) {
+    log_fatal(
+      "threepcf bridge: sigma8 must be finite");
+    exit(1);
+  }
+  if (!(0.0 < sigma8)) {
+    log_fatal(
+      "threepcf bridge: sigma8 must be positive");
+    exit(1);
+  }
   for (int node=0; node<nz; node++) {
-    if (!(isfinite(omega_m_z[node]))) { log_fatal(
-      "threepcf bridge: Omega_m(z) is nonfinite"); exit(1); }
-    if (!(0.0 < omega_m_z[node])) { log_fatal(
-      "threepcf bridge: Omega_m(z) must be positive"); exit(1); }
+    if (!(isfinite(omega_m_z[node]))) {
+      log_fatal(
+        "threepcf bridge: Omega_m(z) is nonfinite");
+      exit(1);
+    }
+    if (!(0.0 < omega_m_z[node])) {
+      log_fatal(
+        "threepcf bridge: Omega_m(z) must be positive");
+      exit(1);
+    }
   }
   const baseline_input_3pcf* old = &supplied.baseline.input;
   const size_t size =
@@ -1099,13 +1154,19 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   // one; a cosmology update cannot silently retain the old matter
   // prescription. Resending an identical table certifies it against
   // the new state without forcing a new table allocation.
-  if (0 == supplied.baseline.input.nz) { log_fatal(
-    "threepcf bridge: install a theory-supplied matter bispectrum before "
-    "building the model"); exit(1); }
+  if (0 == supplied.baseline.input.nz) {
+    log_fatal(
+      "threepcf bridge: install a theory-supplied matter bispectrum before "
+      "building the model");
+    exit(1);
+  }
   if (supplied.baseline.stale
-      || supplied.baseline.cosmology_key != cosmology.random) { log_fatal(
-    "threepcf bridge: supplied matter bispectrum is out of date; resupply "
-    "it after changing power or cosmology"); exit(1); }
+      || supplied.baseline.cosmology_key != cosmology.random) {
+    log_fatal(
+      "threepcf bridge: supplied matter bispectrum is out of date; resupply "
+      "it after changing power or cosmology");
+    exit(1);
+  }
   int counts[BRIDGE_NCOUNT];
   uint64_t keys[BRIDGE_NKEY];
   guard_current(counts, keys);
@@ -1367,9 +1428,12 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   scratch.input.source_readers = supplied.source_readers;
   scratch.input.table_boost = supplied.table_boost;
   scratch.input.omega_m = cosmology.Omega_m;
-  if (nz != supplied.baseline.nz) { log_fatal(
-    "threepcf bridge: Omega_m(z) count differs from the core "
-    "background"); exit(1); }
+  if (nz != supplied.baseline.nz) {
+    log_fatal(
+      "threepcf bridge: Omega_m(z) count differs from the core "
+      "background");
+    exit(1);
+  }
   scratch.input.baseline = &supplied.baseline.input;
   scratch.input.omega_m_z = supplied.baseline.omega_m_z;
   scratch.input.sigma8 = supplied.baseline.sigma8;
@@ -1550,7 +1614,7 @@ void threepcf_core_set_growth(
 )
 {
   if (NULL == z
-      || G == NULL
+      || NULL == G
       || n < 5) {
     log_fatal("threepcf bridge: set_growth needs matching z and G "
               "arrays with at least five nodes");
@@ -1998,9 +2062,9 @@ void threepcf_core_set_nuisance_ia(
               "the IA amplitudes");
     exit(1);
   }
-  if (A1 == NULL
-      || A2 == NULL
-      || BTA == NULL
+  if (NULL == A1
+      || NULL == A2
+      || NULL == BTA
       || n < redshift.shear_nbin) {
     log_fatal("threepcf bridge: the IA amplitudes need at least "
               "shear_nbin = %d entries, got %d", redshift.shear_nbin,

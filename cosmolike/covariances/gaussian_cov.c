@@ -135,8 +135,8 @@ void gaussian_wick_cov(
       || !isfinite(fsky)
       || fsky <= 0.0
       || fsky > 1.0
-      || (include_noise_noise != 0
-          && include_noise_noise != 1)) {
+      || (0 != include_noise_noise
+          && 1 != include_noise_noise)) {
     log_fatal("gaussian_wick_cov needs ell_min >= 0, nell > 0, "
               "finite 0 < fsky <= 1, and include_noise_noise = 0 or 1");
     exit(1);
@@ -762,7 +762,7 @@ void gaussian_matrix_cov(
   }
   const int ntask = (int) ((size_t) nobs*((size_t) nobs+1)/2);
   int* tasks = malloc(2*(size_t) ntask*sizeof(int)); // two row IDs per task
-  if (tasks == NULL) {
+  if (NULL == tasks) {
     log_fatal("Gaussian covariance: cannot allocate observable pairs");
     exit(1);
   }
@@ -830,7 +830,7 @@ void gaussian_matrix_cov(
       gaussian_wick_cov(ell_min, nell, area_sr/(4.0*M_PI), cross,
           cross_noise, !realspace, harmonic);
       if (realspace
-          && b_spectra != NULL
+          && NULL != b_spectra
           && left_probe <= XI_MINUS_COV
           && right_probe <= XI_MINUS_COV) {
         // xi+ measures EE+BB; xi- measures EE-BB. With parity-symmetric
@@ -1006,7 +1006,7 @@ void connected_matrix_cov(
   int counts[4] = {0}; // number of catalog pairs in each probe
   int* groups = malloc(4*(size_t) nobs*sizeof(int)); // IDs within groups
   const double** windows = malloc(4*(size_t) nobs*sizeof(double*));
-  if (groups == NULL || windows == NULL) {
+  if (NULL == groups || NULL == windows) {
     log_fatal("Connected covariance: cannot allocate probe groups");
     exit(1);
   }
@@ -1023,7 +1023,9 @@ void connected_matrix_cov(
     groups[slot] = row;
     windows[slot] = pair_window[row];
     counts[probe]++;
-    if (counts[probe] > largest) largest = counts[probe];
+    if (counts[probe] > largest) {
+      largest = counts[probe];
+    }
   }
 
   // --- 2. ENUMERATE DISTINCT PAIRS OF ANGULAR BINS AND PROBES ---
@@ -1037,15 +1039,19 @@ void connected_matrix_cov(
     exit(1);
   }
   int* tasks = malloc(40*(size_t) nbin*nbin*sizeof(int)); // p,q,i,j per task
-  if (tasks == NULL) {
+  if (NULL == tasks) {
     log_fatal("Connected covariance: cannot allocate bin pairs");
     exit(1);
   }
   int ntask = 0; // filled entries of this upper-bound allocation
   for (int left=0; left<4; left++) {
-    if (counts[left] == 0) continue;
+    if (0 == counts[left]) {
+      continue;
+    }
     for (int right=left; right<4; right++) {
-      if (counts[right] == 0) continue;
+      if (0 == counts[right]) {
+        continue;
+      }
       for (int first=0; first<nbin; first++) {
         const int start = left == right ? first : 0; // first distinct bin
         for (int second=start; second<nbin; second++) {
@@ -1074,7 +1080,7 @@ void connected_matrix_cov(
   #pragma omp parallel if(ntask > 1)
   {
     double* weight = malloc((size_t) nnode*sizeof(double)); // measure*T
-    if (weight == NULL) {
+    if (NULL == weight) {
       log_fatal("Connected covariance: cannot allocate radial weights");
       exit(1);
     }
@@ -1326,15 +1332,15 @@ void realspace_operator_cov(
     log_fatal("realspace_operator_cov needs nbin>=1 and ell_max>=2");
     exit(1);
   }
-  if (nquad != 64
-      && nquad != 96
-      && nquad != 128
-      && nquad != 256
-      && nquad != 512
-      && nquad != 1024
-      && nquad != 2048
-      && nquad != 4096
-      && nquad != 8192) {
+  if (64 != nquad
+      && 96 != nquad
+      && 128 != nquad
+      && 256 != nquad
+      && 512 != nquad
+      && 1024 != nquad
+      && 2048 != nquad
+      && 4096 != nquad
+      && 8192 != nquad) {
     log_fatal("realspace_operator_cov: unsupported GL size %d", nquad);
     exit(1);
   }
@@ -1499,7 +1505,7 @@ void realspace_operator_cov(
       // uses the special form: P_1 = A_0 x + (a-b)/2 gives B_0 = (a-b)/2,
       // and C_0 multiplies P_(-1) = 0, so it is set to zero.
       coefficient[probe][0][degree] = (twice+1.0)*(twice+2.0)/denominator;
-      if (degree == 0) {
+      if (0 == degree) {
         coefficient[probe][1][degree] = difference/2.0;
         coefficient[probe][2][degree] = 0.0;
       } else {

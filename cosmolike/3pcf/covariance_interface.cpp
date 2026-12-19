@@ -1356,8 +1356,8 @@ static py::dict covariance_inputs_3pcf(
       input_array_3pcf<int>(bins, 2, true);
   const py::array_t<double, py::array::c_style> radii =
       input_array_3pcf<double>(angles, 2, true);
-  if (indices.shape(0) != nrow || indices.shape(1) != 3
-      || radii.shape(0) != nrow || radii.shape(1) != 3 || nrow == 0) {
+  if (indices.shape(0) != nrow || 3 != indices.shape(1)
+      || radii.shape(0) != nrow || 3 != radii.shape(1) || 0 == nrow) {
     throw py::value_error("Covariance rows need [row,3] bins and angles.");
   }
 
@@ -1378,7 +1378,7 @@ static py::dict covariance_inputs_3pcf(
   const char* names[] = {"ell", "phi", "radius", "k", "mass", "window_ell"};
   const char* weights[] = {"dell", "dphi", "dr", "dk", "dmass", "window_dell"};
   for (int i=0; i<6; i++) {
-    const std::string stage = i == 5 ? "covariance_window_boost" :
+    const std::string stage = 5 == i ? "covariance_window_boost" :
       std::string("covariance_")+names[i]+"_boost";
     if (!grids.contains(names[i])) {
       throw py::value_error(std::string("Missing covariance quadrature: ") +
@@ -1411,7 +1411,7 @@ static py::dict covariance_inputs_3pcf(
   const auto profile =
       input_array_3pcf<double>(grids["profile_radius"], 1, true);
   covariance_finite(profile);
-  if (profile.size() < 2 || profile.data()[0] != 0.0) {
+  if (profile.size() < 2 || 0.0 != profile.data()[0]) {
     throw py::value_error("Profile radius needs increasing nodes from zero.");
   }
 
@@ -1543,11 +1543,11 @@ static py::dict covariance_inputs_3pcf(
   // exists with uniform-area pair weights in the large-area limit.
   // A map3 row has no annulus and keeps zero edges.
   if (physical.contains("noise_mode") &&
-      py::cast<int>(physical["noise_mode"]) == 1) {
+      1 == py::cast<int>(physical["noise_mode"])) {
     if (!py::isinstance<py::str>(pair_weight) ||
         py::cast<std::string>(pair_weight) != "uniform_area" ||
         !physical.contains("large_area") ||
-        py::cast<int>(physical["large_area"]) != 1) {
+        1 != py::cast<int>(physical["large_area"])) {
       throw py::value_error(
           "Analytic xi NN requires uniform_area and large_area.");
     }

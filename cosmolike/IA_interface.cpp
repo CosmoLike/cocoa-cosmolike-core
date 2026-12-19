@@ -47,7 +47,7 @@ void init_include_halo_IA(const int include_halo_IA)
 {
   static constexpr std::string_view fname = "init_include_halo_IA"sv;
   debug("{}: {}", fname, errbegins);
-  if (include_halo_IA != 0 && include_halo_IA != 1) {
+  if (0 != include_halo_IA && 1 != include_halo_IA) {
     critical("{}: invalid include_halo_IA = {}", fname, include_halo_IA);
     exit(1);
   }

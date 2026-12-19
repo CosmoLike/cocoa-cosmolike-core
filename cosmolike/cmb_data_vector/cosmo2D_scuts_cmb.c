@@ -267,7 +267,7 @@ double dC_ks_dlnk_tomo_limber(
     grid.lnk_max = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     grid.dlnk = (grid.lnk_max - grid.lnk_min) / ((double) nlnk - 1.);
 
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double***) malloc3d(redshift.shear_nbin, nlnk, nell);
@@ -277,14 +277,14 @@ double dC_ks_dlnk_tomo_limber(
     dCks_.nlnk = nlnk;
     dCks_.nell = nell;
 
-    if (lnkx != NULL) {
+    if (NULL != lnkx) {
       free(lnkx);
     }
     lnkx = (double*) malloc1d(nlnk);
     for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
       lnkx[i_lnk] = grid.lnk_min + i_lnk*grid.dlnk;
     }
-    if (lxv != NULL) {
+    if (NULL != lxv) {
       free(lxv);
     }
     lxv = (double*) malloc1d(nell);
@@ -301,15 +301,15 @@ double dC_ks_dlnk_tomo_limber(
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
-    if (lnkc != NULL) {
+    if (NULL != lnkc) {
       free(lnkc);
       lnkc = NULL;
     }
-    if (lxc != NULL) {
+    if (NULL != lxc) {
       free(lxc);
       lxc = NULL;
     }
-    if (tabc != NULL) {
+    if (NULL != tabc) {
       free(tabc);
       tabc = NULL;
     }
@@ -483,19 +483,19 @@ double dlnC_ks_dlnk_tomo_limber(
     grid.lnk_max = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     grid.dlnk = (grid.lnk_max - grid.lnk_min) / ((double) nlnk - 1.);
 
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double***) malloc3d(redshift.shear_nbin, nlnk, nell);
 
-    if (lnkx != NULL) {
+    if (NULL != lnkx) {
       free(lnkx);
     }
     lnkx = (double*) malloc1d(nlnk);
     for (int i_lnk=0; i_lnk<nlnk; i_lnk++) {
       lnkx[i_lnk] = grid.lnk_min + i_lnk*grid.dlnk;
     }
-    if (lxv != NULL) {
+    if (NULL != lxv) {
       free(lxv);
     }
     lxv = (double*) malloc1d(nell);
@@ -512,15 +512,15 @@ double dlnC_ks_dlnk_tomo_limber(
     // error of its default). An axis whose knob is 0 (off) or out of
     // range - fewer than the 4 nodes a natural cubic spline needs, or
     // not below the exact count - keeps its exact count.
-    if (lnkc != NULL) {
+    if (NULL != lnkc) {
       free(lnkc);
       lnkc = NULL;
     }
-    if (lxc != NULL) {
+    if (NULL != lxc) {
       free(lxc);
       lxc = NULL;
     }
-    if (tabc != NULL) {
+    if (NULL != tabc) {
       free(tabc);
       tabc = NULL;
     }
@@ -840,7 +840,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
   }
   if (NULL == Pl || NSIZE != NSIZE_alloc || fdiff2(cache[4], Ntable.random))
   {
-    if (Pl != NULL) {
+    if (NULL != Pl) {
       free(Pl);
     }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
@@ -884,7 +884,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     }
     free(P);
 
-    if (ln_ell != NULL) {
+    if (NULL != ln_ell) {
       free(ln_ell);
     }
     ln_ell = (double*) malloc1d(Ntable.LMAX);
@@ -894,12 +894,12 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     }
     // per-call work arrays whose sizes only change with Ntable or the
     // tomography: allocated once here, overwritten on every call
-    if (dCgrid != NULL) {
+    if (NULL != dCgrid) {
       free(dCgrid);
     }
     dCgrid = (double**) malloc2d(NSIZE, Ntable.N_ell[NODES_DENSE]);
     zero2d(dCgrid, NSIZE, Ntable.N_ell[NODES_DENSE]);
-    if (cx != NULL) {
+    if (NULL != cx) {
       free(cx);
     }
     cx = (double**) malloc2d(NSIZE, Ntable.LMAX);
@@ -911,7 +911,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
   const int rebuilt_cmbf = NULL == cmbf ||
     fdiff2(cache[6], Ntable.random);
   if (rebuilt_cmbf) {
-    if (cmbf != NULL) {
+    if (NULL != cmbf) {
       free(cmbf);
     }
     cmbf = (double*) malloc1d(Ntable.LMAX);
@@ -1080,7 +1080,7 @@ double dlnw_ks_dlnk_tomo(
     grid.lnk_min = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
     grid.lnk_max = log(Ntable.dCX_dlnk_k[RANGE_MAX]);
     grid.dlnk = (grid.lnk_max - grid.lnk_min) / ((double) nlnk - 1.);
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double**) malloc2d(NSIZE*Ntable.Ntheta, nlnk);
@@ -1094,19 +1094,19 @@ double dlnw_ks_dlnk_tomo(
     // scale-cut k knob gates both grids
     // (Ntable.dCX_dlnk_nlnk[NODES_COARSE]; 0 or out of range = exact;
     // > 3 because a natural cubic spline needs 4 nodes).
-    if (qidx != NULL) {
+    if (NULL != qidx) {
       free(qidx);
       qidx = NULL;
     }
-    if (qdel != NULL) {
+    if (NULL != qdel) {
       free(qdel);
       qdel = NULL;
     }
-    if (tabc != NULL) {
+    if (NULL != tabc) {
       free(tabc);
       tabc = NULL;
     }
-    if (cspl != NULL) {
+    if (NULL != cspl) {
       free(cspl);
       cspl = NULL;
     }

@@ -268,10 +268,10 @@ void set_IA_PS(
     // internal boost: free a separate internal table only, and re-alias
     // it. Freeing tab alone would leave tab_int dangling, and the next
     // cfastpt rebuild would free it a second time (a malloc abort).
-    if (FPTIA.tab_int != NULL && FPTIA.tab_int != FPTIA.tab) {
+    if (NULL != FPTIA.tab_int && FPTIA.tab_int != FPTIA.tab) {
       free(FPTIA.tab_int);
     }
-    if (FPTIA.tab != NULL) {
+    if (NULL != FPTIA.tab) {
       free(FPTIA.tab);
     }
     FPTIA.tab = (double**) malloc2d(NIAPS, FPTIA.N);
@@ -426,10 +426,10 @@ void set_bias_PS(
     // default internal boost: free a separate internal table only, and
     // re-alias it. Freeing tab alone would leave tab_int dangling, and the
     // next cfastpt rebuild would free it a second time (a malloc abort).
-    if (FPTbias.tab_int != NULL && FPTbias.tab_int != FPTbias.tab) {
+    if (NULL != FPTbias.tab_int && FPTbias.tab_int != FPTbias.tab) {
       free(FPTbias.tab_int);
     }
-    if (FPTbias.tab != NULL) {
+    if (NULL != FPTbias.tab) {
       free(FPTbias.tab);
     }
     FPTbias.tab = (double**) malloc2d(NBIAS, FPTbias.N);

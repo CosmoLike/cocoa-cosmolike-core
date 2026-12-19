@@ -127,8 +127,8 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
     const py::object lower = py::int_(INT_MIN);
     const py::object upper = py::int_(INT_MAX);
     for (const py::handle value : input.attr("flat")) {
-      if (PyObject_RichCompareBool(value.ptr(), lower.ptr(), Py_LT) == 1
-          || PyObject_RichCompareBool(value.ptr(), upper.ptr(), Py_GT) == 1) {
+      if (1 == PyObject_RichCompareBool(value.ptr(), lower.ptr(), Py_LT)
+          || 1 == PyObject_RichCompareBool(value.ptr(), upper.ptr(), Py_GT)) {
         spdlog::critical("notebook_input_cov: integer index exceeds int32 range");
         std::exit(1);
       }
@@ -151,7 +151,7 @@ Array notebook_input_cov(const pybind11::object& value, const int rank)
       pybind11::reinterpret_borrow<pybind11::buffer>(owned).request();
 
   if (buffer.ndim != rank || buffer.itemsize != sizeof(typename Array::elem_type)
-      || (buffer.size > 0 && buffer.ptr == nullptr)) {
+      || (buffer.size > 0 && nullptr == buffer.ptr)) {
     spdlog::critical("notebook_input_cov: invalid converted buffer");
     std::exit(1);
   }

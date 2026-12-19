@@ -92,7 +92,7 @@ void finite_cov(const cov_array& values, const char* name)
 // A nonempty, finite 1D input.
 void vector_cov(const cov_array& values, const char* name)
 {
-  if (values.ndim() != 1
+  if (1 != values.ndim()
       || values.size() < 1) {
     critical("{}: {} must be a nonempty 1D array", "vector_cov", name);
     exit(1);
@@ -103,7 +103,7 @@ void vector_cov(const cov_array& values, const char* name)
 // A finite 2D input with at least one row and one column.
 void matrix_cov(const cov_array& values, const char* name)
 {
-  if (values.ndim() != 2
+  if (2 != values.ndim()
       || values.shape(0) < 1
       || values.shape(1) < 1) {
     critical("{}: {} must be a nonempty 2D array", "matrix_cov", name);
@@ -292,8 +292,8 @@ static cov_array covariance_gaussian_wick(
   }
   matrix_cov(cross_spectra, "cross_spectra");
   vector_cov(cross_noise, "cross_noise");
-  if (cross_spectra.shape(0) != 4
-      || cross_noise.size() != 4
+  if (4 != cross_spectra.shape(0)
+      || 4 != cross_noise.size()
       || ell_min < 0
       || !std::isfinite(fsky)
       || fsky <= 0.0
@@ -384,8 +384,8 @@ static cov_array covariance_bandpower_operator(
   const auto last = original_array_cov<int>(raw_last);
   storage_cov(first, "first");
   storage_cov(last, "last");
-  if (first.ndim() != 1
-      || last.ndim() != 1
+  if (1 != first.ndim()
+      || 1 != last.ndim()
       || first.size() < 1
       || first.size() != last.size()
       || ell_min < 0
@@ -450,9 +450,9 @@ static double covariance_noise_pair(
   const auto noise_ab = original_array_cov<double>(raw_noise_ab);
   storage_cov(fields, "fields");
   vector_cov(noise_ab, "noise_ab");
-  if (fields.ndim() != 1
-      || fields.size() != 4
-      || noise_ab.size() != 2
+  if (1 != fields.ndim()
+      || 4 != fields.size()
+      || 2 != noise_ab.size()
       || probe_left < 0
       || probe_left > 3
       || probe_right < 0
@@ -657,13 +657,13 @@ static cov_array gaussian_matrix_cpp(
 {
   // --- 1. CHECK THE ARRAY CONTRACT BEFORE ALLOCATION OR C CALLS ---
 
-  if (spectra.ndim() != 3
+  if (3 != spectra.ndim()
       || spectra.shape(0) < 1
       || spectra.shape(1) < 1
       || spectra.shape(1) != spectra.shape(2)
-      || noise.ndim() != 1
+      || 1 != noise.ndim()
       || noise.size() != spectra.shape(1)
-      || rows.ndim() != 2
+      || 2 != rows.ndim()
       || rows.shape(0) < 1
       || rows.shape(1) != (realspace ? 3 : 2)) {
     critical("{}: need spectra[ell,field,field], "
@@ -686,18 +686,18 @@ static cov_array gaussian_matrix_cpp(
   // Real space has one operator role per probe and one pair area per bin
   // for its pure-noise term; Fourier has a single band-weight role.
   if (realspace) {
-    if (operators.ndim() != 3
-        || operators.shape(0) != 4
+    if (3 != operators.ndim()
+        || 4 != operators.shape(0)
         || operators.shape(1) < 1
         || operators.shape(2) != spectra.shape(0)
-        || pair_area.ndim() != 1
+        || 1 != pair_area.ndim()
         || pair_area.size() != operators.shape(1)
         || ell_min < 2) {
       critical("{}: real-space needs operators[4,bin,ell], "
         "pair_area[bin], ell_min>=2", "gaussian_matrix_cpp");
       exit(1);
     }
-  } else if (operators.ndim() != 2
+  } else if (2 != operators.ndim()
              || operators.shape(0) < 1
              || operators.shape(1) != spectra.shape(0)) {
     critical("{}: Fourier operators must have shape [bin,ell]",
@@ -783,8 +783,8 @@ static cov_array gaussian_matrix_cpp(
     }
   }
 
-  if (b_spectra.size() != 0) {
-    if (b_spectra.ndim() != 3
+  if (0 != b_spectra.size()) {
+    if (3 != b_spectra.ndim()
         || b_spectra.shape(0) != nell
         || b_spectra.shape(1) != nfield
         || b_spectra.shape(2) != nfield) {
@@ -814,7 +814,7 @@ static cov_array gaussian_matrix_cpp(
   std::vector<double> power((size_t) nfield2*nell);
   std::vector<double> b_power;
   std::vector<const double*> b_rows;
-  if (b_spectra.size() != 0) {
+  if (0 != b_spectra.size()) {
     b_power.resize(power.size());
     b_rows.resize(nfield2);
   }

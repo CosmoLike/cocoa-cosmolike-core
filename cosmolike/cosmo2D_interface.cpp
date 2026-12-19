@@ -87,7 +87,7 @@ void init_ntable_lmax(const int lmax) {
 void init_ntable_ell_internal(const int nell_internal) {
   static constexpr std::string_view fname = "init_ntable_ell_internal"sv;
   debug("{}: {}", fname, errbegins);
-  if (nell_internal != 0 &&
+  if (0 != nell_internal &&
       (nell_internal < 4 ||
        nell_internal > Ntable.N_ell[NODES_DENSE])) [[unlikely]] {
     critical("{}: nell_internal = {} not 0 and outside [4, {}]",
@@ -133,7 +133,7 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
   static constexpr std::string_view fname =
       "init_ntable_dcx_dlnk_nlnk_internal"sv;
   debug("{}: {}", fname, errbegins);
-  if (nlnk_internal != 0 &&
+  if (0 != nlnk_internal &&
       (nlnk_internal < 4 ||
        nlnk_internal > Ntable.dCX_dlnk_nlnk[NODES_DENSE])) [[unlikely]] {
     critical("{}: nlnk_internal = {} not 0 and outside [4, {}]",
@@ -173,7 +173,7 @@ void init_adopt_limber_gs(const int adopt_limber_gs)
 {
   static constexpr std::string_view fname = "init_adopt_limber_gs"sv;
   debug("{}: {}", fname, errbegins);
-  if (adopt_limber_gs != 0 && adopt_limber_gs != 1) {
+  if (0 != adopt_limber_gs && 1 != adopt_limber_gs) {
     critical("{}: invalid adopt_limber_gs = {}", fname, adopt_limber_gs);
     exit(1);
   }
@@ -209,7 +209,7 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
 {
   static constexpr std::string_view fname = "init_adopt_limber_gg"sv;
   debug("{}: {}", fname, errbegins);
-  if (adopt_limber_gg != 0 && adopt_limber_gg != 1) {
+  if (0 != adopt_limber_gg && 1 != adopt_limber_gg) {
     critical("{}: invalid adopt_limber_gg = {}", fname, adopt_limber_gg);
     exit(1);
   }

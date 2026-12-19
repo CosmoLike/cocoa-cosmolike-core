@@ -163,9 +163,9 @@ static py::dict covariance_limber_spectra(
   // Check the inputs and initialized state before any allocation or C
   // call. Both routes stop the process (critical + exit); checking here
   // names the offending argument before any partial C computation.
-  if (ell.ndim() != 1
+  if (1 != ell.ndim()
       || ell.size() < 1
-      || a_edges.ndim() != 1
+      || 1 != a_edges.ndim()
       || a_edges.size() < 2) {
     critical("{}: covariance_limber_spectra needs 1D ell "
       "and a_edges arrays, with at least one multipole and two "
@@ -180,11 +180,11 @@ static py::dict covariance_limber_spectra(
 
   // set_cosmology fills the distance, growth and power tables; the
   // windows need at least one lens and one source bin.
-  if (cosmology.chi == nullptr
-      || cosmology.G == nullptr
-      || cosmology.lnPL == nullptr
+  if (nullptr == cosmology.chi
+      || nullptr == cosmology.G
+      || nullptr == cosmology.lnPL
       || (!linear
-          && cosmology.lnP == nullptr)
+          && nullptr == cosmology.lnP)
       || redshift.clustering_nbin < 1
       || redshift.shear_nbin < 1) {
     critical("{}: initialize lens/source samples and "
@@ -237,9 +237,9 @@ static py::dict covariance_limber_spectra(
   // log-distance intervals, nchi-1 = 2^n >= 64: for m=nchi-1 the bit test
   // m&(m-1) is zero exactly when m is a power of two.
   if (nonlimber_lmax < 0
-      || nonlimber_lmax == 1
+      || 1 == nonlimber_lmax
       || nonlimber_nchi < 65
-      || ((nonlimber_nchi-1) & (nonlimber_nchi-2)) != 0
+      || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
       || !std::isfinite(nonlimber_chi_min)
       || nonlimber_chi_min <= 0.0) {
     critical("{}: non-Limber requires lmax=0 or >=2, "
@@ -249,7 +249,7 @@ static py::dict covariance_limber_spectra(
   if (nonlimber_lmax > 0) {
     // The separable field D(a) delta(k,1) does not describe the
     // scale-dependent growth that massive neutrinos introduce.
-    if (cosmology.Omega_nu != 0.0) {
+    if (0.0 != cosmology.Omega_nu) {
       critical("{}: non-Limber covariance currently requires mnu=0",
         "covariance_limber_spectra");
       exit(1);
@@ -297,7 +297,7 @@ static py::dict covariance_limber_spectra(
     exit(1);
   }
   if (nonlimber_lowrank_rank > 0) {
-    if (linear || nonlimber_lmax == 0 || include_oneloop || include_rsd) {
+    if (linear || 0 == nonlimber_lmax || include_oneloop || include_rsd) {
       critical("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
         "include_oneloop=false and include_rsd=false",
         "covariance_limber_spectra");
@@ -306,7 +306,7 @@ static py::dict covariance_limber_spectra(
 
     // nuisance.gb[4] holds the magnification bias of each lens bin.
     for (int lens=0; lens<redshift.clustering_nbin; lens++) {
-      if (nuisance.gb[4][lens] != 0.0) {
+      if (0.0 != nuisance.gb[4][lens]) {
         critical("{}: SVD gg requires zero lens magnification bias",
           "covariance_limber_spectra");
         exit(1);
@@ -408,7 +408,7 @@ static py::dict covariance_limber_spectra(
       for (int node=0; node<nell; node++) {
         *spectra.mutable_data(node, first, second) = rows[pair][node];
         *spectra.mutable_data(node, second, first) = rows[pair][node];
-        if (b_triangular != nullptr) {
+        if (nullptr != b_triangular) {
           *b_spectra.mutable_data(node, first, second) =
               b_triangular[pair][node];
           *b_spectra.mutable_data(node, second, first) =

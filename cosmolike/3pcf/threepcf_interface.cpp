@@ -1216,9 +1216,9 @@ public:
     // error cannot go on scoring predictions against the old data.
     this->reset();
 
-    if (data.ndim() != 1 || covariance.ndim() != 2 || indices.ndim() != 1
+    if (1 != data.ndim() || 2 != covariance.ndim() || 1 != indices.ndim()
         || covariance.shape(0) != data.size()
-        || covariance.shape(1) != data.size() || indices.size() == 0) {
+        || covariance.shape(1) != data.size() || 0 == indices.size()) {
       throw py::value_error(
           "Joint data, covariance and selected rows disagree.");
     }
@@ -1228,7 +1228,7 @@ public:
     aligned_3pcf(data, alignof(double), "data");
     aligned_3pcf(covariance, alignof(double), "covariance");
     aligned_3pcf(indices, alignof(int), "indices");
-    if (compression.size() != 0) {
+    if (0 != compression.size()) {
       aligned_3pcf(compression, alignof(double), "compression");
     }
     // Row selection. unchecked<N> hands back a raw typed view without
@@ -1249,7 +1249,7 @@ public:
     arma::mat reduced(indices.size(), indices.size());
     for (py::ssize_t i=0; i<indices.size(); i++) {
       const int row = rows(i);
-      if (row < 0 || row >= data.size() || mask(row) != 0) {
+      if (row < 0 || row >= data.size() || 0 != mask(row)) {
         throw py::value_error("Joint indices must be distinct valid rows.");
       }
       mask(row) = 1;
@@ -1280,13 +1280,13 @@ public:
     //   all selected data would be thrown away.
     // - Any other matrix needs one column per selected row.
     arma::mat transform;
-    const bool uncompressed = compression.ndim() == 2 &&
-        compression.shape(0) == 0 && compression.shape(1) == 0;
+    const bool uncompressed = 2 == compression.ndim() &&
+        0 == compression.shape(0) && 0 == compression.shape(1);
     if (!uncompressed) {
-      if (compression.ndim() != 2 || compression.shape(1) != indices.size()) {
+      if (2 != compression.ndim() || compression.shape(1) != indices.size()) {
         throw py::value_error("Compression columns must match selected data.");
       }
-      if (compression.shape(0) == 0) {
+      if (0 == compression.shape(0)) {
         throw py::value_error("Compression needs at least one output row.");
       }
       const auto input = compression.unchecked<2>();
@@ -1338,7 +1338,7 @@ public:
     //
     // Its normalization needs the log-Gamma function. The guards keep m
     // in the range where the density is normalizable.
-    if (mock_count != 0) {
+    if (0 != mock_count) {
       if (mock_count <= dimension+4 || parameter_count < 1
           || parameter_count > dimension) {
         throw py::value_error("Percival needs Ns>Nd+4 and 1<=Np<=Nd.");
@@ -1383,7 +1383,7 @@ public:
   ) const
   {
     this->require_data();
-    if (prediction.ndim() != 1 || prediction.size() != this->full_size_) {
+    if (1 != prediction.ndim() || prediction.size() != this->full_size_) {
       throw py::value_error("Joint theory vector has the wrong full length.");
     }
     aligned_3pcf(prediction, alignof(double), "joint theory");
@@ -1397,7 +1397,7 @@ public:
     if (!selected.is_finite()) {
       throw py::value_error("Selected joint theory must be finite.");
     }
-    if (this->compression_.n_elem != 0) {
+    if (0 != this->compression_.n_elem) {
       selected = this->compression_*selected;
       if (!selected.is_finite()) {
         throw py::value_error("Compressed joint theory must be finite.");
@@ -1445,7 +1445,7 @@ public:
     // Gaussian likelihood for an analytic covariance; the Percival
     // t-distribution otherwise, whose log1p tail falls more slowly
     // than the Gaussian's -chi2/2 and so widens the posterior.
-    if (this->mock_count_ == 0) {
+    if (0 == this->mock_count_) {
       return this->log_normalization_ - 0.5*chi2;
     }
     return this->log_normalization_ -
@@ -1756,7 +1756,7 @@ static py::dict accuracy_variance_3pcf(
     "gaussian_inverse_nodes"};
   const char* stages[] = {"variance_mass_boost", "variance_a_boost",
     "variance_radius_boost", "variance_a_boost", "variance_inverse_boost"};
-  if (baseline.size() != 5) {
+  if (5 != baseline.size()) {
     throw py::value_error("Variance baseline requires five sampling counts.");
   }
 
@@ -1820,7 +1820,7 @@ py::dict accuracy_projection_3pcf(
   for (int i=0; i<13; i++) {
     const double count = result.contains(names[i]) ?
       py::cast<double>(result[names[i]]) : defaults[i];
-    if (i == 8 && count == 0.0) {
+    if (8 == i && 0.0 == count) {
       continue;
     }
     const char* stage = "angular_boost";
@@ -2166,7 +2166,7 @@ py::tuple xi_bin_weights_3pcf(
   const py::array_t<double, py::array::c_style> edges =
       input_array_3pcf<double>(angles, 2, true);
   const int nrow = kind.size();
-  if (count < 2 || edges.shape(0) != nrow || edges.shape(1) != 3) {
+  if (count < 2 || edges.shape(0) != nrow || 3 != edges.shape(1)) {
     throw py::value_error("Xi bins require [row,3] edges and count>=2.");
   }
 
@@ -2181,7 +2181,7 @@ py::tuple xi_bin_weights_3pcf(
     }
   } else {
     supplied = decltype(supplied)::ensure(pair_weight);
-    if (!supplied || supplied.ndim() != 2 || supplied.shape(0) != nrow
+    if (!supplied || 2 != supplied.ndim() || supplied.shape(0) != nrow
         || supplied.shape(1) != count) {
       throw py::value_error(
           "Explicit pair weights must have shape [row,count].");
@@ -2267,7 +2267,7 @@ static py::tuple shear_power_rows_3pcf(
       input_array_3pcf<double>(ell, 1, true);
   const py::array_t<int, py::array::c_style> bins =
       input_array_3pcf<int>(pairs, 2, true);
-  if (bins.shape(1) != 2) {
+  if (2 != bins.shape(1)) {
     throw py::value_error("Shear pairs require a nonempty [row,2] array.");
   }
   for (py::ssize_t index=0; index<nodes.size(); index++) {
@@ -2337,8 +2337,8 @@ static py::array_t<double> nla_power_rows_3pcf(
 {
   // The isolated route covers NLA alone; refuse every other IA term.
   const physics_ia_3pcf parameters = parameters_physics(ia);
-  if (parameters.a2 != 0.0 || parameters.bta != 0.0
-      || parameters.ct != 0.0 || parameters.fb != 0.0) {
+  if (0.0 != parameters.a2 || 0.0 != parameters.bta
+      || 0.0 != parameters.ct || 0.0 != parameters.fb) {
     throw py::value_error("Isolated NLA xi cannot include quadratic IA or fb.");
   }
 
@@ -2346,7 +2346,7 @@ static py::array_t<double> nla_power_rows_3pcf(
       input_array_3pcf<double>(ell,1,true);
   const py::array_t<int, py::array::c_style> bins =
       input_array_3pcf<int>(pairs, 2, true);
-  if (bins.shape(1) != 2) {
+  if (2 != bins.shape(1)) {
     throw py::value_error("NLA source pairs require [row,2].");
   }
 
@@ -2452,7 +2452,7 @@ void bind_threepcf(
 
   // Scoring a mean that is already selected (and compressed).
   module.def("score_joint_mean", [](const array_3pcf& mean) {
-    if (mean.ndim() != 1) {
+    if (1 != mean.ndim()) {
       throw py::value_error("Selected mean must be one-dimensional.");
     }
     aligned_3pcf(mean, alignof(double), "selected mean");
@@ -2597,7 +2597,7 @@ void bind_threepcf(
           const py::array_t<double, py::array::c_style> shear =
               input_array_3pcf<double>(calibration, 1, true);
           finite_3pcf(shear, "xi calibration");
-          if (sources.shape(0) != result.size() || sources.shape(1) != 2) {
+          if (sources.shape(0) != result.size() || 2 != sources.shape(1)) {
             throw py::value_error("Xi calibration needs [row,2] source bins.");
           }
 

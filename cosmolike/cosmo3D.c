@@ -293,7 +293,8 @@ void set_chi_bucket_index(void)
   const int nb = 2*nz;
   int* idx = (int*) malloc(nb*sizeof(int));
   if (NULL == idx) {
-    log_fatal("array allocation failed"); exit(1);
+    log_fatal("array allocation failed");
+    exit(1);
   }
   const double dx = (x[nz-1] - x[0])/((double) nb);
   int j = 0;
@@ -829,7 +830,7 @@ double p_nonlin(const double k, const double a)
 
   const double ans = exp(out_lnP) / (coverH0 * coverH0 * coverH0);
 
-  return (bary.is_Pk_bary == 1) ? ans * PkRatio_baryons(k, a) : ans;
+  return (1 == bary.is_Pk_bary) ? ans * PkRatio_baryons(k, a) : ans;
 }
 
 // ----------------------------------------------------------------------
@@ -932,7 +933,7 @@ void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
                            +    dx *(1-dy) * cosmology.lnP[i+1][j  ]
                            +    dx *   dy  * cosmology.lnP[i+1][j+1];
     const double ans = exp(out_lnP) / (coverH0 * coverH0 * coverH0);
-    out[m] = (bary.is_Pk_bary == 1) ? ans * PkRatio_baryons(k[m], a) : ans;
+    out[m] = (1 == bary.is_Pk_bary) ? ans * PkRatio_baryons(k[m], a) : ans;
   }
 }
 
@@ -984,9 +985,9 @@ void reset_pdelta_dispatch(void)
 // ---------------------------------------------------------------------------
 static inline int pdelta_dispatch(void)
 {
-  if (pdelta_type == -1)
+  if (-1 == pdelta_type)
   {
-    if (strcmp(pdeltaparams.runmode,"linear") == 0)
+    if (0 == strcmp(pdeltaparams.runmode,"linear"))
     {
       pdelta_type = 3;
     }
@@ -1138,7 +1139,7 @@ double f_K(double chi)
 // ---------------------------------------------------------------------------
 double PkRatio_baryons(double k_NL, double a)
 {
-  if (bary.is_Pk_bary == 0)
+  if (0 == bary.is_Pk_bary)
   {
     return 1.;
   } else
@@ -1547,16 +1548,24 @@ static void sigma2_prepare_tails(
     // from selecting inconsistent low/high treatments in different rows.
     tails->use[end] = (0 == end) ? exponent < bias-1.e-10
                                 : exponent >= bias-1.e-10;
-    if (0 == tails->use[end]) continue;
+    if (0 == tails->use[end]) {
+      continue;
+    }
 
     // validation, then the window's Mellin integral at the real s
-    if (!(0.0 < exponent)) { log_fatal(
-      "sigma2: low-k power law has Delta^2 slope %g; the infinite "
-      "variance requires a positive slope", exponent); exit(1); }
+    if (!(0.0 < exponent)) {
+      log_fatal(
+        "sigma2: low-k power law has Delta^2 slope %g; the infinite "
+        "variance requires a positive slope", exponent);
+      exit(1);
+    }
     if (0 == gaussian) {
-      if (!(exponent < 4.0)) { log_fatal(
-        "sigma2: high-k power law has Delta^2 slope %g; top-hat "
-        "variance requires a slope below four", exponent); exit(1); }
+      if (!(exponent < 4.0)) {
+        log_fatal(
+          "sigma2: high-k power law has Delta^2 slope %g; top-hat "
+          "variance requires a slope below four", exponent);
+        exit(1);
+      }
       tails->ln_mellin[end] = log(4.5*M_PI)
           +gsl_sf_lngamma(4.0-exponent)+gsl_sf_lngamma(exponent/2.0)
           -(4.0-exponent)*log(2.0)
@@ -1603,16 +1612,24 @@ static inline double sigma2_tail_residual(
 
   // pick the primary tail and whether this node is on its continued power law
   int primary = 0;
-  if (0 == tails->use[0]) primary = 1;
+  if (0 == tails->use[0]) {
+    primary = 1;
+  }
   if (source >= nk-1) {
-    if (0 != tails->use[1]) primary = 1;
+    if (0 != tails->use[1]) {
+      primary = 1;
+    }
   }
   double result = 0.0;
   int continued = 0;
   if (0 == primary) {
-    if (source <= 0) continued = 1;
+    if (source <= 0) {
+      continued = 1;
+    }
   } else {
-    if (source >= nk-1) continued = 1;
+    if (source >= nk-1) {
+      continued = 1;
+    }
   }
 
   // primary residual without cancellation (header)
@@ -1653,7 +1670,9 @@ static inline void sigma2_restore_tails(
 )
 {
   for (int end=0; end<2; end++) {
-    if (0 == tails->use[end]) continue;
+    if (0 == tails->use[end]) {
+      continue;
+    }
     const double exponent = tails->exponent[end];
     // Express the analytic term in the same nfft R^b units as the
     // inverse FFT. Its derivative is -s times its variance contribution.
@@ -1722,7 +1741,7 @@ static void sigma2_fields_build(void)
 {
   // Parallel consumers read the table warmed by the serial caller.
   // A nested OpenMP team can have a different prospective team size.
-  if (sigma_fields_.table != NULL
+  if (NULL != sigma_fields_.table
       && !fdiff2(sigma_fields_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_fields_.ntable_tag, Ntable.random)
       && sigma_fields_.amin == limits.a_min
@@ -1841,7 +1860,7 @@ static void sigma2_fields_build(void)
       || sigma_fields_.amin != limits.a_min) {
     // Each multidimensional allocator returns one owned block. Free it
     // once, including its row pointers; never free the individual rows.
-    if (sigma_fields_.table != NULL) {
+    if (NULL != sigma_fields_.table) {
       fftw_destroy_plan(sigma_fields_.plan_forward);
       fftw_destroy_plan(sigma_fields_.plan_inverse);
       free(sigma_fields_.table);
@@ -1939,7 +1958,7 @@ static void sigma2_fields_build(void)
 
   // --- 2. THIS COSMOLOGY: MASS-RADIUS MAPS AND THE TWO KERNELS ---
 
-  const int nfields = (cosmology.lnPL_cb == NULL) ? 1 : 2;
+  const int nfields = (NULL == cosmology.lnPL_cb) ? 1 : 2;
   double lnR0[2];
   const double lnkin = lnk0+first*dlnk;
 
@@ -2115,7 +2134,7 @@ static void sigma2_fields_build(void)
         }
 
         double* output = radial;
-        if (derivative_order == 1) {
+        if (1 == derivative_order) {
           output = derivative;
         }
 
@@ -2138,7 +2157,9 @@ static void sigma2_fields_build(void)
               bias, log(nfft), &tails);
         }
         if (!(radial[node] > 0.0)) {
-          if (row < bad_row) bad_row = row;
+          if (row < bad_row) {
+            bad_row = row;
+          }
           break;
         }
 
@@ -2151,14 +2172,16 @@ static void sigma2_fields_build(void)
       }
 
 
-      if (row >= bad_row) continue;
+      if (row >= bad_row) {
+        continue;
+      }
 
       // --- 3d. FROM FFT RADIUS NODES TO THE HALO MASS NODES ---
 
       for (int quantity=0; quantity<2; quantity++) {
         const double* values = radial;
         double* output = variance;
-        if (quantity == 1) {
+        if (1 == quantity) {
           values = derivative;
           output = slope;
         }
@@ -2229,7 +2252,7 @@ static double sigma2_field_read(
               "a in [%g,1], field 0 or 1", M, a, field, limits.a_min);
     exit(1);
   }
-  if (field == HALO_FIELD_CB && cosmology.lnPL_cb == NULL) {
+  if (field == HALO_FIELD_CB && NULL == cosmology.lnPL_cb) {
     log_fatal("sigma2_field: cb variance needs P_cb; request delta_nonu "
               "and call set_linear_power_spectrum_cb");
     exit(1);
@@ -2555,8 +2578,11 @@ static struct sigma_gauss_cache {
 // ---------------------------------------------------------------------------
 void reset_variance_tables(void)
 {
-  if (0 != omp_in_parallel()) { log_fatal(
-    "reset_variance_tables must run outside OpenMP regions"); exit(1); }
+  if (0 != omp_in_parallel()) {
+    log_fatal(
+      "reset_variance_tables must run outside OpenMP regions");
+    exit(1);
+  }
   if (NULL != sigma_fields_.plan_forward) {
     fftw_destroy_plan(sigma_fields_.plan_forward);
   }
@@ -2625,7 +2651,7 @@ static void sigma2_gauss_build(void)
 {
   // Parallel consumers read the table warmed by the serial caller.
   // A nested OpenMP team can have a different prospective team size.
-  if (sigma_gauss_.table != NULL
+  if (NULL != sigma_gauss_.table
       && !fdiff2(sigma_gauss_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_gauss_.ntable_tag, Ntable.random)
       && sigma_gauss_.amin == limits.a_min
@@ -2733,7 +2759,7 @@ static void sigma2_gauss_build(void)
       || sigma_gauss_.amin != limits.a_min) {
     // Each multidimensional allocator returns one owned block. Free it
     // once, including its row pointers; never free the individual rows.
-    if (sigma_gauss_.table != NULL) {
+    if (NULL != sigma_gauss_.table) {
       fftw_destroy_plan(sigma_gauss_.plan_forward);
       fftw_destroy_plan(sigma_gauss_.plan_inverse);
       free(sigma_gauss_.table);
@@ -2945,7 +2971,7 @@ static void sigma2_gauss_build(void)
       }
 
       double* output = radial;
-      if (derivative_order == 1) {
+      if (1 == derivative_order) {
         output = derivative;
       }
 
@@ -2967,7 +2993,9 @@ static void sigma2_gauss_build(void)
             bias, log(nfft), &tails);
       }
       if (!(radial[node] > 0.0)) {
-        if (row < bad_row) bad_row = row;
+        if (row < bad_row) {
+          bad_row = row;
+        }
         break;
       }
 
@@ -2976,14 +3004,16 @@ static void sigma2_gauss_build(void)
     }
 
 
-    if (row >= bad_row) continue;
+    if (row >= bad_row) {
+      continue;
+    }
 
     // --- 2d. FROM FFT RADIUS NODES TO THE OUTPUT RADIUS NODES ---
 
     for (int quantity=0; quantity<2; quantity++) {
       const double* values = radial;
       double* output = variance;
-      if (quantity == 1) {
+      if (1 == quantity) {
         values = derivative;
         output = slope;
       }
@@ -3018,12 +3048,16 @@ static void sigma2_gauss_build(void)
     const double two_lna = 2.0*log(a);
     for (int node=0; node<nr-1; node++) {
       if (!(variance[node]+two_lna > variance[node+1]+two_lna)) {
-        if (row < bad_row) bad_row = row;
+        if (row < bad_row) {
+          bad_row = row;
+        }
         break;
       }
     }
 
-    if (row >= bad_row) continue;
+    if (row >= bad_row) {
+      continue;
+    }
     const double ymin = variance[nr-1]+two_lna; // at the largest radius
     const double ymax = variance[0]+two_lna;    // at the smallest radius
     const double dy = (ymax-ymin)/(ninv-1);

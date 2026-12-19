@@ -62,7 +62,7 @@ void init_include_HOD_GX(const int include_HOD_GX)
 {
   static constexpr std::string_view fname = "init_include_HOD_GX"sv;
   debug("{}: {}", fname, errbegins);
-  if (include_HOD_GX != 0 && include_HOD_GX != 1) {
+  if (0 != include_HOD_GX && 1 != include_HOD_GX) {
     critical("{}: invalid include_HOD_GX = {}", fname, include_HOD_GX);
     exit(1);
   }

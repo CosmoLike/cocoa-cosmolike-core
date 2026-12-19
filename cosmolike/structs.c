@@ -115,7 +115,7 @@ void reset_tomo_struct(void)
   tomo.shear_Npowerspectra = 0;
   tomo.clustering_Npowerspectra = 0;
   tomo.ggl_Npowerspectra = 0;
-  if (tomo.ggl_exclude != NULL) {
+  if (NULL != tomo.ggl_exclude) {
     free(tomo.ggl_exclude);
     tomo.ggl_exclude = NULL;
   }
@@ -130,7 +130,7 @@ void reset_redshift_struct(void)
 
   redshift.shear_nbin = 0;
   redshift.shear_photoz = 0;
-  if (redshift.shear_zdist_table != NULL) {
+  if (NULL != redshift.shear_zdist_table) {
     free(redshift.shear_zdist_table);
     redshift.shear_zdist_table = NULL;
   }
@@ -141,7 +141,7 @@ void reset_redshift_struct(void)
 
   redshift.clustering_nbin = 0;
   redshift.clustering_nzbins = 0;
-  if (redshift.clustering_zdist_table != NULL) {
+  if (NULL != redshift.clustering_zdist_table) {
     free(redshift.clustering_zdist_table);
     redshift.clustering_zdist_table = NULL;
   }

@@ -103,7 +103,7 @@ arma::Mat<double> C_gk_tomo_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  if (l.n_elem == 0) {
+  if (0 == l.n_elem) {
     spdlog::critical("{}: l array size = {}",
                      "C_gk_tomo_limber_cpp",
                      l.n_elem);
@@ -266,7 +266,7 @@ arma::Col<double> C_kk_limber_cpp(
     const arma::Col<double> l    // multipoles
   )
 {
-  if (l.n_elem == 0) {
+  if (0 == l.n_elem) {
     spdlog::critical("{}: l array size = {}",
                      "C_kk_limber_cpp",
                      l.n_elem);

@@ -45,7 +45,7 @@ namespace cosmolike_interface
 void init_ntable_nm_internal(const int nm_internal) {
   static constexpr std::string_view fname = "init_ntable_nm_internal"sv;
   debug("{}: {}", fname, errbegins);
-  if (nm_internal != 0 &&
+  if (0 != nm_internal &&
       (nm_internal < 4 || nm_internal > Ntable.N_M[NODES_DENSE])) [[unlikely]] {
     critical("{}: nm_internal = {} not 0 and outside [4, {}]",
              fname, nm_internal, Ntable.N_M[NODES_DENSE]);
@@ -73,7 +73,7 @@ void init_ntable_nm_internal(const int nm_internal) {
 void init_ntable_halo_ia_lmax(const int halo_ia_lmax) {
   static constexpr std::string_view fname = "init_ntable_halo_ia_lmax"sv;
   debug("{}: {}", fname, errbegins);
-  if (halo_ia_lmax != 2 && halo_ia_lmax != 4 && halo_ia_lmax != 6) {
+  if (2 != halo_ia_lmax && 4 != halo_ia_lmax && 6 != halo_ia_lmax) {
     critical("{}: halo_ia_lmax = {} (allowed: 2, 4, 6)", fname, halo_ia_lmax);
     exit(1);
   }

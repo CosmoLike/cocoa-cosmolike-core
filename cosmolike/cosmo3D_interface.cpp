@@ -62,7 +62,7 @@ void init_cosmo_runmode(const bool is_linear)
   std::string mode = is_linear ? "linear" : "Halofit";
   const size_t size = mode.size();
   // a new run mode must reach Pdelta's latch and every P(k)-based table
-  if (strcmp(pdeltaparams.runmode, mode.c_str()) != 0) {
+  if (0 != strcmp(pdeltaparams.runmode, mode.c_str())) {
     reset_pdelta_dispatch();
     cosmology.random = RandomNumber::get_instance().get();
   }
@@ -233,7 +233,7 @@ void set_distances(
     // Allocation, then the uniform segments of the z axis that chi_all
     // uses for its direct-index lookup.
     cosmology.chi_nz = static_cast<int>(io_z.size());
-    if (cosmology.chi != NULL) {
+    if (NULL != cosmology.chi) {
       free(cosmology.chi);
     }
     cosmology.chi = (double**) malloc2d(2, cosmology.chi_nz);
@@ -338,7 +338,7 @@ void set_growth(
         cosmology.G_z_seg_xmin,  cosmology.G_z_seg_inv_dx,
         "G z");
 
-    if (cosmology.G != NULL) {
+    if (NULL != cosmology.G) {
       free(cosmology.G);
     }
     cosmology.G = (double**) malloc2d(3, cosmology.G_nz);
@@ -499,7 +499,7 @@ void set_linear_power_spectrum(
 {
   static constexpr std::string_view fname = "set_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
-  if (io_z.size() == 0 || io_log10k.size() == 0 ||
+  if (0 == io_z.size() || 0 == io_log10k.size() ||
       io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > SIZE_MAX / io_z.size() ||
@@ -566,7 +566,7 @@ void set_linear_power_spectrum(
                                          MAX_GRID_SEGMENTS,
                                          s_start, s_len, s_xmin, s_inv_dx,
                                          "lnPL log10k");
-      if (nseg != 1) [[unlikely]] {
+      if (1 != nseg) [[unlikely]] {
         critical("{}: lnPL log10k expected single uniform segment, got {}",
                  fname, nseg);
         exit(1);
@@ -583,7 +583,7 @@ void set_linear_power_spectrum(
           cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
           "lnPL z");
     }
-    if (cosmology.lnPL != NULL) {
+    if (NULL != cosmology.lnPL) {
       free(cosmology.lnPL);
     }
     cosmology.lnPL = (double**) malloc2d(cosmology.lnPL_nk + 1,
@@ -629,7 +629,7 @@ void set_linear_power_spectrum(
     }
     // the P_cb table of the replaced spectrum (structs.h: installed as a
     // pair with lnPL, after it)
-    if (cosmology.lnPL_cb != NULL) {
+    if (NULL != cosmology.lnPL_cb) {
       free(cosmology.lnPL_cb);
       cosmology.lnPL_cb = NULL;
     }
@@ -679,7 +679,7 @@ void set_linear_power_spectrum_cb(
   static constexpr std::string_view fname = "set_linear_power_spectrum_cb"sv;
   debug("{}: {}", fname, errbegins);
   if (io_lnP.empty()) {
-    if (cosmology.lnPL_cb != NULL) {
+    if (NULL != cosmology.lnPL_cb) {
       free(cosmology.lnPL_cb);
       cosmology.lnPL_cb = NULL;
       cosmology.random = RandomNumber::get_instance().get();
@@ -688,7 +688,7 @@ void set_linear_power_spectrum_cb(
   }
 
   // --- 1. VALID INPUT ON THE GRID OF lnPL ---
-  if (io_z.size() == 0 || io_log10k.size() == 0 ||
+  if (0 == io_z.size() || 0 == io_log10k.size() ||
       io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > SIZE_MAX / io_z.size() ||
@@ -807,7 +807,7 @@ void set_non_linear_power_spectrum(
 {
   static constexpr std::string_view fname = "set_non_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
-  if (io_z.size() == 0 || io_log10k.size() == 0 ||
+  if (0 == io_z.size() || 0 == io_log10k.size() ||
       io_z.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > static_cast<size_t>(INT_MAX - 1) ||
       io_log10k.size() > SIZE_MAX / io_z.size() ||
@@ -874,7 +874,7 @@ void set_non_linear_power_spectrum(
                                          MAX_GRID_SEGMENTS,
                                          s_start, s_len, s_xmin, s_inv_dx,
                                          "lnP log10k");
-      if (nseg != 1) [[unlikely]] {
+      if (1 != nseg) [[unlikely]] {
         critical("{}: lnP log10k expected single uniform segment, got {}",
                  fname, nseg);
         exit(1);
@@ -891,7 +891,7 @@ void set_non_linear_power_spectrum(
           cosmology.lnP_z_seg_xmin,  cosmology.lnP_z_seg_inv_dx,
           "lnP z");
     }
-    if (cosmology.lnP != NULL) {
+    if (NULL != cosmology.lnP) {
       free(cosmology.lnP);
     }
     cosmology.lnP = (double**) malloc2d(cosmology.lnP_nk+1,cosmology.lnP_nz+1);

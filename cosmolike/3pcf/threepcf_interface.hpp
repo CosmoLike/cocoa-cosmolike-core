@@ -44,7 +44,7 @@ inline size_t checked_product_3pcf(
 {
   size_t product = 1;
   for (const size_t factor : factors) {
-    if (factor != 0 && product > SIZE_MAX/factor) {
+    if (0 != factor && product > SIZE_MAX/factor) {
       throw pybind11::value_error("3pcf array element count overflows.");
     }
     product *= factor;

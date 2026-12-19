@@ -305,7 +305,7 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
       accuracy_name = "integration_accuracy_n";
     }
 
-    if (w[stat] != NULL) {
+    if (NULL != w[stat]) {
       gsl_integration_glfixed_table_free(w[stat]);
     }
     w[stat] = malloc_gslint_glfixed_scaled(
@@ -727,27 +727,27 @@ typedef const limber_table_cluster* (*limber_table_getter)(void);
 // ---------------------------------------------------------------------------
 static void limber_table_cluster_free(limber_table_cluster* T)
 {
-  if (T->tab != NULL) {
+  if (NULL != T->tab) {
     free(T->tab);
     T->tab = NULL;
   }
-  if (T->lxe != NULL) {
+  if (NULL != T->lxe) {
     free(T->lxe);
     T->lxe = NULL;
   }
-  if (T->tabe != NULL) {
+  if (NULL != T->tabe) {
     free(T->tabe);
     T->tabe = NULL;
   }
-  if (T->cspl != NULL) {
+  if (NULL != T->cspl) {
     free(T->cspl);
     T->cspl = NULL;
   }
-  if (T->qidx != NULL) {
+  if (NULL != T->qidx) {
     free(T->qidx);
     T->qidx = NULL;
   }
-  if (T->qdel != NULL) {
+  if (NULL != T->qdel) {
     free(T->qdel);
     T->qdel = NULL;
   }
@@ -1110,7 +1110,7 @@ static void cluster_leg_at_nodes(
           }
           const double b_c = bcl_richness(a, nl);
 
-          if (cluster_kernel != NULL) {
+          if (NULL != cluster_kernel) {
             cluster_kernel[ni][nl][p] = W_c;
           }
           cluster_density[ni][nl][p] = b_c*W_c;
@@ -2491,7 +2491,7 @@ static double** legendre_kernel_cluster(const int spin)
     const int lmax   = Ntable.LMAX;
     const int lmin   = 1;
 
-    if (Pl[kind] != NULL) {
+    if (NULL != Pl[kind]) {
       free(Pl[kind]);
     }
     Pl[kind] = (double**) malloc2d(ntheta, lmax);
@@ -2643,7 +2643,7 @@ static void cluster_pivot_a(
     if (CLUSTER_KERNEL_ABUNDANCE == cluster.kernel_mode) {
       // At the observer g is the integral of the tabulated n(z). Test
       // that integral, not whether the coarser pivot grid hit the support.
-      while (nl < cluster.richness_nbin && g_cluster(1.0, ni, nl) == 0.0) {
+      while (nl < cluster.richness_nbin && 0.0 == g_cluster(1.0, ni, nl)) {
         nl++;
       }
       if (nl == cluster.richness_nbin) {
@@ -2786,19 +2786,19 @@ static void C_cluster_nonlimber_core(
       nchi != nchi_built ||
       LNL != LNL_built)
   {
-    if (x != NULL) {
+    if (NULL != x) {
       free(x);
     }
     x = (double*) malloc1d(nchi);
-    if (fx != NULL) {
+    if (NULL != fx) {
       free(fx);
     }
     fx = (double***) malloc3d(nrad, SIZE2, nchi);
-    if (y != NULL) {
+    if (NULL != y) {
       free(y);
     }
     y = (double***) malloc3d(nrad, LNL, nchi);
-    if (Fy != NULL) {
+    if (NULL != Fy) {
       free(Fy);
     }
     Fy = (double****) malloc4d(nrad, SIZE2, LNL, nchi);
@@ -3274,13 +3274,13 @@ static void real_space_cluster_update(
         Ntable.LMAX, limits.LMIN_tab);
       exit(1);
     }
-    if (R->Cl != NULL) {
+    if (NULL != R->Cl) {
       free(R->Cl);
     }
-    if (R->w_vec != NULL) {
+    if (NULL != R->w_vec) {
       free(R->w_vec);
     }
-    if (R->lnell != NULL) {
+    if (NULL != R->lnell) {
       free(R->lnell);
     }
 
@@ -3353,7 +3353,7 @@ static void real_space_cluster_update(
         T->lim[0], 1.0/T->lim[2], T->nell);
     }
 
-    if (nonlimber != NULL) {
+    if (NULL != nonlimber) {
       nonlimber(R->Cl, nrows);
     }
 
@@ -3762,7 +3762,7 @@ double N_cluster_tomo(
       cluster.zdist_nbin != nbin_cluster_built ||
       cluster.richness_nbin != nbin_richness_built)
   {
-    if (counts != NULL) {
+    if (NULL != counts) {
       free(counts);
     }
     counts = (double**) malloc2d(cluster.zdist_nbin, cluster.richness_nbin);

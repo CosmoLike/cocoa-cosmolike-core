@@ -358,7 +358,7 @@ void init_binning_fourier(
   }
   // A real-space project can load Fourier bins for kk alone. Its
   // lmax_shear = -1 denotes an unused shear cut.
-  if (lmax_shear != -1 && lmax_shear <= 0) {
+  if (-1 != lmax_shear && lmax_shear <= 0) {
     critical("{}: invalid shear cut {}", fname, lmax_shear);
     exit(1);
   }
@@ -378,7 +378,7 @@ void init_binning_fourier(
   like.lmax_shear = lmax_shear;
 
   const double dln_ell = (std::log(lmax) - std::log(lmin))/ (double) like.Ncl;
-  if (like.ell != NULL) {
+  if (NULL != like.ell) {
     free(like.ell);
   }
   like.ell = static_cast<double*>(malloc(sizeof(double)*like.Ncl));
@@ -435,7 +435,7 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
 {
   static constexpr std::string_view fname = "init_binning_fourier_ells"sv;
   debug("{}: {}", fname, errbegins);
-  if (lmax_shear != -1 && lmax_shear <= 0) {
+  if (-1 != lmax_shear && lmax_shear <= 0) {
     critical("{}: invalid shear cut {}", fname, lmax_shear);
     exit(1);
   }
@@ -487,7 +487,7 @@ void init_binning_fourier_ells(arma::Col<double> ells, const int lmax_shear)
   like.lrange[RANGE_MAX] = (int) std::ceil(ells(nells - 1));
   like.lmax_shear = lmax_shear;
 
-  if (like.ell != NULL) {
+  if (NULL != like.ell) {
     free(like.ell);
   }
   like.ell = static_cast<double*>(malloc(sizeof(double)*like.Ncl));
@@ -1073,7 +1073,7 @@ void IP::check_layout(const DataVectorLayout& current) const
   // std::equal reads band_centers_.size() values from like.ell; the size
   // test before it (&& stops at the first false) keeps the read in range.
   const bool same_bands = !current.uses_band_centers ||
-    (like.Ncl > 0 && like.ell != nullptr &&
+    (like.Ncl > 0 && nullptr != like.ell &&
      this->band_centers_.size() == static_cast<size_t>(like.Ncl) &&
      std::equal(this->band_centers_.begin(), this->band_centers_.end(),
                 like.ell));
@@ -1138,7 +1138,7 @@ void IP::set(
     this->theta_range_ = {Ntable.vt[RANGE_MIN], Ntable.vt[RANGE_MAX]};
   }
   if (this->layout_.uses_band_centers) {
-    if (like.Ncl <= 0 || like.ell == nullptr) {
+    if (like.Ncl <= 0 || nullptr == like.ell) {
       critical("{}: set the multipole bins first", this->layout_.init_name);
       exit(1);
     }
@@ -1189,7 +1189,7 @@ void IP::set_mask(const std::string& filename)
   this->mask_.set_size(ndata);
   for (int i=0; i<ndata; i++) {
     const double flag = table(i,1);
-    if (!std::isfinite(flag) || (flag != 0.0 && flag != 1.0)) {
+    if (!std::isfinite(flag) || (0.0 != flag && 1.0 != flag)) {
       critical("{}: invalid mask at row {}: {}", filename, i, flag);
       exit(1);
     }
@@ -1213,7 +1213,7 @@ void IP::set_mask(const std::string& filename)
 
   // Retained indices: the full-file row of each squeezed row, in file
   // order. Every later step (data, covariance, chi2) uses this list.
-  this->kept_ = arma::find(this->mask_ == 1);
+  this->kept_ = arma::find(1 == this->mask_);
   if (this->kept_.empty()) {
     critical("{}: mask file {} left no data points after masking",
       this->layout_.init_name, filename);
@@ -1448,7 +1448,7 @@ static std::vector<double> read_npy_packed_upper_cov(
   // A packed vector header needs a dtype, one length and an order flag.
   // Bound the allocation before trusting the length stored in the file.
   constexpr size_t max_header_bytes = 1024*1024;
-  if (header_length == 0 || header_length > max_header_bytes) [[unlikely]] {
+  if (0 == header_length || header_length > max_header_bytes) [[unlikely]] {
     critical("{}: {}: invalid .npy header length {}",
              fname, file_name, header_length);
     exit(1);
@@ -1717,7 +1717,7 @@ void IP::set_inv_cov(const std::string& cov_filename)
   // must have a positive, finite variance; only a forced zero may have 0.
   for (const auto& block : this->layout_.blocks) {
     const int end = block.offset + block.size;
-    if (block.cov_divisor != 1.0) {
+    if (1.0 != block.cov_divisor) {
       for (int j=block.offset; j<end; j++) {
         for (int i=block.offset; i<end; i++) {
           this->cov_masked_(i,j) /= block.cov_divisor;
@@ -1731,7 +1731,7 @@ void IP::set_inv_cov(const std::string& cov_filename)
       if (variance > 0.0 && std::isfinite(variance)) {
         continue;
       }
-      if (variance == 0.0) {
+      if (0.0 == variance) {
         const auto& zeros = block.forced_zero_indices;
         const int local_row = i - block.offset;
         const auto found = std::find(zeros.begin(), zeros.end(), local_row);
@@ -2309,7 +2309,7 @@ matrix compute_baryon_pcas(vector (*predict)())
   const int ndata = ip.get_ndata();
   const int ndata_sqzd = ip.get_ndata_sqzd();
   BaryonScenario& bs = BaryonScenario::get_instance();
-  if (predict == nullptr || !bs.is_scenarios_set()) [[unlikely]] {
+  if (nullptr == predict || !bs.is_scenarios_set()) [[unlikely]] {
     critical("{}: prediction function or baryon scenarios not set", fname);
     exit(1);
   }

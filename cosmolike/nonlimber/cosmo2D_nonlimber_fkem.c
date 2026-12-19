@@ -207,19 +207,33 @@ static double** C_cl_tomo_core(
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) SIZE1)
   {
-    if (x != NULL) free((void*) x);
+    if (NULL != x) {
+      free((void*) x);
+    }
     x =  (double*) malloc1d(nchi);
-    if (y != NULL) free((void*) y);
+    if (NULL != y) {
+      free((void*) y);
+    }
     y  = (double***) malloc3d(SIZE1, limits.LMAX_NOLIMBER, nchi);
-    if (Fy != NULL) free((void*) Fy);
+    if (NULL != Fy) {
+      free((void*) Fy);
+    }
     Fy = (double****) malloc4d(SIZE1, 3, limits.LMAX_NOLIMBER, nchi);
-    if (fx != NULL) free((void*) fx);
+    if (NULL != fx) {
+      free((void*) fx);
+    }
     fx = (double***) malloc3d(SIZE1,3,nchi);
-    if (CLnl != NULL) free((void*) CLnl);
+    if (NULL != CLnl) {
+      free((void*) CLnl);
+    }
     CLnl = (double**) malloc2d(nbins, limits.LMAX_NOLIMBER);
-    if (CLlin != NULL) free((void*) CLlin);
+    if (NULL != CLlin) {
+      free((void*) CLlin);
+    }
     CLlin = (double**) malloc2d(nbins, limits.LMAX_NOLIMBER);
-    if (lx != NULL) free((void*) lx);
+    if (NULL != lx) {
+      free((void*) lx);
+    }
     lx = (double*) malloc1d(limits.LMAX_NOLIMBER);
     // FFTLog computes the Bessel convolution of these integrals with a
     // circular FFT, and a circular FFT is periodic: whatever leaks past
@@ -275,7 +289,8 @@ static double** C_cl_tomo_core(
       (void) W_mag(a,fK,i);
       (void) gb1(z,i);
     }
-    (void) gbmag(0.,0); (void) p_lin(0.1, 1.0);
+    (void) gbmag(0.,0);
+    (void) p_lin(0.1, 1.0);
     if (1 == nlk) {
       get_FPT_kaiser();
     }
@@ -388,7 +403,7 @@ static double** C_cl_tomo_core(
     }
   }
 
-  const int SIZE2 = (is_bmag_zero == 0) ? 3 : 2;
+  const int SIZE2 = (0 == is_bmag_zero) ? 3 : 2;
   int Nmax = 0;
   int N[SIZE2][3];
   for(int j=0; j<SIZE2; j++) {
@@ -411,8 +426,9 @@ static double** C_cl_tomo_core(
       exit(1);
     }
     N[j][2] = (int) nfft;
-    if (N[j][2] > Nmax)
+    if (N[j][2] > Nmax) {
       Nmax = N[j][2];
+    }
   }
 
   fftw_complex** toutfwd = (fftw_complex**) malloc2d_fftwc(SIZE1*SIZE2, Nmax/2+1);
@@ -588,7 +604,9 @@ static double** C_cl_tomo_core(
     }
     all_done = 1;
     for (int i=0; i <nbins; i++) {
-      if (!converged[i]) all_done = 0;
+      if (!converged[i]) {
+        all_done = 0;
+      }
     }
   }
 
@@ -732,7 +750,9 @@ void C_gg_tomo_ells(
   int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
-    if (!need[l]) continue;
+    if (!need[l]) {
+      continue;
+    }
     if (nruns > 0 && runs[2*nruns-1] == l &&
         runs[2*nruns-1] - runs[2*nruns-2] < BLOCK) {
       runs[2*nruns-1] = l + 1;  // extends the open run
@@ -958,19 +978,33 @@ static double** C_gs_tomo_core(
       cache[1] != (uint64_t) SIZE1 ||
       cache[2] != (uint64_t) NSIZE)
   {
-    if (x != NULL) free((void*) x);
+    if (NULL != x) {
+      free((void*) x);
+    }
     x = (double*) malloc1d(nchi);
-    if (y != NULL) free((void*) y);
+    if (NULL != y) {
+      free((void*) y);
+    }
     y = (double***) malloc3d(SIZE1, LNL, nchi);
-    if (Fy != NULL) free((void*) Fy);
+    if (NULL != Fy) {
+      free((void*) Fy);
+    }
     Fy = (double****) malloc4d(SIZE1, SIZE2, LNL, nchi);
-    if (fx != NULL) free((void*) fx);
+    if (NULL != fx) {
+      free((void*) fx);
+    }
     fx = (double***) malloc3d(SIZE1, SIZE2, nchi);
-    if (CLnl != NULL) free((void*) CLnl);
+    if (NULL != CLnl) {
+      free((void*) CLnl);
+    }
     CLnl = (double**) malloc2d(NSIZE, LNL);
-    if (CLlin != NULL) free((void*) CLlin);
+    if (NULL != CLlin) {
+      free((void*) CLlin);
+    }
     CLlin = (double**) malloc2d(NSIZE, LNL);
-    if (lx != NULL) free((void*) lx);
+    if (NULL != lx) {
+      free((void*) lx);
+    }
     lx = (double*) malloc1d(LNL);
     // The same three configurations as C_cl_tomo, so the p1/p2 plan
     // caches are shared with the gg calls. N_pad scales with nchi so the
@@ -1128,8 +1162,9 @@ static double** C_gs_tomo_core(
       exit(1);
     }
     N[j][2] = (int) nfft;
-    if (N[j][2] > Nmax)
+    if (N[j][2] > Nmax) {
       Nmax = N[j][2];
+    }
   }
 
   // Per-(row, slot) activity mask: most slots hold identically zero
@@ -1139,7 +1174,7 @@ static double** C_gs_tomo_core(
   // sum multiplies it by bmag). Source rows: slot 2 (lensing + IA) alone.
   int gs_bmag_zero = 1;
   for (int i=0; i<nlens; i++) {
-    if (gbmag(0., i) != 0) {
+    if (0 != gbmag(0., i)) {
       gs_bmag_zero = 0;
     }
   }
@@ -1266,7 +1301,9 @@ static double** C_gs_tomo_core(
     #pragma omp parallel for collapse(2) schedule(static)
     for (int nz=0; nz<NSIZE; nz++) {
       for (int k=ks; k<ke; k++) {
-        if (converged[nz]) continue;
+        if (converged[nz]) {
+          continue;
+        }
         if (k < 2) { // spin-2: C_gs(l < 2) = 0
           Cl[nz][k] = 0.0;
           continue;
@@ -1293,7 +1330,9 @@ static double** C_gs_tomo_core(
     }
 
     for (int nz=0; nz<NSIZE; nz++) { // check convergence
-      if (converged[nz]) continue;
+      if (converged[nz]) {
+        continue;
+      }
       const int L = ke - 1;
       const double denom = CLnl[nz][L];
       if (fabs(denom) > 1e-300) {
@@ -1307,7 +1346,9 @@ static double** C_gs_tomo_core(
 
     all_done = 1;
     for (int nz=0; nz<NSIZE; nz++) {
-      if (!converged[nz]) all_done = 0;
+      if (!converged[nz]) {
+        all_done = 0;
+      }
     }
   }
 
@@ -1370,7 +1411,9 @@ void C_gs_tomo(
   static double* lnell = NULL;
   static int lnell_n = 0;
   if (NULL == lnell || lnell_n != LNL) {
-    if (lnell != NULL) free((void*) lnell);
+    if (NULL != lnell) {
+      free((void*) lnell);
+    }
     lnell = (double*) malloc1d(LNL);
     for (int l=0; l<LNL; l++) {
       lnell[l] = (l > 0) ? log((double) l) : 0.0;
@@ -1478,7 +1521,9 @@ void C_gs_tomo_ells(
   int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
-    if (!need[l]) continue;
+    if (!need[l]) {
+      continue;
+    }
     if (nruns > 0 && runs[2*nruns-1] == l &&
         runs[2*nruns-1] - runs[2*nruns-2] < BLOCK) {
       runs[2*nruns-1] = l + 1;  // extends the open run
@@ -1625,39 +1670,64 @@ static double** C_cl_tomo_fkem_pairs_core(
       cache[3] != (uint64_t) npairs ||
       cache[4] != (uint64_t) SIZE1)
   {
-    if (x != NULL) free((void*) x);
+    if (NULL != x) {
+      free((void*) x);
+    }
     x = (double*) malloc1d(nchi);
-    if (fx != NULL) free((void*) fx);
+    if (NULL != fx) {
+      free((void*) fx);
+    }
     fx = (double***) malloc3d(SIZE1, 3, nchi);
     // y: the grid (k+1)/x is the same for every bin, so every row aliases
     // one shared table, which the transform fills once
-    if (y_rows != NULL) free((void*) y_rows);
+    if (NULL != y_rows) {
+      free((void*) y_rows);
+    }
     y_rows = (double**) malloc2d(LNL, nchi);
-    if (y != NULL) free((void*) y);
+    if (NULL != y) {
+      free((void*) y);
+    }
     y = (double***) malloc(sizeof(double**) * SIZE1);
     if (NULL == y) {
-      log_fatal("array allocation failed"); exit(1);
+      log_fatal("array allocation failed");
+      exit(1);
     }
     for (int i=0; i<SIZE1; i++) {
       y[i] = y_rows;
     }
     // Fy: an absolute-l pointer view (no data) over a one-block pool; the
     // l slots are rewired to pool rows before every block
-    if (Fy_pool != NULL) free((void*) Fy_pool);
+    if (NULL != Fy_pool) {
+      free((void*) Fy_pool);
+    }
     Fy_pool = (double****) malloc4d(SIZE1, 3, BLOCK, nchi);
-    if (Fy != NULL) free((void*) Fy);
+    if (NULL != Fy) {
+      free((void*) Fy);
+    }
     Fy = (double****) malloc3d_ptr(SIZE1, 3, LNL);
-    if (vres_pool != NULL) free((void*) vres_pool);
+    if (NULL != vres_pool) {
+      free((void*) vres_pool);
+    }
     vres_pool = (double***) malloc3d(nbins, BLOCK, nchi);
-    if (vresx_pool != NULL) free((void*) vresx_pool);
+    if (NULL != vresx_pool) {
+      free((void*) vresx_pool);
+    }
     vresx_pool = (double***) malloc3d(npairs, BLOCK, nchi);
-    if (CLnl != NULL) free((void*) CLnl);
+    if (NULL != CLnl) {
+      free((void*) CLnl);
+    }
     CLnl = (double**) malloc2d(nbins, LNL);
-    if (CLlin != NULL) free((void*) CLlin);
+    if (NULL != CLlin) {
+      free((void*) CLlin);
+    }
     CLlin = (double**) malloc2d(nbins, LNL);
-    if (CLlinx != NULL) free((void*) CLlinx);
+    if (NULL != CLlinx) {
+      free((void*) CLlinx);
+    }
     CLlinx = (double**) malloc2d(npairs, LNL);
-    if (lx != NULL) free((void*) lx);
+    if (NULL != lx) {
+      free((void*) lx);
+    }
     lx = (double*) malloc1d(LNL);
     // C_cl_tomo_core's FFTLog configurations (its comment explains why
     // N_pad scales with nchi): density, RSD, magnification
@@ -1699,7 +1769,8 @@ static double** C_cl_tomo_fkem_pairs_core(
       (void) W_mag(a,fK,i);
       (void) gb1(z,i);
     }
-    (void) gbmag(0.,0); (void) p_lin(0.1, 1.0);
+    (void) gbmag(0.,0);
+    (void) p_lin(0.1, 1.0);
     if (1 == nlk) {
       get_FPT_kaiser();
     }
@@ -1837,7 +1908,7 @@ static double** C_cl_tomo_fkem_pairs_core(
 
   // FFT sizes per slot as in C_cl_tomo_core (even, prime factors 2, 3, 5
   // and 7 only; a length beyond INT_MAX is rejected, not truncated)
-  const int SIZE2 = (is_bmag_zero == 0) ? 3 : 2;
+  const int SIZE2 = (0 == is_bmag_zero) ? 3 : 2;
   int Nmax = 0;
   int N[SIZE2][3];
   for(int j=0; j<SIZE2; j++) {
@@ -1851,8 +1922,9 @@ static double** C_cl_tomo_fkem_pairs_core(
       exit(1);
     }
     N[j][2] = (int) nfft;
-    if (N[j][2] > Nmax)
+    if (N[j][2] > Nmax) {
       Nmax = N[j][2];
+    }
   }
 
   fftw_complex** toutfwd = (fftw_complex**) malloc2d_fftwc(SIZE1*SIZE2,
@@ -2130,7 +2202,9 @@ static void C_gg_tomo_fkem_pairs_ells(
   int* runs = (int*) malloc1d_int(2*LNL);
   int nruns = 0;
   for (int l=0; l<LNL; l++) {
-    if (!need[l]) continue;
+    if (!need[l]) {
+      continue;
+    }
     if (nruns > 0 &&
         runs[2*nruns-1] == l &&
         runs[2*nruns-1] - runs[2*nruns-2] < BLOCK) {

@@ -67,7 +67,7 @@ void reset_cluster_struct(void)
 
   cluster.zdist_nbin = 0;
   cluster.zdist_nz = 0;
-  if (cluster.zdist_table != NULL) {
+  if (NULL != cluster.zdist_table) {
     free(cluster.zdist_table);
     cluster.zdist_table = NULL;
   }
@@ -75,7 +75,7 @@ void reset_cluster_struct(void)
   cluster.zdist_zall[RANGE_MAX] = 0.0;
 
   cluster.area_nz = 0;
-  if (cluster.area_table != NULL) {
+  if (NULL != cluster.area_table) {
     free(cluster.area_table);
     cluster.area_table = NULL;
   }

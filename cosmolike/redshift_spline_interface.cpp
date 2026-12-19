@@ -51,25 +51,25 @@ static void reload_loaded_redshift_samples()
     // hist   - the table its loader stored: rows 0 .. ntomo-1 hold one
     //          density column per tomographic bin, and the extra row
     //          ntomo holds the z column shared by every bin.
-    const int ntomo = (sample == 0) ? redshift.shear_nbin
+    const int ntomo = (0 == sample) ? redshift.shear_nbin
                                   : redshift.clustering_nbin;
-    const int nzbins = (sample == 0) ? redshift.shear_nzbins
+    const int nzbins = (0 == sample) ? redshift.shear_nzbins
                                    : redshift.clustering_nzbins;
-    double** hist = (sample == 0) ? redshift.shear_zdist_table
+    double** hist = (0 == sample) ? redshift.shear_zdist_table
                                 : redshift.clustering_zdist_table;
 
     // A sample that was never loaded has nothing to re-feed. The new
     // selection already sits in Ntable, so it simply takes effect when
     // this sample is loaded for the first time.
-    if (hist == NULL || ntomo == 0) {
+    if (NULL == hist || 0 == ntomo) {
       continue;
     }
-    const int stored = (sample == 0) ? redshift.shear_zdist_table_nbin
+    const int stored = (0 == sample) ? redshift.shear_zdist_table_nbin
                                      : redshift.clustering_zdist_table_nbin;
     if (stored != ntomo) {
       critical("the stored {} n(z) has {} bins but the sample now has {}: "
                "load the new n(z) before changing the n(z) selection",
-               (sample == 0) ? "source" : "lens", stored, ntomo);
+               (0 == sample) ? "source" : "lens", stored, ntomo);
       exit(1);
     }
 
@@ -103,7 +103,7 @@ static void reload_loaded_redshift_samples()
     //
     // This is the same path a newly supplied histogram takes, so a live
     // selection change cannot leave any derived quantity behind.
-    if (sample == 0) {
+    if (0 == sample) {
       set_source_sample(input);
     } else {
       set_lens_sample(input);
@@ -132,15 +132,15 @@ void init_photoz_histogram_akima(
     const int preparation_factor // 3, 5 or 7, independent of accuracy boosts
   )
 {
-  if (enabled != 0 && enabled != 1) {
+  if (0 != enabled && 1 != enabled) {
     critical(
         "photoz_histogram_akima = {}: expected 0 (midpoint) or 1 (Akima)",
         enabled);
     exit(1);
   }
 
-  if (preparation_factor != 3 && preparation_factor != 5 &&
-      preparation_factor != 7) {
+  if (3 != preparation_factor && 5 != preparation_factor &&
+      7 != preparation_factor) {
     critical("photoz_histogram_akima_factor = {}: expected 3, 5 or 7",
              preparation_factor);
     exit(1);
@@ -197,8 +197,8 @@ void init_photoz_conventions(
     exit(1);
   }
 
-  if (zmid_convention != 0 &&
-      zmid_convention != 1) {
+  if (0 != zmid_convention &&
+      1 != zmid_convention) {
     critical("photoz_zmid = {}: expected 0 (Z_LOW left bin edges) or "
              "1 (Z_MID sample points)", zmid_convention);
     exit(1);
@@ -426,7 +426,7 @@ void init_ntomo_powerspectra()
     for (int j=0; j<redshift.shear_nbin; j++) {
       const int admitted = test_zoverlap(i, j);
       n += admitted;
-      if (admitted == 0) {
+      if (0 == admitted) {
         spdlog::info("{}: GGL pair L{:d}-S{:d} is excluded", fname, i, j);
       }
     }
@@ -544,7 +544,7 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
 
   // Allocation: replace the previous list; an empty input leaves NULL,
   // which test_zoverlap reads as "no exclusions".
-  if (tomo.ggl_exclude != NULL) {
+  if (NULL != tomo.ggl_exclude) {
     free(tomo.ggl_exclude);
   }
   tomo.ggl_exclude = NULL;
@@ -748,7 +748,7 @@ void set_lens_sample(arma::Mat<double> input_table)
     redshift.clustering_zdist_table_nbin = Ntomo;
     const int nzbins = redshift.clustering_nzbins;    // alias
 
-    if (redshift.clustering_zdist_table != NULL) {
+    if (NULL != redshift.clustering_zdist_table) {
       free(redshift.clustering_zdist_table);
     }
     redshift.clustering_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);
@@ -969,7 +969,7 @@ void set_source_sample(arma::Mat<double> input_table)
     redshift.shear_zdist_table_nbin = Ntomo;
     const int nzbins = redshift.shear_nzbins; // alias
 
-    if (redshift.shear_zdist_table != NULL) {
+    if (NULL != redshift.shear_zdist_table) {
       free(redshift.shear_zdist_table);
     }
     redshift.shear_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);

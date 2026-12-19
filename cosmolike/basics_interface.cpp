@@ -90,7 +90,7 @@ void set_blas_single_threaded()
       reinterpret_cast<blas_thread_setter>(symbol);
 
   // A different BLAS backend need not provide this OpenBLAS entry point.
-  if (set_threads != nullptr) {
+  if (nullptr != set_threads) {
     set_threads(1);
   }
 }
@@ -194,7 +194,7 @@ arma::Mat<double> read_table(const std::string& file_name)
     critical("{}: file {} size cannot be read", "read_table", file_name);
     exit(1);
   }
-  if (file_size == 0) {
+  if (0 == file_size) {
     critical("{}: file {} is empty", "read_table", file_name);
     exit(1);
   }

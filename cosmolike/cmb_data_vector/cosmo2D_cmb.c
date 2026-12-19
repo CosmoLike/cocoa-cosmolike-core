@@ -239,7 +239,7 @@ double w_gk_tomo(
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
 
-  if (limber != 1) {
+  if (1 != limber) {
     log_fatal("w_gk_tomo requires limber = 1");
     exit(1);
   }
@@ -261,22 +261,22 @@ double w_gk_tomo(
       fdiff2(cache[3], Ntable.random) ||
       cache[7] != (uint64_t) NSIZE)
   {
-    if (Pl != NULL) {
+    if (NULL != Pl) {
       free(Pl);
     }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
 
-    if (w_vec != NULL) {
+    if (NULL != w_vec) {
       free(w_vec);
     }
     w_vec = calloc1d(NSIZE*Ntable.Ntheta);
 
-    if (cmbf != NULL) {
+    if (NULL != cmbf) {
       free(cmbf);
     }
     cmbf = (double*) malloc1d(Ntable.LMAX); // CMB filter
 
-    if (lnell != NULL) {
+    if (NULL != lnell) {
       free(lnell);
     }
     lnell = (double*) malloc1d(Ntable.LMAX + 1);
@@ -371,7 +371,7 @@ double w_gk_tomo(
     }
     free(P_edges);
 
-    if (Cl != NULL) {
+    if (NULL != Cl) {
       free(Cl);
     }
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
@@ -502,7 +502,7 @@ double w_ks_tomo(
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
 
-  if (limber != 1) {
+  if (1 != limber) {
     log_fatal("w_ks_tomo requires limber = 1");
     exit(1);
   }
@@ -518,28 +518,28 @@ double w_ks_tomo(
   }
 
   // one row per source bin: cache[6] holds the bin count of the tables
-  if (Pl == NULL ||
-      w_vec == NULL ||
+  if (NULL == Pl ||
+      NULL == w_vec ||
       NULL == Cl ||
       fdiff2(cache[4], Ntable.random) ||
       cache[6] != (uint64_t) NSIZE)
   {
-    if (Pl != NULL) {
+    if (NULL != Pl) {
       free(Pl);
     }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
 
-    if (w_vec != NULL) {
+    if (NULL != w_vec) {
       free(w_vec);
     }
     w_vec = calloc1d(NSIZE*Ntable.Ntheta);
 
-    if (cmbf != NULL) {
+    if (NULL != cmbf) {
       free(cmbf);
     }
     cmbf = (double*) malloc1d(Ntable.LMAX); // CMB filter
 
-    if (lnell != NULL) {
+    if (NULL != lnell) {
       free(lnell);
     }
     lnell = (double*) malloc1d(Ntable.LMAX + 1);
@@ -639,7 +639,7 @@ double w_ks_tomo(
       }
     }
     free(P_edges);
-    if (Cl != NULL) {
+    if (NULL != Cl) {
       free(Cl);
     }
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
@@ -1014,10 +1014,10 @@ static void C_gk_tomo_limber_work(
   free(WB);
   free(KG);
   free(KPN);
-  if (WO != NULL) {
+  if (NULL != WO) {
     free(WO);
   }
-  if (KB != NULL) {
+  if (NULL != KB) {
     free(KB);
   }
 }
@@ -1082,7 +1082,7 @@ void C_gk_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (gl_table != NULL) {
+    if (NULL != gl_table) {
       gsl_integration_glfixed_table_free(gl_table);
     }
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_gk,
@@ -1324,7 +1324,7 @@ double C_gk_tomo_limber(const double l, const int ni)
     lim[0] = log(fmax(limits.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double**) malloc2d(redshift.clustering_nbin,
@@ -1336,7 +1336,7 @@ double C_gk_tomo_limber(const double l, const int ni)
     gk_.lim[2] = lim[2];
     gk_.nell   = nell;
 
-    if (lx != NULL) {
+    if (NULL != lx) {
       free(lx);
     }
     lx = (double*) malloc1d(nell);
@@ -1359,23 +1359,23 @@ double C_gk_tomo_limber(const double l, const int ni)
     //                left node: both grids are uniform in ln(ell) with
     //                shared endpoints, so this is pure grid geometry,
     //                computed once - no search of any kind at refill
-    if (lxc != NULL) {
+    if (NULL != lxc) {
       free(lxc);
       lxc = NULL;
     }
-    if (qidx != NULL) {
+    if (NULL != qidx) {
       free(qidx);
       qidx = NULL;
     }
-    if (qdel != NULL) {
+    if (NULL != qdel) {
       free(qdel);
       qdel = NULL;
     }
-    if (tabc != NULL) {
+    if (NULL != tabc) {
       free(tabc);
       tabc = NULL;
     }
-    if (cspl != NULL) {
+    if (NULL != cspl) {
       free(cspl);
       cspl = NULL;
     }
@@ -1872,7 +1872,7 @@ void C_ks_tomo_limber_nointerp_ells(
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (gl_table != NULL) {
+    if (NULL != gl_table) {
       gsl_integration_glfixed_table_free(gl_table);
     }
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_ks,
@@ -2417,7 +2417,7 @@ double C_ks_tomo_limber(
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
 
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double**) malloc2d(redshift.shear_nbin, Ntable.N_ell[NODES_DENSE]);
@@ -2428,7 +2428,7 @@ double C_ks_tomo_limber(
     ks_.lim[2] = lim[2];
     ks_.nell   = nell;
 
-    if (lx != NULL) {
+    if (NULL != lx) {
       free(lx);
     }
     lx = (double*) malloc1d(nell);
@@ -2440,23 +2440,23 @@ double C_ks_tomo_limber(
     // (lxc, qidx/qdel, and tabc/cspl with one row per source bin):
     // every allocation lives here, in the Ntable rebuild block; the
     // per-cosmology refill only fills.
-    if (lxc != NULL) {
+    if (NULL != lxc) {
       free(lxc);
       lxc = NULL;
     }
-    if (qidx != NULL) {
+    if (NULL != qidx) {
       free(qidx);
       qidx = NULL;
     }
-    if (qdel != NULL) {
+    if (NULL != qdel) {
       free(qdel);
       qdel = NULL;
     }
-    if (tabc != NULL) {
+    if (NULL != tabc) {
       free(tabc);
       tabc = NULL;
     }
-    if (cspl != NULL) {
+    if (NULL != cspl) {
       free(cspl);
       cspl = NULL;
     }
@@ -2693,7 +2693,7 @@ double C_kk_limber_nointerp(const double l, const int init)
                          (4 == hdi) ? 1024 :
                          (5 == hdi) ? 2048 :
                          (6 == hdi) ? 4096 : 8192;
-    if (gl_table != NULL) {
+    if (NULL != gl_table) {
       gsl_integration_glfixed_table_free(gl_table);
     }
     gl_table = malloc_gslint_glfixed_scaled(szint, cmb.integration_accuracy_kk,
@@ -2711,7 +2711,7 @@ double C_kk_limber_nointerp(const double l, const int init)
   const double amax = 0.99999;
 
   double res = 0.0;
-  if (init == 1) {
+  if (1 == init) {
     res = int_for_C_kk_limber(amin, (void*) ar);
   }
   else {
@@ -2766,7 +2766,7 @@ double C_kk_limber(const double l)
     lim[0] = log(fmax(limits.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double*) malloc1d(Ntable.N_ell[NODES_DENSE]);

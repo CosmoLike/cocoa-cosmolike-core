@@ -867,7 +867,7 @@ class transform_owner_3pcf {
     // least one grid, the direct reference quadrature resolves every
     // Legendre degree, and the bin widths and the representative
     // offset are finite, the widths also positive.
-    if (bins.shape(1) != 3 || filters.shape(1) != 3
+    if (3 != bins.shape(1) || 3 != filters.shape(1)
         || bins.shape(0) != filters.shape(0) || batch_size < 1
         || nmu <= this->lmax_ || !std::isfinite(dlnt) || dlnt <= 0.0
         || !std::isfinite(dphi) || dphi <= 0.0
@@ -892,14 +892,14 @@ class transform_owner_3pcf {
         throw py::value_error("side_keep must be a Boolean array.");
       }
       auto supplied = py::array_t<bool, py::array::c_style>::ensure(raw);
-      if (!supplied || supplied.ndim() != 1 || supplied.size() !=
+      if (!supplied || 1 != supplied.ndim() || supplied.size() !=
           this->ntheta_) {
         throw py::value_error("side_keep must match the radial-bin count.");
       }
       for (int i=0; i<this->ntheta_; i++) {
         keep[i] = supplied.data()[i];
       }
-      if (std::count(keep.begin(), keep.end(), 1) == 0) {
+      if (0 == std::count(keep.begin(), keep.end(), 1)) {
         throw py::value_error("side_keep must retain at least one radial bin.");
       }
     }
@@ -1101,7 +1101,7 @@ class transform_owner_3pcf {
     std::vector<double> calibration_factors(nrow, 1.0);
     if (!calibration.is_none()) {
       auto shear = transform_array::ensure(calibration);
-      if (!shear || shear.ndim() != 1) {
+      if (!shear || 1 != shear.ndim()) {
         throw py::value_error(
             "Calibration must contain one offset per source.");
       }
@@ -1135,7 +1135,7 @@ class transform_owner_3pcf {
     // selections; the prepared total contracts straight from the
     // grid and never fills it.
     std::vector<double> multipoles;
-    if (!this->aperture_prepared_ || component != 0) {
+    if (!this->aperture_prepared_ || 0 != component) {
       multipoles.resize(
           static_cast<size_t>(this->lmax_+1)*this->nell_*this->nell_);
     }
@@ -1176,7 +1176,7 @@ class transform_owner_3pcf {
       // in the same contraction against the finite-bin weights.
       for (int i=0; i<count; i++) {
         const int triplet = start+i;
-        if (this->aperture_prepared_ && component == 0) {
+        if (this->aperture_prepared_ && 0 == component) {
           transform_aperture_grid_3pcf(this->plan_.get(), grids[i],
               this->aperture_nfilter_,
             this->aperture_real_.data(), this->aperture_imag_.data(),
@@ -1248,9 +1248,9 @@ class transform_owner_3pcf {
           "Aperture rows must be configured before components.");
     }
     const physics_ia_3pcf parameters = parameters_physics(ia);
-    if (parameters.operator_component != 0 || parameters.intrinsic_legs != -1
+    if (0 != parameters.operator_component || -1 != parameters.intrinsic_legs
         || (this->aperture_prepared_ &&
-            this->aperture_settings_.signed_baseline != 1)) {
+            1 != this->aperture_settings_.signed_baseline)) {
       throw py::value_error(
           "Components require full IA and signed_baseline=1.");
     }
@@ -1278,7 +1278,7 @@ class transform_owner_3pcf {
     // the skipped slots of values stay zero.
     for (int op=0; op<5; op++) {
       for (int place=0; place<8; place++) {
-        if ((op == 0 && place != 0) || (op != 0 && place == 0)) {
+        if ((0 == op && 0 != place) || (0 != op && 0 == place)) {
           continue;
         }
         py::dict selected(ia.attr("copy")());
@@ -1592,7 +1592,7 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
       || !std::isfinite(py::cast<double>(settings["ell_min"]))
       || !std::isfinite(py::cast<double>(settings["ell_max"]))
       || py::cast<int>(settings["lmax"]) != lmax
-      || py::cast<int>(settings["prepare_multipoles"]) != 1
+      || 1 != py::cast<int>(settings["prepare_multipoles"])
       || py::cast<double>(settings["ell_min"]) > ell.data()[0]
       || py::cast<double>(settings["ell_max"]) < ell.data()[ell.size()-1]
       || (projection_mode != "prepared" && projection_mode != "direct")) {
@@ -1657,7 +1657,7 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
       convention = py::cast<std::string>(item.second);
     } else if (key == "projection" &&
                py::cast<std::string>(item.second) == "centroid") {
-    } else if (key == "xy" && py::cast<double>(item.second) == 1.0) {
+    } else if (key == "xy" && 1.0 == py::cast<double>(item.second)) {
     } else {
       throw py::value_error("Unsupported aperture transform option: "+key);
     }

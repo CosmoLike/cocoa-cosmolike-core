@@ -421,7 +421,7 @@ static void selection_kernel_table(void)
     // A common row capacity accommodates the largest grid; phi_.n records
     // how many entries are valid in each bin. Discard the previous table
     // only after the new grid dimensions have been determined.
-    if (phi_.phi != NULL) {
+    if (NULL != phi_.phi) {
       free(phi_.phi);
     }
 
@@ -691,7 +691,7 @@ static void cluster_kernel_tables(void)
       kernel_.nrows != kernel_nrows() ||
       kernel_.n_a != n_a || kernel_.n_z != n_max)
   {
-    if (kernel_.nz != NULL) {
+    if (NULL != kernel_.nz) {
       free(kernel_.nz);
       free(kernel_.g);
     }
@@ -825,7 +825,7 @@ static void cluster_kernel_tables(void)
             n_z[k] /= norm;
           }
         }
-        else if (abundance && norm == 0.0) {
+        else if (abundance && 0.0 == norm) {
           for (int k=0; k<n_fine; k++) {
             n_z[k] = 0.0;
           }

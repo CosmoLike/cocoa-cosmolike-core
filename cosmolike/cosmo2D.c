@@ -172,7 +172,7 @@ typedef struct {
 // ---------------------------------------------------------------------------
 void set_include_HOD_GX(const int flag)
 {
-  if (flag != 0 && flag != 1) {
+  if (0 != flag && 1 != flag) {
     log_fatal("invalid include_HOD_GX = %d (0 or 1)", flag);
     exit(1);
   }
@@ -224,7 +224,7 @@ void set_include_HOD_GX(const int flag)
 // ---------------------------------------------------------------------------
 void set_include_halo_IA(const int flag)
 {
-  if (flag != 0 && flag != 1) {
+  if (0 != flag && 1 != flag) {
     log_fatal("invalid include_halo_IA = %d (0 or 1)", flag);
     exit(1);
   }
@@ -1015,7 +1015,7 @@ double xi_pm_tomo(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) NSIZE)
   {
-    if (lnell != NULL) {
+    if (NULL != lnell) {
       free(lnell);
     }
     lnell = (double*) malloc1d(Ntable.LMAX + 1);
@@ -1023,11 +1023,11 @@ double xi_pm_tomo(
       lnell[l] = log((double) l);
     }
 
-    if (Glpm != NULL) {
+    if (NULL != Glpm) {
       free(Glpm);
     }
     Glpm = (double***) malloc3d(2, Ntable.Ntheta, Ntable.LMAX);
-    if (xipm != NULL) {
+    if (NULL != xipm) {
       free(xipm);
     }
     xipm = (double**) malloc2d(2, NSIZE*Ntable.Ntheta);
@@ -1193,7 +1193,7 @@ double xi_pm_tomo(
     }
     free(P);
 
-    if (Cl != NULL) {
+    if (NULL != Cl) {
       free(Cl);
     }
     // Cl_EE=Cl[0], Cl_BB=Cl[1]
@@ -1368,7 +1368,7 @@ double w_gammat_tomo(
   {
     const int lmin = 1;
 
-    if (lnell != NULL) {
+    if (NULL != lnell) {
       free(lnell);
     }
     lnell = (double*) malloc1d(Ntable.LMAX + 1);
@@ -1376,12 +1376,12 @@ double w_gammat_tomo(
       lnell[l] = log((double) l);
     }
 
-    if (Pl != NULL) {
+    if (NULL != Pl) {
       free(Pl);
     }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
     
-    if (w_vec != NULL) {
+    if (NULL != w_vec) {
       free(w_vec);
     }
     w_vec = (double*) calloc1d(NSIZE*Ntable.Ntheta);
@@ -1481,7 +1481,7 @@ double w_gammat_tomo(
     }
 
     free(P);
-    if (Cl != NULL) {
+    if (NULL != Cl) {
       free(Cl);
     }
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
@@ -1700,7 +1700,7 @@ double w_gg_tomo(
   {
     const int lmin = 1;
 
-    if (lnell != NULL) {
+    if (NULL != lnell) {
       free(lnell);
     }
     lnell = (double*) malloc1d(Ntable.LMAX + 1);
@@ -1708,11 +1708,11 @@ double w_gg_tomo(
       lnell[l] = log((double) l);
     }
 
-    if (Pl != NULL) {
+    if (NULL != Pl) {
       free(Pl);
     }
     Pl = (double**) malloc2d(Ntable.Ntheta, Ntable.LMAX);
-    if (w_vec != NULL) {
+    if (NULL != w_vec) {
       free(w_vec);
     }
     w_vec = (double*) calloc1d(NSIZE*Ntable.Ntheta);
@@ -1796,7 +1796,7 @@ double w_gg_tomo(
 
     free(P);
 
-    if (Cl != NULL) {
+    if (NULL != Cl) {
       free(Cl);
     }
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
@@ -2093,14 +2093,14 @@ static cosmo_nodes shear_nodes(
       // Two jumps in the same gap impose different target sums on the
       // same nodes. First try a finer grid. At the limit the midpoint
       // minimizes the largest error in the two extreme step integrals.
-      if (right == 0 || right == cn.npts || a[right] == edge ||
+      if (0 == right || right == cn.npts || a[right] == edge ||
           (j+1 < nedge && edges[j+1] <= a[right])) {
         if (!at_limit) {
           retry = 1;
           break;
         }
         unresolved = 1;
-        if (right == 0 || right == cn.npts) {
+        if (0 == right || right == cn.npts) {
           continue;
         }
         while (j+1 < nedge && edges[j+1] <= a[right]) {
@@ -2249,7 +2249,7 @@ cosmo_nodes create_cosmo_nodes_lens(
   const double amax = amax_lens(ni);
   const double a_nz = amax_lens_nz(ni);
 
-  const int has_magnification = (gbmag(0.0, ni) != 0);
+  const int has_magnification = (0 != gbmag(0.0, ni));
   const int has_foreground    = (a_nz < amax);
   const int has_nz_panel      = (amin < a_nz);
 
@@ -2873,7 +2873,7 @@ static void C_ss_tomo_limber_work(
   free(WC);
   free(KIA);
   free(KPN);
-  if (KHI != NULL) {
+  if (NULL != KHI) {
     free(KHI);
     free(FRC);
   }
@@ -2936,7 +2936,7 @@ void C_ss_tomo_limber_nointerp_ells(
     // its own probe's factor and panel count.
     const int hdi_level = abs(Ntable.high_def_integration);
     const int gl_order = ss_gl_order(hdi_level);
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
     w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_ss,
@@ -3567,7 +3567,7 @@ double C_ss_tomo_limber(
     grid.log_max = log(Ntable.LMAX + 1);
     grid.spacing = (grid.log_max - grid.log_min) / ((double) nell - 1.);
     
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double***) malloc3d(2, tomo.shear_Npowerspectra, nell);
@@ -3583,13 +3583,13 @@ double C_ss_tomo_limber(
     // panel (as in C_ss_tomo_limber_nointerp_ells)
     const int hdi_level = abs(Ntable.high_def_integration);
     const int gl_order = ss_gl_order(hdi_level);
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
     w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_ss,
         1, "integration_accuracy_ss");
 
-    if (lx != NULL) {
+    if (NULL != lx) {
       free(lx);
     }
     lx = (double*) malloc1d(nell);
@@ -3612,23 +3612,23 @@ double C_ss_tomo_limber(
     //   left node. Both grids are uniform in ln(ell) with shared
     //   endpoints, so this is pure grid geometry, computed once - no
     //   search of any kind at refill.
-    if (lxc != NULL) {
+    if (NULL != lxc) {
       free(lxc);
       lxc = NULL;
     }
-    if (coarse_idx != NULL) {
+    if (NULL != coarse_idx) {
       free(coarse_idx);
       coarse_idx = NULL;
     }
-    if (coarse_offset != NULL) {
+    if (NULL != coarse_offset) {
       free(coarse_offset);
       coarse_offset = NULL;
     }
-    if (coarse_tab != NULL) {
+    if (NULL != coarse_tab) {
       free(coarse_tab);
       coarse_tab = NULL;
     }
-    if (coarse_curv != NULL) {
+    if (NULL != coarse_curv) {
       free(coarse_curv);
       coarse_curv = NULL;
     }
@@ -4730,10 +4730,10 @@ static void C_gs_tomo_limber_work(
   free(gs_kernel);
   free(KPN);
   free(ZERO);
-  if (KH != NULL) {
+  if (NULL != KH) {
     free(KH);
   }
-  if (KHI != NULL) {
+  if (NULL != KHI) {
     free(KHI);
     free(FRC);
   }
@@ -4813,7 +4813,7 @@ void C_gs_tomo_limber_nl_lin_nointerp_ells(
     // (create_cosmo_nodes_lens)
     const int hdi_level = abs(Ntable.high_def_integration);
     const int gl_order = gs_gl_order(hdi_level);
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
     w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_gs,
@@ -5098,7 +5098,7 @@ double C_gs_tomo_limber(
     grid.log_max = log(Ntable.LMAX + 1);
     grid.spacing = (grid.log_max - grid.log_min) / ((double) nell - 1.0);
 
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double**) malloc2d(tomo.ggl_Npowerspectra, nell);
@@ -5114,21 +5114,21 @@ double C_gs_tomo_limber(
     // panels per lens bin (create_cosmo_nodes_lens)
     const int hdi_level = abs(Ntable.high_def_integration);
     const int gl_order = gs_gl_order(hdi_level);
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
     w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_gs,
         2, "integration_accuracy_gs");
 
-    if (lx != NULL) {
+    if (NULL != lx) {
       free(lx);
     }
     lx = (double*) malloc1d(nell);
-    if (ell_pf_mag != NULL) {
+    if (NULL != ell_pf_mag) {
       free(ell_pf_mag);
     }
     ell_pf_mag = (double*) malloc1d(nell);
-    if (ell_pf_shear != NULL) {
+    if (NULL != ell_pf_shear) {
       free(ell_pf_shear);
     }
     ell_pf_shear = (double*) malloc1d(nell);
@@ -5163,32 +5163,32 @@ double C_gs_tomo_limber(
     // coarse_tab and coarse_curv row per (lens, source) pair. gs adds
     // coarse_pf_mag and coarse_pf_shear: the curved-sky prefactors above,
     // evaluated on the coarse nodes lxc.
-    if (lxc != NULL) {
+    if (NULL != lxc) {
       free(lxc);
       lxc = NULL;
     }
-    if (coarse_pf_mag != NULL) {
+    if (NULL != coarse_pf_mag) {
       free(coarse_pf_mag);
       coarse_pf_mag = NULL;
     }
-    if (coarse_pf_shear != NULL) {
+    if (NULL != coarse_pf_shear) {
       free(coarse_pf_shear);
       coarse_pf_shear = NULL;
     }
 
-    if (coarse_idx != NULL) {
+    if (NULL != coarse_idx) {
       free(coarse_idx);
       coarse_idx = NULL;
     }
-    if (coarse_offset != NULL) {
+    if (NULL != coarse_offset) {
       free(coarse_offset);
       coarse_offset = NULL;
     }
-    if (coarse_tab != NULL) {
+    if (NULL != coarse_tab) {
       free(coarse_tab);
       coarse_tab = NULL;
     }
-    if (coarse_curv != NULL) {
+    if (NULL != coarse_curv) {
       free(coarse_curv);
       coarse_curv = NULL;
     }
@@ -6226,16 +6226,16 @@ static void C_gg_tomo_limber_work(
   free(WB);
   free(KG);
   free(KPN);
-  if (WO != NULL) {
+  if (NULL != WO) {
     free(WO);
   }
-  if (KB != NULL) {
+  if (NULL != KB) {
     free(KB);
   }
-  if (KH != NULL) {
+  if (NULL != KH) {
     free(KH);
   }
-  if (KN != NULL) {
+  if (NULL != KN) {
     free(KN);
   }
 }
@@ -6319,7 +6319,7 @@ void C_gg_tomo_limber_nl_lin_dd_nointerp_ells(
     // lens bin (create_cosmo_nodes_lens)
     const int hdi_level = abs(Ntable.high_def_integration);
     const int gl_order = gg_gl_order(hdi_level);
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
     w = malloc_gslint_glfixed_scaled(gl_order, Ntable.integration_accuracy_gg,
@@ -6586,7 +6586,7 @@ double C_gg_tomo_limber(
     grid.log_min = log(fmax(limits.LMIN_tab, 1.0));
     grid.log_max = log(Ntable.LMAX + 1);
     grid.spacing = (grid.log_max - grid.log_min) / ((double) nell - 1.0);
-    if (table != NULL) {
+    if (NULL != table) {
       free(table);
     }
     table = (double**) malloc2d(NSIZE, nell);
@@ -6816,7 +6816,7 @@ void set_gg_kwindow(
     log_fatal("invalid k window kmax = %e (h/Mpc, must be > 0)", kmax);
     exit(1);
   }
-  if (keep_ir != 0 && keep_ir != 1) {
+  if (0 != keep_ir && 1 != keep_ir) {
     log_fatal("invalid k window keep_ir = %d (0 or 1)", keep_ir);
     exit(1);
   }
@@ -6833,7 +6833,7 @@ void set_gg_kwindow(
   }
 
   // one threshold per cross pair, at the midpoint of the two means
-  if (gg_kwin.Kpair != NULL) {
+  if (NULL != gg_kwin.Kpair) {
     free(gg_kwin.Kpair);
     gg_kwin.Kpair = NULL;
   }
@@ -6865,7 +6865,7 @@ void set_gg_kwindow(
 // ---------------------------------------------------------------------------
 void unset_gg_kwindow(void)
 {
-  if (gg_kwin.Kpair != NULL) {
+  if (NULL != gg_kwin.Kpair) {
     free(gg_kwin.Kpair);
     gg_kwin.Kpair = NULL;
   }
@@ -6918,7 +6918,7 @@ const gsl_integration_glfixed_table* gg_pair_glrule(void)
     // magnification foreground, create_cosmo_nodes_lens_pair), so the
     // scaled order times four must fit an int.
     const int nsize_integration = (hdi_level < 126) ? 128 + 64*hdi_level : 8192;
-    if (w != NULL) {
+    if (NULL != w) {
       gsl_integration_glfixed_table_free(w);
     }
     w = malloc_gslint_glfixed_scaled(nsize_integration,
@@ -7012,7 +7012,7 @@ cosmo_nodes create_cosmo_nodes_lens_pair(
   // the foreground panel of the magnification x magnification term:
   // edge[3] is the support edge nearest the observer (largest a), and
   // amax_lens of a magnified bin is the source-sample edge in front of it
-  const int both_magnified = (gbmag(0.0, ni) != 0 && gbmag(0.0, nj) != 0);
+  const int both_magnified = (0 != gbmag(0.0, ni) && 0 != gbmag(0.0, nj));
   if (both_magnified) {
     const double a_front = amax_lens(ni);  // = amax_lens(nj) here
     // a source sample starting behind every support edge leaves no
@@ -7261,7 +7261,7 @@ void C_gg_cross_tomo_limber_work(
   int mag = 0;
   if (NULL != table || NULL != table_lin) {
     for (int n=0; n<npairs; n++) {
-      if (gbmag(0.0, gg_cross_i[n]) != 0 || gbmag(0.0, gg_cross_j[n]) != 0) {
+      if (0 != gbmag(0.0, gg_cross_i[n]) || 0 != gbmag(0.0, gg_cross_j[n])) {
         mag = 1;
       }
     }

@@ -781,7 +781,7 @@ void set_cluster_zdist(
 
   // --- 5. COPY THE TABLE (THE STORED z IN THE LAST ROW) ---
 
-  if (cluster.zdist_table != NULL) {
+  if (NULL != cluster.zdist_table) {
     free(cluster.zdist_table);
   }
   cluster.zdist_table = (double**) malloc2d(nbin + 1, nz);
@@ -935,7 +935,7 @@ void set_cluster_area(matrix input_table)
 
   // --- 4. COPY THE TABLE ---
 
-  if (cluster.area_table != NULL) {
+  if (NULL != cluster.area_table) {
     free(cluster.area_table);
   }
   cluster.area_table = (double**) malloc2d(2, nz);
@@ -1360,7 +1360,7 @@ matrix compute_cluster_selection_factor()
   debug("{}: {}", fname, errbegins);
 
   const int ntheta = Ntable.Ntheta;
-  if (!(cluster.zdist_nbin > 0) || cosmology.chi == NULL) [[unlikely]] {
+  if (!(cluster.zdist_nbin > 0) || NULL == cosmology.chi) [[unlikely]] {
     critical("{}: initialize cluster z bins and comoving distance", fname);
     exit(1);
   }

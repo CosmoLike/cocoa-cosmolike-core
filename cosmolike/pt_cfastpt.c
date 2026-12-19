@@ -582,11 +582,11 @@ void get_FPT_bias(void)
     // release the previous tables (the internal one only when it does not
     // alias tab), then allocate the output, internal and spline-scratch
     // tables
-    if (FPTbias.tab_int != NULL && FPTbias.tab_int != FPTbias.tab)
+    if (NULL != FPTbias.tab_int && FPTbias.tab_int != FPTbias.tab)
     {
       free(FPTbias.tab_int);
     }
-    if (FPTbias.tab != NULL)
+    if (NULL != FPTbias.tab)
     {
       free(FPTbias.tab);
     }
@@ -594,7 +594,7 @@ void get_FPT_bias(void)
     FPTbias.tab_int = (FPTbias.N_int == FPTbias.N) ? FPTbias.tab
         : (double**) malloc2d(NTAB, FPTbias.N_int);
     owned_tab = FPTbias.tab;
-    if (regrid_coeff != NULL)
+    if (NULL != regrid_coeff)
     {
       free(regrid_coeff);
     }
@@ -632,7 +632,7 @@ void get_FPT_bias(void)
     // across cosmologies. Rebuild with the output table even when a
     // setup reset happens to reuse the previous grid stamp.
     if (NULL == Fy || new_tables) {
-      if (Fy != NULL) {
+      if (NULL != Fy) {
         free(Fy);
       }
       Fy = (double**) malloc2d(NTERMS, Nk);
@@ -821,7 +821,7 @@ static double fpt_kaiser_bracket(const double r, const int which)
   const double r2 = r*r;
   double val = c[0]/r2 + c[1] + c[2]*r2 + c[3]*r2*r2;
   // at r = 1 the logarithm diverges, but (r^2 - 1)^3 times it vanishes
-  if (r != 1.0) {
+  if (1.0 != r) {
     const double E = e[0] + r2*(e[1] + r2*(e[2] + r2*(e[3] + r2*e[4])));
     val += 3.0*E*log(fabs((1.0 + r)/(1.0 - r)))/(r2*r);
   }
@@ -1061,13 +1061,13 @@ void get_FPT_kaiser(void)
 
     // release the previous tables, then allocate the output, internal
     // and spline-scratch tables
-    if (FPTkaiser.tab != NULL) {
+    if (NULL != FPTkaiser.tab) {
       free(FPTkaiser.tab);
     }
-    if (FPTkaiser.tab_int != NULL) {
+    if (NULL != FPTkaiser.tab_int) {
       free(FPTkaiser.tab_int);
     }
-    if (regrid_coeff != NULL) {
+    if (NULL != regrid_coeff) {
       free(regrid_coeff);
     }
     FPTkaiser.tab     = (double**) malloc2d(NTAB, FPTkaiser.N);
@@ -1470,17 +1470,17 @@ void get_FPT_IA(void)
                               * Ntable.FPT_internal_accuracy_boost) + 1) & ~1;
 
     // release the previous tables and allocate, as in get_FPT_bias
-    if (FPTIA.tab_int != NULL && FPTIA.tab_int != FPTIA.tab) {
+    if (NULL != FPTIA.tab_int && FPTIA.tab_int != FPTIA.tab) {
       free(FPTIA.tab_int);
     }
-    if (FPTIA.tab != NULL) {
+    if (NULL != FPTIA.tab) {
       free(FPTIA.tab);
     }
     FPTIA.tab = (double**) malloc2d(NTAB, FPTIA.N);
     FPTIA.tab_int = (FPTIA.N_int == FPTIA.N) ? FPTIA.tab
         : (double**) malloc2d(NTAB, FPTIA.N_int);
     owned_tab = FPTIA.tab;
-    if (regrid_coeff != NULL) {
+    if (NULL != regrid_coeff) {
       free(regrid_coeff);
     }
     regrid_coeff = (FPTIA.N_int == FPTIA.N) ? NULL
@@ -1877,7 +1877,7 @@ void get_FPT_IA(void)
     // across cosmologies. Rebuild with the output table even when a
     // setup reset happens to reuse the previous grid stamp.
     if (NULL == Fy_flat || new_tables) {
-      if (Fy_flat != NULL) {
+      if (NULL != Fy_flat) {
         free(Fy_ptrs);
         free(Fy_flat);
       }
@@ -1945,9 +1945,10 @@ void get_FPT_IA(void)
       memset(outputs[g], 0, sizeof(double) * Nk);
       for (int i = starts[g]; i < starts[g] + Njterms[g]; i++) {
         const double c = coeff_all[i];              // combined coefficient A*B
-        const double *row = Fy_flat + (size_t) i * Nk;       // term i's result array
-        for (int j = 0; j < Nk; j++)
+        const double *row = Fy_flat + (size_t) i * Nk; // result of term i
+        for (int j = 0; j < Nk; j++) {
           outputs[g][j] += c * row[j];
+        }
       }
     }
 

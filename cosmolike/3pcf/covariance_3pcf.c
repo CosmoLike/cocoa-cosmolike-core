@@ -974,28 +974,39 @@ static void covariance_variance_check_3pcf(
       || NULL == input->halo_mass
       || NULL == input->halo_sigma2
       || NULL == input->halo_dlnsigma_dlnm
-      || rho != input->halo_reference_rho) { log_fatal(
-    "physical 3pcf covariance: variance snapshot needs all arrays, the "
-    "requested redshift count and the current halo reference density");
-    exit(1); }
+      || rho != input->halo_reference_rho) {
+    log_fatal(
+      "physical 3pcf covariance: variance snapshot needs all arrays, the "
+      "requested redshift count and the current halo reference density");
+    exit(1);
+  }
   for (int iz=0; iz<nz; iz++) {
-    if (redshifts[iz] != input->halo_z[iz]) { log_fatal(
-      "physical 3pcf covariance: variance redshifts differ from the "
-      "halo request; prepare a matching snapshot"); exit(1); }
+    if (redshifts[iz] != input->halo_z[iz]) {
+      log_fatal(
+        "physical 3pcf covariance: variance redshifts differ from the "
+        "halo request; prepare a matching snapshot");
+      exit(1);
+    }
   }
   for (int im=0; im<input->nmass; im++) {
-    if (input->mass[im] != input->halo_mass[im]) { log_fatal(
-      "physical 3pcf covariance: variance masses differ from the "
-      "halo request; prepare a matching snapshot"); exit(1); }
+    if (input->mass[im] != input->halo_mass[im]) {
+      log_fatal(
+        "physical 3pcf covariance: variance masses differ from the "
+        "halo request; prepare a matching snapshot");
+      exit(1);
+    }
   }
   const size_t count = covariance_product_3pcf(nz, input->nmass);
   for (size_t index=0; index<count; index++) {
     if (!isfinite(input->halo_sigma2[index])
         || 0.0 >= input->halo_sigma2[index]
         || !isfinite(input->halo_dlnsigma_dlnm[index])
-        || 0.0 <= input->halo_dlnsigma_dlnm[index]) { log_fatal(
-      "physical 3pcf covariance: snapshot variance must be positive "
-      "and its logarithmic mass slope negative"); exit(1); }
+        || 0.0 <= input->halo_dlnsigma_dlnm[index]) {
+      log_fatal(
+        "physical 3pcf covariance: snapshot variance must be positive "
+        "and its logarithmic mass slope negative");
+      exit(1);
+    }
   }
 }
 
@@ -1066,7 +1077,7 @@ void covariance_halos_3pcf(
   // comoving mean matter density, the rho_m of the M200m halo definition
   // (the mass inside the radius that encloses 200 rho_m).
   if (!(model && input && redshifts && sigma2 && dndm && bias
-        && concentration && (nk_profile == 0 || (k_profile && profile)))) {
+        && concentration && (0 == nk_profile || (k_profile && profile)))) {
     log_fatal("physical 3pcf covariance: missing halo-table input or output");
     exit(1);
   }

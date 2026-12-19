@@ -245,8 +245,8 @@ static py::tuple covariance_halo_moments(
 
   // The mass integrals read the linear power and growth tables and the
   // NFW Fourier profile u(k|M).
-  if (cosmology.lnPL == nullptr
-      || cosmology.G == nullptr
+  if (nullptr == cosmology.lnPL
+      || nullptr == cosmology.G
       || like.halo_model[3] != HALO_PROFILE_NFW) {
     critical("{}: initialize cosmology and NFW halo profiles",
       "covariance_halo_moments");
@@ -347,7 +347,7 @@ static cov_array covariance_power(
     const bool linear   // linear total-matter P or the configured Pdelta
   )
 {
-  if (k.ndim() == 1) {
+  if (1 == k.ndim()) {
     vector_cov(k, "k");
   } else {
     matrix_cov(k, "k");
@@ -355,9 +355,9 @@ static cov_array covariance_power(
   if (!std::isfinite(a)
       || a < limits.a_min
       || a >= 1.0
-      || cosmology.lnPL == nullptr
+      || nullptr == cosmology.lnPL
       || (!linear
-          && cosmology.lnP == nullptr)) {
+          && nullptr == cosmology.lnP)) {
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_power");
     exit(1);
@@ -377,7 +377,7 @@ static cov_array covariance_power(
   // request() describes k's buffer; its shape vector gives output the
   // same dimensions in a new C-order array.
   cov_array output(k.request().shape);
-  if (k.ndim() == 2) {
+  if (2 == k.ndim()) {
     std::vector<const double*> k_rows = input_rows_cov(k);
     std::vector<double*> rows = output_rows_cov(output);
     power_rows_cov(a, k.shape(0), k.shape(1), k_rows.data(), linear,
@@ -417,7 +417,7 @@ static cov_array covariance_power_logk(
       || a < limits.a_min
       || a >= 1.0
       || !std::isfinite(shift)
-      || cosmology.lnPL == nullptr) {
+      || nullptr == cosmology.lnPL) {
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_power_logk");
     exit(1);
@@ -472,8 +472,8 @@ static cov_array covariance_tree_averages(
   matrix_cov(ps, "ps");
   vector_cov(corner, "corner");
   vector_cov(weight, "weight");
-  if (k.shape(0) != 2
-      || pk.shape(0) != 2
+  if (2 != k.shape(0)
+      || 2 != pk.shape(0)
       || pk.shape(1) != k.shape(1)
       || ps.shape(0) != k.shape(1)
       || ps.shape(1) != corner.size()
@@ -561,8 +561,8 @@ static cov_array covariance_tree_averages_logk(
   storage_cov(log10s, "log10s");
   vector_cov(corner, "corner");
   vector_cov(weight, "weight");
-  if (k.shape(0) != 2
-      || pk.shape(0) != 2
+  if (2 != k.shape(0)
+      || 2 != pk.shape(0)
       || pk.shape(1) != k.shape(1)
       || log10s.shape(0) != k.shape(1)
       || log10s.shape(1) != corner.size()
@@ -577,7 +577,7 @@ static cov_array covariance_tree_averages_logk(
       || a < limits.a_min
       || a >= 1.0
       || !std::isfinite(shift)
-      || cosmology.lnPL == nullptr) {
+      || nullptr == cosmology.lnPL) {
     critical("{}: initialize power tables and use a_min<=a<1",
       "covariance_tree_averages_logk");
     exit(1);
@@ -681,10 +681,10 @@ static cov_array covariance_halo_trispectrum(
   matrix_cov(moments, "moments");
   matrix_cov(tree, "tree");
   const py::ssize_t npoint = pk.shape(1);
-  if (pk.shape(0) != 2
-      || i11.shape(0) != 2
-      || moments.shape(0) != 5
-      || tree.shape(0) != 3
+  if (2 != pk.shape(0)
+      || 2 != i11.shape(0)
+      || 5 != moments.shape(0)
+      || 3 != tree.shape(0)
       || i11.shape(1) != npoint
       || moments.shape(1) != npoint
       || tree.shape(1) != npoint) {
@@ -731,7 +731,7 @@ static cov_array covariance_halo_response(
   )
 {
   matrix_cov(inputs, "inputs");
-  if (inputs.shape(0) != 6
+  if (6 != inputs.shape(0)
       || !std::isfinite(growth_coefficient)
       || !std::isfinite(dilation_coefficient)) {
     critical("{}: need six response rows and finite coefficients",
@@ -879,16 +879,16 @@ static cov_array connected_matrix_cpp(
   storage_cov(projected, "projected");
   storage_cov(measure, "measure");
 
-  if (probes.ndim() != 1
+  if (1 != probes.ndim()
       || probes.size() < 1
-      || measure.ndim() != 1
+      || 1 != measure.ndim()
       || measure.size() < 1
-      || pair_window.ndim() != 2
+      || 2 != pair_window.ndim()
       || pair_window.shape(0) != probes.size()
       || pair_window.shape(1) != measure.size()
-      || projected.ndim() != 3
+      || 3 != projected.ndim()
       || projected.shape(0) < 4
-      || projected.shape(0)%4 != 0
+      || 0 != projected.shape(0)%4
       || projected.shape(1) != projected.shape(0)
       || projected.shape(2) != measure.size()) {
     critical("{}: need probes[observable], "

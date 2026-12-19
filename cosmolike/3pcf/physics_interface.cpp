@@ -444,7 +444,7 @@ physics_ia_3pcf parameters_physics(
   // The two feedback models are exclusive: at most one of fb (the
   // BiHalofit amplitude) and feedback_amplitude (the paired tables) is
   // nonzero. Each mode switch lies in its documented range.
-  if (!(parameters.fb == 0.0 || parameters.feedback_amplitude == 0.0)
+  if (!(0.0 == parameters.fb || 0.0 == parameters.feedback_amplitude)
       || !(parameters.power_mode >= 0 && parameters.power_mode <= 2
            && parameters.ct_mode >= 0 && parameters.ct_mode <= 1
            && parameters.suppress_only >= 0 && parameters.suppress_only <= 1
@@ -1472,9 +1472,9 @@ static physics_array points_physics(
   // and operation 2 (0 total, 1 NLA baseline, 2 residual IA); the other
   // operations ignore it.
   if (!(operation >= 0 && operation <= 4
-        && ((operation == 0 && component >= 0 && component <= 1)
-            || (operation == 2 && component >= 0 && component <= 2)
-            || (operation != 0 && operation != 2)))) {
+        && ((0 == operation && component >= 0 && component <= 1)
+            || (2 == operation && component >= 0 && component <= 2)
+            || (0 != operation && 2 != operation)))) {
     throw py::value_error("Invalid 3pcf operation component.");
   }
   // Each row must close as a triangle: three positive sides with a finite
@@ -1495,7 +1495,7 @@ static physics_array points_physics(
           && 2.0*largest <= perimeter*(1.0 + 32.0*DBL_EPSILON))) {
       throw py::value_error("3pcf sides must form a finite triangle.");
     }
-    if (operation != 2 && !(*redshifts.data(row) >= 0.0
+    if (2 != operation && !(*redshifts.data(row) >= 0.0
           && *redshifts.data(row) <= physics_model_zmax_3pcf(owner.get()))) {
       throw py::value_error("3pcf redshifts must lie in [0, zmax].");
     }
@@ -1627,7 +1627,7 @@ static physics_array points_notebook_physics(
   physics_array output(
       carma::mat_to_arr(std::move(result)));
   // Only the IA decomposition carries a second axis of coefficients.
-  if (operation != 1 && operation != 3) {
+  if (1 != operation && 3 != operation) {
     output = output.reshape({output.size()});
   }
   finite_physics(output);

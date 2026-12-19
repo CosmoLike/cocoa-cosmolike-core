@@ -332,7 +332,9 @@ void BaryonScenario::set_scenarios(std::string scenarios)
   this->scenarios_.clear();
   int nscenarios = 0;
   for (const std::string& scenario : lines) {
-    if (scenario.empty()) continue;
+    if (scenario.empty()) {
+      continue;
+    }
     if (nscenarios == INT_MAX) {
       critical("{}: too many scenarios", fname);
       exit(1);
@@ -340,7 +342,7 @@ void BaryonScenario::set_scenarios(std::string scenarios)
     const auto [name, tag] = get_baryon_sim_name_and_tag(scenario);
     this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
   }
-  if (nscenarios == 0) {
+  if (0 == nscenarios) {
     critical("{}: no scenarios selected", fname);
     exit(1);
   }
@@ -385,7 +387,9 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
   this->scenarios_.clear();
   int nscenarios = 0;
   for (const std::string& scenario : lines) {
-    if (scenario.empty()) continue;
+    if (scenario.empty()) {
+      continue;
+    }
     // Read the integer after each "-", right to left: "root-a-b" gives
     // tags = {b, a}, count = 2 and root = "root". A text that is not an
     // integer after a "-" stops the program.
@@ -432,7 +436,7 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
     }
   }
 
-  if (nscenarios == 0) {
+  if (0 == nscenarios) {
     critical("{}: no scenarios selected", fname);
     exit(1);
   }

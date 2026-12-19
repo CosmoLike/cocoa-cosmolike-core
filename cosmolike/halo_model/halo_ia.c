@@ -1078,7 +1078,7 @@ static void ia_tables(void)
 
   // --- 1. NTABLE REBUILD: SIZES, ALLOCATIONS, GL RULE, AXES ---
   if (rebuilt) {
-    if (ia_.tab != NULL) {
+    if (NULL != ia_.tab) {
       free(ia_.tab);
       free(ia_.f_red_cen);
       free(ia_.mass_node);
@@ -1199,7 +1199,7 @@ static void ia_tables(void)
     }
 
     const int lmax = Ntable.halo_ia_lmax;
-    if (lmax != 2 && lmax != 4 && lmax != 6) {
+    if (2 != lmax && 4 != lmax && 6 != lmax) {
       log_fatal("Ntable.halo_ia_lmax = %d must be 2, 4 or 6", lmax);
       exit(1);
     }
@@ -1353,7 +1353,9 @@ static void ia_tables(void)
       }
 
       if (!(n_gal > 0)) {
-        if (i < bad_row) bad_row = i;
+        if (i < bad_row) {
+          bad_row = i;
+        }
         continue;
       }
 
@@ -1456,7 +1458,9 @@ static void ia_tables(void)
           }
 
           if (!(sum_dI > 0) || !(sum_II > 0)) {
-            if (i < bad_row) bad_row = i;
+            if (i < bad_row) {
+              bad_row = i;
+            }
             continue;
           }
           ia_.ln_coarse[0][i][ck] = log(sum_dI);

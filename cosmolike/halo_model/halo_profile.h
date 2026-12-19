@@ -118,10 +118,10 @@ static inline void nfw_profile_prepare(
   // caller owns the rebuild condition. The slope rows derive from the
   // table, so they go with it; nfw_profile_slopes rebuilds them on
   // demand.
-  if (prof->tab != NULL) {
+  if (NULL != prof->tab) {
     free(prof->tab);
   }
-  if (prof->fg_slope != NULL) {
+  if (NULL != prof->fg_slope) {
     free(prof->fg_slope);
     prof->fg_slope = NULL;
   }
@@ -170,7 +170,7 @@ static inline void nfw_profile_slopes(
   )
 {
   // NULL means "not built for this table" (the header above)
-  if (prof->fg_slope != NULL) {
+  if (NULL != prof->fg_slope) {
     return;
   }
 
@@ -193,10 +193,10 @@ static inline void nfw_profile_reset(
     nfw_profile* prof    // the descriptor to release
   )
 {
-  if (prof->tab != NULL) {
+  if (NULL != prof->tab) {
     free(prof->tab);
   }
-  if (prof->fg_slope != NULL) {
+  if (NULL != prof->fg_slope) {
     free(prof->fg_slope);
   }
   *prof = (nfw_profile) {0};
@@ -945,7 +945,7 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
   v4d vGu = simde_mm256_setzero_pd();  // G(xu)
   v4d vGx = simde_mm256_setzero_pd();  // G(x)
 
-  if (asym_u != 0xF) {
+  if (0xF != asym_u) {
     int index_u[4];
 
     // scalar: iu = nfw_pos(prof, lnxu, &frac_u), f and G share the grid
@@ -957,7 +957,7 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
     // scalar: fu = frac_u*(tab_f[iu + 1] - tab_f[iu]) + tab_f[iu]
     vfu = nfw_read4(tab_f, index_u, vfrac_u);
   }
-  if (asym_x != 0xF) {
+  if (0xF != asym_x) {
     int index_x[4];
 
     // scalar: ix = nfw_pos(prof, lnx, &frac_x)
@@ -970,7 +970,7 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
   // --- 3. ASYMPTOTIC SERIES (A&S 5.2.34-35, nfw_um) ---
   // lanes that read the table evaluate the series at t = NFW_TASY, a
   // finite stand-in (no 1/t^2 overflow at tiny t) that the blend discards
-  if (asym_u != 0) {
+  if (0 != asym_u) {
     // t = xu on the series lanes, NFW_TASY on the table lanes (blendv
     // takes lane l from its second argument where bit l of the mask is
     // set, from its first argument otherwise)
@@ -1007,7 +1007,7 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
     // G(xu): the series on the series lanes, the table value elsewhere
     vGu = simde_mm256_blendv_pd(vGu, vGu_asym, vasym_u);
   }
-  if (asym_x != 0) {
+  if (0 != asym_x) {
     // t = x on the series lanes, NFW_TASY on the table lanes
     const v4d vt = simde_mm256_blendv_pd(vtasy, vx, vasym_x);
 

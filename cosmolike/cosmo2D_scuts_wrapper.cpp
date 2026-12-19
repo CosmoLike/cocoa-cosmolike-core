@@ -861,7 +861,7 @@ py::tuple C_gg_kwindow_tomo_cpp(
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  if (keep_ir != 0 && keep_ir != 1) {
+  if (0 != keep_ir && 1 != keep_ir) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_gg_kwindow_tomo_cpp", keep_ir);
     exit(1);
@@ -949,7 +949,7 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   double** cx = (npairs > 0) ? (double**) malloc2d(npairs, nell) : NULL;
   const FreeGuard cx_guard(cx, &std::free);
   zero2d(ca, nautos, nell);
-  if (cx != NULL) {
+  if (NULL != cx) {
     zero2d(cx, npairs, nell);
   }
 
@@ -1146,7 +1146,7 @@ py::tuple C_gg_kwindow_tomo_ells_cpp(
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  if (keep_ir != 0 && keep_ir != 1) {
+  if (0 != keep_ir && 1 != keep_ir) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_gg_kwindow_tomo_ells_cpp", keep_ir);
     exit(1);
@@ -1226,7 +1226,7 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  if (keep_ir != 0 && keep_ir != 1) {
+  if (0 != keep_ir && 1 != keep_ir) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_ss_kwindow_tomo_cpp", keep_ir);
     exit(1);
@@ -1285,7 +1285,7 @@ arma::Mat<double> C_gs_kwindow_tomo_cpp(
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  if (keep_ir != 0 && keep_ir != 1) {
+  if (0 != keep_ir && 1 != keep_ir) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "C_gs_kwindow_tomo_cpp", keep_ir);
     exit(1);
@@ -1623,7 +1623,7 @@ arma::Mat<double> w_gg_kwindow_tomo_cpp(
     spdlog::critical("kmax = {} (must be finite)", kmax);
     exit(1);
   }
-  if (keep_ir != 0 && keep_ir != 1) {
+  if (0 != keep_ir && 1 != keep_ir) {
     spdlog::critical("{}: keep_ir = {} (0 or 1)",
                      "w_gg_kwindow_tomo_cpp", keep_ir);
     exit(1);

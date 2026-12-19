@@ -66,7 +66,7 @@ typedef cfftlog_config config;
 // ---------------------------------------------------------------------------
 void set_lowrank_DD_GG(const int flag, const int nrank, const int lmax)
 {
-  if (flag != 0 && flag != 1) {
+  if (0 != flag && 1 != flag) {
     log_fatal("invalid use_lowrank_DD_GG = %d (0 or 1)", flag);
     exit(1);
   }
@@ -404,7 +404,7 @@ static void C_gg_lowrank_decomp_work(
       cache[2] != (uint64_t) nrank ||
       cache[3] != (uint64_t) NK)
   {
-    if (svd_mats != NULL) {
+    if (NULL != svd_mats) {
       for (int bin=0; bin<(int) cache[1]; bin++) {
         gsl_matrix_free(svd_mats[0][bin]);
         gsl_matrix_free(svd_mats[1][bin]);
@@ -1073,7 +1073,9 @@ static double** C_cl_tomo_lowrank_core(
       cache[3] != (uint64_t) LNL ||
       cache[9] != (uint64_t) SIZE1)
   {
-    if (x != NULL) free((void*) x);
+    if (NULL != x) {
+      free((void*) x);
+    }
     x =  (double*) malloc1d(nchi);
 
     // ---- y: one shared wavenumber table behind SIZE1 aliased rows ----
@@ -1081,12 +1083,17 @@ static double** C_cl_tomo_lowrank_core(
     // aliasing by pointer identity; see the y fill in
     // cfftlog_ells_p2_lowrank) and the pass loops read y[i][k] through
     // any row alias.
-    if (y_rows != NULL) free((void*) y_rows);
+    if (NULL != y_rows) {
+      free((void*) y_rows);
+    }
     y_rows = (double**) malloc2d(LNL, nchi);
-    if (y != NULL) free((void*) y);
+    if (NULL != y) {
+      free((void*) y);
+    }
     y = (double***) malloc(sizeof(double**) * SIZE1);
     if (NULL == y) {
-      log_fatal("array allocation failed"); exit(1);
+      log_fatal("array allocation failed");
+      exit(1);
     }
     for (int i=0; i<SIZE1; i++) {
       y[i] = y_rows;
@@ -1097,28 +1104,48 @@ static double** C_cl_tomo_lowrank_core(
     // k slots are rewired to Fy_pool rows before every block's p2
     // call, so freeing the view is one free and never touches the
     // pool.
-    if (Fy_pool != NULL) free((void*) Fy_pool);
+    if (NULL != Fy_pool) {
+      free((void*) Fy_pool);
+    }
     Fy_pool = (double****) malloc4d(SIZE1, SIZE2, BLOCK, nchi);
-    if (Fy != NULL) free((void*) Fy);
+    if (NULL != Fy) {
+      free((void*) Fy);
+    }
     Fy = (double****) malloc3d_ptr(SIZE1, SIZE2, LNL);
 
-    if (fx != NULL) free((void*) fx);
+    if (NULL != fx) {
+      free((void*) fx);
+    }
     fx = (double***) malloc3d(SIZE1, SIZE2, nchi);
 
     // ---- vres: the same view-over-pool construction as Fy ----
-    if (vres_pool != NULL) free((void*) vres_pool);
+    if (NULL != vres_pool) {
+      free((void*) vres_pool);
+    }
     vres_pool = (double***) malloc3d(nbins, BLOCK, nchi);
-    if (vres != NULL) free((void*) vres);
+    if (NULL != vres) {
+      free((void*) vres);
+    }
     vres = (double***) malloc2d_ptr(nbins, LNL);
-    if (CL4 != NULL) free((void*) CL4);
+    if (NULL != CL4) {
+      free((void*) CL4);
+    }
     CL4 = (double***) malloc3d(4, nbins, LNL);
-    if (lx != NULL) free((void*) lx);
+    if (NULL != lx) {
+      free((void*) lx);
+    }
     lx = (double*) malloc1d(LNL);
-    if (sqrtPg_kfactor != NULL) free((void*) sqrtPg_kfactor);
+    if (NULL != sqrtPg_kfactor) {
+      free((void*) sqrtPg_kfactor);
+    }
     sqrtPg_kfactor = (double***) malloc3d(nbins, nrank, NK);
-    if (sqrtPg_zfactor != NULL) free((void*) sqrtPg_zfactor);
+    if (NULL != sqrtPg_zfactor) {
+      free((void*) sqrtPg_zfactor);
+    }
     sqrtPg_zfactor = (double***) malloc3d(nbins, nrank, GG_LOWRANK_NZ);
-    if (zsupport != NULL) free((void*) zsupport);
+    if (NULL != zsupport) {
+      free((void*) zsupport);
+    }
     zsupport = (double**) malloc2d(nbins, 2);
     // The same three configurations as C_cl_tomo and C_gs_tomo, so
     // the shared p1 caches never rebuild when those engines and this
@@ -1164,11 +1191,17 @@ static double** C_cl_tomo_lowrank_core(
        cache[7] != (uint64_t) nchi ||
        cache[8] != (uint64_t) LNL))
   {
-    if (G_block != NULL) free((void*) G_block);
+    if (NULL != G_block) {
+      free((void*) G_block);
+    }
     G_block = (double***) malloc3d(nbins, BLOCK, nchi);
-    if (vresx_pool != NULL) free((void*) vresx_pool);
+    if (NULL != vresx_pool) {
+      free((void*) vresx_pool);
+    }
     vresx_pool = (double***) malloc3d(npairs, BLOCK, nchi);
-    if (CLx4 != NULL) free((void*) CLx4);
+    if (NULL != CLx4) {
+      free((void*) CLx4);
+    }
     CLx4 = (double***) malloc3d(4, npairs, LNL);
     cache[4] = (uint64_t) npairs;
     cache[5] = Ntable.random;
@@ -1227,7 +1260,8 @@ static double** C_cl_tomo_lowrank_core(
       (void) W_mag(a,fK,i);
       (void) gb1(z,i);
     }
-    (void) gbmag(0.,0); (void) p_lin(0.1, 1.0);
+    (void) gbmag(0.,0);
+    (void) p_lin(0.1, 1.0);
     if (1 == nlk) {
       get_FPT_kaiser();
     }
@@ -1470,8 +1504,9 @@ static double** C_cl_tomo_lowrank_core(
       exit(1);
     }
     N[j][2] = (int) nfft;
-    if (N[j][2] > Nmax)
+    if (N[j][2] > Nmax) {
       Nmax = N[j][2];
+    }
   }
 
   // Per-(row, slot) activity mask (the C_gs_tomo_core idiom).
@@ -1668,7 +1703,9 @@ static double** C_cl_tomo_lowrank_core(
     }
 
     for (int i=0; i<nbins; i++) {
-      if (converged[i] || ks >= LMAX[i]) continue;
+      if (converged[i] || ks >= LMAX[i]) {
+        continue;
+      }
       const int kk = (ke < LMAX[i]) ? ke : LMAX[i];
 
       // Pass 1 - the FKEM rows minus their own DD: F is the full FKEM
@@ -1894,7 +1931,9 @@ static double** C_cl_tomo_lowrank_core(
 
     all_done = 1;
     for (int i=0; i <nbins; i++) {
-      if (!converged[i]) all_done = 0;
+      if (!converged[i]) {
+        all_done = 0;
+      }
     }
   }
 
@@ -2393,8 +2432,12 @@ void C_gg_kwindow_white_noise_ells(
     int lo = 0;
     int hi = n - 1;
     if (fmax > 0.0) {
-      while (lo < n && fabs(f[lo]) <= 1.0e-12*fmax) lo++;
-      while (hi > lo && fabs(f[hi]) <= 1.0e-12*fmax) hi--;
+      while (lo < n && fabs(f[lo]) <= 1.0e-12*fmax) {
+        lo++;
+      }
+      while (hi > lo && fabs(f[hi]) <= 1.0e-12*fmax) {
+        hi--;
+      }
     }
     if (fmax > 0.0 && lo <= hi) {
       q0[b] = qa + lo;

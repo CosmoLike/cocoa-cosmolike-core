@@ -42,7 +42,7 @@ void reset_cmb_struct(void)
   cmb.healpixwin_ncls = 0;
   cmb.lk_wxk[RANGE_MIN] = 0;
   cmb.lk_wxk[RANGE_MAX] = 0;
-  if (cmb.healpixwin != NULL) {
+  if (NULL != cmb.healpixwin) {
     free(cmb.healpixwin);
     cmb.healpixwin = NULL;
   }
@@ -50,11 +50,11 @@ void reset_cmb_struct(void)
   cmb.nbp_kk = 0;
   cmb.lbp_kk[RANGE_MIN] = 0;
   cmb.lbp_kk[RANGE_MAX] = 0;
-  if (cmb.theory_offset_kk != NULL) {
+  if (NULL != cmb.theory_offset_kk) {
     free(cmb.theory_offset_kk);
     cmb.theory_offset_kk = NULL;
   }
-  if (cmb.binning_matrix_kk != NULL) {
+  if (NULL != cmb.binning_matrix_kk) {
     free(cmb.binning_matrix_kk);
     cmb.binning_matrix_kk = NULL;
   }

@@ -104,7 +104,7 @@ static double halo_wynn_cov(
     for (int node=0; node<12-column; node++) {
       const double difference = epsilon[column-1][node+1]
                                 -epsilon[column-1][node];
-      if (difference == 0.0) {
+      if (0.0 == difference) {
         return estimate;
       }
       epsilon[column][node] = epsilon[column-2][node+1]+1.0/difference;
@@ -116,7 +116,7 @@ static double halo_wynn_cov(
     // An odd array row is an even mathematical column, a new estimate of
     // the integral. Accept its deepest entry only if the change from the
     // previous estimate has not grown; otherwise keep that estimate.
-    if (column % 2 == 1) {
+    if (1 == column % 2) {
       const double change = fabs(epsilon[column][11-column]-estimate);
       if (change > last_change) {
         return estimate;
@@ -278,15 +278,15 @@ void halo_moments_cov(
     log_fatal("halo_moments_cov needs positive sizes and NFW profiles");
     exit(1);
   }
-  if (nquad != 64
-      && nquad != 96
-      && nquad != 128
-      && nquad != 256
-      && nquad != 512
-      && nquad != 1024
-      && nquad != 2048
-      && nquad != 4096
-      && nquad != 8192) {
+  if (64 != nquad
+      && 96 != nquad
+      && 128 != nquad
+      && 256 != nquad
+      && 512 != nquad
+      && 1024 != nquad
+      && 2048 != nquad
+      && 4096 != nquad
+      && 8192 != nquad) {
     log_fatal("halo_moments_cov: unsupported mass rule %d", nquad);
     exit(1);
   }
@@ -353,7 +353,7 @@ void halo_moments_cov(
     exit(1);
   }
   const int nmass = (int) mass_count;
-  const int npair = moments == NULL ? 0 : (int) pair_count; // requested pairs
+  const int npair = NULL == moments ? 0 : (int) pair_count; // requested pairs
   const double rho_cb = cosmology.rho_crit*omega_halo_field();
 
   if (!isfinite(rho_cb)
@@ -453,7 +453,7 @@ void halo_moments_cov(
   double** concentration = (double**) malloc2d(na, nmass+1);
   double* completion = malloc(sizeof(double)*na);
 
-  if (completion == NULL) {
+  if (NULL == completion) {
     log_fatal("halo_moments_cov: cannot allocate completion weights");
     exit(1);
   }
@@ -1519,8 +1519,8 @@ void halo_response_cov(
   if (npoint < 1
       || !isfinite(growth_coefficient)
       || !isfinite(dilation_coefficient)
-      || (fractional != 0
-          && fractional != 1)) {
+      || (0 != fractional
+          && 1 != fractional)) {
     log_fatal("halo_response_cov needs points, finite coefficients, "
               "and fractional = 0 or 1");
     exit(1);
