@@ -55,8 +55,9 @@ Triage when chi2 wobbles:
    is itself regenerated during the sequence does not pin one version.
 2. Compare the likelihood chi2 with the chi2 of the returned theory vector
    using the same installed likelihood state. The development check in
-   `shared_test_units/tests/likelihood_state_check/` records these comparisons across
-   fresh processes, model orders, and one/four OpenMP threads.
+   `shared_test_units/tests/native_checks/likelihood_state_check/` records
+   these comparisons across fresh processes, model orders, and one/four
+   OpenMP threads.
 3. With inputs fixed, rerun at `OMP_NUM_THREADS=1`. Thread dependence helps
    locate a race, but agreement at one thread does not prove that one
    exists. A one-thread failure can have several causes, including an
@@ -167,12 +168,12 @@ Triage when chi2 wobbles:
   with five lens bins, or silently computes spectra of the previous
   model's layout.
 - **Cause:** `initial_setup` resets the global structs (`reset_*_struct`),
-  but a file-scope static in a module (here the gg cross-pair list of
-  `cosmo2D.c`) is not part of any struct. A likelihood that never calls
+  but a model-defining global outside the structs (here the gg cross-pair
+  list) is not part of any struct. A likelihood that never calls
   that module's setter (a project without cross pairs) inherits the
   previous model's value.
 - **Fix/rule:** every model-defining static gets cleared in
-  `initial_setup` (`set_gg_cross_pairs(NULL, NULL, 0)` since 2026-11-04).
+  `initial_setup` (for the cross-pair list, `reset_gg_cross_pairs`).
   A new static setter must add its reset there in the same patch.
   Validate by building a model with the feature, then one without it,
   in one process.
@@ -210,10 +211,9 @@ Triage when chi2 wobbles:
   -1;` and `NSIZE != NSIZE_alloc` next to the pointer-NULL check -
   even when a nonce "should" also change. An integer compare is
   free; a missed one is a heap overflow. The models in-tree:
-  `C_gs_tomo_core`, the FKEM pairs core and the low-rank cross-pair
-  storage (cosmo2D.c), the cluster caches, `nz_histogram_akima`
-  (redshift_spline.c), `sigma_fields_` (cosmo3D.c, thread count
-  included). The full invalidation rule, the audited gaps and the
+  `C_gs_tomo_core`, the FKEM pairs core (`C_cl_tomo_fkem_pairs_core`) and
+  the low-rank cross-pair storage, the cluster caches, `nz_histogram_akima`,
+  `sigma_fields_` (thread count included). The full invalidation rule, the audited gaps and the
   state of their restoration: `references/state_invalidation.md`.
 - **Validate:** grow the size mid-process without `initial_setup` and
   compare bitwise against a fresh process at the final settings,

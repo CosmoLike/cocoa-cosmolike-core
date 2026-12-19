@@ -3,15 +3,14 @@ use_nonlinear_kaiser_GG.
 
 # The nonlinear Kaiser terms of the non-Limber gg engines
 
-The switch `use_nonlinear_kaiser_GG` (cosmo2D.c; setter
-`set_nonlinear_kaiser_GG`, binding `init_nonlinear_kaiser_gg`,
-likelihood yaml key `nonlinear_kaiser`, default 0) replaces the linear
-velocity spectra of the redshift-space (RSD) rows of every non-Limber
-gg engine by their one-loop values in standard perturbation theory.
-Default 0 is the previous code bit for bit. This reference holds the
-design, the conventions, the measured validation and the remaining
-limits. Measurements dated 2026-11-14/15, at the lssty1xdesi fiducial
-point.
+The switch `use_nonlinear_kaiser_GG` (setter `set_nonlinear_kaiser_GG`,
+binding `init_nonlinear_kaiser_gg`, likelihood yaml key
+`nonlinear_kaiser`, default 0) replaces the linear velocity spectra of
+the redshift-space (RSD) rows of every non-Limber gg engine by their
+one-loop values in standard perturbation theory. Default 0 is the
+previous code bit for bit. This reference holds the design, the
+conventions, the measured validation and the remaining limits.
+Measurements dated 2026-11-14/15, at the lssty1xdesi fiducial point.
 
 ## Problem
 
@@ -47,16 +46,16 @@ density's geometric mean, nothing here is a convention.
 
 ## The pieces
 
-- **Switch** (`cosmo2D.c`): `set_nonlinear_kaiser_GG` /
+- **Switch**: `set_nonlinear_kaiser_GG` /
   `get_use_nonlinear_kaiser_GG`, in the style of `set_lowrank_DD_GG`.
   Flag 1 refuses `include_HOD_GX = 1`; `initial_setup` resets to 0.
   Cache keys: its own bit (<< 48) in the packed `w_gg_tomo` key, and
   slot 5 of the cross-pair stash key `ggx_stash_key`, so one process
   can flip the flag and get each data vector back bitwise. The
   Fourier path recomputes every call and has no cache to key.
-- **Templates** (`get_FPT_kaiser`, pt_cfastpt.c; global table
-  `FPTkaiser`, structs.c/.h, like FPTbias): rows P22_dt, P22_tt, A_d,
-  A_t, k, P_lin at a = 1; k in H0/c, P in (c/H0)^3. C-FAST-PT has no
+- **Templates** (`get_FPT_kaiser`; global table `FPTkaiser` in the
+  shared state, like FPTbias): rows P22_dt, P22_tt, A_d, A_t, k, P_lin
+  at a = 1; k in H0/c, P in (c/H0)^3. C-FAST-PT has no
   kernel table for G2 or the propagator terms (its `J_abl` ignores
   the P13 flag; the F2 G2 expansion needs the `J_{2,-2,0}` term that
   FAST-PT regularizes in Python), so the templates come from direct

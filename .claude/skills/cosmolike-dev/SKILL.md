@@ -419,13 +419,13 @@ allocation, honest timing, the C review rules and the rules for a core fix.
 | cached-static invalidation: the two-tier rule, failure classes, the setting-sequence test suite | `references/state_invalidation.md` | before adding or keying any file-scope static |
 | quadrature rule ladders and measured rule accuracy | `references/integration_accuracy_4096.md` | before changing a GSL rule ladder |
 | retirement of the scalar SIMD fallback switches | `references/simd_retirement.md` | before proposing a scalar production path |
-| UV-fraction scale cuts | `references/scale_cuts_uv_fraction.md` | before changing `gg_kwin` or `cosmo2D_scuts*` |
+| UV-fraction scale cuts | `references/scale_cuts_uv_fraction.md` | before changing `gg_kwin` or the Fourier scale-cut driver and wrappers |
 | low-rank non-Limber gg and the cross-bin pair machinery | `references/lowrank_gg_cross_pairs.md` | before changing thin-bin clustering code |
 | nonlinear Kaiser terms of the gg engines | `references/nonlinear_kaiser.md` | before changing `nl_kaiser_*` or its templates |
 | the growth factor: physics, every consumer, measurements | `references/growth_factor.md` | before changing or explaining D(z), f, the IA 1/D factors |
 | halo fields with massive neutrinos: P_cb vs P_mm per consumer, concentration growth | `references/halo_fields_neutrinos.md` | before changing sigma^2(M) or a halo-model consumer |
 | sigma(M, z) FFTLog: design, implementation, measured checks | `references/sigma_fftlog_implementation.md` | before changing the variance tables |
-| halo.c numerics: quadrature, tables, splines, accuracy protocols | `references/halo_numerics.md` | before changing halo.c numerics or its knobs |
+| halo-model numerics: quadrature, tables, splines, accuracy protocols | `references/halo_numerics.md` | before changing halo-model numerics or its knobs |
 | the halo-model option menu | `references/halo_model_options.md` | before adding or selecting a halo-model option |
 | optional Akima histogram n(z) | `references/nz_histogram_akima_option.md` | before changing the histogram readers |
 | two-point covariance work, all of it | `references/covariance_overview.md` | before any covariance work; it routes to every `covariance_*.md` component record |
@@ -439,6 +439,7 @@ allocation, honest timing, the C review rules and the rules for a core fix.
 | recreating a project's test suite after transfer | `references/project_test_transfer.md` | when porting tests to a new survey |
 | dated refreeze history | `references/refreeze_20260928.md` | when a frozen reference changes |
 | Docker and GPU containers | `references/docker-reference.md` | before any Docker work |
+| which file holds which function, type and table | `references/code_map.md` | before naming a location; after moving, splitting, merging or renaming a file |
 
 **Invalidation rule.** A cached static has two tiers and both have
 complete keys. The allocation tier compares every size its mallocs
@@ -462,9 +463,9 @@ wrapper, a notebook cell, a likelihood method, a test, a script — read
 repositories and holds the conventions of the data-vector plotting
 functions.
 
-Before changing the k window of the gg engines (`gg_kwin` in
-`cosmo2D.c`) or the Fourier scale-cut driver and wrappers
-(`cosmo2D_scuts.c`, `cosmo2D_scuts_wrapper.cpp`), read
+Before changing the k window of the gg engines (`gg_kwin`,
+`set_gg_kwindow`) or the Fourier scale-cut driver and wrappers
+(`C_gg_kwindow_tomo_ells`, `gg_scale_cuts_tomo_cpp`), read
 `references/scale_cuts_uv_fraction.md`: the UV-fraction IR/UV split of C_l^gg,
 where each engine applies the step, the per-bin thresholds and the
 high-l cancellation they protect, the finite-k projection of the
@@ -472,13 +473,12 @@ one-loop white-noise constant that repairs the low-rank IR/UV split,
 the cache and stash guards, the rejected pre-transform prototype, and
 the measured validation and remaining limits.
 
-Before changing the thin-bin galaxy-clustering machinery of
-`cosmo2D.c` — the low-rank non-Limber gg engine (the per-bin SVD of
-sqrt(P_g), `C_cl_tomo_lowrank`), the gg cross-bin pairs (the pair
-list, the pair Limber batch with one-loop bias, alpha_2 and
-magnification, the FKEM pair twin), the correction stash between the
-Fourier entry points, or their setters and bindings
-(`init_lowrank_nonlimber_gg`, `init_gg_cross_pairs`,
+Before changing the thin-bin galaxy-clustering machinery — the low-rank
+non-Limber gg engine (the per-bin SVD of sqrt(P_g), `C_cl_tomo_lowrank`),
+the gg cross-bin pairs (the pair list, the pair Limber batch with
+one-loop bias, alpha_2 and magnification, the FKEM pair twin), the
+correction stash between the Fourier entry points, or their setters and
+bindings (`init_lowrank_nonlimber_gg`, `init_gg_cross_pairs`,
 `init_lmax_nonlimber`) — read
 `references/lowrank_gg_cross_pairs.md`: the method, the DD-output
 contract the splice depends on, the block memory design, the caches,
@@ -489,29 +489,29 @@ thread-safety rules, and the remaining limits.
 Before changing the nonlinear Kaiser terms of the non-Limber gg
 engines — the switch `use_nonlinear_kaiser_GG` and its binding
 `init_nonlinear_kaiser_gg` (yaml key `nonlinear_kaiser`, default 0),
-the one-loop velocity templates `get_FPT_kaiser` (`pt_cfastpt.c`, the
-`FPTkaiser` table), the loop rows and template blocks of the three gg
-engines (`nl_kaiser_*` in `cosmo2D.c`), or the Limber match
-`nl_kaiser_limber` — read `references/nonlinear_kaiser.md`: the
-separability argument and the Theta = -div v/(aH) convention (f once
-per velocity leg), the template quadrature and its grid, the cache
-keys and row-count guards, the high-l convention (the halofit
-hand-off stays; E3's headline swap drops it) as a recorded design
-choice, the measured validation against the E3 projections, and the
-remaining limits.
+the one-loop velocity templates `get_FPT_kaiser` (the `FPTkaiser`
+table), the loop rows and template blocks of the three gg engines
+(`nl_kaiser_rows`, `nl_kaiser_loop`, `nl_kaiser_templates_block`), or
+the Limber match `nl_kaiser_limber` — read
+`references/nonlinear_kaiser.md`: the separability argument and the
+Theta = -div v/(aH) convention (f once per velocity leg), the template
+quadrature and its grid, the cache keys and row-count guards, the high-l
+convention (the halofit hand-off stays; E3's headline swap drops it) as
+a recorded design choice, the measured validation against the E3
+projections, and the remaining limits.
 
 Before changing or explaining the growth factor (growfac, f_growth, the
 G_growth table the likelihoods build), the IA amplitudes (1/D, 1/D^2), the
 one-loop D^4 factors or sigma(M, z) = D sigma(M, 0), read
 `references/growth_factor.md`: where each D comes from physically, every
-consumer with file:line, why the table's sampling k (5e-4/Mpc, a horizon
+consumer by function, why the table's sampling k (5e-4/Mpc, a horizon
 scale) matters at w != -1, and the measurements behind it (dark-energy
 perturbations on/off, the k scan, neutrino mass dependence vs Eisenstein &
 Hu 1999).
 Before changing sigma^2(M), the halo-model consumers (mass function,
 bias, concentration, HOD, cluster counts) or anything that chooses P_cb
 vs P_mm, read `references/halo_fields_neutrinos.md`: which field each
-consumer needs with massive neutrinos, the state of the halo.c fits, and
+consumer needs with massive neutrinos, the state of the halo-model fits, and
 which growth factor the D^1.15 of the Bhattacharya concentration takes
 with neutrinos (no paper says; recommended: the cb growth at halo scales
 in both the prefactor and nu).
@@ -570,9 +570,11 @@ and the rejected optimizations that must not come back) and routes to every
 per-component `covariance_*.md` design record and measurement log.
 For Gaussian Limber spectra, enforce its shared radial quadrature rule.
 
-**Notebook C++ wrappers.** Follow `halo_wrapper_cluster.cpp` and
-`cosmo2D_wrapper.cpp`: numeric inputs, results and working arrays use
-`arma::Col`, `arma::Mat` and `arma::Cube`, with named axes and units.
+**Notebook C++ wrappers.** Follow the cluster halo wrappers
+(`ncl_richness_cpp` and its neighbors) and the Limber spectra wrappers
+(`C_ss_tomo_limber_cpp` and its neighbors): numeric inputs, results and
+working arrays use `arma::Col`, `arma::Mat` and `arma::Cube`, with named
+axes and units.
 Keep Python conversion in the binding files. Copy inputs without mutation;
 CARMA exports the Armadillo results at the return boundary. Do not
 use `py::array_t` aliases, `std::vector` numeric containers, or vectors of
@@ -603,8 +605,43 @@ than to module READMEs, project studies or temporary validation notes.
 The exception is the `MAINTAINERS.md` of a part of Cocoa (golden rule 18):
 this skill may point to it for the options and scripts listed there.
 Port the necessary equations, assumptions, acceptance criteria and measured
-limits into the relevant reference. Source and test paths identify code
+limits into the relevant reference. Function and test names identify code
 and executable checks; they do not replace the explanation in the skill.
+
+**Code names, not file paths.** Skill files name code the way a grep finds
+it and the way it survives a move between files: by its functions, types
+and symbols. The rule applies to every agent that edits the skill.
+
+- Write rules and their reasons without file names, file paths or line
+  numbers of core code. When you edit a paragraph that still names a core
+  file, replace the file name with the function, type or symbol it means.
+- Exception: shared test modules and check folders (`shared_test_units/...`)
+  may be named by path, because a run needs the path; list 1 of the check
+  keeps them current.
+- `references/code_map.md` is the only place that says which file holds
+  what. Other files point to it when they need a location. A change that
+  moves, splits, merges or renames a file updates the map in the same
+  change.
+- A new snippet only shows a pattern (a cache-key idiom, a SIMDe blend, a
+  test shape). Keep it short, mark it "illustrative", and never copy real
+  code into it.
+- Exception: an audit may cite file:line only next to the core revision it
+  read (`halo.c:677 at e445c2d`); prefer function names.
+- Paths outside cosmolike_core (project files, external harnesses, original
+  codes, scratch scripts) stay as written.
+- Dated records keep the paths they had when they were measured, as
+  provenance: the study notes under `references/threepcf_study/`, the
+  refreeze logs and the measurement records (a date in the file name).
+- After any skill edit or restructuring, run the check from the
+  cosmolike_core root (`Cocoa/external_modules/code/cosmolike_core`):
+  `python3 .claude/skills/cosmolike-dev/references/check_skill_paths.py`.
+  The check is informational and always exits with status 0. Fix every
+  path of its list 1 (missing core paths) that points to core code;
+  external, project and dated paths stay as written. Use its list 3
+  (unknown names) to find a name the current code renamed or retired; most
+  entries are yaml keys, project names or quotes from an older revision and
+  stay; its list 4 checks the rows of
+  the code map.
 
 **Public documentation.** READMEs are
 for human readers, including advanced undergraduate physics students.
@@ -664,7 +701,7 @@ column adds spurious information and biases the FoM high: in
 lssty1xdesi (2026-11-08) the MCMC settings moved a thin-bin
 FoM(w0, wa) by 57% at k_max = 0.075 h/Mpc while the fiducial vector
 moved by only Delta chi2 = 0.015. DerivKit (Cocoa's `DERIVKIT_*` keys,
-`get_ddv_dkit` in `cosmolike_notebook_utils/fisher.py`) cross-checks
+`get_ddv_dkit` of the notebook Fisher helpers) cross-checks
 the stencil.
 
 Before doing any Docker work — Dockerfile edits, GPU-container debugging,
@@ -703,11 +740,13 @@ the GPU stack model, dependency-resolution patterns, and image-size diagnostics.
    layout, and code structure when modifying. Renames happen only as their own
    dedicated, mechanical commits (e.g. `zdistr_photoz` → `nz_source_photoz`).
    Before adding a grid lookup, read and reuse the existing indexing helpers.
-   In cosmo3D.c, use `piecewise_index` and the setter-provided segment metadata
-   for piecewise-uniform redshift grids, and direct arithmetic for uniform
-   grids. Do not reintroduce binary searches into these optimized paths:
-   they add branches and scattered table reads that the existing metadata
-   was designed to avoid. This applies to every build, including debug:
+   In the distance, growth and power-table readers (`chi_all`,
+   `norm_growfac`, `p_lin` and their neighbors), use `piecewise_index` and
+   the setter-provided segment metadata for piecewise-uniform redshift
+   grids, and direct arithmetic for uniform grids. Do not reintroduce
+   binary searches into these optimized paths: they add branches and
+   scattered table reads that the existing metadata was designed to
+   avoid. This applies to every build, including debug:
    COSMO3D_ASSUME_PIECEWISE_UNIFORM and its binary-search alternatives are
    retired. Setters always construct and validate the metadata.
 7. **Determinism is a correctness test.** Pin and hash the binary and all
@@ -890,7 +929,8 @@ runtime performance does not replace clear explanations.
 4. **No Dense Logic Chains:** Break down complex multi-conditional
    statements or ternary operators into individual, well-named temporary
    variables or multi-line structures.
-   For cache reuse/reallocation, follow cosmo2D.c: put the cache-change
+   For cache reuse/reallocation, follow the cache guards of the Limber
+   spectra (`C_ss_tomo_limber` and its neighbors): put the cache-change
    conditions directly in the `if`, one comparison or predicate per line.
    This also applies to assignments combining `&&` or `||`, not only guards.
    Use line breaks rather than unnecessary single-use boolean variables.
@@ -990,8 +1030,9 @@ and displayed equations in the comment. A compressed formula plus labels
 such as "Mellin kernel", "house spline", or "FFT-friendly tail" is not an
 explanation. Describe what is integrated, what an array holds, where extra
 nodes are placed, and why the calculation needs them. Use the detailed
-function headers in `halo.c` as the documentation model, including inputs,
-outputs, units, cache ownership, and a map from equations to code.
+function headers of the halo model (`hod_tables` and its neighbors) as
+the documentation model, including inputs, outputs, units, cache
+ownership, and a map from equations to code.
 The header also states the function's side effects in short lines:
 which file-scope static state it reads or changes, what must be
 initialized before the call, and whether several threads may call it.
@@ -1091,43 +1132,48 @@ for (int l=lmin; l<Ntable.LMAX; l++) {
   interpolation table fills, `int_for_<name>_core` for scalar integrand cores
   callable from both SIMD bodies and scalar tails, `<name>_params_at` /
   `<name>_core` for a fit split into its per-axis coefficients (once per
-  a) and its per-node remainder (halo.c: `hb1nu`, `fnu`). Batched and
-  scalar callers both run params_at then core, with the same arithmetic
-  in the same order, so their results are bitwise identical.
+  a) and its per-node remainder (the halo-model fits `hb1nu`, `fnu`).
+  Batched and scalar callers both run params_at then core, with the same
+  arithmetic in the same order, so their results are bitwise identical.
 
-## Codebase map (hot-path oriented)
+## Hot paths
 
-- `cosmo2D.c` — Limber C_ell (C_ss, C_gs, C_gg) and real-space projections
-  (`xi_pm_tomo`, `w_gammat_tomo`, `w_gg_tomo`). Contains cosmo_nodes
-  precomputation, `_work`/`_fill` batch functions, Legendre summation loops.
-  Note: the cosmo_nodes refactor was applied to ss and gs but **not** gg —
-  known remaining work.
-- `pt_cfastpt.c` — FAST-PT wrappers: `get_FPT_IA` (TATT, the single most
-  expensive function on the emulator path) and `get_FPT_bias`. Single
-  `J_abl`/`J_abl_ar` dispatch, static FFTW plan cache, `next_fft_size`.
-- `cfastpt.c` — FFTLog core used by FAST-PT.
-- `IA.c` — intrinsic alignment kernels (NLA, TATT amplitudes).
-- `redshift_spline.c` — `nz_source_photoz`, `nz_lens_photoz` (uniform
+The hot-path functions of each module, by name; their files are in
+`references/code_map.md`.
+
+- Limber spectra (C_ss, C_gs, C_gg) and real-space projections
+  (`xi_pm_tomo`, `w_gammat_tomo`, `w_gg_tomo`): the cosmology nodes
+  (`cosmo_nodes`, `create_cosmo_nodes`), the `_work`/`_fill` batch
+  functions and the Legendre summation loops (`legendre_sums`).
+- FAST-PT wrappers: `get_FPT_IA` (TATT, the single most expensive function
+  on the emulator path) and `get_FPT_bias`. One `J_abl` call for all bias
+  terms and one `J_abJ1J2Jk` call for the TATT terms, static FFTW plan
+  cache, `next_fft_size`.
+- The C FAST-PT engine (`J_abl`, `J_table`): the FFTLog core used by
+  FAST-PT.
+- Intrinsic-alignment kernels (NLA, TATT amplitudes: `IA_A1_Z1`,
+  `IA_A1_Z1Z2`, `IA_A2_Z1Z2`, `IA_BTA_Z1Z2`).
+- Redshift distributions: `nz_source_photoz`, `nz_lens_photoz` (uniform
   fine-grid linear interpolation, no GSL search), lens efficiencies
   `g_tomo`/`g2_tomo`/`g_lens` (factored cumulative trapezoid, P − chi*Q).
-- `cfftlog/` — non-Limber pipeline; `cfftlog_ells_cocoa0` hoists the
-  ell-independent forward FFT out of the convergence loop.
-- `halo.c` — halo model: Tinker multiplicity and bias (`tinker_alpha`,
-  `fnu`, `hb1nu`, `bias_norm`), the NFW profile (`u_nfw_c` on the f/G
-  table), HOD tables (`hod_tables`: `ngal`, `bgal`), spectra `p_gm`/`p_gg`
-  (galaxy–matter and galaxy–galaxy). Every lazily built table
-  is warmed by `halo_warmup`. Numerics: `references/halo_numerics.md`.
-- `basics.c` — allocators, `zero*d`, interpolation utilities
-  (`spline_coeffs_uniform` + direct-index Horner is the house spline;
-  `spline2d_upsample_uniform` its tensor-product 2D form).
+- Non-Limber pipeline (`cfftlog_ells_p1`, `cfftlog_ells_p2`): the
+  ell-independent forward FFT (`cfftlog_ells_p1`) runs once per call,
+  outside the convergence loop.
+- Halo model: Tinker multiplicity and bias (`tinker_alpha`, `fnu`,
+  `hb1nu`, `bias_norm`), the NFW profile (`u_nfw_c` on the f/G table),
+  HOD tables (`hod_tables`: `ngal`, `bgal`), spectra `p_gm`/`p_gg`
+  (galaxy–matter and galaxy–galaxy). Every lazily built table is warmed
+  by `halo_warmup`. Numerics: `references/halo_numerics.md`.
+- Allocators (`malloc1d` ... `malloc4d`), `zero*d` and the interpolation
+  utilities (`spline_coeffs_uniform` + direct-index Horner is the house
+  spline; `spline2d_upsample_uniform` its tensor-product 2D form).
 
 ## Accuracy knobs
 
-`init_accuracy_boost(accuracy_boost, integration_accuracy)`
-(generic_interface.cpp) is the GLOBAL SUPER FUNCTION for sampling
-accuracy: one call scales every sampling knob from its first-call
-baseline (repeated calls rescale the same baselines — they never
-compound):
+`init_accuracy_boost(accuracy_boost, integration_accuracy)` is the
+GLOBAL SUPER FUNCTION for sampling accuracy: one call scales every
+sampling knob from its first-call baseline (repeated calls rescale the
+same baselines — they never compound):
 
 - ceil(baseline x boost): `Ntable.N_a`, `N_ell`, `N_ell_internal`,
   `dCX_dlnk_nlnk`, `dCX_dlnk_nlnk_internal`, `N_M_internal`,
@@ -1218,9 +1264,9 @@ Rules:
   the covariance Wynn tail's documented 32-node exception. See
   `references/integration_accuracy_4096.md` for measured rule accuracy.
 
-Worked example: `sigma2` (cosmo3D.c) — the lobe-node cache is built in
-its Ntable rebuild block, and one threaded lobe-sum loop refills the
-table per cosmology.
+Worked example: `sigma2` — the lobe-node cache is built in its Ntable
+rebuild block, and one threaded lobe-sum loop refills the table per
+cosmology.
 
 ## Optional histogram n(z) reconstruction
 
@@ -1340,7 +1386,7 @@ exact fix. If the author explicitly decides to keep something as-is, note it
 lightly and never silently. Bring the maintainer the evidence for the change,
 the evidence against it, and its cost: projects made consistent again, tests
 and references rerun, documentation updated. Without that analysis the
-decision stands (Cocoa maintenance skill, references/maintainer_decisions.md).
+decision stands (Cocoa maintenance skill, its `maintainer_decisions.md` reference).
 When the reviewer (human or
 Claude) makes an error, say so plainly and correct the record. No hedging, no
 filler: code and numbers over prose. Verify a finding against the code
@@ -1355,10 +1401,12 @@ receiving").
 ### Data-vector-only 3PCF builds
 
 The quadrature, xi-bin weights, shear/NLA power-row and xi_from_power bindings
-belong to threepcf_interface.cpp, not covariance_interface.cpp. The xi mean
-kernel belongs to threepcf.c (covariance_xi_from_power_3pcf) and its Armadillo
-adapter to threepcf_wrapper.cpp. Keep these available under
-COSMOLIKE_NO_COVARIANCE. The shared typed array preparation is in
-threepcf_interface.hpp. Verify a real project likelihood initialization and an
-actual joint prediction with covariance disabled; an import plus aperture-only
-test misses this boundary.
+belong to the 3PCF bridge bindings (`bind_threepcf`), not the covariance
+bindings (`bind_threepcf_covariance`). The xi mean kernel belongs to the
+bridge (`covariance_xi_from_power_3pcf`) and its Armadillo adapter to the
+bridge's notebook wrapper (`covariance_xi_cpp_3pcf`). Keep these available
+under COSMOLIKE_NO_COVARIANCE. The shared typed array preparation is in the
+bridge's interface header (`input_array_3pcf`, `notebook_input_3pcf`).
+Verify a real project likelihood initialization and an actual joint
+prediction with covariance disabled; an import plus aperture-only test misses
+this boundary.

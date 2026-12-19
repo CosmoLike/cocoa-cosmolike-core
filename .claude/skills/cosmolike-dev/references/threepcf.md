@@ -214,7 +214,7 @@ retain their P prescription. Halo integrals in the covariance are separate
 physical terms and never request diagnostic components 2/3.
 
 The caller contract above applies to both adapters and the Python producer.
-`shared_test_units/tests/supplied_baseline_check/` contains
+`shared_test_units/tests/native_checks/supplied_baseline_check/` contains
 default-route captures; the project `tests/test_supplied_baseline.py` checks
 analytic values, ownership, bridge invalidation, refusals and independent
 BB/PB scaling. Preserve the pre-edit binary and every reference input before

@@ -1,5 +1,6 @@
 DESIGN RECORD — read before changing the evolving sigma^2(M,a) tables, the
-FFTLog smoothing engines in cosmo3D.c, or the cb halo statistics they feed.
+FFTLog smoothing engines of the mass variance (`sigma2_fields_build`), or
+the cb halo statistics they feed.
 
 # Evolving variance and cb halo statistics: implementation record
 
@@ -417,11 +418,11 @@ the production continuation, bias and table-domain settings.
 
 | consumer | field | evidence |
 |---|---|---|
-| cluster counts and cluster bias (`halo_cluster.c:1591-1642`) | cb: sigma_cb(M, a), rho_cb, no D rescaling | strong (Castro et al. 2023: < 1% to 0.32 eV) |
-| Tinker f(nu), halo bias, bias_norm (`halo.c:641`, 275, 756) | cb, the same nu in all three | strong |
-| HOD tables, p_gg and p_gm halo statistics (`halo.c:3408`, 5089, 5624, 7524) | cb | strong |
-| concentration, Bhattacharya 2013 (`halo.c:677-700`) | nu from sigma_cb(M, a) | medium |
-| halo-model IA (`ia_tables`, `halo.c:7166`) | cb halo statistics | inference only |
+| cluster counts and cluster bias (`cluster_mass_tables`) | cb: sigma_cb(M, a), rho_cb, no D rescaling | strong (Castro et al. 2023: < 1% to 0.32 eV) |
+| Tinker f(nu), halo bias, bias_norm (`fnu`, `hb1nu`, `bias_norm`) | cb, the same nu in all three | strong |
+| HOD tables, p_gg and p_gm halo statistics (`hod_tables`, `p_gm`, `p_gg`, `hod_bgal_direct`) | cb | strong |
+| concentration, Bhattacharya 2013 (`conc`) | nu from sigma_cb(M, a) | medium |
+| halo-model IA (`ia_tables`) | cb halo statistics | inference only |
 | halo-model p_mm | Outside the compiled data-vector engine; a total-matter halo model requires its own neutrino prescription. | separate model |
 
 The halo mass function, bias, bias normalization, concentration, HOD and

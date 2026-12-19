@@ -1,17 +1,16 @@
 DESIGN RECORD — read before changing the low-rank non-Limber gg engine or the
-gg cross-pair support in cosmo2D.c.
+gg cross-pair support.
 
 # Thin-bin galaxy clustering: the low-rank non-Limber gg engine and the gg cross pairs
 
-Design record of the two thin-bin clustering extensions of `cosmo2D.c`:
-the low-rank density-density non-Limber method (the `[SECTION] LOW-RANK`
-block) and the cross-bin gg pair machinery (the `[SECTION] CROSS-BIN`
-block). Read this before changing either, their setters
-(`set_lowrank_DD_GG`, `set_gg_cross_pairs`, `limits.LMAX_NOLIMBER`) or
-their bindings (`init_lowrank_nonlimber_gg`, `init_gg_cross_pairs`,
-`init_lmax_nonlimber` in `generic_interface.cpp`). The k window that
-both engines also apply is a separate feature with its own record,
-`scale_cuts_uv_fraction.md`.
+Design record of the two thin-bin clustering extensions: the low-rank
+density-density non-Limber method (the `[SECTION] LOW-RANK` block) and the
+cross-bin gg pair machinery (the `[SECTION] CROSS-BIN` block); their files
+are in `code_map.md`. Read this before changing either, their setters
+(`set_lowrank_DD_GG`, `set_gg_cross_pairs`, `limits.LMAX_NOLIMBER`) or their
+bindings (`init_lowrank_nonlimber_gg`, `init_gg_cross_pairs`,
+`init_lmax_nonlimber`). The k window that both engines also apply is a
+separate feature with its own record, `scale_cuts_uv_fraction.md`.
 
 ## Problem
 
@@ -120,7 +119,7 @@ that product explodes. The core instead keeps pointer *views* with
 absolute-l indexing over one-block *pools* (BLOCK = 16 multipoles):
 `Fy`/`Fy_pool`, `vres`/`vres_pool`, the shared wavenumber table
 `y_rows` aliased by every row (detected by pointer identity, filled
-once), and `malloc3d_ptr` (basics.c) for the pointer-only levels. Only
+once), and `malloc3d_ptr` for the pointer-only levels. Only
 addresses change, never values or order, so outputs are bitwise those
 of the plain layout at BLOCK/cap of the footprint. The FKEM pair twin
 (`C_cl_tomo_fkem_pairs_core`) uses the same scheme, so its footprint
@@ -165,8 +164,8 @@ its dataset files (the pair list is data, not a rule). Validation:
 0 <= bi < bj < clustering_nbin, npairs <= GG_CROSS_MAX_PAIRS = 512;
 violations fatal (a wrong list silently scrambles the layout).
 npairs = 0 restores auto-only behavior. `initial_setup` clears the
-list (`set_gg_cross_pairs(NULL, NULL, 0)`): the list is file-scope
-state outside the reset structs, pitfall 13 of `pitfalls.md`.
+list through `reset_gg_cross_pairs`: the list is global state outside
+the reset structs, with its own reset (pitfall 13 of `pitfalls.md`).
 
 ### Pair quadrature
 
@@ -186,7 +185,7 @@ the low-rank core) draw one cached Gauss-Legendre rule per panel,
 other ladder), rebuilt when `Ntable.random` changes. The ladder grows
 more slowly than the auto batches' doubling because each panel is one
 short, smooth stretch; `pair_quadrature_suite`
-(`shared_test_units/suites.py`) sweeps it against a converged reference
+(a shared test suite) sweeps it against a converged reference
 per project.
 
 ### Pair Limber batch

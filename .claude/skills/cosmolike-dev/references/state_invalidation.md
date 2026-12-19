@@ -107,7 +107,8 @@ The lower bound matters because a single-thread run cannot exercise a
 race between OpenMP workers. This override does not establish numerical
 determinism by itself: cross-thread comparisons remain separate tests.
 Frozen reference metadata records the count that actually generated it.
-The import/validation checks are in `shared_test_units/tests/test_threads.py`.
+The import/validation checks are `TestValidationThreads` in
+`shared_test_units/tests/test_workers_and_distribution.py`.
 
 ## The failure classes, with one example each
 

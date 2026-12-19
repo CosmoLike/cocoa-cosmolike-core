@@ -16,11 +16,11 @@ The study covers all seven projects and a matched notebook-interface check.
 
 ### FFTLog transform component
 
-`fftlog_workspace_cov` (`spectra_cov.c/.h`) owns shared FFTW plans and
-per-worker buffers. Forward transforms are retained across 16-multipole blocks.
-Gamma and phase recurrences reduce special-function calls; density and lensing
-use the same radial bias with different Mellin kernels. The lensing denominator
-stays inside the kernel, following N5K Eq. 24.
+`fftlog_workspace_cov` owns shared FFTW plans and per-worker buffers. Forward
+transforms are retained across 16-multipole blocks. Gamma and phase recurrences
+reduce special-function calls; density and lensing use the same radial bias with
+different Mellin kernels. The lensing denominator stays inside the kernel,
+following N5K Eq. 24.
 
 The tracked LSST `test_covariance_fftlog.py` runs against the normal
 project library. Four optimized tests pass: analytic Gaussian-Bessel
@@ -51,14 +51,14 @@ boost.
 
 ### All-pairs gg/gs component
 
-`nonlimber_spectra_cov` (`spectra_cov.c`) projects density, magnification and
-signed NLA with a common z=0 power anchor and the supplied growth table. Its
-matched Limber term uses exactly D(a)^2 P(k,1). The notebook and direct
-production `covariance_spectra` entries add this correction to all
-galaxy-containing pairs through an explicit cutoff. Shear-shear stays Limber.
-Massive neutrinos stop the run. `include_rsd` adds the lens
-redshift-distortion transfer (the j_l'' kernel); with it, a nonzero alpha_2
-counterterm in any lens bin stops the run. No SSC/cNG function was changed.
+`nonlimber_spectra_cov` projects density, magnification and signed NLA with a
+common z=0 power anchor and the supplied growth table. Its matched Limber term
+uses exactly D(a)^2 P(k,1). The notebook and direct production
+`covariance_spectra` entries add this correction to all galaxy-containing pairs
+through an explicit cutoff. Shear-shear stays Limber. Massive neutrinos stop the
+run. `include_rsd` adds the lens redshift-distortion transfer (the j_l''
+kernel); with it, a nonzero alpha_2 counterterm in any lens bin stops the run.
+No SSC/cNG function was changed.
 
 Nine optimized LSST component tests pass, including the existing radial
 spectrum tests. A two-lens/two-source survey with nonzero signed
@@ -73,15 +73,14 @@ accuracy. TATT and survey-level validation have separate checks below.
 
 ### Gaussian TATT component
 
-`tatt_spectra_cov` (`spectra_cov.c`) adds all-pairs TATT E corrections and BB,
-retaining core FAST-PT normalization, growth and finite-k support. NLA is
-recovered bitwise when A2=bTA=0. `gaussian_matrix_cov` (`gaussian_cov.c`) adds
-BB signal/mixed-noise contractions with the xi+/xi- sign product; analytic pure
-noise is included once. Both C++ paths share these routines; production accepts
-contiguous arrays and notebook wrappers retain Armadillo cubes. The result's
-optional `b_spectra` is None outside TATT. TATT+RSD is rejected; non-Limber
-corrects only the linear alignment part of gg/gs, with the loop
-terms staying Limber.
+`tatt_spectra_cov` adds all-pairs TATT E corrections and BB, retaining core
+FAST-PT normalization, growth and finite-k support. NLA is recovered bitwise
+when A2=bTA=0. `gaussian_matrix_cov` adds BB signal/mixed-noise contractions
+with the xi+/xi- sign product; analytic pure noise is included once. Both C++
+paths share these routines; production accepts contiguous arrays and notebook
+wrappers retain Armadillo cubes. The result's optional `b_spectra` is None
+outside TATT. TATT+RSD is rejected; non-Limber corrects only the linear
+alignment part of gg/gs, with the loop terms staying Limber.
 
 Nineteen optimized tests pass (IA, production and notebook-array suites).
 The new tests compare with the independent data-vector projection: TATT
@@ -275,12 +274,13 @@ references are prerequisites for a survey default.
 ### N2. Validate a covariance-owned transform component
 
 Transforms (`fftlog_execute_cov`) and all-pairs projection
-(`nonlimber_spectra_cov`) live in `spectra_cov.c/.h`. Keep helpers private
-unless a second consumer needs them. Use a caller-owned grouped workspace and
-serial FFTW planning; reuse plans while their dimensions and execution
-requirements match. Own and release all real/complex buffers explicitly.
+(`nonlimber_spectra_cov`) share one covariance source file (`code_map.md`). Keep
+helpers private unless a second consumer needs them. Use a caller-owned grouped
+workspace and serial FFTW planning; reuse plans while their dimensions and
+execution requirements match. Own and release all real/complex buffers
+explicitly.
 
-Follow the actual `cfftlog_ells_p1/p2` structure in `cosmo2D.c`:
+Follow the actual structure of `cfftlog_ells_p1` and `cfftlog_ells_p2`:
 
 1. Sample each active radial field component once on a uniform log grid.
 2. Reuse its forward FFT for all multipoles and pair contractions.
@@ -321,9 +321,10 @@ Expose transfers and the exact-linear, matched-Limber and final spectra
 as separately inspectable notebook quantities. Production returns the
 owned final arrays needed by the shared survey driver without Armadillo
 conversion. Validate shape, units and lifetimes in both boundaries; do not
-copy physics into wrappers. Binding changes belong in existing
-covariance `spectra_interface_cov.cpp`, component wrappers/bindings and
-their headers, plus the optional project build lists as needed.
+copy physics into wrappers. Binding changes belong in the existing
+covariance spectra interface (`bind_covariance_production`), component
+wrappers/bindings and their headers, plus the optional project build
+lists as needed.
 
 Integrate the spectra into `survey.py` without changing its G/SSC/cNG
 separation. Real-space and integer-band Fourier assembly must consume the

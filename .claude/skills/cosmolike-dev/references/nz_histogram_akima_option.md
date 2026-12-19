@@ -163,7 +163,7 @@ reader checks show no sanitizer findings. All seven explicit study tests
 reproduce the saved vectors, inverse covariances, area arrays and distances.
 This reproducibility evidence is specific to the recorded configurations.
 
-`shared_test_units/redshift_study.py` implements the shared calculation and area audit.
+`shared_test_units/redshift_checks.py` implements the shared calculation and area audit.
 Each physical-covariance project uses one driver,
 `tests/studies/study_nz_reconstruction.py`, for direct execution and
 the explicitly selected pytest check. Results and the interpretation of

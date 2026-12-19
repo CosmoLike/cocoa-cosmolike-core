@@ -135,8 +135,8 @@ Two validated replacements:
 ## 8. Non-Limber (`cfftlog`)
 
 - The forward FFT of the source function is ell-independent: hoisted into
-  `cfftlog_ells_cocoa0`, called once before the convergence loop instead of
-  per (bin, config, ell).
+  `cfftlog_ells_p1`, called once before the convergence loop instead of
+  per (bin, config, ell); `cfftlog_ells_p2` runs the ell-dependent part.
 - Per-(bin, config, ell) FFTW plans replaced with shared `SIZE2` plans.
 - Per-bin early convergence exit: once a bin's non-Limber correction
   converges, stop iterating it (validate against the no-early-exit path).

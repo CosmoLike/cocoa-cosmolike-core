@@ -206,9 +206,10 @@ all its threads on that core. `run_worker` widens the launching thread
 to the CPU set recorded when `shared_test_units` was imported, starts
 the child, then restores the thread's binding. Import `shared_test_units`
 before CosmoLike, CAMB or EE2: on Linux the import fails otherwise.
-`test_no_direct_launch` (`shared_test_units/tests/test_worker_launches.py`)
-checks the `.py` files of `shared_test_units/` and of the projects a run
-selects, without lssty1xdesi. It matches text, so do not write
+`test_no_direct_launch`
+(`shared_test_units/tests/test_workers_and_distribution.py`) checks the
+`.py` files of `shared_test_units/` and of the projects a run selects,
+without lssty1xdesi. It matches text, so do not write
 `subprocess.run(` or `Popen(` even in a comment.
 
 

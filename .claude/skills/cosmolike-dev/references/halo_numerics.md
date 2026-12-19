@@ -1,16 +1,17 @@
-DESIGN RECORD. Read before changing halo.c quadrature, tables, splines,
-accuracy knobs or warm-up behavior.
+DESIGN RECORD. Read before changing the halo-model quadrature, tables,
+splines, accuracy knobs or warm-up behavior.
 
-# halo.c numerics
+# Halo-model numerics
 
-Developer record for halo.c: quadrature choices, table designs,
-accuracy protocols, measured accuracy and cost, and the rules they
-imply. Source comments state what the code does and its invariants; the
-numbers and their reasons live here. Dated figures are snapshots:
-re-measure before relying on them. Measurements of the `u_KS` gas profile
-and halo-model `p_mm` are historical. Both functions can be inspected in
-`cosmolike/halo.c` at core revision `7362e15`. The current halo-spectrum
-builders compute `p_gm` and `p_gg`.
+Developer record for the halo model (files: `code_map.md`): quadrature
+choices, table designs, accuracy protocols, measured accuracy and cost,
+and the rules they imply. Source comments state what the code does and
+its invariants; the numbers and their reasons live here. Dated figures
+are snapshots: re-measure before relying on them. Measurements of the
+`u_KS` gas profile and halo-model `p_mm` are historical. Both functions
+can be inspected at core revision `7362e15`
+(`git grep -n -w u_KS 7362e15`). The current halo-spectrum builders
+compute `p_gm` and `p_gg`.
 
 ## Quadrature
 
@@ -97,8 +98,10 @@ Trapezoid rules, uniform in a log variable:
 ## Tables and splines
 
 - House spline (`spline_coeffs_uniform` + direct-index Horner)
-  instances: `tinker_alpha`'s table, `ks_upsample1d` (the `u_KS`
-  tables), the `p_*` coarse ln k grid; `sigma2`'s refill in cosmo3D.c.
+  instances: `tinker_alpha`'s table, `ks_upsample1d` (the historical
+  `u_KS` tables), the `p_*` coarse ln k grid (`ln_k_spline_upsample`);
+  `sigma2`'s refill solves the same natural-spline system
+  (`sigma2_spline_coeffs`).
 - Natural-spline padding: S'' = 0 at the ends is wrong for a curved
   function (alpha''(0.25) = -2.9 gives a 2e-5 miss unpadded). The
   [1 4 1] rows damp an end error by 2 - sqrt(3) = 0.268 per interval,
@@ -147,10 +150,10 @@ Protocol for any halo/HOD/small-scale knob:
 Measured the same day (coarse-k spline step 8 on the HOD spectra):
 lsst_y1 chi2 9e-9 under its production mask, 1.87 with no cuts.
 
-## The b_mag = 0 a-range trap (cosmo2D/redshift_spline)
+## The b_mag = 0 a-range trap (`amax_lens`, `create_cosmo_nodes_lens`)
 
 The lens bins' Limber a-range is gated on whether magnification is
-active: `redshift_spline.c` tests `gbmag(0, ni) != 0` and extends the
+active: `amax_lens` tests `gbmag(0, ni) != 0` and extends the
 range when it is. Crossing b_mag = 0 is therefore a DISCRETE quadrature
 change, not a smooth limit: any accuracy or consistency sweep in the
 magnification amplitude (e.g. the quadratic-structure and
@@ -202,10 +205,10 @@ the named knobs change.
 ## Warm-up and determinism
 
 - Every lazily built static table is first called outside any parallel
-  region. halo.c does this through one function, `halo_warmup`: it
-  builds every lazy table halo.c reads, serially, before any threaded
-  loop runs. A new lazy table is added to `halo_warmup`, not warmed at
-  its call sites.
+  region. The halo model does this through one function, `halo_warmup`:
+  it builds every lazy table the halo model reads, serially, before any
+  threaded loop runs. A new lazy table is added to `halo_warmup`, not
+  warmed at its call sites.
 - Each table value is one serial sum over its quadrature nodes, and
   threading runs only across table nodes (`tinker_alpha`: each coarse
   value ye[i] is a serial sum over the NS nodes, threaded across coarse

@@ -1,14 +1,16 @@
 DESIGN RECORD — read before changing the halo-model field choices (P_cb vs
-P_mm), the mass function, halo bias or concentration in halo.c/halo_cluster.c
-with massive neutrinos.
+P_mm), the mass function, halo bias or concentration of the halo model or
+the cluster tables with massive neutrinos.
 
 # Halo fields with massive neutrinos: P_cb vs P_mm, and the concentration growth
 
 Literature evidence for which density field each halo-model consumer should
 use with massive neutrinos, and which growth factor belongs in the
-Bhattacharya 2013 concentration fit. The code map references the 2026-10-02
-single a=1 sigma^2(M) table (cosmo3D.c:1983, header cosmo3D.c:1740-1975) and
-its consumers in `cosmolike/halo.c`; `sigma_fftlog_implementation.md` and
+Bhattacharya 2013 concentration fit. The code references name functions of
+the 2026-10-02 snapshot, core revision `e445c2d`: the single a=1 sigma^2(M)
+table (`sigma2` and its header comment) and its consumers in the halo model.
+`p_mm`, `p_my` and `p_yy` are not part of the current code; the current
+files of the others are in `code_map.md`. `sigma_fftlog_implementation.md` and
 `halo_model_options.md` describe the evolving-variance implementation and
 expanded option menu that replaced it. Claims are tagged VERIFIED against the
 cited sources or NOT VERIFIED (inference or unconfirmed evidence).
@@ -163,11 +165,11 @@ Practice in current analyses/codes:
   the cosmology dependence of parameters in our model depend on the *cold*
   spectrum". RMS accuracy 2.5% on Mira-Titan (massive-nu) nodes. VERIFIED
   (2009.01858 Secs. 2, 4, 5, Table 2).
-- The damping used at halo.c:4238/4267, $k_s=0.05618\,\sigma_8^{-1.013}(z)$, is
+- The damping used in `p_my`, $k_s=0.05618\,\sigma_8^{-1.013}(z)$, is
   HMcode-2020's one-halo damping $k_*$, Table 2 of 2009.01858, where the fitted
   variable is $\sigma_{8,\mathrm{cc}}(z)$ — the **cold** sigma8, not the total.
-  halo.c itself cites "2009.01858 Table 2" (line 4039). VERIFIED (2009.01858
-  Table 2; halo.c:4027-4039, 4266).
+  The `p_my` header comment itself cites "2009.01858 Table 2". VERIFIED
+  (2009.01858 Table 2; the `p_my` header and body).
 - HMx (Mead et al. 2020, 2005.00009) has **no** sigma8-dependent damping of its
   own: its formalism is written for total matter ($\sigma$ from the linear
   matter field, $M=\frac{4}{3}\pi R^3\bar\rho$, bias wrt linear matter, Sec. 2),
@@ -175,22 +177,21 @@ Practice in current analyses/codes:
   is a *response* multiplied by HMcode. The sigma8-dependent k_s formula
   therefore belongs to HMcode-2020, and it
   uses $\sigma_{8,cc}(z)$. VERIFIED (2005.00009 Secs. 2 and 5, Table 2;
-  2009.01858 Table 2). Side observation from the code: halo.c approximates
+  2009.01858 Table 2). Side observation from the code: `p_my` approximates
   $\sigma_8(z)$ as (table $\sigma_8$) x a; HMcode-2020 wants $\sigma_{8,cc}$
   *evolved with the growth factor*; with a cb table that is the right field, and
   replacing a by D(a) would match the paper more closely
-  (code reading, halo.c:4266; the a-vs-D gap is a separate small approximation,
+  (code reading, `p_my`; the a-vs-D gap is a separate small approximation,
   NOT a literature claim).
 
-## 5. halo.c parameterizations vs the state of the art
+## 5. Halo-model parameterizations vs the state of the art
 
-Implemented options at the 2026-10-02 snapshot (read from halo.c):
-HMF: `HMF_TINKER_2010` only
-(fnu_params_at, halo.c:619-635; Tinker 2010 Eqs. 8-12, evolution frozen at
-z=3); bias: `HALO_BIAS_TINKER_2010` only (halo.c:275-291); concentration:
-`CONCENTRATION_BHATTACHARYA_2013` only (halo.c:677-700,
-$c=9.0\,\nu^{-0.29}D^{1.15}$, $\Delta=200\bar\rho$ full sample); plus
-`bias_norm` (halo.c:756+) enforcing $\int b f\,d\nu=1$. VERIFIED (file read).
+Implemented options at the 2026-10-02 snapshot (read from the halo model at
+`e445c2d`): HMF: `HMF_TINKER_2010` only (`fnu_params_at`; Tinker 2010
+Eqs. 8-12, evolution frozen at z=3); bias: `HALO_BIAS_TINKER_2010` only
+(`hb1nu_params_at`); concentration: `CONCENTRATION_BHATTACHARYA_2013` only
+(`conc`, $c=9.0\,\nu^{-0.29}D^{1.15}$, $\Delta=200\bar\rho$ full sample); plus
+`bias_norm` enforcing $\int b f\,d\nu=1$. VERIFIED (file read).
 The expanded option menu added later is in `halo_model_options.md`.
 
 (a) Mass function. Tinker 2008/2010 with $\sigma_{cb}$ is the standard and is
@@ -229,16 +230,16 @@ VERIFIED).
 
 ## 6. Consumer-by-consumer field assignment
 
-| Consumer (halo.c / halo_cluster.c) | Field for sigma(M), rho, nu | Evidence |
+| Consumer (function at `e445c2d`) | Field for sigma(M), rho, nu | Evidence |
 |---|---|---|
-| Cluster counts + cluster bias (halo_cluster.c:1591-1642) | cb: $\sigma_{cb}$, $\rho_{cb}$, cb growth in $\nu=\delta_c/(\sigma D_{cb})$ | Strong, VERIFIED: 1108.4688; 1311.1212; 1311.1514; 2208.02174 (<1% to 0.32 eV) |
-| Tinker fnu + halo bias + bias_norm (halo.c:641, 275, 756) | cb throughout, consistently (same nu in f, b and the $\int bf=1$ norm) | Strong, VERIFIED: 1311.1212 Figs. 2, 9; 1311.0866 Sec. 3 |
-| HOD tables, p_gg 2-halo (halo.c:3408, 5624) | halo statistics from cb; 2-halo $b^2 P_{cb}$ (not $b^2P_{mm}$) | Strong for the principle, VERIFIED: 1311.0866 Sec. 4 (HOD on CDM halos); 1807.04672; 2004.10607. Current code multiplies total-matter nonlinear Pdelta (halo.c:5352, 5803); DES Y3 validated that this is harmless at Y3 precision (2105.13548) |
-| p_gm / gamma_t (halo.c:5089) | mixed: galaxies cb, lensing total: $P_{gm}=b\,P_{cb,m}$; 1-halo with the total-matter halo profile | Medium: assembled from VERIFIED pieces ($P_{hm}=b_cP_{cm}$, 1311.1212); no single reference states the gamma_t form |
-| Cosmic shear / p_mm, p_my, p_yy (halo.c:3749, 4092, 4498) | observable is total matter; best halo-model internals: cold mass function/bias/concentration, 1-halo $\times(1-f_\nu)^2$, 2-halo $=P^{lin}_{mm}$ (total) | Strong, VERIFIED: 1410.6813; 2009.01858 Sec. 2. HMcode-2020 gives exactly the cb-internals + total-P_lin recipe |
-| HMx damping k_s (halo.c:4238, 4267) | $\sigma_{8,cc}(z)$ (cold) per the source of the fit, HMcode-2020 Table 2 | Strong, VERIFIED: 2009.01858 Table 2 |
-| conc() Bhattacharya (halo.c:677-700) | nu from $\sigma_{cb}$ + cb growth | Medium: 1410.6813 (LCDM c(M) fine for cb halos), 2009.01858 ($\sigma_{cc}$ in z_f); no dedicated nu-c(M) calibration read |
-| Halo-model IA (ia_tables, halo.c:7166) | halo statistics (f, b, c) from cb; tidal field is total matter | Inference only, NOT VERIFIED: no paper on cb vs m in halo-model IA was read |
+| Cluster counts + cluster bias (`cluster_mass_tables`) | cb: $\sigma_{cb}$, $\rho_{cb}$, cb growth in $\nu=\delta_c/(\sigma D_{cb})$ | Strong, VERIFIED: 1108.4688; 1311.1212; 1311.1514; 2208.02174 (<1% to 0.32 eV) |
+| Tinker fnu + halo bias + bias_norm (`fnu`, `hb1nu`, `bias_norm`) | cb throughout, consistently (same nu in f, b and the $\int bf=1$ norm) | Strong, VERIFIED: 1311.1212 Figs. 2, 9; 1311.0866 Sec. 3 |
+| HOD tables, p_gg 2-halo (`hod_tables`, `p_gg`) | halo statistics from cb; 2-halo $b^2 P_{cb}$ (not $b^2P_{mm}$) | Strong for the principle, VERIFIED: 1311.0866 Sec. 4 (HOD on CDM halos); 1807.04672; 2004.10607. Current code multiplies total-matter nonlinear Pdelta (`p_gm`, `p_gg`); DES Y3 validated that this is harmless at Y3 precision (2105.13548) |
+| p_gm / gamma_t (`p_gm`) | mixed: galaxies cb, lensing total: $P_{gm}=b\,P_{cb,m}$; 1-halo with the total-matter halo profile | Medium: assembled from VERIFIED pieces ($P_{hm}=b_cP_{cm}$, 1311.1212); no single reference states the gamma_t form |
+| Cosmic shear / p_mm, p_my, p_yy (`p_mm`, `p_my`, `p_yy`) | observable is total matter; best halo-model internals: cold mass function/bias/concentration, 1-halo $\times(1-f_\nu)^2$, 2-halo $=P^{lin}_{mm}$ (total) | Strong, VERIFIED: 1410.6813; 2009.01858 Sec. 2. HMcode-2020 gives exactly the cb-internals + total-P_lin recipe |
+| HMx damping k_s (`p_my`) | $\sigma_{8,cc}(z)$ (cold) per the source of the fit, HMcode-2020 Table 2 | Strong, VERIFIED: 2009.01858 Table 2 |
+| conc() Bhattacharya (`conc`) | nu from $\sigma_{cb}$ + cb growth | Medium: 1410.6813 (LCDM c(M) fine for cb halos), 2009.01858 ($\sigma_{cc}$ in z_f); no dedicated nu-c(M) calibration read |
+| Halo-model IA (`ia_tables`) | halo statistics (f, b, c) from cb; tidal field is total matter | Inference only, NOT VERIFIED: no paper on cb vs m in halo-model IA was read |
 
 Bottom line: every consumer that counts or weights *halos* (counts, bias, HOD,
 concentration, IA occupation) belongs on the cb field with a cb growth factor;
@@ -254,10 +255,10 @@ scales (Castro 2023 operational definition, VERIFIED). That cure is what
 
 ## 7. Which D(z) is in Bhattacharya et al. 2013 (1112.5479)
 
-Code reference: conc(), `cosmolike/halo.c:677-700`.
+Code reference: `conc` (current file: `code_map.md`).
 
 - The fit (their Table "c(nu)-nu fitting formulae", Sec. 4.2): for
-  $\Delta=200\rho_b$ (the halo.c definition), full sample,
+  $\Delta=200\rho_b$ (the halo-model definition), full sample,
   $c = D(z)^{1.15}\,9.0\,\nu^{-0.29}$; relaxed: $D^{1.2}\,10.1\,\nu^{-0.34}$.
   $\nu=\delta_c(z)/\sigma(M,z)$ with $\delta_c=1.673$ for the reference
   cosmology, "varying only mildly"; their $\nu$-$M$ fit is
@@ -400,7 +401,7 @@ Takada).
    fixed for the mass function, where the same 0.1-0.9% matters at the
    tens-of-percent level in cluster counts.
 3. B13's $D(0)=1$ normalization matches cosmolike's growfac convention
-   (D(a=1)=1, halo.c:677-700 comment); no renormalization needed. VERIFIED
+   (D(a=1)=1, the `conc` header at `e445c2d`); no renormalization needed. VERIFIED
    (code + 1112.5479 Table tab:fit).
 4. If an explicit neutrino treatment is ever wanted: HMcode-2020's
    formation-redshift model is the documented precedent (cold variance +

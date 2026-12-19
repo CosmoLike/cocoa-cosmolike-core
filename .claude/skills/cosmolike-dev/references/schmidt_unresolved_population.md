@@ -55,12 +55,14 @@ to the current code, with its extra assumptions stated explicitly.
 
 ## What the current code actually does
 
-`cosmolike/halo.c::fnu` keeps the Tinker shape and determines its amplitude
-from the full bias-weighted integral. `hb1nu` retains the fitted bias.
-The ordinary multiplicity integral is not independently normalized.
+The files of the functions named below are listed in `code_map.md`.
 
-`cosmolike/covariances/nongaussian_cov.c::halo_moments_cov` builds cb abundance
-and volume weights. For ordinary finite panels it returns
+`fnu` keeps the Tinker shape and determines its amplitude from the full
+bias-weighted integral. `hb1nu` retains the fitted bias. The ordinary
+multiplicity integral is not independently normalized.
+
+`halo_moments_cov` builds cb abundance and volume weights. For ordinary finite
+panels it returns
 
 $$
 I_{11}(k)=I_{11}^{>}(k)+[1-B_s]u_s(k),
@@ -72,19 +74,18 @@ eleven-panel tail it first extrapolates I11 and B with Wynn, then adds
 only the residual zero-k completion. The five higher-moment outputs are
 direct integrals over the supplied mass interval.
 
-`nongaussian_cov.c::halo_response_cov` forms
-`P_halo = I11^2 P_lin + I02`, combines growth, dilation and I12, then
-optionally transfers that fractional response to the supplied nonlinear
-power. `halo_trispectrum_cov` assembles 1h, 2h(1+3), 2h(2+2), 3h and 4h
-from I11/I12/I13/I04 and tree averages. Neither routine contains a
-mass-dependent stochastic covariance or nonlinear halo-bias operators.
+`halo_response_cov` forms `P_halo = I11^2 P_lin + I02`, combines growth,
+dilation and I12, then optionally transfers that fractional response to the
+supplied nonlinear power. `halo_trispectrum_cov` assembles 1h, 2h(1+3),
+2h(2+2), 3h and 4h from I11/I12/I13/I04 and tree averages. Neither routine
+contains a mass-dependent stochastic covariance or nonlinear halo-bias
+operators.
 
-`cosmolike_notebook_utils/covariance/survey.py::_matter_covariance_tables`
-uses those moments at central and shifted wavenumbers, recomputes the
-two-halo logarithmic slope, then projects SSC and cNG. An altered I11
-must also reach both shifted evaluations; otherwise the response would
-mix two models. Gaussian spectra and the supplied nonlinear power stay
-fixed in this study.
+`_matter_covariance_tables` (the Python covariance driver) uses those moments
+at central and shifted wavenumbers, recomputes the two-halo logarithmic slope,
+then projects SSC and cNG. An altered I11 must also reach both shifted
+evaluations; otherwise the response would mix two models. Gaussian spectra and
+the supplied nonlinear power stay fixed in this study.
 
 Restrict the first experiment to the supported massless-neutrino matter
 covariance. Then rho_cb equals rho_m. A massive-neutrino extension needs
@@ -291,7 +292,7 @@ alone is not that benefit.
 
 ## Smallest later production patch, only if justified
 
-For the bounded U prescription, `nongaussian_cov.c::halo_moments_cov` already
+For the bounded U prescription, `halo_moments_cov` already
 has abundance, bias and profile weights. One additional ordinary mass sum can
 supply F; the existing biased sum supplies B. Explicitly selecting a finite
 cutoff would bypass Wynn and replace the existing completion with the single

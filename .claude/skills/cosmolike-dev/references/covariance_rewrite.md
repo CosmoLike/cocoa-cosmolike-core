@@ -36,12 +36,12 @@ simplification for massive-neutrino cosmologies.
 
 ## Numerical design
 
-| Existing source | Covariance consequence |
+| Existing source (files: `code_map.md`) | Covariance consequence |
 |---|---|
-| `cosmo2D.c::legendre_sums` | Group output rows to reuse kernel reads; keep each ell sum within one worker. |
-| `cosmo2D.c::cfftlog_ells_p1/p2` | Plan serially, reuse transforms and plans, own thread scratch separately. Covariance pair coverage cannot use data-vector exclusions or per-bin early exits. |
-| `cosmo3D.c::sigma2_fields_build` | Separate workspace geometry from cosmology values; group arrays with the same lifetime; warm lazy tables before parallel work. |
-| `halo.c::nfw_fmadd4` and mass-node loops | Hoist row invariants, use explicit SIMDe, and preserve fused-operation rounding. Measure how vector values move through registers. |
+| `legendre_sums` | Group output rows to reuse kernel reads; keep each ell sum within one worker. |
+| `cfftlog_ells_p1`, `cfftlog_ells_p2` | Plan serially, reuse transforms and plans, own thread scratch separately. Covariance pair coverage cannot use data-vector exclusions or per-bin early exits. |
+| `sigma2_fields_build` | Separate workspace geometry from cosmology values; group arrays with the same lifetime; warm lazy tables before parallel work. |
+| `nfw_fmadd4` and the halo mass-node loops | Hoist row invariants, use explicit SIMDe, and preserve fused-operation rounding. Measure how vector values move through registers. |
 
 These patterns explain why workspaces and physical values have separate
 lifetimes, and why all-pairs spectra must be prepared before projection.
@@ -50,11 +50,13 @@ is fastest on every architecture.
 
 ## Gaussian foundation and estimator conventions
 
-`cosmolike/covariances/gaussian_cov.c` contains stateless production
-building blocks: integer-ell Wick covariance, projection by two supplied
-operators, stable spherical annulus pair area, and analytic pure-noise
-covariance. The caller owns and reuses scratch. There is no allocation,
-FFTW planning, BLAS call, global cache, or spectrum computation here.
+The Gaussian primitives `gaussian_wick_cov`, `gaussian_project_cov`,
+`annulus_pair_area_cov` and `gaussian_noise_pair_cov` are stateless
+production building blocks: integer-ell Wick covariance, projection by two
+supplied operators, stable spherical annulus pair area, and analytic
+pure-noise covariance. The caller owns and reuses scratch. There is no
+allocation, FFTW planning, BLAS call, global cache, or spectrum computation
+in them.
 
 These supplied-input primitives isolate the Gaussian algebra from survey
 assembly. Their validation must be distinguished from the convergence of
@@ -180,11 +182,10 @@ host; high-precision claims come only from the mpmath checks.
 
 ## Reproducible Gaussian kernel benchmark
 
-The independent NumPy/mpmath reference is in
-`shared_test_units/covariance_suites/reference.py`. LSST's
+The independent NumPy/mpmath reference is in the shared covariance suites
+(`harmonic_covariance`, `project_block`; files: `code_map.md`). LSST's
 `tests/covariance/test_covariance_primitives.py` runs the shared checks
-(`shared_test_units/covariance_suites/kernels.py::build_primitives`) against
-the project's compiled interface. From Cocoa/:
+(`build_primitives`) against the project's compiled interface. From Cocoa/:
 
 ```bash
 export OPENBLAS_NUM_THREADS=1

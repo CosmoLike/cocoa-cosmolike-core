@@ -6,9 +6,10 @@ their tests.
 Design and validation record of the physical scale cuts of
 arXiv:2603.13031 (following DeRose et al. 2025) for the Fourier
 galaxy-clustering spectra: the autos and the gg cross pairs. Read this
-before changing the k window of the gg engines (`gg_kwin` in
-`cosmo2D.c`) or the scale-cut driver and wrappers (`cosmo2D_scuts.c`,
-`cosmo2D_scuts_wrapper.cpp`).
+before changing the k window of the gg engines (`gg_kwin`,
+`set_gg_kwindow`) or the scale-cut driver and wrappers
+(`C_gg_kwindow_tomo_ells`, `gg_scale_cuts_tomo_cpp`; files:
+`code_map.md`).
 
 ## Criterion
 
@@ -21,7 +22,7 @@ A band power is kept while
     |C_l^UV| / (|C_l^UV| + |C_l^IR|) < alpha
 
 (alpha = 0.05 in the paper's baseline). This is a second criterion next
-to the shear response function already in `cosmo2D_scuts.c` (Doux et
+to the shear response function `RF_C_ss_tomo_limber_work` (Doux et
 al., arXiv:2011.06469, eq. 17), and differs from it in three ways: the
 absolute values are taken of the integrated parts, not of the integrand;
 the cut scales as 1/D(z) instead of sitting at one fixed k_max; and it
@@ -31,9 +32,9 @@ the reason the criterion exists here: a thin lens bin keeps clustering
 power in radial modes that only the non-Limber engines carry, and the
 split counts their small-scale power toward C_l^UV.
 
-## Window state (`cosmo2D.c`)
+## Window state
 
-The split is implemented as a file-scope "k window" read by every
+The split is implemented as a global "k window" read by every
 Fourier gg engine:
 
 - `gg_kwin`: `active`, `keep_ir`, `kmax`, `per_bin`,
@@ -47,8 +48,8 @@ Fourier gg engine:
   `growfac` of the current cosmology, so it belongs immediately before
   the spectra it windows, outside parallel regions.
 - `unset_gg_kwindow()`: frees `Kpair`, deactivates, increments `nonce`.
-  `initial_setup` (generic_interface.cpp) calls it, so a rebuilt
-  likelihood in the same process never inherits a window.
+  `initial_setup` calls `reset_gg_kwin_struct`, which does the same, so
+  a rebuilt likelihood in the same process never inherits a window.
 - `gg_kwin_pass(k, K)`: returns 1.0 or 0.0. The engines measure k in
   units of H0/c; the thresholds are in h/Mpc and `cosmology.coverH0`
   converts them.
@@ -134,7 +135,7 @@ split:
   c^2 and moved kept bands at the paper settings, where many bands sit
   within 1e-3 of alpha.
 
-`C_gg_kwindow_white_noise_ells` (cosmo2D.c) repairs the low-rank IR
+`C_gg_kwindow_white_noise_ells` repairs the low-rank IR
 spectra in place: it replaces the constant's Limber-step IR projection
 L_K by the finite-k projection N_K at the same threshold the FFTLog
 sum uses (`Kbin` per auto, `Kpair` per pair). The k integral of N_K
@@ -183,7 +184,7 @@ reintroduce a pre-transform step without solving the ringing.
 
 ## Thread safety
 
-`gg_kwin` is file-scope mutable state. `set_gg_kwindow`,
+`gg_kwin` is global mutable state. `set_gg_kwindow`,
 `unset_gg_kwindow` and the `per_bin` flips run in serial code between
 parallel regions; the OpenMP loops only read the window. One window
 setting exists per process at a time, and the driver brackets each
@@ -192,7 +193,7 @@ region or hold a window across unrelated evaluations.
 
 ## Driver and wrappers
 
-- `C_gg_kwindow_tomo_ells` (`cosmo2D_scuts.c`): the data-vector path
+- `C_gg_kwindow_tomo_ells`: the data-vector path
   with or without the window — Limber when `adopt_limber[LIMBER_GG]`
   is set, the configured non-Limber engine otherwise; autos before the
   crosses, which consume the stash. `kmax <= 0` means no window; the

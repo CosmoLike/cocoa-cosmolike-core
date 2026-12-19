@@ -67,67 +67,70 @@ integrand; any single-k table is an approximation, and the best single scale is 
 quasi-linear window the observables weight ($\sim 0.05$–$0.5$/Mpc) — not the horizon
 scale $k_0 = 5\times10^{-4}$/Mpc ($\approx 2.2\,H_0/c$), and not a $\sigma=1$ condition.
 
-## 2. Code audit (all paths relative to Cocoa/external_modules/code/cosmolike_core/cosmolike/)
+## 2. Code audit (functions as read at core revision `185dbe9`; current files: `code_map.md`)
 
-Table source: projects/lsst_y1/likelihood/_cosmolike_prototype_base.py:437 (roman_real:440),
+Table source: the likelihood method `set_cosmo_related` of the project base class
+(`_cosmolike_prototype_base.py`, lsst_y1 and roman_real),
 `G = sqrt(PKL.P(z, k)/PKL.P(0, k))*(1+z)` at the sampling wavenumber `growth_k`,
-normalized at z_2D[-1]; fed through
-generic_interface.cpp:2470 `set_growth` into `cosmology.G`. Every C-side D and f below
-inherits this single table — that is the consistency mechanism to preserve.
+normalized at z_2D[-1]; fed through `set_growth` into `cosmology.G`. Every C-side D
+and f below inherits this single table — that is the consistency mechanism to preserve.
 
-**Readers (cosmo3D.c, the 5 sites).** growfac (522), norm_growfac (568/616),
-f_growth (705/741, f = dlnD/dlna = slope of the table), norm_growfac_all (807/867),
-growfac_all (947). Verified: D = G·a/G(0); f is a finite-difference slope of the table.
+**Readers (the 5 sites).** growfac, norm_growfac, f_growth (f = dlnD/dlna = slope of
+the table), norm_growfac_all, growfac_all. Verified: D = G·a/G(0); f is a
+finite-difference slope of the table.
 
-**IA amplitudes** (defined IA.c, built in cosmo2D.c cores; none in radial_weights.c):
-- IA.c:293 `x = Omega_m*c1rhocrit_ia/growfac_a` — the NLA/TA $1/D$. IA.c:358 — the TT
-  $1/D^2$. IA.c:372–417 BTA (no D). Physical k: quasi-linear (the k of P_delta in the
-  same integrand). With k0 = 5e-4 at w = -0.9: A1 biased +0.8% (z=1), A2 +1.6%. Flag
-  (soft: largely degenerate with the A_IA, eta nuisances, but a parameter-inference bias).
-- Callers: cosmo2D.c:3176–3178 (dC_ss_dlnk_tomo_limber_work), 4217–4219
-  (C_gs_tomo_limber_work), 7401 (dC_ks_dlnk_tomo_limber_work); node fill
-  create_cosmo_nodes 2183 / create_cosmo_nodes_lens 2346; cluster-source leg
-  cosmo2D_cluster.c:445 (+1265 warmup read), used with IA_A1_Z1.
+**IA amplitudes** (defined in the IA amplitude functions, built in the Limber cores;
+none in the radial weights):
+- `IA_A1_Z1Z2`: `x = Omega_m*c1rhocrit_ia/growfac_a` — the NLA/TA $1/D$.
+  `IA_A2_Z1Z2` — the TT $1/D^2$. `IA_BTA_Z1Z2` BTA (no D). Physical k: quasi-linear
+  (the k of P_delta in the same integrand). With k0 = 5e-4 at w = -0.9: A1 biased
+  +0.8% (z=1), A2 +1.6%. Flag (soft: largely degenerate with the A_IA, eta nuisances,
+  but a parameter-inference bias).
+- Callers: dC_ss_dlnk_tomo_limber_work, C_gs_tomo_limber_work,
+  dC_ks_dlnk_tomo_limber_work; node fill create_cosmo_nodes /
+  create_cosmo_nodes_lens; cluster-source leg fill_cosmo_nodes_panel (+ the
+  warm-up read in C_cs_tomo_limber_work), used with IA_A1_Z1.
 
-**TATT / one-loop $D^4$.** pt_cfastpt.c contains no growfac: its tables are built from
-p_lin(k, 1.0) (pt_cfastpt.c:213, 280, 415, 1056). The $D^4$ lives in the Limber cores:
-cosmo2D.c:3168 (g4, ss), 4435 and 4452 (gs: one-loop bias + TATT), 5664 (gg), 6337
+**TATT / one-loop $D^4$.** The FAST-PT table builders contain no growfac: their
+tables are built from p_lin(k, 1.0) (get_FPT_bias, get_FPT_IA). The $D^4$ lives in
+the Limber cores: dC_ss_dlnk_tomo_limber_work (g4, ss), C_gs_tomo_limber_work (gs:
+one-loop bias + TATT), C_gg_tomo_limber_work (gg), C_gk_tomo_limber_work
 (gk). Physical k: FAST-PT support, quasi-linear. With k0 = 5e-4 at w = -0.9:
 $(1.0081)^4 - 1 \approx +3.3\%$ on the one-loop pieces at z = 1 (the pieces are
 themselves corrections, so the C_l impact is a fraction of that). Flag.
 
 **Halo model / mass function** — $\nu = \delta_c/\sigma(M,a)$ with the evolving
-cb variance (see `sigma_fftlog_implementation.md`): halo.c conc (689–690,
-Bhattacharya: $\nu$ and $D^{1.15}$), 837 bias_norm, 3418+3437 hod_tables,
-3684 halo_warmup, 3874 p_mm, 4254 p_my, 4650 p_yy, 5109 p_gm, 5660 p_gg,
-7188 ia_tables (halo-model IA), 7500 hod_bgal_direct;
-halo_cluster.c:1626 (AR_GROWTH fill) consumed at 1642 by the Tinker dn/dlnM and bias of
-the **cluster counts**. Physical k: $\sigma(M)$'s integrand peaks at
+cb variance (see `sigma_fftlog_implementation.md`): conc (Bhattacharya: $\nu$ and
+$D^{1.15}$), bias_norm, hod_tables, halo_warmup, p_mm, p_my, p_yy (these three are
+not part of the current code), p_gm, p_gg, ia_tables (halo-model IA), hod_bgal_direct;
+cluster_mass_tables (the AR_GROWTH fill, consumed by the Tinker dn/dlnM and bias of
+the **cluster counts**). Physical k: $\sigma(M)$'s integrand peaks at
 $k \sim 1/R(M) \sim 0.1$–$3\,h$/Mpc — sub-horizon by construction. **Strongest flag
 against a horizon-scale table:** at w = -0.9 the k0 = 5e-4 table overstates D by
 ~0.8% (z=1) to ~0.9% (z=2); with the Tinker sensitivity
 $d\ln n/d\ln\sigma \simeq 2$–4 at cluster masses this is a coherent
 ~2–3% bias in predicted cluster counts — far above the 0.5% bar.
 
-**Growth rate f (RSD).** radial_weights.c:184 f_rsd -> f_growth; cosmo2D.c:9109–9111
-(C_cl_tomo_core, FFTLog RSD row $-\chi\,n\,D\,(H/H_0)\,f$ at 9122) and 9718–9720
-(C_gs_tomo_core); W_RSD in the Limber cores via radial_weights.c:190+. With k0 = 5e-4
-the horizon boost grows from +0.81% (z=1) to +0.93% (z=2), so
+**Growth rate f (RSD).** f_rsd -> f_growth; C_cl_tomo_core (the FFTLog RSD row
+$-\chi\,n\,D\,(H/H_0)\,f$) and C_gs_tomo_core; W_RSD in the Limber cores. With
+k0 = 5e-4 the horizon boost grows from +0.81% (z=1) to +0.93% (z=2), so
 $\Delta f \approx \Delta\ln D/\Delta\ln a \approx -0.3\%$ at w = -0.9. Below 0.5%; noted.
 
-**Bias evolution.** bias.c:41–42 (B1_PER_BIN_PASS_EVOLV, D-ratio across a bin), 50
-(B1_GROWTH_SCALING, 1/D). Ratios over modest $\Delta z$ or absorbed by the per-bin
+**Bias evolution.** gb1: B1_PER_BIN_PASS_EVOLV (D-ratio across a bin) and
+B1_GROWTH_SCALING (1/D). Ratios over modest $\Delta z$ or absorbed by the per-bin
 nuisance: < 0.1% effect. No flag.
 
-**Non-Limber FKEM separable term.** cosmo2D.c:8881–8890 (design note), 9174/9825 and
-4173/5434 (per-bin pivot $1/D(a_{\rm piv})^2$), 4260/5500 (comments: the
+**Non-Limber FKEM separable term.** The design note in the header comment of C_cl_tomo_core;
+C_cl_tomo_core/C_gs_tomo_core and C_gs_tomo_limber_work/C_gg_tomo_limber_work
+(per-bin pivot $1/D(a_{\rm piv})^2$); comments in the same two Limber works (the
 scale-dependent part of the growth deliberately lives in the Limber P_delta term). Only
 $D(z)/D(z_{\rm piv})$ across one bin's support enters — matches the measured fact that
 the choice barely matters here. No flag. But both legs must keep sharing one table or
 the FFTLog/Limber cancellation at high l degrades.
 
-**Warmups (no physics).** cosmo2D.c:3041, 7279, 9053; cosmo2D_cluster.c:409/419 (enum
-and note); halo_cluster.c:1265.
+**Warmups (no physics).** dC_ss_dlnk_tomo_limber_work, dC_ks_dlnk_tomo_limber_work,
+C_cl_tomo_core; the cluster node columns (CN_GROWFAC) and the note of
+fill_cosmo_nodes_panel; the warm-up read in C_cs_tomo_limber_work.
 
 ## 3. Options for the D the table should carry
 
@@ -165,8 +168,8 @@ it actively breaks the table's second job: with $\tilde D(z) = D(k_{\rm NL}(z), 
 $$\frac{d\ln\tilde D}{d\ln a} = f(k_{\rm NL}) + \frac{\partial\ln D}{\partial\ln k}\,
 \frac{d\ln k_{\rm NL}}{d\ln a},$$
 
-so f_growth (cosmo3D.c:705) inherits a spurious term — an artifact fed straight into
-RSD (radial_weights.c:184) and the FFTLog RSD row (cosmo2D.c:9111). Plus a new
+so f_growth inherits a spurious term — an artifact fed straight into
+RSD (f_rsd) and the FFTLog RSD row (C_cl_tomo_core). Plus a new
 root-find per z. Recorded here once so it is not re-proposed.
 
 (d) **Scale-independent ODE growth, smooth DE (CCL-style; rejected).** Removes the
@@ -204,9 +207,9 @@ Any future change of this convention follows the frozen-chi2 protocol
   branches) per the consistency-over-speed rule; re-run the CCL comparison
   with CCL on its own default growth.
 
-**Verified vs inferred.** Verified by reading code: every file:line above (IA 1/D and
-1/D^2 factors; pt_cfastpt.c building all tables from p_lin(k, 1.0) with no growfac; the
-$D^4$ sites; the $\nu$ sites; f as the table slope; the
+**Verified vs inferred.** Verified by reading code: every code site above (IA 1/D and
+1/D^2 factors; the FAST-PT builders building all tables from p_lin(k, 1.0) with no
+growfac; the $D^4$ sites; the $\nu$ sites; f as the table slope; the
 FKEM pivot ratios; the Python table construction and its z_2D[-1] normalization).
 Inferred, not re-run: all percentages come from the CAMB measurements in Section 5; the
 Tinker sensitivity $d\ln n/d\ln\sigma \sim 2$–4 is literature. Equations follow CKB
@@ -250,7 +253,7 @@ dark-energy step.
 | 0.60, 2 | CAMB | +0.04 | +0.05 | +0.09 | +0.25 | +0.44 | +0.87 | +1.45 | +2.40 |
 | 0.60, 2 | EH99 D_cbnu | +0.00 | +0.00 | +0.05 | +0.22 | +0.42 | +0.87 | +1.46 | +2.33 |
 
-EH99 eqs. 4, 5, 11-14 (`eh99_growth.py` in this folder) reproduce CAMB's
+EH99 eqs. 4, 5, 11-14 (`references/eh99_growth.py`) reproduce CAMB's
 neutrino scale dependence to <= 0.07% in D. CAMB's extra +0.02% (z=1) / +0.04%
 (z=2) at k = 1e-3 is k-independent and present at mnu = 0 (horizon-scale,
 not neutrinos); EH99's D_1 has no such term.

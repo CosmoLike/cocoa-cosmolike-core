@@ -52,7 +52,7 @@ The suite is a thin project layer over four shared core modules:
   which keeps only the project's vector roster, mask-variant table
   and any extra step.
 - **Figure machinery** `cosmolike_core/shared_test_units/figures.py` and
-  the n(z) cache checks `cosmolike_core/shared_test_units/redshift_cache.py`,
+  the n(z) cache checks `cosmolike_core/shared_test_units/redshift_checks.py`,
   bound the same way.
 - **Project shim** `tests/cocoa_test_utils.py`: builds one
   `shared_test_units.CocoaTestHarness` from project data (worker_file,
@@ -107,8 +107,8 @@ The suite is a thin project layer over four shared core modules:
    gated behind `COCOA_HALO_SLOW=1` (the fleet's opt-in tier; see the
    core README's "Halo-model checks (opt-in)").
 5. **Freeze.** With the human's survey data in place, run steps 2-4
-   of the refreeze procedure (Cocoa maintenance skill,
-   `references/project_tests.md`, Section 1; `--baryons` only if the
+   of the refreeze procedure (Cocoa maintenance skill, its
+   `project_tests.md` reference, Section 1; `--baryons` only if the
    baryon tests were kept). The printed chi2 values become references
    **only after the human reviews them**; the frozen tolerance stays
    0.2.
