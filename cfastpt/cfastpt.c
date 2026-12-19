@@ -19,6 +19,7 @@
 #include <omp.h>
 #endif
 
+// x uses any consistent wavenumber unit; pt_cfastpt.c passes H0/c.
 // The FFTW calls take int lengths. Check each addition before forming
 // the padded length and leave space for the length 2*N+1 convolution.
 // The next smooth FFT length is checked separately after rounding.
@@ -93,12 +94,9 @@ static long real_stride(long length) {
 }
 
 
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
+
 // -----------------------------------------------------------------------------
 // INTRINSIC ALIGNMENTS (TATT): J_abJ1J2Jk
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 
 // next_fft_size (basics.c) rounds the convolution lengths here up to
@@ -108,35 +106,33 @@ static long real_stride(long length) {
 
 // ---------------------------------------------------------------------------
 // J_abJ1J2Jk: Core FAST-PT computation engine
+// Fy scales as P(k)^2 k^3 in the units of x and fx.
 // ---------------------------------------------------------------------------
 // Name breakdown
 //   J        The function computes J-type integrals involving angular
 //              momentum coupling via Wigner 3-j and 6-j symbols
 //   a, b     The two biasing exponents alpha and beta, which control the 
-//              power-law debiasing: fb1 = f / x^(-2-alpha), fb2 = f / x^(-2-beta)
+//              power-law debiasing: fb1 = f / x^(-2-alpha) and
+//              fb2 = f / x^(-2-beta)
 //   J1,J2,Jk The angular momentum quantum numbers in the recoupling scheme:
 //              J1 couples (l, l2), J2 couples (l1, l), Jk couples (l1, l2).
 //              These index the Gamma-ratio kernels g_m(J) that encode the
 //              spherical Bessel function content
 //
-// Convolution integrals using the FFT-based algorithm. Each term is specified by
-// (alpha, beta, J1, J2, Jk). Result for term i is stored in Fy[i][0..N_original-1].
+// Each FFT-based term is (alpha, beta, J1, J2, Jk). Its result is
+// stored in Fy[i][0..N_original-1].
 //
-// This function is called once per cosmology evaluation, always with the 
-// same k grid and config but different fx (power spectrum). 
-// The implementation exploits this by caching everything that doesn't depend on fx.
+// Production reuses the grid and configuration across cosmologies
+// while fx changes. A changed grid or configuration rebuilds caches.
 //
 // ALGORITHM PER TERM
 //   1. Multiply precomputed windowed FFT(fb) by g_m(J) -> a, b
 //   2. FFT(a) -> a1,  FFT(b) -> b1           (2 FFTs)
 //   3. Pointwise multiply: a1 *= b1
-//   4. IFFT(a1) -> cv                         (1 FFT)
-//   5. cv * conj(g_m(Jk)) / Ntotal -> out_vary
+//   4. IFFT(a1), then divide cv by Ntotal    (1 FFT)
+//   5. cv * conj(g_m(Jk)) -> out_vary
 //   6. IFFT(out_vary) -> out_ifft             (1 FFT)
 //   7. Extract and normalize: Fy = out_ifft * pi^(3/2)/8 / x
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
 // ---------------------------------------------------------------------------
 
 void J_abJ1J2Jk(
@@ -342,8 +338,8 @@ void J_abJ1J2Jk(
     //   input is real-valued (negative freq. follow from conjugate symmetry).
     //
     // tau_l[l] = 2*pi*l / (dlnx * N) for l = 0, 1, ..., N
-    //   The Fourier freq. of the convolution output. They are used as the imaginary
-    //   argument to g_m_vals when computing the Gamma-ratio kernel for Jk (the 
+    //   The convolution frequencies are the imaginary arguments to
+    //   g_m_vals when computing the Gamma-ratio kernel for Jk (the
     //   third angular momentum in the recoupling scheme). The output has N+1
     //   kept modes: the linear convolution of two length-(N+1) sequences has
     //   2*N + 1 entries, of which the h = 0..N half is used downstream.
@@ -363,8 +359,8 @@ void J_abJ1J2Jk(
     // c_window weights: smooth tapering applied to the high-frequency end
     // of the FFT output before convolution.
     //
-    // Without tapering, the sharp truncation at the Nyquist frequency causes ringing 
-    // artifacts in the convolution result. The c_window smoothly rolls off the
+    // Without tapering, the sharp truncation at Nyquist causes ringing
+    // in the convolution result. The c_window smoothly rolls off the
     // FFT coefficients near the Nyquist freq. to suppress this.
     //
     // The window function is: W(i) = i/Ncut - sin(2*pi*i/Ncut) / (2*pi)
@@ -706,6 +702,8 @@ void J_abJ1J2Jk(
 
   // An identical ordered row uses the same input FFTs and Gamma kernels.
   // Keep its first row as the FFT owner for this call's term arrays.
+  // The two legs retain their order; no floating-point products are
+  // reordered by interchanging alpha/J1 with beta/J2.
   int *first_term = checked_malloc(sizeof(int) * (size_t)Nterms);
   for (int i = 0; i < Nterms; i++) {
     first_term[i] = i;
@@ -890,20 +888,18 @@ void J_abJ1J2Jk(
 }
 
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 // HIGHER ORDER BIAS: J_abl
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // J_abl: Core FAST-PT computation engine for scalar bias integrals
+// Fy scales as P(k)^2 k^3 in the units of x and fx.
 // ---------------------------------------------------------------------------
 // Name breakdown
 //   J        The function computes J-type integrals
 //   a, b     The two biasing exponents alpha and beta, which control the
-//              power-law debiasing: nu1 = 1.5 + nu + alpha, nu2 = 1.5 + nu + beta
+//              power-law debiasing: nu1 = 1.5 + nu + alpha and
+//              nu2 = 1.5 + nu + beta
 //   l        The angular momentum quantum number ell, which enters the
 //              Gamma-ratio kernel as g_m(ell+0.5, nu1_or_nu2, eta_m)
 //
@@ -926,10 +922,9 @@ void J_abJ1J2Jk(
 //      alpha == beta: a self-convolution)
 //   3-4. Convolution via FFT: forward-FFT both pads, pointwise
 //      multiply with the 1/Ntotal normalization, backward FFT (3 FFTs)
-//   5. Extract the h = 0..N part and multiply by conj(f_z)
+//   5. Extract h = 0..N, multiply by conj(f_z), then by 2^(i*tau)
 //   6. Final backward c2r FFT                                 (1 FFT)
 //   7. Extract and normalize Fy
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
  
 // ---------------------------------------------------------------------------
@@ -1028,9 +1023,10 @@ void J_abl(
   static double *s_abl_eta_m = NULL;   // eta_m[i] = 2*pi*i/(dlnx*N), i=0..halfN
   static double *s_abl_tau_l = NULL;   // tau_l[i] = 2*pi*i/(dlnx*N), i=0..N
 
-  // The phase depends on the frequency grid. f_z depends on p as well.
-  // Keep a bounded set of p values; uncommon extra values use the
-  // existing per-worker factor workspace.
+  // The phase depends on the frequency grid; f_z depends on p as well.
+  // Keep at most 32 f_z rows. Further p values use the per-worker
+  // factor workspace. The two factors stay separate so Step 5 keeps
+  // the original conv_out * conj(f_z) * phase multiplication order.
   enum { ABL_FACTOR_MAX = 32 };
   static double complex *s_abl_phase = NULL;
   static int s_abl_fz_count = 0;
@@ -1534,8 +1530,8 @@ void J_abl(
   double *ifft_block = checked_fftw_malloc(sizeof(double) * Nterms *
                                            ifft_stride);
  
-  // Pre-zero the conv_block tails: indices N+1..Ntotal-1 for conv_a/conv_b in each term
-  // Parallel loop only writes indices 0..N, so the zero-padded tails must be set beforehand.
+  // Pre-zero conv_a/conv_b tails at N+1..Ntotal-1 for each term.
+  // The parallel loop writes only indices 0..N.
   for (int i_term = 0; i_term < Nterms; i_term++) {
     fftw_complex *base = conv_block + i_term * conv_stride;
     // conv_a tail
@@ -1573,9 +1569,9 @@ void J_abl(
     //
     // pad1[m] = out[m] / N * g_m(ell+0.5, 1.5 + nu + alpha, eta_m[m])
     //
-    // The windowed FFT 'out' contains only non-negative frequencies (indices 0..halfN)
-    // as output by the r2c transform. We write these into indices halfN..N of pad1,
-    // then fill indices 0..halfN-1 using conjugate symmetry: pad1[i] = conj(pad1[N-i]).
+    // The r2c output holds non-negative frequencies at 0..halfN.
+    // Fill pad1[halfN..N] from them, then use conjugate symmetry
+    // for pad1[0..halfN-1]: pad1[i] = conj(pad1[N-i]).
     // This reconstructs the full complex spectrum for the c2c convolution.
     // -------------------------------------------------------------------------
     const double ell_val = ell[i_term] + 0.5;
@@ -1593,8 +1589,8 @@ void J_abl(
     //  Step 2: Build pad2, or reuse pad1 if alpha == beta
     //
     // When alpha[i] == beta[i] (self-convolution), pad2 is identical to pad1 so
-    // we skip the computation and point pad2_ptr at pad1_buf. This saves one g_m_vals
-    // lookup and one array fill for 10 of the 13 bias terms (all the alpha=0, beta=0 terms).
+    // we reuse pad1_buf as pad2_ptr. This avoids a second array fill
+    // for the alpha=beta bias terms.
     // -------------------------------------------------------------------------
     fftw_complex *pad2_ptr;
     if (alpha[i_term] != beta[i_term]) {
@@ -1615,11 +1611,12 @@ void J_abl(
     // -------------------------------------------------------------------------
     // Steps 3-4: Convolution via FFT
     //
-    // Computes the linear convolution of pad1 and pad2: conv[h] = sum_m pad1[m] * pad2[h-m]
-    // which in Fourier space becomes a pointwise product: FFT(conv) = FFT(pad1) * FFT(pad2)
+    // Computes conv[h] = sum_m pad1[m] * pad2[h-m] through the
+    // pointwise product FFT(pad1) * FFT(pad2).
     //
-    // Zero-pad both inputs from length N+1 to Ntotal to avoid wrap-around aliasing
-    // The normalization by 1/Ntotal accounts for FFTW's unnormalized backward transform.
+    // Zero-pad both inputs from N+1 to Ntotal to avoid wrap-around.
+    // Divide by Ntotal because FFTW leaves the backward transform
+    // unnormalized.
     // -------------------------------------------------------------------------
 
     for (long i = 0; i <= N; i++) {
@@ -1645,11 +1642,11 @@ void J_abl(
     // After convolution, conv_out holds C_h for h = 0..2*N. We need only 
     // h = 0..N, stored at conv_out[N..2N] due to FFT index ordering
     //
-    // conv_out[N] forced real: it's the Hermitian midpoint; any imag is numerical noise.
+    // Force conv_out[N] real at the Hermitian midpoint.
     // 
-    // Unlike J_abJ1J2Jk which multiplies by conj(g_m(Jk)), J_abl uses f_z(p+1, tau_l)
-    // combined with 2^(i*tau_l). The exponent p = -5 - 2*nu - alpha - beta
-    // encodes the total power-law index of the integrand.
+    // J_abl multiplies by conj(f_z(p+1, tau_l)) and 2^(i*tau_l).
+    // Here p = -5 - 2*nu - alpha - beta is the integrand's
+    // total power-law index.
     // -------------------------------------------------------------------------
     conv_out[N] = creal(conv_out[N]);
  
@@ -1710,7 +1707,7 @@ void J_abl(
  
   // ---------------------------------------------------------------------------
   // CLEANUP (only per-call allocations)
-  // ----------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
   fftw_free(out);
   free(factors);
   fftw_free(pad_block);

@@ -55,7 +55,8 @@ static inline double wigner_3j_jjj_000(int j1, int j2, int j3) {
   // Log-space computation to avoid factorial overflow:
   // log(result) = log(Delta) + log((J/2)!) - log((J/2-j1)!)
   //               - log((J/2-j2)!) - log((J/2-j3)!)
-  // where log(Delta) = 0.5 * [lgamma(ab_c+1) + lgamma(ac_b+1) + lgamma(bc_a+1) - lgamma(J+2)]
+  // where log(Delta) = 0.5 * [lgamma(ab_c+1) + lgamma(ac_b+1)
+  //                           + lgamma(bc_a+1) - lgamma(J+2)]
   // using lgamma(n+1) = log(n!)
   double log_delta = 0.5 * (lgamma(ab_c + 1) +
                             lgamma(ac_b + 1) +
@@ -115,7 +116,7 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
   // Remap to Racah variables: W(a, b, c, d; e, f) = W(j1, j2, j5, j4; j3, j6)
   int a = j1, b = j2, c = j5, d = j4, e = j3, f = j6;
 
-  // Triangle inequality checks for the four triads (a,b,e), (c,d,e), (a,c,f), (b,d,f)
+  // Triangle inequalities for (a,b,e), (c,d,e), (a,c,f), (b,d,f)
   if (a+b-e < 0 || a+e-b < 0 || b+e-a < 0) {
     return 0.0;
   }
@@ -177,7 +178,7 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 }
 
 // ---------------------------------------------------------------------------
-// J_table: Expand input terms {alpha, beta, l1, l2, l} into output terms
+// J_table_checked: Expand {alpha, beta, l1, l2, l} into output terms
 // {alpha, beta, J1, J2, Jk} by computing the coeff_B coupling coefficients.
 //
 // For each input term i with angular momenta (l1, l2, l) and coefficient
@@ -278,7 +279,7 @@ int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
         if (abs(J1-J2) > Jk_min) {
           Jk_min = abs(J1-J2);
         }
-        // Fix parity if the tightened lower bound broke condition (3): (l1+l2+Jk) must be even.
+        // Restore even l1 + l2 + Jk after tightening the bound.
         if (0 != (Jk_min + l1 + l2) % 2) {
           Jk_min++;
         }

@@ -153,12 +153,14 @@ static inline double complex gamma_ratio_reflected(double complex a,
 // g_m_vals: Compute the g_m kernel values for the FAST-PT algorithm.
 //
 // Evaluates the ratio of Gamma functions:
-//   g_m(mu, q, q_imag) = Gamma((mu+1+q+I*q_imag)/2) / Gamma((mu+1-q-I*q_imag)/2)
+//   g_m(mu, q, q_imag)
+//     = Gamma((mu+1+q+I*q_imag)/2)
+//       / Gamma((mu+1-q-I*q_imag)/2)
 // for each frequency mode i, where q_imag = q_imag[i].
 //
 // This kernel appears in the Mellin-space representation of the FAST-PT
-// convolution integrals. The mu parameter controls the spherical Bessel function 
-// order (mu = J + 0.5 for the J_abJ1J2Jk terms), and q_real is the
+// convolution integrals. The mu parameter controls the spherical Bessel
+// order (mu = J + 0.5 for the J_abJ1J2Jk terms); q_real is the
 // biasing exponent.
 //
 // The direct ratio uses one fused Lanczos pass. Reflected arguments use
@@ -339,7 +341,7 @@ void fftconvolve_real(const double *in1, const double *in2,
     log_fatal("fftconvolve_real: invalid pointers or FFT size");
     exit(1);
   }
-  //---------------------------------------------------------------------------
+  // -------------------------------------------------------------------------
   // STATIC CACHE: buffers and plans persist across calls.
   // Rebuilt only if N1 or N2 change (only when the FAST-PT grid size
   // changes, e.g. under an internal accuracy boost).
@@ -357,7 +359,6 @@ void fftconvolve_real(const double *in1, const double *in2,
   // Rebuild if sizes changed
   if (s_N1 != N1 || s_N2 != N2) {
     
-    // Free old buffers and plans if they exist
     if (s_a) {
       fftw_destroy_plan(s_pa);
       fftw_destroy_plan(s_pb);
@@ -369,7 +370,6 @@ void fftconvolve_real(const double *in1, const double *in2,
       fftw_free(s_b1);
     }
 
-    // Cache sizes and normalization constant
     s_N1 = N1;
     s_N2 = N2;
     s_Ntotal = N1 + N2 - 1;
@@ -407,7 +407,7 @@ void fftconvolve_real(const double *in1, const double *in2,
     memset(s_b + N2, 0, sizeof(double) * (s_Ntotal - N2));
   }
 
-  // Copy input data into the cached buffers (zero-padded tails untouched)
+  // The untouched tails stay zero after each input is copied.
   memcpy(s_a, in1, sizeof(double) * N1);
   memcpy(s_b, in2, sizeof(double) * N2);
 

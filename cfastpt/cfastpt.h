@@ -36,7 +36,8 @@ typedef struct fastpt_config
 // J_abl and J_abJ1J2Jk: the FAST-PT convolution integrals. Both read
 // P(k) fx on the log-spaced grid x (dlnx = ln(x[1]/x[0]) sets every
 // frequency) and write term i to Fy[i][0..N-1] on the same grid; Fy
-// holds Nterms caller-allocated rows of N doubles.
+// holds Nterms disjoint rows of N doubles supplied by the caller.
+// The parallel loop can write separate rows at the same time.
 //
 // Static cache: FFTW plans, frequency grids and window weights live in
 // static variables that persist across calls. They are rebuilt when
