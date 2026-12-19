@@ -1036,7 +1036,7 @@ power to calculate the strength of the survey-averaged background at
 each distance:
 
 ```math
-s_b(\chi)=\frac{1}{\Omega_s^2 f_K^2(\chi)}
+\sigma_b^2(\chi)=\frac{1}{\Omega_s^2 f_K^2(\chi)}
 \sum_L (2L+1)C_L^W
 P_{\rm lin}\!\left(\frac{L+1/2}{f_K(\chi)},a(\chi)\right).
 ```
@@ -1048,13 +1048,13 @@ between different radial shells by
 
 ```math
 \langle\delta_b(\chi)\delta_b(\chi')\rangle
-=\delta_{\rm D}(\chi-\chi')\,s_b(\chi).
+=\delta_{\rm D}(\chi-\chi')\,\sigma_b^2(\chi).
 ```
 
-The returned quantity is named `sigma2` in the interface; here it is
-written as $`s_b`$ to emphasize that it has units of length. It is not the
-dimensionless variance of a finite-width shell: the Dirac delta carries
-inverse-length units.
+The interface returns $`\sigma_b^2`$ as `sigma2`. Despite the name, it has
+units of length: it multiplies a radial Dirac delta, which carries
+inverse-length units. It is not the dimensionless variance of a
+finite-width shell.
 
 For two measured quantities $`i`$ and $`j`$, each one spectrum at one
 multipole, with responses $`\Phi_i`$ and $`\Phi_j`$, this approximation
@@ -1062,7 +1062,7 @@ gives
 
 ```math
 \mathcal C^{\rm SSC}_{ij}
-=\int d\chi\,s_b(\chi)\Phi_i(\chi)\Phi_j(\chi).
+=\int d\chi\,\sigma_b^2(\chi)\Phi_i(\chi)\Phi_j(\chi).
 ```
 
 Each shell thus contributes a weighted outer product of the same
@@ -1074,7 +1074,7 @@ $`v_i`$. Its SSC variance is
 
 ```math
 v^{\mathsf T}\mathcal C^{\rm SSC}v
-=\int d\chi\,s_b(\chi)
+=\int d\chi\,\sigma_b^2(\chi)
 \left[\sum_i v_i\Phi_i(\chi)\right]^2\ge0.
 ```
 
@@ -1106,8 +1106,7 @@ and completeness. A shell has comoving volume
 $`dV=\Omega_s f_K^2d\chi`$, giving
 
 ```math
-S_i(\chi)=\frac{d\bar N_i}{d\chi}
-            =\Omega_s f_K^2n_i(\chi).
+\frac{d\bar N_i}{d\chi}=\Omega_s f_K^2n_i(\chi).
 ```
 
 Let $`B_i=\partial n_i/\partial\delta_b`$ describe the selected
@@ -1118,13 +1117,13 @@ explicitly: a bias fitted to cluster lensing need not describe how
 environmental selection changes the counts.
 
 For exclusive observed bins and Poisson sampling at fixed background,
-the long-mode Limber model, with the shell weight $`s_b`$ defined above,
+the long-mode Limber model, with the shell weight $`\sigma_b^2`$ defined above,
 gives
 
 ```math
 \mathrm{Cov}(N_i,N_j)
  =\delta_{ij}\bar N_i+
-   \int d\chi\,s_b(\chi)\Phi_i^N(\chi)\Phi_j^N(\chi).
+   \int d\chi\,\sigma_b^2(\chi)\Phi_i^N(\chi)\Phi_j^N(\chi).
 ```
 
 Disjoint observed labels can have overlapping true-mass and true-redshift
@@ -1204,10 +1203,9 @@ covariance, and does not replace those terms by zeros in a joint result.
 
 The matter surrounding a selected cluster depends on its halo mass.
 Let $`dn=(dn/d\ln M)d\ln M`$ be the comoving halo abundance in a mass
-interval, $`S_i(M,a)`$ the probability of entering observed category
-$`i`$ (a selection probability, not the count density $`S_i(\chi)`$ of
-[the counts section](#counts)), and $`p(k|M)=(M/\bar\rho)u(k|M)`$ its mass-weighted Fourier
-profile. The profile has units of volume. The selected moments are
+interval, $`S_i(M,a)`$ the dimensionless probability that a halo of mass
+$`M`$ at scale factor $`a`$ enters observed category $`i`$, and
+$`p(k|M)=(M/\bar\rho)u(k|M)`$ its mass-weighted Fourier profile. The profile has units of volume. The selected moments are
 
 ```math
 J_{\beta\mu}^{i}(k_1,\ldots,k_\mu)

@@ -1069,7 +1069,7 @@ static inline double ia_gamma_hat_m(
 //   refill: cosmology.random, Ntable.random, nuisance.random_ia_halo,
 //     redshift.random_shear, nuisance.random_photoz_shear
 // ---------------------------------------------------------------------------
-static const int IA_HALO_SCRATCH = 4096; // halo constants held at once
+static const int IA_HALO_SCRATCH = 4096; // halos held at once (header, item 3)
 
 static void ia_tables(void)
 {

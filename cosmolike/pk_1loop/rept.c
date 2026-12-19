@@ -441,6 +441,35 @@ static double complex tophat_mellin(double omega)
               I * (arg_num.val - arg_den.val));
 }
 
+// sigma8_rept: the rms, in spheres of radius R = 8 Mpc/h, of the field
+// whose power spectrum is power: sigma(R) = sqrt(sigma^2(R)), with
+// sigma^2(R) the top-hat variance written in the block below. The cold
+// matter power gives sigma_8; the velocity-divergence power
+// P_theta = f^2 P_cb gives f sigma_8 (rept_interface.cpp calls it for
+// both). The method follows cosmoprimo (see the file header).
+//
+// One FFTLog pass gives sigma^2 at every radius of the dual grid:
+//   - a forward FFT expands k^(3/2) P(k)/(2 pi^2) in powers k^(i omega)
+//     of the log grid;
+//   - each power integrates against the squared top-hat window in closed
+//     form, the Mellin coefficient M(3/2 + i omega) of tophat_mellin;
+//   - an inverse FFT sums the modes, and a cubic spline reads the result
+//     at 8 Mpc/h.
+//
+// Parameters:
+//   n     = number of k samples, 4 <= n <= INT_MAX/4 (fatal otherwise)
+//   power = [n] power in (Mpc/h)^3 on the fixed grid
+//           k_i = k_min (k_max/k_min)^(i/(n-1)), i = 0..n-1, with
+//           k_min = 1e-7 h/Mpc and k_max = 100 h/Mpc. The grid is not an
+//           argument: the caller samples on exactly this grid (knorm in
+//           rept_interface.cpp).
+//
+// Returns:
+//   sigma(8 Mpc/h), dimensionless
+//
+// The weights, the Mellin kernel and the FFTW plans stay in the
+// file-scope struct norm and are rebuilt only when n changes; a call
+// inside an OpenMP parallel region is fatal.
 double sigma8_rept(int n, const double* power)
 {
 #ifdef _OPENMP

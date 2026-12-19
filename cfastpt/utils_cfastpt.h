@@ -4,9 +4,21 @@
 extern "C" {
 #endif
 
+// J_table: expands each input row {alpha, beta, l1, l2, l} of terms
+// into the rows {alpha, beta, J1, J2, Jk} whose coupling coefficient
+// coeff_B (a product of Wigner 3-j and 6-j symbols) is nonzero, and
+// sets coeff_out[row] = coeff_A[i] * coeff_B. Ncols is 5: columns 0-4
+// are read and written. Returns the number of rows written; when no
+// row survives it prints a message and exits.
+//
+// Capacity: this legacy entry point has no capacity argument. New
+// callers use J_table_checked, which stops before writing past capacity.
+// get_FPT_IA allocates the triangle-inequality bound from Nmax_from_terms.
 int J_table(int Ncols, int Nterms, const int (*terms)[Ncols],
             const double *coeff_A,
                 int (*out)[Ncols], double *coeff_out);
+// Same expansion with an explicit output-row capacity. Aborts if the
+// bound is exceeded, before writing out or coeff_out.
 int J_table_checked(int Ncols, int Nterms, const int (*terms)[Ncols],
                     const double *coeff_A, int capacity,
                     int (*out)[Ncols], double *coeff_out);

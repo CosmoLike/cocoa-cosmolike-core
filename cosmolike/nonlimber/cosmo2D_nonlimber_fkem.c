@@ -764,7 +764,9 @@ void C_gg_tomo_ells(
 
 // ---------------------------------------------------------------------------
 // Non-Limber galaxy-galaxy lensing angular power spectrum C_l^gs at every
-// integer multipole l < limits.LMAX_NOLIMBER, for every lens-source pair.
+// integer multipole l < limits.LMAX_NOLIMBER, for every lens-source pair:
+// C_gs_tomo, defined after its worker C_gs_tomo_core (whose header follows
+// this one).
 //
 // The Limber approximation replaces the product of two spherical Bessel
 // functions in the exact projection by a delta function at k*chi = l + 1/2.
@@ -1307,6 +1309,39 @@ static double** C_gs_tomo_core(
   return CLnl;
 }
 
+// ---------------------------------------------------------------------------
+// The real-space driver of the non-Limber C_l^gs: w_gammat_tomo
+// (cosmo2D.c) calls it with limber = 0. The physics, the steps and the
+// cache rules are in the header above C_gs_tomo_core; this function
+// hands the core its multipoles and runs step 6.
+//
+// The multipoles: every integer l < limits.LMAX_NOLIMBER, in runs of
+// 16, [0, 16), [16, 32), ..., the last run cut at LMAX_NOLIMBER. At the
+// last multipole of each run the core freezes a pair whose
+// |C_l / C_l^limber(P_delta) - 1| < tol, and returns in LMAX the end of
+// that run (LMAX_NOLIMBER for a pair that never freezes).
+//
+// Step 6, from the freeze point up to LMAX_NOLIMBER - 1: a frozen pair
+// takes the values the Limber path of w_gammat_tomo writes,
+//   - below limits.LMIN_tab, the Limber C_l(P_delta) of the core (CLnl);
+//   - from limits.LMIN_tab on, the interpolation table
+//     (C_gs_tomo_limber_fill).
+// The table is built here, single-threaded, before the threaded loop
+// over the pairs reads it.
+//
+// Aborts when the k window (gg_kwin) is on: it serves the Fourier scale
+// cuts only.
+//
+// Cache invalidation: lnell (ln l, the multipole axis of
+// C_gs_tomo_limber_fill) is static and rebuilt when LMAX_NOLIMBER
+// changes.
+//
+// Parameters:
+//   Cl  - output [ggl_Npowerspectra][>= LMAX_NOLIMBER], indexed Cl[nz][l]
+//   tol - early-exit tolerance; tol <= 0 disables the exit
+//
+// Returns:
+//   nothing; the result is written into Cl
 // ---------------------------------------------------------------------------
 void C_gs_tomo(
     double* const* const Cl,

@@ -178,10 +178,10 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 // LOOP OPTIMIZATIONS:
 //   - J1, J2, Jk loops step by 2 (not 1), exploiting the parity selection
 //     rules from coeff_B. The four parity conditions are:
-//       (1) (J1+l2+l) even → J1 loop starts at |l-l2|, steps by 2
-//       (2) (l1+J2+l) even → J2 loop starts at |l1-l|, steps by 2
-//       (3) (l1+l2+Jk) even → Jk loop starts at |l1-l2|, steps by 2
-//       (4) (J1+J2+Jk) even → automatically satisfied when (1)-(3) hold
+//       (1) (J1+l2+l) even -> J1 loop starts at |l-l2|, steps by 2
+//       (2) (l1+J2+l) even -> J2 loop starts at |l1-l|, steps by 2
+//       (3) (l1+l2+Jk) even -> Jk loop starts at |l1-l2|, steps by 2
+//       (4) (J1+J2+Jk) even -> automatically satisfied when (1)-(3) hold
 //     This cuts the iteration count by ~8x vs stepping by 1.
 //
 //   - Jk bounds are tightened using the triangle inequality from
@@ -196,15 +196,16 @@ static inline double wigner_6j(int j1, int j2, int j3, int j4, int j5, int j6) {
 // INPUT LAYOUT: terms[i] = {alpha, beta, l1, l2, l} (Ncols columns)
 // OUTPUT LAYOUT: out[row] = {alpha, beta, J1, J2, Jk} (same Ncols columns)
 //   Columns 0-1 (alpha, beta) are copied through unchanged.
-//   Columns 2-4 are overwritten: l1 → J1, l2 → J2, l → Jk.
+//   Columns 2-4 are overwritten: l1 -> J1, l2 -> J2, l -> Jk.
 //
 // Parameters:
 //   Ncols:     number of columns per row (always NCOLS = 5)
 //   Nterms:    number of input terms (rows in the terms array)
 //   terms:     input array of shape [Nterms][Ncols]
 //   coeff_A:   input coefficients, length Nterms
-//   out:       output array of shape [Nmax][Ncols] (caller-allocated)
-//   coeff_out: output coefficients, length Nmax (caller-allocated)
+//   out:       output array of shape [capacity][Ncols] (caller-allocated)
+//   coeff_out: output coefficients, length capacity (caller-allocated)
+//   capacity:  upper bound on written rows; checked before each write
 // Returns:
 //   Number of output rows written (always > 0, exits on error if 0)
 // ---------------------------------------------------------------------------

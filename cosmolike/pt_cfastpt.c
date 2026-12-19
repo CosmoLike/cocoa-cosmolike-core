@@ -16,7 +16,46 @@
 
 #include "log.c/src/log.h"
 
-// Exact angular kernel on either side of the analytic r = 1 limit.
+// ---------------------------------------------------------------------------
+// ta_de2_kernel: the closed-form radial kernel of C_{0|0E}, the
+// density-weighted tidal-alignment part of the GI spectrum (the C_{1 delta}
+// term of Blazek et al. 2019, arXiv:1708.09247, section "IA Correlations").
+// FAST-PT returns this spectrum as P_deltaE2 of IA_ta; get_FPT_IA writes
+// it to FPTIA_TA_DE2. It is not one of the paper's tidal-torquing "E2"
+// terms.
+//
+// C_{0|0E} is P_13-like: P_lin(k) times an integral of P_lin(q) over the
+// ratio r = q/k. Appendix A ("Angular kernels") of the paper integrates
+// mu = k_hat . q_hat analytically and, with mu_k = 0 as FAST-PT uses,
+//
+//   C_{0|0E}(k) = 2 k^3 P_lin(k) integral dr r^2 / (2 pi)^2
+//                 P_lin(k r) [Z_2(r) - 10/21].
+//
+// This function returns 224 r^3 [Z_2(r) - 10/21]:
+//   - one factor r is the Jacobian of the ln q convolution in get_FPT_IA;
+//   - the 224 cancels against the caller's 1/(896 pi^2) = 1/(224 (2 pi)^2);
+//   - the -10/21 removes the k -> 0 limit, proportional to
+//     sigma^2 P_lin(k), which the paper absorbs into the renormalized
+//     tidal-alignment amplitude C_1.
+//
+// Why get_FPT_IA uses this form only near r = 1. The logarithm carries the
+// factor 15 (r^2 - 1)^4 / r:
+//   - as r -> 1, (r - 1)^4 log|r - 1| -> 0, so the kernel tends to its
+//     polynomial part, 96. At r = 1 exactly the code would form
+//     0 * (-inf) = NaN, so fpt_ia_kernels stores 96 at the midpoint instead.
+//   - far from r = 1 the logarithm and the polynomial cancel to many
+//     digits. fpt_ia_kernels calls this form in Regions 2 and 3 only (within
+//     Ncut = floor(3/dlnk) grid steps of the midpoint, |ln r| <= 3) and
+//     uses truncated series in 1/r^2 (Region 1, r >> 1) and in r^2
+//     (Region 4, r << 1) outside, as FAST-PT does.
+//
+// Parameters:
+//   r - wavenumber ratio q/k, with q the loop wavenumber (dimensionless);
+//       r > 0 and r != 1, used for |ln r| up to about 3
+//
+// Returns:
+//   224 r^3 [Z_2(r) - 10/21] (dimensionless)
+// ---------------------------------------------------------------------------
 static inline double ta_de2_kernel(const double r)
 {
   const double r2 = r*r;
@@ -29,7 +68,39 @@ static inline double ta_de2_kernel(const double r)
           + log(fabs(r-1.)/(r+1.)) * (15./r - 60.*r + 90*r3 - 60*r5 + 15*r7));
 }
 
-// Exact angular kernel on either side of the analytic r = 1 limit.
+// ---------------------------------------------------------------------------
+// mix_b_kernel: the closed-form radial kernel of B_{0|E2}, the
+// tidal-torquing part of the GI spectrum with one second-order density
+// field inside the quadratic tidal term (the C_2 term of Blazek et al.
+// 2019, arXiv:1708.09247, section "IA Correlations"). "B" labels the
+// correlator, not a B mode: the spectrum is E-mode. FAST-PT returns it as
+// P_Btype2 of IA_mix; get_FPT_IA writes it to FPTIA_MIX_B.
+//
+// Like C_{0|0E} (ta_de2_kernel) it is P_13-like. Appendix A of the paper
+// gives, with mu_k = 0,
+//
+//   B_{0|E2}(k) = 4 k^3 P_lin(k) integral dr r^2 / (2 pi)^2
+//                 P_lin(k r) [Z_1(r) - 29/315].
+//
+// This function returns r^3 [Z_1(r) - 29/315] / 2:
+//   - one factor r is the Jacobian of the ln q convolution in get_FPT_IA;
+//   - the / 2 turns the caller's 1/(2 pi^2) into 1/(2 pi)^2;
+//   - the -29/315 removes the k -> 0 limit, proportional to
+//     sigma^2 P_lin(k), which the paper absorbs into C_1.
+//
+// In Z_1 the logarithm is multiplied by (r^2 - 1)^4 (r^2 + 1); rm1_4 =
+// (r^2 - 1)^4 is built by multiplication, not pow(). So r = 1 and the
+// region split behave as in ta_de2_kernel: the limit at r = 1 is -1/42,
+// which fpt_ia_kernels stores at the midpoint. That helper uses this
+// form in Regions 2 and 3 and series in Regions 1 and 4.
+//
+// Parameters:
+//   r - wavenumber ratio q/k, with q the loop wavenumber (dimensionless);
+//       r > 0 and r != 1, used for |ln r| up to about 3
+//
+// Returns:
+//   r^3 [Z_1(r) - 29/315] / 2 (dimensionless)
+// ---------------------------------------------------------------------------
 static inline double mix_b_kernel(const double r)
 {
   const double r2 = r*r;
@@ -1268,7 +1339,7 @@ void fpt_ia_kernels(
 
         // Region 2: r ~ 1, below midpoint (exact closed-form with log term)
         // The (r^2-1)^4 factor arises from the angular integration of the
-        // IA_mix kernel; rm1_4 = (r^2 - 1)^4 is precomputed to avoid pow().
+        // IA_mix kernel; mix_b_kernel builds it without pow().
         for ( ; i < Nk-1; i++) {
           kernel[i] = mix_b_kernel(k_ratio[i]);
         }

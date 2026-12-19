@@ -37,7 +37,8 @@ static const double LANCZOS_P[] = {
 // approximation with g=7 and 9 coefficients.
 //
 // The Lanczos approximation gives:
-//   Gamma(z) ≈ sqrt(2*pi) * (z + g - 0.5)^(z - 0.5) * exp(-(z + g - 0.5)) * x(z)
+//   Gamma(z) ~ sqrt(2*pi) * (z + g - 0.5)^(z - 0.5)
+//              * exp(-(z + g - 0.5)) * x(z)
 // where x(z) = P[0] + sum_{n=1}^{8} P[n]/(z-1+n).
 //
 // Taking the logarithm:
@@ -298,6 +299,8 @@ void fftconvolve_real(double *in1, double *in2, long N1, long N2, double *out) {
     // in2 has N2 data points + (Ntotal-N2) zeros at the tail.
     s_a = checked_fftw_malloc(sizeof(double) * s_Ntotal);
     s_b = checked_fftw_malloc(sizeof(double) * s_Ntotal);
+    // Separate c2r output keeps the zero-padded tail of s_a intact
+    // for the next convolution at the same grid size.
     s_c = checked_fftw_malloc(sizeof(double) * s_Ntotal);
 
     // Allocate complex buffers for r2c FFT output

@@ -2238,6 +2238,38 @@ static double tensor002(
 
 
 // ---------------------------------------------------------------------------
+// tensor022: one helicity component of the density-shape-shape
+// bispectrum <delta gamma^I gamma^I>, the 022 term above. ia_prepared
+// contracts it into dEE, EdE, EEd and their one-B partners.
+//
+// It is B_022^(m_2, m_3) of Gomes et al. (arXiv:2601.09133), Sec. II B
+// (review of the intrinsic alignment bispectra). At tree order one leg
+// carries the second-order field and the two others are linear:
+//
+// - second-order shape on the second shape leg (vertices[cyclic]);
+// - second-order density on the density leg (tree[cyclic + 1]);
+// - second-order shape on the first shape leg (vertices[cyclic + 2]).
+//
+// Legs. The density sits on leg cyclic, the first shape (helicity2)
+// on leg cyclic + 1 and the second (helicity3) on leg cyclic + 2, all
+// mod 3. vertices[c] is the vertex whose output is leg c + 2.
+//
+// Why sqrt(2/3). A linear shape is proportional to the unnormalized
+// tensor k_i k_j/k^2 - delta_ij/3. The orthonormal helicity-zero basis
+// tensor is N_0 times that tensor, with N_0 = sqrt(3/2) (Vlah, Chisari
+// and Schmidt, arXiv:1910.08085, appendix on the helicity
+// decomposition). A linear shape leg therefore has the component
+// 1/N_0 = sqrt(2/3) times its weight linear (= 2 C_1) at helicity 0,
+// and none at helicity 1 or 2. The paper writes this factor as the
+// normalized Kronecker delta delta_{0,m}/N_0.
+//
+// ia_vertices leaves tree at zero and removes the linear-alignment
+// part from the vertices, so the middle term adds nothing here;
+// ia_prepared adds that part back once, after the contraction, when
+// the request keeps it.
+//
+// Returns the component in (Mpc/h)^6. It is zero when both helicity
+// arguments are nonzero.
 static double tensor022(
   const double vertices[3][3], // second-order vertices [cyclic][helicity]
   const double* tree, // gravity tree part per ordering [3]
@@ -2256,6 +2288,28 @@ static double tensor022(
 
 
 // ---------------------------------------------------------------------------
+// tensor222: one helicity component of the shape-shape-shape
+// bispectrum <gamma^I gamma^I gamma^I>, the 222 term above.
+// ia_prepared contracts it into EEE (cyclic 0) and into EEB, BEE and
+// EBE (cyclic 0, 1, 2 move the B leg).
+//
+// It is B_222^(m_1, m_2, m_3) of Gomes et al. (arXiv:2601.09133),
+// Sec. II B, the form that corrects the index placement of Vlah et al.
+// (arXiv:1910.08085). Each term puts the second-order shape vertex on
+// one leg and linear shapes on the two others. Each linear leg brings
+// linear = 2 C_1 and its helicity-zero weight sqrt(2/3) (see
+// tensor022).
+//
+// Legs. helicity1, helicity2 and helicity3 sit on legs cyclic,
+// cyclic + 1 and cyclic + 2, all mod 3. vertices[c] is the vertex
+// whose output is leg c + 2.
+//
+// No leg carries a density, so there is no tree term. The
+// linear-alignment part of the three vertices is the C_1^3 B_tree
+// that ia_prepared adds back once to EEE when the request keeps it.
+//
+// Returns the component in (Mpc/h)^6. It is zero when two or more
+// helicity arguments are nonzero.
 static double tensor222(
   const double vertices[3][3], // second-order vertices [cyclic][helicity]
   const double linear, // linear-shape weight 2 C_1

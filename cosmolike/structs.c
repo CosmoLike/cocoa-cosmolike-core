@@ -227,18 +227,31 @@ void reset_nuisance_struct(void)
 }
 
 
+// ---------------------------------------------------------------------------
+// Starts a new setup of the table sizes: every Ntable field back to its
+// default (sizes, refinements, accuracy boosts, non-Limber and photo-z
+// options), with the table cache key Ntable.random = 0.
+//
+// Callers: initial_setup (generic_interface.cpp) and its standalone
+// counterpart threepcf_core_initial_setup (3pcf/threepcf.c), at the
+// start of a setup. It writes globals: call it outside OpenMP parallel
+// regions.
+//
+// It also advances the setup counter ntable_reset_epoch (structs.h).
+// Cache consequences, even when the new setup keeps the same defaults:
+//   - the accuracy boost of each interface (and the local refinements
+//     that share its grids) captures the unboosted sizes again at its
+//     next call;
+//   - each n(z) sample setter reloads its table.
+// A boost inside one setup changes only the table cache key,
+// Ntable.random.
+// ---------------------------------------------------------------------------
 void reset_Ntable_struct(void)
-{ // Table-size defaults. Sizes on hot SIMD/OpenMP grids are multiples
+{
+  // Table-size defaults. Sizes on hot SIMD/OpenMP grids are multiples
   // of 8 (cache line, AVX2 width, common 4/8-thread teams); refinement
   // factors and physical counts need not be.
-  //
-  // A new setup: advance ntable_reset_epoch (structs.h). The accuracy
-  // boost of each interface (and the local refinements that share its
-  // grids) then captures the unboosted sizes again at its next call, and
-  // each n(z) sample setter reloads its table, even when this setup uses
-  // the same defaults. A boost inside one setup changes only the table
-  // cache key, Ntable.random.
-  ++ntable_reset_epoch;
+  ++ntable_reset_epoch; // a new setup (header)
   Ntable.LMAX     = 100000;
   Ntable.random   = 0;
   Ntable.NL_Nell_block = 0;

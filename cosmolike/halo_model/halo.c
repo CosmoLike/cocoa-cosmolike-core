@@ -301,6 +301,30 @@ static inline hb1nu_params hb1nu_params_at(
 }
 
 
+// ---------------------------------------------------------------------------
+// The nu-dependent half of hb1nu: b(nu) of the fit pars->model names,
+// from the coefficients hb1nu_params_at unpacked.
+//
+//   HALO_BIAS_TINKER_2010          -> 1001.3162 Eq. 6
+//   HALO_BIAS_SHETH_MO_TORMEN_2001 -> astro-ph/9907024 Eq. 8
+//
+// The hb1nu header above gives both formulas and their coefficients.
+//
+// Why the split: the fit choice and its coefficients do not depend on
+// nu. The loops over many nu (tinker_alpha, bias_norm, hod_tables,
+// hod_bgal_direct) call hb1nu_params_at once, outside the loop, and
+// this function at every node, so the inner loop has no switch on
+// like.halo_model[1]. hb1nu makes the same two calls, so scalar and
+// batched callers get the same b(nu) bitwise.
+//
+// Parameters:
+//   nu   - peak height delta_c/sigma_cb(M,a), nu > 0
+//   pars - coefficients from hb1nu_params_at, which aborts on any fit
+//          other than the two above
+//
+// Returns:
+//   b(nu), dimensionless
+// ---------------------------------------------------------------------------
 static inline double hb1nu_core(
     const double nu,        // peak height delta_c/sigma_cb(M,a)
     const hb1nu_params* pars   // coefficients from hb1nu_params_at

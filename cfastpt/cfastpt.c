@@ -70,7 +70,7 @@ static void *checked_fftw_malloc(size_t bytes) {
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// IA --------------------------------------------------------------------------
+// INTRINSIC ALIGNMENTS (TATT): J_abJ1J2Jk
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
@@ -130,8 +130,8 @@ void J_abJ1J2Jk(
   typedef fftw_complex fftwc;
   // ---------------------------------------------------------------------------
   // STATIC CACHE
-  // These variables persist across calls. Everything is rebuilt only when
-  // N changes (which in practice means only on the very first call).
+  // These variables persist across calls. Rebuild when size, k spacing,
+  // window width, padding split or term count changes.
   // ---------------------------------------------------------------------------
   #define GM_J_MAX 16
  
@@ -152,7 +152,7 @@ void J_abJ1J2Jk(
   // Precomputed to avoid recomputing sin() on every call.
   static double *s_c_win = NULL;
  
-  // Cached padded k grid: x_full is deterministic from k_min/k_max/N,
+  // Cached padded k grid: x_full depends on k_min and the padding split,
   // so we compute it once and reuse. Only f_unbias changes per call.
   static double *s_x_full = NULL;
  
@@ -160,12 +160,12 @@ void J_abJ1J2Jk(
   // g_m_vals(J+0.5, -0.5, eta_m) involves expensive lngamma evaluations
   // over arrays of size halfN+1 or N+1. Since J values are small integers
   // that repeat across terms, we compute each unique J once and cache
-  // forever (until N changes).
+  // until the cache rebuilds for a grid or configuration change.
   static double complex *s_gm_eta[GM_J_MAX]; // g_m for eta frequencies
   static double complex *s_gm_tau[GM_J_MAX]; // g_m for tau frequencies
   static int s_gm_valid[GM_J_MAX];           // 1 if cached, 0 if not
  
-  // Contiguous memory blocks (allocated for exact Nterms on first call):
+  // Contiguous memory blocks (allocated for current Nterms at a rebuild):
   //   s_dbl_block:  out_ifft arrays, 2*N doubles per term (c2r FFT output)
   //   s_fft_block2: out_vary arrays, (N+1) complex per term (c2r FFT input)
   //   s_fft_block3: a/b/a1/b1/cv, 5*Ntotal complex per term
@@ -206,9 +206,9 @@ void J_abJ1J2Jk(
   const double x0 = x[0];
   const double dlnx = log(x[1] / x0); // log-spacing of input k array
  
-  // Defensive check: if the k grid changed (different x0 or spacing) but
-  // N stayed the same, the cached x_full/eta_m/tau_l are stale. Force a
-  // full cache rebuild by resetting s_N, which triggers the one-time setup.
+  // A fixed padded length can hide a new k grid, window width, or
+  // padding split. Rebuild the cached grids, weights and plans for these
+  // changes as well as for a changed length or term count.
   {
     static double s_x0 = 0, s_dlnx = 0, s_width = -1;
     static long s_pad = -1, s_low = -1, s_high = -1;
@@ -227,11 +227,11 @@ void J_abJ1J2Jk(
   }
 
   // ---------------------------------------------------------------------------
-  // ONE-TIME SETUP (first call, or if N changes)
+  // CACHE SETUP (first call, or when a grid/configuration key changes)
   //
   // Allocates memory, creates plans, precomputes grids/weights/x_full.
-  // Everything here is reused on all subsequent calls since only fx
-  // (the power spectrum) changes between cosmology evaluations.
+  // Reused while the grid and configuration keys stay fixed; fx
+  // changes between cosmology evaluations.
   // ---------------------------------------------------------------------------
   if ((s_N != N) || (s_Nterms_alloc != Nterms))
   {
@@ -277,10 +277,10 @@ void J_abJ1J2Jk(
     
     s_Nterms_alloc = Nterms; // make sure the number of terms (in IA) is the same
 
-    // Pad c2c convolution size to the next FFT-friendly number (only small
-    // prime factors). E.g., 10201 = 101^2 → 10240 = 2^11 × 5, giving 3-5x
-    // faster FFTs. Safe because the extra entries are time-domain zeros that
-    // don't affect the linear convolution result.
+    // next_fft_size rounds 2*N + 1 to a length with prime factors only
+    // 2, 3, 5 and 7. The two inputs are zero beyond index N; the longer
+    // circular convolution therefore preserves cv[0..2*N], the full
+    // linear convolution. The size guard below checks FFTW's int limit.
     s_Ntotal = next_fft_size(2*N + 1);
     if (s_Ntotal > INT_MAX ||
         (size_t)Nterms > SIZE_MAX / sizeof(fftwc) / 5 / (size_t)s_Ntotal) {
@@ -288,9 +288,9 @@ void J_abJ1J2Jk(
       exit(1);
     }
     
-    // c2r size is never padded: zero-padding in the frequency domain would
-    // add spurious high-frequency components and change the reconstruction.
-    // 2*N = 10200 = 2^3 × 3 × 5^2 × 17, which FFTW handles reasonably well.
+    // Keep c2r at 2*N: a longer transform would change the ln k spacing
+    // of its output samples. At 2*N the even indices coincide with the
+    // padded k grid read in Step 7, at 2*(i + N_pad + N_extrap_low).
     s_c2r_size = 2*N; 
     // -------------------------------------------------------------------------
  
@@ -359,9 +359,9 @@ void J_abJ1J2Jk(
  
     // -------------------------------------------------------------------------
     // Cached x_full (padded k grid)
-    // The k grid is deterministic from k_min/k_max/N, so x_full never changes.
-    // The per-call work only rebuilds f_unbias (which changes with the
-    // power spectrum fx).
+    // Its values depend on x[0], dlnx and the padding/extrapolation split;
+    // the cache-key checks above rebuild it when those inputs change. The
+    // per-call work updates f_unbias when the power spectrum fx changes.
     // -------------------------------------------------------------------------
     s_x_full = checked_malloc(sizeof(double) * N);
 
@@ -442,7 +442,7 @@ void J_abJ1J2Jk(
   // g_m_vals computes Gamma-ratio arrays involving lngamma evaluations
   // over halfN+1 or N+1 points. J values are small integers (0-8 typically)
   // that repeat across terms. Each unique J is computed once and cached
-  // forever (until N changes).
+  // until a grid or configuration change rebuilds the cache.
   // ---------------------------------------------------------------------------
   for (int i = 0; i < Nterms; i++) {
     int js[] = { J1[i], J2[i], Jk[i] };
@@ -532,8 +532,8 @@ void J_abJ1J2Jk(
   // are identical, so one FFT is computed and reused.
   //
   // Procedure:
-  //   1. Find unique alpha values → compute FFT(fb) + c_window once each
-  //   2. Find unique beta values  → same
+  //   1. Find unique alpha values -> compute FFT(fb) + c_window once each
+  //   2. Find unique beta values  -> same
   //   3. Each term looks up its precomputed result by index
   // ---------------------------------------------------------------------------
   int unique_alpha[Nterms];
@@ -839,7 +839,7 @@ void J_abJ1J2Jk(
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
-// HIGHER ORDER BIAS -----------------------------------------------------------
+// HIGHER ORDER BIAS: J_abl
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 // -----------------------------------------------------------------------------
@@ -1060,11 +1060,11 @@ void J_abl(
   }
  
   // -------------------------------------------------------------------------
-  // ONE-TIME SETUP (first call, or if N changes)
+  // CACHE SETUP (first call, or when a grid/configuration key changes)
   //
   // Allocates memory, creates plans, precomputes grids/weights.
-  // Everything here is reused on all subsequent calls since only fx
-  // (the power spectrum) changes between cosmology evaluations.
+  // Reused while the padded length, k spacing and window stay fixed;
+  // fx changes between cosmology evaluations.
   // -------------------------------------------------------------------------
   if (s_abl_N != N)
   {
@@ -1156,10 +1156,9 @@ void J_abl(
     // (no tapering below cutoff). The sin term makes the transition
     // smooth (continuous first derivative at both ends).
     //
-    // Ncut = halfN * c_window_width: how many modes each taper band
-    // covers. Typical c_window_width = 0.65 makes each band span 65%
-    // of the halfN frequencies (the two loops that apply the window
-    // are described at their site below).
+    // Ncut = halfN * c_window_width counts the modes nearest Nyquist
+    // that are tapered. Width zero disables the taper and leaves no
+    // weight allocation; the two application loops then do no work.
     // -----------------------------------------------------------------------
     s_abl_Ncut = (long)(halfN * config->c_window_width);
     s_abl_c_win = NULL;
