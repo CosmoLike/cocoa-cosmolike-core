@@ -1,12 +1,13 @@
 #include "cosmolike/basics_interface.hpp"
 
+#include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <exception>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -118,7 +119,7 @@ void set_blas_single_threaded()
 // Returns:
 //   the parsed double; underflowed input comes back as subnormal or 0.0
 // ---------------------------------------------------------------------------
-double parse_double_or_throw(const std::string& tok) {
+static double parse_double_or_throw(const std::string& tok) {
   errno = 0;
   char* end = nullptr;
   const double v = std::strtod(tok.c_str(), &end);
@@ -141,14 +142,13 @@ double parse_double_or_throw(const std::string& tok) {
 //   1. Slurp the whole file into one string (single read).
 //   2. Split into lines; drop lines starting with "#".
 //   3. Tokenize the first line to fix the column count, then parse the
-//      remaining lines in parallel (OpenMP) with parse_double_or_throw.
+//      remaining lines in parallel with parse_double_or_throw.
 //
 // Validation / error behavior: critical() + exit(1) when the file cannot be
 // opened, is empty, or a row disagrees with the first-row column count;
 // parse_double_or_throw throws std::runtime_error on unparsable or
-// overflowing tokens (underflow to subnormal/zero is accepted). Only a
-// first-row error reaches the caller as an exception: later rows parse
-// inside the OpenMP loop, where an uncaught throw terminates the process.
+// overflowing tokens (underflow to subnormal/zero is accepted). Parsing
+// errors are captured per row and rethrown after the parallel region.
 //
 // Parameters:
 //   file_name - path of the ASCII table
@@ -172,19 +172,24 @@ arma::Mat<double> read_table(const std::string file_name)
 
   input_file.seekg(0,std::ios::end);
 
-  tmp.resize(static_cast<size_t>(input_file.tellg()));
-
-  input_file.seekg(0,std::ios::beg);
-
-  input_file.read(&tmp[0],tmp.size());
-
-  input_file.close();
-
-  if (tmp.empty())
-  {
+  const std::streampos file_size = input_file.tellg();
+  if (file_size < 0) {
+    critical("{}: file {} size cannot be read", "read_table", file_name);
+    exit(1);
+  }
+  if (file_size == 0) {
     critical("{}: file {} is empty", "read_table", file_name);
     exit(1);
   }
+  tmp.resize(static_cast<size_t>(file_size));
+
+  input_file.seekg(0,std::ios::beg);
+
+  if (!input_file.read(tmp.data(), file_size)) {
+    critical("{}: incomplete read of {}", "read_table", file_name);
+    exit(1);
+  }
+  input_file.close();
 
   // --------------------------------------------------------
   // Second: Split file into lines
@@ -201,7 +206,7 @@ arma::Mat<double> read_table(const std::string file_name)
 
   // Erase comment lines (the token-compressed split above already
   // dropped blank lines)
-  auto check = [](std::string mystr) -> bool
+  auto check = [](const std::string& mystr) -> bool
   {
     return boost::starts_with(mystr, "#");
   };
@@ -235,38 +240,44 @@ arma::Mat<double> read_table(const std::string file_name)
 
     result.set_size(lines.size(), ncols);
 
-    for (size_t j=0; j<ncols; j++)
+    for (size_t j=0; j<ncols; j++) {
       result(0,j) = parse_double_or_throw(words[j]);
+    }
   }
 
+  std::vector<unsigned char> bad_width(lines.size(), 0);
+  std::vector<std::exception_ptr> parse_errors(lines.size());
   #pragma omp parallel for schedule(static)
-  for (size_t i=1; i<lines.size(); i++)
+  for (size_t i = 1; i < lines.size(); i++)
   {
     std::vector<std::string> words;
-
-    boost::trim_left(lines[i]);
-    boost::trim_right(lines[i]);
-
-    boost::split(
-      words,
-      lines[i],
-      boost::is_any_of(" \t"),
-      boost::token_compress_on
-    );
-
-    if (words.size() != ncols)
-    {
-      critical("{}: file {} is not well formatted"
-                       " (regular table required)",
-                       "read_table",
-                       file_name
-                      );
+    try {
+      boost::trim_left(lines[i]);
+      boost::trim_right(lines[i]);
+      boost::split(words, lines[i], boost::is_any_of(" \t"),
+                   boost::token_compress_on);
+      if (words.size() != ncols) {
+        bad_width[i] = 1;
+        continue;
+      }
+      for (size_t j = 0; j < ncols; j++) {
+        result(i, j) = parse_double_or_throw(words[j]);
+      }
+    }
+    catch (...) {
+      parse_errors[i] = std::current_exception();
+    }
+  }
+  for (size_t i = 1; i < lines.size(); i++) {
+    if (bad_width[i]) {
+      critical("{}: file {} is not well formatted "
+               "(regular table required)", "read_table", file_name);
       exit(1);
     }
-
-    for (size_t j=0; j<ncols; j++)
-      result(i,j) = parse_double_or_throw(words[j]);
-  };
+    if (parse_errors[i]) {
+      std::rethrow_exception(parse_errors[i]);
+    }
+  }
 
   return result;
 }
@@ -276,7 +287,8 @@ bool almost_equal(double x, double y, int ulp)
 {
   // the machine epsilon has to be scaled to the magnitude of the values used
   // and multiplied by the desired precision in ULPs (units in the last place)
-  return std::fabs(x-y) <= std::numeric_limits<double>::epsilon() * std::fabs(x+y) * ulp
+  return std::fabs(x-y) <=
+      std::numeric_limits<double>::epsilon() * std::fabs(x+y) * ulp
       // unless the result is subnormal
       || std::fabs(x-y) < std::numeric_limits<double>::min();
 }

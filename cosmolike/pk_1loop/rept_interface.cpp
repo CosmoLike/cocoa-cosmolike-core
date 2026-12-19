@@ -240,7 +240,7 @@ static arma::vec log_power(const arma::vec& k,
     throw std::invalid_argument("REPT requires positive finite linear power");
   }
   // Log bases cancel from cubic interpolation and logarithmic slopes.
-  const auto n = k.n_elem;
+  const arma::uword n = k.n_elem;
   arma::vec lnk = arma::log(k);
   arma::vec lnp = arma::log(p);
   if (pad) {
@@ -496,14 +496,14 @@ rept_power_templates_interface(const arma::vec& redshifts,
                                double spectral_index,
                                double rdrag_mpc)
 {
-  const auto nz = redshifts.n_elem;
+  const arma::uword nz = redshifts.n_elem;
   if (!nz || qparallel.n_elem != nz || qperp.n_elem != nz ||
       !qparallel.is_finite() || !qperp.is_finite() ||
       arma::any(qparallel <= 0.) || arma::any(qperp <= 0.)) {
     throw std::invalid_argument(
         "REPT requires one positive AP pair per tracer");
   }
-  auto data = prepare_rept_interface(redshifts, k_velocity_h, p_velocity,
+  ReptAnchor data = prepare_rept_interface(redshifts, k_velocity_h, p_velocity,
                                      k_observed_h, spectral_index, rdrag_mpc,
                                      std::min(qparallel.min(), qperp.min()),
                                      std::max(qparallel.max(), qperp.max()));

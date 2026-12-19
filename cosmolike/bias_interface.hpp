@@ -12,11 +12,11 @@ void init_include_HOD_GX(
 void init_bias(arma::Col<double> bias_z_evol_model);
 
 void set_nuisance_bias_fastpt(
-	arma::Col<double> B1,
-	arma::Col<double> B2,
-	arma::Col<double> B_MAG,
-	arma::Col<double> B3nl,
-	arma::Col<double> BK
+    arma::Col<double> B1,
+    arma::Col<double> B2,
+    arma::Col<double> B_MAG,
+    arma::Col<double> B3nl,
+    arma::Col<double> BK
 );
 
 void set_nuisance_magnification_bias(

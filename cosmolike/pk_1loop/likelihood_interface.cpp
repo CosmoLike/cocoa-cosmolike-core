@@ -97,7 +97,8 @@ arma::vec IPk::compute_data_vector(
     throw std::logic_error(
       "IPk: call set_data before computing the windowed model");
   }
-  if (poles.n_rows != this->k_.n_elem || (!this->k_.is_empty() && poles.n_cols != 3) ||
+  if (poles.n_rows != this->k_.n_elem ||
+      (!this->k_.is_empty() && poles.n_cols != 3) ||
       bao.n_elem != this->nbao_) {
     throw std::invalid_argument(
       "IPk: expected P0, P2, P4 on the survey k grid and the installed "
@@ -140,7 +141,8 @@ void IPk::set_basis(const arma::mat& raw_basis, const arma::vec& bao)
   // BAO prediction stays constant during nuisance-only updates. Keep all
   // observed rows of both products so the full survey window acts once.
   [[maybe_unused]] const ScopedSerialAlgebra serial_algebra;
-  arma::mat projected(this->data_.n_elem, REPT_POWER_COLUMNS, arma::fill::zeros);
+  arma::mat projected(this->data_.n_elem, REPT_POWER_COLUMNS,
+                      arma::fill::zeros);
   arma::vec projected_bao(this->data_.n_elem, arma::fill::zeros);
   if (npoles > 0) {
     projected = this->window_.head_cols(npoles) * raw_basis;

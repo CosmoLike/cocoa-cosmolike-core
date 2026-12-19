@@ -7,7 +7,6 @@
 #include <map>
 #include <string>
 #include <utility>
-#include <vector>
 #include "covariance_3pcf.h"
 
 namespace cosmolike_interface {

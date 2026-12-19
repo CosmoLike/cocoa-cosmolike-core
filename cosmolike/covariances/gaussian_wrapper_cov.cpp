@@ -3,7 +3,6 @@
 #include <armadillo>
 #include <cmath>
 #include <cstdlib>
-#include <memory>
 #include <spdlog/spdlog.h>
 #include "gaussian_wrapper_cov.hpp"
 #include "cosmolike/IA.h"

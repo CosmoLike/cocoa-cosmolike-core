@@ -1,9 +1,7 @@
 #include "cosmolike/basics_interface.hpp"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_interface.hpp"
 
-#include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
-#include "cosmolike/cosmo2D.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_svd.h"
 
@@ -42,7 +40,7 @@ static void set_nl_nchi(void)
 {
   const double f = nl_accuracy_boost*Ntable.NL_Nchi_boost;
   if (f > 1.0) {
-    const double m = pow(2.0, ceil(log2(f)));
+    const double m = std::pow(2.0, std::ceil(std::log2(f)));
     if (m > 1024.0) {
       critical("set_nl_nchi: the non-Limber chi-grid factor {} (the "
                "accuracy and non-Limber boosts, rounded up to a power of "
@@ -52,7 +50,7 @@ static void set_nl_nchi(void)
     Ntable.NL_Nchi = (nl_nchi_base - 1)*((int) m) + 1;
   }
   else {
-    Ntable.NL_Nchi = (int) ceil(nl_nchi_base*f);
+    Ntable.NL_Nchi = (int) std::ceil(nl_nchi_base*f);
   }
 }
 
@@ -89,7 +87,7 @@ void init_nonlimber_accuracy_boost(const double nonlimber_boost)
 {
   static constexpr std::string_view fname = "init_nonlimber_accuracy_boost"sv;
   debug("{}: {}", fname, errbegins);
-  if (!(nonlimber_boost > 0)) {
+  if (!std::isfinite(nonlimber_boost) || !(nonlimber_boost > 0)) {
     critical("{}: invalid nonlimber_boost = {}", fname, nonlimber_boost);
     exit(1);
   }
@@ -227,7 +225,8 @@ void init_lmax_nonlimber(const int lmax)
 //
 // The global accuracy boost AB of init_accuracy_boost refines these
 // settings too: above AB = 1 the C_l use tolerance/(1 + 2 (AB - 1)), a
-// third at AB = 2 and a fifth at AB = 3 (cosmo2D_nonlimber.c nonlimber_tolerance_gg
+// third at AB = 2 and a fifth at AB = 3 (cosmo2D_nonlimber.c
+// nonlimber_tolerance_gg
 // and _gs; get_nonlimber_tolerance returns the values in use). A setting
 // of 0 stays 0 at every boost, and AB = 1 uses the settings unchanged.
 //
@@ -278,7 +277,8 @@ void init_nonlimber_tolerance(const double gg_tol, const double gs_tol)
 // ---------------------------------------------------------------------------
 // Return the early-exit tolerances the real-space galaxy C_l use now:
 // the settings of init_nonlimber_tolerance after the accuracy-boost
-// division (cosmo2D_nonlimber.c nonlimber_tolerance_gg and _gs, the same functions
+// division (cosmo2D_nonlimber.c nonlimber_tolerance_gg and _gs, the same
+// functions
 // w_gg_tomo and w_gammat_tomo call).
 //
 // Returns:

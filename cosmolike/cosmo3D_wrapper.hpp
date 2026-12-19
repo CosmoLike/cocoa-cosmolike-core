@@ -1,8 +1,5 @@
 #ifndef COSMOLIKE_COSMO3D_WRAPPER_HPP
 #define COSMOLIKE_COSMO3D_WRAPPER_HPP
-#include <carma.h>
-#include <armadillo>
-#include <pybind11/pytypes.h>
 
 namespace cosmolike_interface
 {

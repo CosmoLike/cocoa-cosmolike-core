@@ -157,6 +157,7 @@ void initial_setup()
 
   // the C structs, back to the defaults of structs.c
   reset_redshift_struct();
+  reset_redshift_sample_selection_caches();
   reset_nuisance_struct();
   reset_cosmology_struct();
   reset_tomo_struct();
@@ -1315,7 +1316,8 @@ DataVectorLayout::DataVectorLayout(Space mode, std::string name)
 // contiguously.
 int DataVectorLayout::size() const
 {
-  return this->blocks.empty() ? 0 : this->blocks.back().offset + this->blocks.back().size;
+  return this->blocks.empty() ? 0 :
+      this->blocks.back().offset + this->blocks.back().size;
 }
 
 // ---------------------------------------------------------------------------
@@ -1349,7 +1351,8 @@ void DataVectorLayout::append(
   const int start = this->size();
   if (count < 0 || count > INT_MAX - start ||
       !(divisor > 0.) || !std::isfinite(divisor)) {
-    critical("{}: invalid size or covariance divisor for {}", this->init_name, name);
+    critical("{}: invalid size or covariance divisor for {}",
+             this->init_name, name);
     exit(1);
   }
   for (const auto& previous : this->blocks) {
@@ -1364,8 +1367,8 @@ void DataVectorLayout::append(
       exit(1);
     }
   }
-  this->blocks.push_back({std::move(name), static_cast<int>(count), start, enabled,
-                    std::move(forced_zero_indices), divisor});
+  this->blocks.push_back({std::move(name), static_cast<int>(count), start,
+                          enabled, std::move(forced_zero_indices), divisor});
 }
 
 // The block with this name, by a linear search over the few blocks; a
@@ -1472,12 +1475,14 @@ int IP::get_ndata_sqzd() const
 void IP::check_layout(const DataVectorLayout& current) const
 {
   const bool same_angles = Space::real != current.space ||
-    (this->ntheta_ == Ntable.Ntheta && this->theta_range_[0] == Ntable.vt[RANGE_MIN] &&
+    (this->ntheta_ == Ntable.Ntheta &&
+     this->theta_range_[0] == Ntable.vt[RANGE_MIN] &&
      this->theta_range_[1] == Ntable.vt[RANGE_MAX]);
   const bool same_bands = !current.uses_band_centers ||
     (like.Ncl > 0 && like.ell != nullptr &&
      this->band_centers_.size() == static_cast<size_t>(like.Ncl) &&
-     std::equal(this->band_centers_.begin(), this->band_centers_.end(), like.ell));
+     std::equal(this->band_centers_.begin(), this->band_centers_.end(),
+                like.ell));
   if (!same_angles || !same_bands || this->layout_ != current ||
       this->kept_.empty()) [[unlikely]] {
     critical("IP: the measurement binning changed, the layout changed or "
@@ -1611,7 +1616,8 @@ void IP::set_data(const std::string& filename)
 {
   const matrix table = read_table(filename);
   if (table.n_rows != this->mask_.n_elem || table.n_cols < 2) {
-    critical("{}: inconsistent data vector {}", this->layout_.init_name, filename);
+    critical("{}: inconsistent data vector {}",
+             this->layout_.init_name, filename);
     exit(1);
   }
   this->data_masked_.set_size(this->mask_.n_elem);

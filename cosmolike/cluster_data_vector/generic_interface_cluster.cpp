@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <pybind11/numpy.h>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
 #include <unordered_map>
@@ -39,7 +40,7 @@ using cluster_array = pybind11::array_t<double,
 
 arma::Col<double> cluster_column(const pybind11::object& input)
 {
-  const auto values = cluster_array::ensure(input);
+  const cluster_array values = cluster_array::ensure(input);
   if (!values || (1 != values.ndim() &&
                   !(2 == values.ndim() && 1 == values.shape(1)))) {
     throw pybind11::value_error("Expected a vector or a single column");
@@ -54,11 +55,11 @@ arma::Col<double> cluster_column(const pybind11::object& input)
 
 arma::Mat<double> cluster_matrix(const pybind11::object& input)
 {
-  const auto values = cluster_array::ensure(input);
+  const cluster_array values = cluster_array::ensure(input);
   if (!values || (2 != values.ndim() && 1 != values.ndim())) {
     throw pybind11::value_error("Expected a cluster table");
   }
-  const auto columns = 1 == values.ndim() ? 1 : values.shape(1);
+  const pybind11::ssize_t columns = 1 == values.ndim() ? 1 : values.shape(1);
   arma::Mat<double> result(values.shape(0), columns);
   if (result.n_elem) {
     std::memcpy(result.memptr(),
@@ -262,7 +263,7 @@ void init_probes_cluster(std::string possible_probes)
   boost::trim_if(possible_probes, boost::is_any_of("\t "));
   const std::string probe_key =
     boost::algorithm::to_lower_copy(possible_probes);
-  auto it = probe_map.find(probe_key);
+  const auto it = probe_map.find(probe_key);
   if (it == probe_map.end()) [[unlikely]] {
     critical(errorns2, fname, "possible_probes", possible_probes);
     exit(1);
@@ -1346,10 +1347,10 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
   }
   check_cluster_state("fill_cluster_blocks");
   cluster_warmup();
-  const auto& cg = layout.block("cg");
-  const auto& counts = layout.block("N");
-  const auto& cc = layout.block("cc");
-  const auto& cs = layout.block("cs");
+  const DataVectorBlock& cg = layout.block("cg");
+  const DataVectorBlock& counts = layout.block("N");
+  const DataVectorBlock& cc = layout.block("cc");
+  const DataVectorBlock& cs = layout.block("cs");
   if (cg.enabled) {
     compute_cg_block_masked(dv, cg.offset);
   }
@@ -1366,9 +1367,9 @@ void fill_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 
 void calibrate_cluster_blocks(vector& dv, const DataVectorLayout& layout)
 {
-  const auto& cg = layout.block("cg");
-  const auto& cc = layout.block("cc");
-  const auto& cs = layout.block("cs");
+  const DataVectorBlock& cg = layout.block("cg");
+  const DataVectorBlock& cc = layout.block("cc");
+  const DataVectorBlock& cs = layout.block("cs");
   if (!cg.enabled && !cc.enabled && !cs.enabled) {
     return; // Counts carry no angular selection bias.
   }

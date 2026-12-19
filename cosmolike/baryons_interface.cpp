@@ -1,13 +1,13 @@
 #include "cosmolike/basics_interface.hpp"
 #include "cosmolike/baryons_interface.hpp"
 
-#include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
 #include "cosmolike/baryons.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <stdexcept>
 #include <boost/algorithm/string.hpp>
-#include <boost/algorithm/string/replace.hpp>
 #include <boost/lexical_cast.hpp>
 #include <string>
 #include <vector>
@@ -120,7 +120,7 @@ std::string BaryonScenario::get_allsims_file() const
 // Returns:
 //   std::tuple(name, tag), e.g. ("owls_AGN", 1)
 // ---------------------------------------------------------------------------
-std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
+static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
 {
   static constexpr std::string_view fname = "get_baryon_sim_name_and_tag"sv;
   // Desired Convention:
@@ -169,7 +169,18 @@ std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
   if (sim.rfind('-') != std::string::npos) {
     const size_t pos = sim.rfind('-');
     name = sim.substr(0, pos);
-    tag = std::stoi(sim.substr(pos + 1));
+    try {
+      const std::string tag_text = sim.substr(pos + 1);
+      std::size_t parsed_chars = 0;
+      tag = std::stoi(tag_text, &parsed_chars);
+      if (parsed_chars != tag_text.size()) {
+        throw std::invalid_argument("trailing characters in scenario tag");
+      }
+    }
+    catch (const std::exception&) {
+      critical("{}: invalid scenario tag in {}", fname, sim);
+      exit(1);
+    }
   }
   else {
     name = sim;
@@ -195,8 +206,9 @@ void init_baryons_contamination(std::string sim)
 {
   static constexpr std::string_view fname = "init_baryons_contamination"sv;
   debug("{}: {}", fname, errbegins);
-  auto [name, tag] = get_baryon_sim_name_and_tag(sim);
-  debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected",fname,name,tag);
+  const auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+  debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected",
+        fname, name, tag);
   std::string tmp = name + "-" + std::to_string(tag);
   init_baryons(tmp.c_str());
   // the scenario multiplies P(k): every table built from P(k) keys on
@@ -221,8 +233,9 @@ void init_baryons_contamination(std::string sim, std::string all_sims_file)
 {
   static constexpr std::string_view fname = "init_baryons_contamination"sv;
   debug("{}: {}", fname, errbegins);
-  auto [name, tag] = get_baryon_sim_name_and_tag(sim);
-  debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected", fname, name, tag);
+  const auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+  debug("{}: Baryon simulation w/ Name = {} & Tag = {} selected",
+        fname, name, tag);
   init_baryons_from_hdf5_file(name.c_str(), tag, all_sims_file.c_str());
   // the scenario multiplies P(k): every table built from P(k) keys on
   // cosmology.random
@@ -280,15 +293,18 @@ void BaryonScenario::set_scenarios(std::string scenarios)
   boost::trim_if(scenarios, boost::is_any_of("\t "));
   boost::trim_if(scenarios, boost::is_any_of("\n"));
   if (scenarios.empty()) [[unlikely]] {
-    critical("{}: invalid string input (empty)", fname); exit(1);
+    critical("{}: invalid string input (empty)", fname);
+    exit(1);
   }
 
   debug("{}: Selecting baryon scenarios for PCA", fname);
 
-  boost::split(lines,scenarios,boost::is_any_of("/ \t"),boost::token_compress_on);
+  boost::split(lines, scenarios, boost::is_any_of("/ \t"),
+               boost::token_compress_on);
+  this->scenarios_.clear();
   int nscenarios = 0;
-  for (auto it=lines.begin(); it != lines.end(); ++it) {
-    auto [name, tag] = get_baryon_sim_name_and_tag(*it);
+  for (const std::string& scenario : lines) {
+    const auto [name, tag] = get_baryon_sim_name_and_tag(scenario);
     this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
   }
   this->nscenarios_ = nscenarios;
@@ -327,33 +343,42 @@ void BaryonScenario::set_scenarios(std::string data_sims, std::string scenarios)
 
   debug("{}: Selecting baryon scenarios for PCA", fname);
 
-  boost::split(lines,scenarios,boost::is_any_of("/ \t"),boost::token_compress_on);
+  boost::split(lines, scenarios, boost::is_any_of("/ \t"),
+               boost::token_compress_on);
 
+  this->scenarios_.clear();
   int nscenarios = 0;
-  for (auto it=lines.begin(); it != lines.end(); ++it)  {
+  for (const std::string& scenario : lines) {
     // check if the name contains 2 dashes (range) begins ----------------------
     std::vector<int> tags;
-    std::string root = *it;
+    std::string root = scenario;
     size_t count = 0;
     size_t pos = 0;
     while ((pos = root.rfind("-")) != std::string::npos) {
-      const int tag = boost::lexical_cast<int>(root.substr(pos+1));
+      int tag;
+      try {
+        tag = boost::lexical_cast<int>(root.substr(pos+1));
+      }
+      catch (const boost::bad_lexical_cast&) {
+        critical("{}: invalid scenario range tag in {}", fname, scenario);
+        exit(1);
+      }
       tags.push_back(tag);
       root = root.substr(0, pos);
       count++;
     }
     // check if the name contains 2 dashes (range) ends ------------------------
     if (2 == count) {
-      const int a = std::min(tags[0], tags[1]);
-      const int b = std::max(tags[0], tags[1]);
-      for (int i=a; i<b; i++) {
+      const int first = std::min(tags[0], tags[1]);
+      const int end = std::max(tags[0], tags[1]);
+      for (std::int64_t i = first; i < end; ++i) {
         std::string sim = root + "-" + std::to_string(i);
-        auto [name, tag] = get_baryon_sim_name_and_tag(sim);
+        const auto [name, tag] = get_baryon_sim_name_and_tag(sim);
         this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
       }
     }
     else {
-      auto [name, tag] = get_baryon_sim_name_and_tag(*it);
+      const auto [name, tag] = get_baryon_sim_name_and_tag(scenario);
       this->scenarios_[nscenarios++] = name + "-" + std::to_string(tag);
     }
   }

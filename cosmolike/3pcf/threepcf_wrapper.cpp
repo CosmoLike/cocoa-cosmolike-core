@@ -2,7 +2,6 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
-#include <limits>
 #include <spdlog/spdlog.h>
 #include "threepcf_wrapper.hpp"
 #include "threepcf.h"

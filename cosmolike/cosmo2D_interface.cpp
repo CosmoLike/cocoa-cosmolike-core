@@ -3,7 +3,6 @@
 
 #include "cosmolike/structs.h"
 
-#include <cmath>
 
 using namespace std::literals;
 using spdlog::debug;
@@ -24,6 +23,10 @@ namespace cosmolike_interface
 void init_ntable_lmax(const int lmax) {
   static constexpr std::string_view fname = "init_ntable_lmax"sv;
   debug("{}: {}", fname, errbegins);
+  if (lmax <= 0) {
+    critical("{}: lmax = {} must be > 0", fname, lmax);
+    exit(1);
+  }
   Ntable.LMAX = lmax;
   Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: {}", fname, errends);
@@ -33,7 +36,8 @@ void init_ntable_lmax(const int lmax) {
 // ---------------------------------------------------------------------------
 // Set the internal coarse ell grid of the Limber C_l tables.
 //
-// The C_ss, C_gs, C_gk and C_ks tables keep Ntable.N_ell[NODES_DENSE] nodes with
+// The C_ss, C_gs, C_gk and C_ks tables keep Ntable.N_ell[NODES_DENSE] nodes
+// with
 // linear interpolation (the real-space Legendre sums interpolate
 // ~100k multipoles through the vectorized gather fill), but their
 // construction cost is N_ell x N_pairs Limber quadratures. Those
@@ -53,7 +57,8 @@ void init_ntable_lmax(const int lmax) {
 // bumps Ntable.random so every table rebuilds.
 //
 // Parameters:
-//   nell_internal - coarse node count (4 <= n <= Ntable.N_ell[NODES_DENSE]), or 0
+// nell_internal - coarse node count (4 <= n <= Ntable.N_ell[NODES_DENSE]),
+// or 0
 //                   for exact
 //
 // Returns:
@@ -63,7 +68,8 @@ void init_ntable_ell_internal(const int nell_internal) {
   static constexpr std::string_view fname = "init_ntable_ell_internal"sv;
   debug("{}: {}", fname, errbegins);
   if (nell_internal != 0 &&
-      (nell_internal < 4 || nell_internal > Ntable.N_ell[NODES_DENSE])) [[unlikely]] {
+      (nell_internal < 4 ||
+       nell_internal > Ntable.N_ell[NODES_DENSE])) [[unlikely]] {
     critical("{}: nell_internal = {} not 0 and outside [4, {}]",
              fname, nell_internal, Ntable.N_ell[NODES_DENSE]);
     exit(1);
@@ -97,7 +103,7 @@ void init_ntable_ell_internal(const int nell_internal) {
 //
 // Parameters:
 //   nlnk_internal - coarse ln k node count
-//                   (4 <= n <= Ntable.dCX_dlnk_nlnk[NODES_DENSE]), or 0 for exact
+// (4 <= n <= Ntable.dCX_dlnk_nlnk[NODES_DENSE]), or 0 for exact
 //
 // Returns:
 //   void
@@ -121,7 +127,8 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
 
 // ---------------------------------------------------------------------------
 // Choose the galaxy-galaxy lensing C_l^gs computation, writing
-// like.adopt_limber[LIMBER_GS]: 1 = Limber at every multipole (the default); 0 =
+// like.adopt_limber[LIMBER_GS]: 1 = Limber at every multipole (the default);
+// 0 =
 // the non-Limber C_gs_tomo below limits.LMAX_NOLIMBER, in gamma_t
 // (w_gammat_tomo) and in the Fourier-space data vectors (C_gs_tomo_ells).
 // Likelihood yaml key: adopt_limber_gs. Example: adopt_limber_gs: 0 in

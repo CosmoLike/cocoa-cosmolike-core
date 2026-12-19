@@ -1,11 +1,9 @@
 #include <climits>
-#include <memory>
 #include <algorithm>
 #include <pybind11/stl.h>
 #include "cosmolike/basics.h"
 #include "threepcf_interface.hpp"
 #include <cmath>
-#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -371,12 +369,14 @@ class covariance_arguments {
           || name == "theta_edges") {
         const int rank = real_vectors.count(name)
           || variance_vectors.count(name) ? 1 : 2;
-        auto array = input_array_3pcf<double>(item.second, rank, notebook);
+        py::array_t<double, py::array::c_style> array =
+            input_array_3pcf<double>(item.second, rank, notebook);
         covariance_finite(array);
         this->real.emplace(name, std::move(array));
       } else if (integer_vectors.count(name) || name == "row_fields") {
         const int rank = name == "row_fields" ? 2 : 1;
-        auto array = input_array_3pcf<int>(item.second, rank, notebook);
+        py::array_t<int, py::array::c_style> array =
+            input_array_3pcf<int>(item.second, rank, notebook);
         this->integer.emplace(name, std::move(array));
       } else {
         if (!(0 != scalars.count(name))) {
@@ -431,7 +431,8 @@ class covariance_arguments {
     const double* dchi;
     const double* lens;
     const double* shape;
-    physics_radial_3pcf(model, &this->nsource, &nlos, &z, &chi, &dchi, &lens, &shape);
+    physics_radial_3pcf(model, &this->nsource, &nlos, &z, &chi, &dchi, &lens,
+        &shape);
 
     // --- 5. SIZES AND SHAPES ---
     // Each grid size comes from its node array. The weight array of
@@ -501,12 +502,15 @@ class covariance_arguments {
       this->input.nhalo_z = this->vector_length("halo_z");
       this->equal_length("halo_mass", this->input.nmass);
       this->matrix_shape("halo_sigma2", this->input.nhalo_z, this->input.nmass);
-      this->matrix_shape("halo_dlnsigma_dlnm", this->input.nhalo_z, this->input.nmass);
+      this->matrix_shape("halo_dlnsigma_dlnm", this->input.nhalo_z,
+          this->input.nmass);
       this->input.halo_z = this->real.at("halo_z").data();
       this->input.halo_mass = this->real.at("halo_mass").data();
       this->input.halo_sigma2 = this->real.at("halo_sigma2").data();
-      this->input.halo_dlnsigma_dlnm = this->real.at("halo_dlnsigma_dlnm").data();
-      this->input.halo_reference_rho = py::cast<double>(values["halo_reference_rho"]);
+      this->input.halo_dlnsigma_dlnm =
+          this->real.at("halo_dlnsigma_dlnm").data();
+      this->input.halo_reference_rho =
+          py::cast<double>(values["halo_reference_rho"]);
       if (!std::isfinite(this->input.halo_reference_rho)
           || 0.0 >= this->input.halo_reference_rho) {
         spdlog::critical("3pcf covariance interface: halo_reference_rho "
@@ -573,7 +577,8 @@ class covariance_arguments {
     this->input.st_norm = scalar(values, "st_norm", 0.3222);
     this->input.delta_c = scalar(values, "delta_c", 1.686);
     this->input.collapse_model = integer_scalar(values, "collapse_model", 0);
-    this->input.profile_upsample = integer_scalar(values, "profile_upsample", 8);
+    this->input.profile_upsample = integer_scalar(values, "profile_upsample",
+        8);
 
     // Concentration-mass relation for M200m halos of Duffy et al.
     // (2008), arXiv:0804.2486 (full-sample fit), with the pivot mass
@@ -583,7 +588,8 @@ class covariance_arguments {
     this->input.concentration_a = scalar(values, "concentration_a", 10.14);
     this->input.concentration_b = scalar(values, "concentration_b", -0.081);
     this->input.concentration_c = scalar(values, "concentration_c", -1.01);
-    this->input.concentration_pivot = scalar(values, "concentration_pivot", 2.0e12);
+    this->input.concentration_pivot = scalar(values, "concentration_pivot",
+        2.0e12);
     this->input.baryon_strength = scalar(values, "baryon_strength", 0.0);
 
     this->validate();
@@ -730,7 +736,8 @@ class covariance_arguments {
       std::exit(1);
     }
     if (!(1 <= this->input.profile_upsample
-          && this->input.nprofile - 1 <= (INT_MAX - 1)/this->input.profile_upsample)) {
+          && this->input.nprofile - 1 <= (INT_MAX -
+              1)/this->input.profile_upsample)) {
       spdlog::critical("3pcf covariance interface: profile upsampling count "
         "is invalid or overflows");
       std::exit(1);
@@ -781,14 +788,16 @@ class covariance_arguments {
       std::exit(1);
     }
     if (!(0 == this->input.noise_mode
-          || (1 == this->input.large_area && nullptr != this->input.theta_edges))) {
+          || (1 == this->input.large_area && nullptr !=
+              this->input.theta_edges))) {
       spdlog::critical("3pcf covariance interface: analytic xi noise "
         "requires large_area=1 and theta_edges[nrow,2]");
       std::exit(1);
     }
     if (!(0.0 < this->input.st_a && 0.0 <= this->input.st_p
           && 0.0 < this->input.st_norm && 0.0 < this->input.delta_c
-          && 0.0 < this->input.concentration_a && 0.0 < this->input.concentration_pivot)) {
+          && 0.0 < this->input.concentration_a && 0.0 <
+              this->input.concentration_pivot)) {
       spdlog::critical("3pcf covariance interface: invalid halo prescription");
       std::exit(1);
     }
@@ -823,7 +832,8 @@ class covariance_arguments {
 
       const int legs = 1 == kind ? 3 : 2;
       for (int leg=0; leg<legs; leg++) {
-        const int field = this->input.row_fields[static_cast<size_t>(row)*3 + leg];
+        const int field = this->input.row_fields[static_cast<size_t>(row)*3 +
+            leg];
         if (!(0 <= field && field < this->input.nfield)) {
           spdlog::critical("3pcf covariance interface: observable field "
             "index is out of range");
@@ -840,7 +850,8 @@ class covariance_arguments {
 
       if (2 <= kind) {
         if (1 == this->input.noise_mode) {
-          const double lower = this->input.theta_edges[static_cast<size_t>(row)*2];
+          const double lower =
+              this->input.theta_edges[static_cast<size_t>(row)*2];
           const double upper = this->input.theta_edges[
             static_cast<size_t>(row)*2 + 1];
           if (!(0.0 < lower && upper > lower)) {
@@ -861,7 +872,8 @@ class covariance_arguments {
 
         double normalization = 0.0;
         for (int node=0; node<this->input.ntheta; node++) {
-          const size_t index = static_cast<size_t>(row)*this->input.ntheta + node;
+          const size_t index = static_cast<size_t>(row)*this->input.ntheta +
+              node;
           if (!(0.0 < this->input.theta[index]
                 && 0.0 <= this->input.theta_weight[index])) {
             spdlog::critical("3pcf covariance interface: xi nodes must be "
@@ -898,9 +910,11 @@ class covariance_arguments {
 
     for (int row=0; row<this->nsource; row++) {
       for (int column=0; column<this->nsource; column++) {
-        const double value = this->input.noise[static_cast<size_t>(row)*this->nsource
+        const double value =
+            this->input.noise[static_cast<size_t>(row)*this->nsource
           + column];
-        const double reverse = this->input.noise[static_cast<size_t>(column)*this->nsource
+        const double reverse =
+            this->input.noise[static_cast<size_t>(column)*this->nsource
           + row];
         const double scale = std::max(std::abs(value), std::abs(reverse));
         // The two orderings of a source pair must state the same
@@ -1065,8 +1079,10 @@ static py::tuple halos_binding(
   const physics_model_3pcf* model = borrow_physics_model_3pcf(owner);
   covariance_arguments arguments(model, values, notebook);
 
-  const auto z = input_array_3pcf<double>(redshifts, 1, notebook);
-  const auto k = input_array_3pcf<double>(wavenumbers, 1, notebook);
+  const py::array_t<double, py::array::c_style> z =
+      input_array_3pcf<double>(redshifts, 1, notebook);
+  const py::array_t<double, py::array::c_style> k =
+      input_array_3pcf<double>(wavenumbers, 1, notebook);
   covariance_finite(z);
   covariance_finite(k);
 
@@ -1189,8 +1205,10 @@ static py::array_t<double> shape_noise_3pcf(
   const py::array_t<double>& dispersion // rms of one ellipticity component
 )
 {
-  const auto n = input_array_3pcf<double>(density, 1, true);
-  const auto sigma = input_array_3pcf<double>(dispersion, 1, true);
+  const py::array_t<double, py::array::c_style> n =
+      input_array_3pcf<double>(density, 1, true);
+  const py::array_t<double, py::array::c_style> sigma =
+      input_array_3pcf<double>(dispersion, 1, true);
   if (n.size() < 1 || sigma.size() != n.size()) {
     throw py::value_error("Shape-noise arrays must have matching source bins.");
   }
@@ -1285,8 +1303,10 @@ static py::dict covariance_inputs_3pcf(
   // Every row brings three slots for source bins and angles, whatever
   // its observable; xi rows leave the third slot unused.
   const int nrow = kind.size();
-  const auto indices = input_array_3pcf<int>(bins, 2, true);
-  const auto radii = input_array_3pcf<double>(angles, 2, true);
+  const py::array_t<int, py::array::c_style> indices =
+      input_array_3pcf<int>(bins, 2, true);
+  const py::array_t<double, py::array::c_style> radii =
+      input_array_3pcf<double>(angles, 2, true);
   if (indices.shape(0) != nrow || indices.shape(1) != 3
       || radii.shape(0) != nrow || radii.shape(1) != 3 || nrow == 0) {
     throw py::value_error("Covariance rows need [row,3] bins and angles.");
@@ -1301,8 +1321,8 @@ static py::dict covariance_inputs_3pcf(
   //
   // The window grid keys its boost as covariance_window_boost; the
   // other five follow the covariance_<name>_boost pattern.
-  auto result = py::dict(physical.attr("copy")());
-  const auto controls = init_accuracy_3pcf(accuracy);
+  py::dict result = py::dict(physical.attr("copy")());
+  const py::dict controls = init_accuracy_3pcf(accuracy);
   const char* names[] = {"ell", "phi", "radius", "k", "mass", "window_ell"};
   const char* weights[] = {"dell", "dphi", "dr", "dk", "dmass", "window_dell"};
   for (int i=0; i<6; i++) {
@@ -1312,9 +1332,9 @@ static py::dict covariance_inputs_3pcf(
       throw py::value_error(std::string("Missing covariance quadrature: ") +
                             names[i]);
     }
-    const auto settings = accuracy_quadrature_3pcf(controls,
+    const py::dict settings = accuracy_quadrature_3pcf(controls,
       py::cast<py::dict>(grids[names[i]]), stage);
-    const auto rule = quadrature_3pcf(
+    const py::tuple rule = quadrature_3pcf(
         py::cast<double>(settings["lower"]),
         py::cast<double>(settings["upper"]), py::cast<int>(settings["count"]),
         settings.contains("logarithmic") &&
@@ -1436,7 +1456,8 @@ static py::dict covariance_inputs_3pcf(
     throw py::value_error(
         "Refining theta nodes requires new measured pair weights.");
   }
-  const auto theta = xi_bin_weights_3pcf(kind, angles, resolved, pair_weight);
+  const py::tuple theta = xi_bin_weights_3pcf(kind, angles, resolved,
+      pair_weight);
   result["theta"] = theta[0];
   result["theta_weight"] = theta[1];
 
@@ -1551,14 +1572,15 @@ void bind_threepcf_covariance(
       const py::object& filters, // [field,nell], Fourier filters
       const py::object& power // [field,field,nell], angular power
     ) {
-    const auto ell_input = notebook_input_3pcf<arma::Col<double>>(ell, 1);
-    const auto weight_input =
+    const arma::Col<double> ell_input =
+        notebook_input_3pcf<arma::Col<double>>(ell, 1);
+    const arma::Col<double> weight_input =
         notebook_input_3pcf<arma::Col<double>>(ell_weights, 1);
-    const auto radius_input =
+    const arma::Col<double> radius_input =
         notebook_input_3pcf<arma::Col<double>>(radius, 1);
-    const auto filters_input =
+    const arma::Mat<double> filters_input =
         notebook_input_3pcf<arma::Mat<double>>(filters, 2);
-    const auto power_input =
+    const arma::Cube<double> power_input =
         notebook_input_3pcf<arma::Cube<double>>(power, 3);
 
     return carma::cube_to_arr(filtered_pair_cpp_3pcf(ell_input,
@@ -1573,9 +1595,9 @@ void bind_threepcf_covariance(
       const py::object& responses, // [row,node], caller's responses
       const py::object& weights // [node], nonnegative measure
     ) {
-    const auto response_input =
+    const arma::Mat<double> response_input =
         notebook_input_3pcf<arma::Mat<double>>(responses, 2);
-    const auto weight_input =
+    const arma::Col<double> weight_input =
         notebook_input_3pcf<arma::Col<double>>(weights, 1);
 
     return carma::mat_to_arr(
@@ -1591,13 +1613,13 @@ void bind_threepcf_covariance(
       const py::object& pair_zero, // [field,field], r=0 values
       const py::object& radial_weights // [nr], radial window measure
     ) {
-    const auto triplet_input =
+    const arma::Mat<int> triplet_input =
         notebook_input_3pcf<arma::Mat<int>>(triplets, 2);
-    const auto pair_input =
+    const arma::Cube<double> pair_input =
         notebook_input_3pcf<arma::Cube<double>>(pair, 3);
-    const auto zero_input =
+    const arma::Mat<double> zero_input =
         notebook_input_3pcf<arma::Mat<double>>(pair_zero, 2);
-    const auto weight_input =
+    const arma::Col<double> weight_input =
         notebook_input_3pcf<arma::Col<double>>(radial_weights, 1);
 
     return carma::mat_to_arr(gaussian_aperture_covariance_cpp_3pcf(

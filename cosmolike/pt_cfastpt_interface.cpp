@@ -5,6 +5,7 @@
 #include "cosmolike/structs.h"
 #include "cosmolike/pt_cfastpt.h"
 
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 
@@ -144,6 +145,10 @@ void set_IA_PS(
   // whose row count disagrees with NIAPS would be read out of
   // bounds silently (see the NBIAS comment in set_bias_PS for the
   // abort that mismatch caused). Refuse mismatched input instead.
+  if (N <= 0 || N > INT_MAX / NIAPS) [[unlikely]] {
+    critical("{}: invalid FAST-PT row length N = {}", fname, N);
+    exit(1);
+  }
   if (PS.n_elem != static_cast<arma::uword>(NIAPS) * N) [[unlikely]] {
     critical("{}: PS has {} elements; expected NIAPS x N = {} x {} = {}",
              fname, PS.n_elem, NIAPS, N, NIAPS * N);
@@ -174,6 +179,9 @@ void set_IA_PS(
           }
         }
       }
+      if (cache_update) {
+        break;
+      }
     }
   }
   if (1 == cache_update || 1 == force_cache_update_test) {
@@ -199,7 +207,8 @@ void set_IA_PS(
     for (int i=0; i<NIAPS; i++) {
       for (int j=0; j<FPTIA.N; j++) {
         if (std::isnan(PS[i*FPTIA.N+j])) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+          critical("{}: {}", fname, errnanit);
+          exit(1);
         }
         if (i != FPTIA_K) {
           FPTIA.tab[i][j] = PS[i*FPTIA.N+j] / (coverH0cube);
@@ -272,6 +281,10 @@ void set_bias_PS(
 
   // same refusal as set_IA_PS: a row-count mismatch must fail loudly
   // here, not as an out-of-bounds read inside the loops
+  if (N <= 0 || N > INT_MAX / NBIAS) [[unlikely]] {
+    critical("{}: invalid FAST-PT row length N = {}", fname, N);
+    exit(1);
+  }
   if (PS.n_elem != static_cast<arma::uword>(NBIAS) * N) [[unlikely]] {
     critical("{}: PS has {} elements; expected NBIAS x N = {} x {} = {}",
              fname, PS.n_elem, NBIAS, N, NBIAS * N);
@@ -303,6 +316,9 @@ void set_bias_PS(
           }
         }
       }
+      if (cache_update) {
+        break;
+      }
     }
   }
 
@@ -329,7 +345,8 @@ void set_bias_PS(
     for (int i=0; i<NBIAS; i++)  {
       for (int j=0; j<FPTbias.N; j++) {
         if (std::isnan(PS[i*FPTbias.N + j])) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+          critical("{}: {}", fname, errnanit);
+          exit(1);
         }
         if (i != FPTBIAS_K) {
           FPTbias.tab[i][j] = PS[i*FPTbias.N+j] / (coverH0cube);

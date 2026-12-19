@@ -6,13 +6,11 @@
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/cosmo2D.h"
 
-#include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
 
 using namespace std::literals;
-using vector = arma::Col<double>;
 using matrix = arma::Mat<double>;
 namespace py = pybind11;
 using spdlog::debug;
@@ -20,6 +18,24 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+namespace
+{
+struct SampleSelectionCache
+{
+  int reconstruction = -1;
+  int preparation_factor = -1;
+  int interpolation = -1;
+  int zmid = -1;
+};
+SampleSelectionCache lens_selection_cache;
+SampleSelectionCache source_selection_cache;
+}
+
+void reset_redshift_sample_selection_caches()
+{
+  lens_selection_cache = SampleSelectionCache{};
+  source_selection_cache = SampleSelectionCache{};
+}
 // ---------------------------------------------------------------------------
 // Re-feed the loaded source and lens histograms through their sample
 // setters. An n(z) selection that changes how the stored histograms are
@@ -203,6 +219,30 @@ void init_photoz_conventions(
   reload_loaded_redshift_samples();
 }
 
+// File and array inputs share the same convention: redshift first,
+// then a column for each bin. The spline needs distinct, ordered nodes.
+// The native routines store the row count in an int.
+static void validate_redshift_table(
+    const arma::Mat<double>& table,
+    const int nbins,
+    const std::string_view fname
+  )
+{
+  if (table.n_rows < 2 || table.n_rows > INT_MAX ||
+      table.n_cols < static_cast<arma::uword>(nbins + 1)) {
+    critical("{}: n(z) needs 2..{} rows and at least {} columns",
+             fname, INT_MAX, nbins + 1);
+    exit(1);
+  }
+  const double* z = table.colptr(0);
+  for (arma::uword i=0; i<table.n_rows; i++) {
+    if (!std::isfinite(z[i]) || (i > 0 && z[i] <= z[i-1])) {
+      critical("bad n(z) file (z vector not monotonic)");
+      exit(1);
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Read an n(z) file: column 0 = redshift grid, columns 1..Ntomo = per-bin
 // histograms (read_table format, "#" comment lines allowed).
@@ -217,7 +257,8 @@ void init_photoz_conventions(
 // Returns:
 //   the parsed (nz x (Ntomo+1)) table
 // ---------------------------------------------------------------------------
-arma::Mat<double> read_nz_sample(std::string multihisto_file, const int Ntomo)
+static arma::Mat<double> read_nz_sample(
+    std::string multihisto_file, const int Ntomo)
 {
   static constexpr std::string_view fname = "read_nz_sample"sv;
   debug("{}: {}", fname, errbegins);
@@ -233,10 +274,7 @@ arma::Mat<double> read_nz_sample(std::string multihisto_file, const int Ntomo)
   debug(debugsel, fname, "Ntomo", Ntomo);
   // READ THE N(Z) FILE BEGINS ------------
   arma::Mat<double> input_table = read_table(multihisto_file);
-  if (!input_table.col(0).eval().is_sorted("ascend")) {
-    critical("bad n(z) file (z vector not monotonic)");
-    exit(1);
-  }
+  validate_redshift_table(input_table, Ntomo, fname);
   debug("{}: {}", fname, errends);
   return input_table;
 }
@@ -252,7 +290,7 @@ arma::Mat<double> read_nz_sample(std::string multihisto_file, const int Ntomo)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_lens_sample(std::string multihisto_file, const int Ntomo)
+static void init_lens_sample(std::string multihisto_file, const int Ntomo)
 {
   static constexpr std::string_view fname = "init_lens_sample v2.0"sv;
   debug("{}: {}", fname, errbegins);
@@ -273,7 +311,7 @@ void init_lens_sample(std::string multihisto_file, const int Ntomo)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_source_sample(std::string multihisto_file, const int Ntomo)
+static void init_source_sample(std::string multihisto_file, const int Ntomo)
 {
   static constexpr std::string_view fname = "init_source_sample"sv;
   debug("{}: {}", fname, errbegins);
@@ -312,12 +350,15 @@ void init_ntomo_powerspectra()
   static constexpr std::string_view fname = "init_ntomo_powerspectra"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errornset, fname, "redshift.shear_nbin"); exit(1);
+    critical(errornset, fname, "redshift.shear_nbin");
+    exit(1);
   }
   if (0 == redshift.clustering_nbin) [[unlikely]] {
-    critical(errornset, fname, "redshift.clustering_nbin"); exit(1);
+    critical(errornset, fname, "redshift.clustering_nbin");
+    exit(1);
   }
-  tomo.shear_Npowerspectra = redshift.shear_nbin * (redshift.shear_nbin + 1) / 2;
+  tomo.shear_Npowerspectra =
+      redshift.shear_nbin * (redshift.shear_nbin + 1) / 2;
   // The bins (and possibly ggl_exclude) of this model can differ from the
   // previous model built in the same process (the unit tests build a 3x2pt
   // model, then a cosmic-shear model with another ggl_exclude list): a new
@@ -354,7 +395,8 @@ void init_ntomo_powerspectra()
 
   debug("{}: tomo.shear_Npowerspectra = {}", fname, tomo.shear_Npowerspectra);
   debug("{}: tomo.ggl_Npowerspectra = {}", fname, tomo.ggl_Npowerspectra);
-  debug("{}: tomo.clustering_Npowerspectra = {}", fname, tomo.clustering_Npowerspectra);
+  debug("{}: tomo.clustering_Npowerspectra = {}", fname,
+        tomo.clustering_Npowerspectra);
   debug("{}: {}", fname, errends);
   return;
 }
@@ -430,26 +472,31 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
 {
   static constexpr std::string_view fname = "init_ggl_exclude"sv;
   debug("{}: {}", fname, errbegins);
+  if (ggl_exclude.n_elem > INT_MAX) {
+    critical("{}: too many entries in ggl_exclude", fname);
+    exit(1);
+  }
   const int nsize = static_cast<int>(ggl_exclude.n_elem);
-  if (tomo.ggl_exclude != NULL) {
-    free(tomo.ggl_exclude);
-  }
-  tomo.ggl_exclude = (int*) malloc(sizeof(int)*nsize);
-  if (NULL == tomo.ggl_exclude) {
-    critical("array allocation failed"); exit(1);
-  }
   if (0 != nsize % 2) [[unlikely]] {
     critical("{}: ggl_exclude length = {} is odd (lens, source pairs "
              "required)", fname, nsize);
     exit(1);
   }
+  if (tomo.ggl_exclude != NULL) {
+    free(tomo.ggl_exclude);
+  }
+  tomo.ggl_exclude = NULL;
+  if (nsize > 0) {
+    tomo.ggl_exclude = (int*) malloc(sizeof(int) * nsize);
+    if (NULL == tomo.ggl_exclude) {
+      critical("array allocation failed");
+      exit(1);
+    }
+  }
   tomo.N_ggl_exclude = int(nsize/2);
   tomo.random_ggl = RandomNumber::get_instance().get(); // pair maps rebuild
   debug("{}: {} ggl pairs excluded", fname, tomo.N_ggl_exclude);
   for(int i=0; i<nsize; i++) {
-    if (std::isnan(ggl_exclude(i))) {
-      critical(errnance2, fname, i, errnance); exit(1);
-    }
     tomo.ggl_exclude[i] = ggl_exclude(i);
   }
   // a new list changes the ggl layout now, so recount it here instead of
@@ -562,18 +609,20 @@ void set_lens_sample(arma::Mat<double> input_table)
 
   const int Ntomo = redshift.clustering_nbin;
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS); exit(1);
+    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
+    exit(1);
   }
+  validate_redshift_table(input_table, Ntomo, fname);
 
   // Equal input values still need reloading after a reconstruction or
   // file-convention switch: bounds and fiducial means belong to the
   // selected curve, not just the file. Changing 3x to 5x narrows its
   // edges even when Akima remains enabled, and the Z_LOW/Z_MID reading
   // moves every histogram edge by half a cell.
-  static int reconstruction_cache = -1;
-  static int preparation_factor_cache = -1;
-  static int interpolation_cache = -1;
-  static int zmid_cache = -1;
+  int& reconstruction_cache = lens_selection_cache.reconstruction;
+  int& preparation_factor_cache = lens_selection_cache.preparation_factor;
+  int& interpolation_cache = lens_selection_cache.interpolation;
+  int& zmid_cache = lens_selection_cache.zmid;
   int cache_update =
       (reconstruction_cache != Ntable.photoz_histogram_akima) ||
       (preparation_factor_cache != Ntable.photoz_histogram_akima_factor) ||
@@ -645,7 +694,9 @@ void set_lens_sample(arma::Mat<double> input_table)
       int last  = -1;
       for (int i=0; i<nzbins; i++) {
         if (input_table(i, k+1) > 0.999e-8*nzmax) {
-          if (first < 0) first = i;
+          if (first < 0) {
+            first = i;
+          }
           last = i;
         }
       }
@@ -754,18 +805,20 @@ void set_source_sample(arma::Mat<double> input_table)
 
   const int Ntomo = redshift.shear_nbin;
   if (!(Ntomo > 0) || Ntomo > MAX_SIZE_ARRAYS) [[unlikely]] {
-    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS); exit(1);
+    critical(errorns, fname, "Ntomo", Ntomo, MAX_SIZE_ARRAYS);
+    exit(1);
   }
+  validate_redshift_table(input_table, Ntomo, fname);
 
   // Equal input values still need reloading after a reconstruction or
   // file-convention switch: the stored bin bounds belong to the
   // selected curve, not just the file. Changing 3x to 5x narrows its
   // edges even when Akima remains enabled, and the Z_LOW/Z_MID reading
   // moves every histogram edge by half a cell.
-  static int reconstruction_cache = -1;
-  static int preparation_factor_cache = -1;
-  static int interpolation_cache = -1;
-  static int zmid_cache = -1;
+  int& reconstruction_cache = source_selection_cache.reconstruction;
+  int& preparation_factor_cache = source_selection_cache.preparation_factor;
+  int& interpolation_cache = source_selection_cache.interpolation;
+  int& zmid_cache = source_selection_cache.zmid;
   int cache_update =
       (reconstruction_cache != Ntable.photoz_histogram_akima) ||
       (preparation_factor_cache != Ntable.photoz_histogram_akima_factor) ||
@@ -818,7 +871,8 @@ void set_source_sample(arma::Mat<double> input_table)
     }
 
     redshift.shear_zdist_zall[RANGE_MIN] = fmax(z_v[0], 1.e-5);
-    redshift.shear_zdist_zall[RANGE_MAX] = z_v[nzbins-1] + (z_v[nzbins-1] - z_v[0]) / ((double) nzbins - 1.);
+    redshift.shear_zdist_zall[RANGE_MAX] = z_v[nzbins-1] +
+      (z_v[nzbins-1] - z_v[0]) / ((double) nzbins - 1.);
 
     for (int k=0; k<Ntomo; k++)  { // Set tomography bin boundaries
       // The bin support is where n(z) exceeds 0.999e-8 of its maximum.
@@ -833,7 +887,9 @@ void set_source_sample(arma::Mat<double> input_table)
       int last  = -1;
       for (int i=0; i<nzbins; i++) {
         if (input_table(i, k+1) > 0.999e-8*nzmax) {
-          if (first < 0) first = i;
+          if (first < 0) {
+            first = i;
+          }
           last = i;
         }
       }
@@ -846,12 +902,16 @@ void set_source_sample(arma::Mat<double> input_table)
     }
 
     // READ THE N(Z) FILE ENDS ------------
-    if (redshift.shear_zdist_zall[RANGE_MAX] < redshift.shear_zdist_z[RANGE_MAX][Ntomo-1] ||
-        redshift.shear_zdist_zall[RANGE_MIN] > redshift.shear_zdist_z[RANGE_MIN][0]) [[unlikely]] {
+    if (redshift.shear_zdist_zall[RANGE_MAX] <
+        redshift.shear_zdist_z[RANGE_MAX][Ntomo-1] ||
+        redshift.shear_zdist_zall[RANGE_MIN] >
+        redshift.shear_zdist_z[RANGE_MIN][0]) [[unlikely]] {
       critical("{}: {} = {}, {} = {}", fname, "zhisto_min",
-          redshift.shear_zdist_zall[RANGE_MIN], "zhisto_max", redshift.shear_zdist_zall[RANGE_MAX]);
+          redshift.shear_zdist_zall[RANGE_MIN], "zhisto_max",
+          redshift.shear_zdist_zall[RANGE_MAX]);
       critical("{}: {} = {}, {} = {}", fname, "shear_zdist_zmin[0]",
-          redshift.shear_zdist_z[RANGE_MIN][0], "shear_zdist_zmax[redshift.shear_nbin-1]",
+          redshift.shear_zdist_z[RANGE_MIN][0],
+          "shear_zdist_zmax[redshift.shear_nbin-1]",
           redshift.shear_zdist_z[RANGE_MAX][Ntomo-1]);
       exit(1);
     }

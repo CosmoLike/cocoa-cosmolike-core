@@ -123,7 +123,8 @@ static void shape_transform(
   }
 
   using scalar = typename Array::value_type;
-  const auto address = reinterpret_cast<std::uintptr_t>(values.data());
+  const std::uintptr_t address =
+      reinterpret_cast<std::uintptr_t>(values.data());
   if (!(0 == address%alignof(scalar))) {
     spdlog::critical("3pcf transform: unaligned array");
     std::exit(1);
@@ -305,7 +306,7 @@ class bessel_owner_3pcf {
       const double window_width // tapered frequency fraction
     )
   {
-    const auto copied =
+    const arma::Col<double> copied =
         notebook_transform_input<arma::Col<double>>(ell, 1);
     auto owner = std::unique_ptr<bessel_owner_3pcf>(new bessel_owner_3pcf());
     owner->initialize(static_cast<int>(copied.n_elem), copied.memptr(),
@@ -370,7 +371,7 @@ class bessel_owner_3pcf {
       const py::object& integrand // copied input with arbitrary strides
     )
   {
-    const auto copied =
+    const arma::Mat<double> copied =
         notebook_transform_input<arma::Mat<double>>(integrand, 2);
     bessel_forward_cpp_3pcf(this->work_.get(), this->nell_, copied);
     this->ready_ = true;
@@ -385,7 +386,8 @@ class bessel_owner_3pcf {
   {
     this->validate_inverse(order1, order2);
     return carma::mat_to_arr(
-        bessel_inverse_cpp_3pcf(this->work_.get(), this->nell_, order1, order2));
+        bessel_inverse_cpp_3pcf(this->work_.get(), this->nell_, order1,
+            order2));
   }
 
   // Notebook twin of evaluate: one copied input, one owned output.
@@ -564,7 +566,8 @@ class transform_owner_3pcf {
     this->nphi_ = static_cast<int>(phi.size());
     this->lmax_ = lmax;
 
-    this->plan_.reset(transform_create_3pcf(this->nell_, ell.data(), this->ntheta_,
+    this->plan_.reset(transform_create_3pcf(this->nell_, ell.data(),
+        this->ntheta_,
         indices.data(), this->nphi_, phi.data(), lmax, mmax,
         worker_count_transform(), nu1, nu2, xy, dlnt, padding, window,
         window_width, npsi, dphi, projection_transform(projection),
@@ -580,7 +583,8 @@ class transform_owner_3pcf {
     this->theta_full_ = transform_array(this->nell_);
 
     for (int index=0; index<this->nell_; index++) {
-      this->theta_full_.mutable_data()[index] = xy/ell.data()[this->nell_-1-index];
+      this->theta_full_.mutable_data()[index] =
+          xy/ell.data()[this->nell_-1-index];
     }
 
     for (int index=0; index<this->ntheta_; index++) {
@@ -604,7 +608,8 @@ class transform_owner_3pcf {
     transform_array real({4, this->ntheta_, this->ntheta_, this->nphi_});
     transform_array imag({4, this->ntheta_, this->ntheta_, this->nphi_});
 
-    transform_natural_3pcf(this->plan_.get(), multipoles.data(), real.mutable_data(),
+    transform_natural_3pcf(this->plan_.get(), multipoles.data(),
+        real.mutable_data(),
         imag.mutable_data());
 
     finite_transform(real);
@@ -620,7 +625,7 @@ class transform_owner_3pcf {
       const py::object& multipoles // copied b_L, [L,nell,nell]
     )
   {
-    const auto input =
+    const arma::Cube<double> input =
         notebook_transform_input<arma::Cube<double>>(multipoles, 3);
 
     if (!(input.n_rows == static_cast<arma::uword>(this->lmax_+1)
@@ -630,7 +635,8 @@ class transform_owner_3pcf {
       std::exit(1);
     }
 
-    auto output = natural_cpp_3pcf(this->plan_.get(), input, this->ntheta_, this->nphi_);
+    auto output = natural_cpp_3pcf(this->plan_.get(), input, this->ntheta_,
+        this->nphi_);
     py::object real = carma::cube_to_arr(std::move(output.real));
     py::object imag = carma::cube_to_arr(std::move(output.imag));
 
@@ -640,7 +646,8 @@ class transform_owner_3pcf {
     // export's internal storage, so splitting the pair axis into
     // (ntheta, ntheta) reproduces exactly that packing: both adapters
     // expose the same [4, theta, theta, phi] layout to Python callers.
-    const auto shape = py::make_tuple(4, this->ntheta_, this->ntheta_, this->nphi_);
+    const py::tuple shape = py::make_tuple(4, this->ntheta_, this->ntheta_,
+        this->nphi_);
     return py::make_tuple(real.attr("reshape")(shape),
         imag.attr("reshape")(shape));
   }
@@ -659,7 +666,8 @@ class transform_owner_3pcf {
     shape_transform(real, 3);
     shape_transform(imag, 3);
 
-    const size_t triangles = static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
+    const size_t triangles =
+        static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
     if (!(4 == real.shape(1)
           && static_cast<size_t>(real.shape(2)) == triangles)) {
       spdlog::critical("3pcf transform: weights do not match this plan's "
@@ -709,7 +717,8 @@ class transform_owner_3pcf {
     shape_transform(real, 3);
     shape_transform(imag, 3);
 
-    const size_t triangles = static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
+    const size_t triangles =
+        static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
     if (!(4 == real.shape(1)
           && static_cast<size_t>(real.shape(2)) == triangles)) {
       spdlog::critical("3pcf transform: weights do not match this plan's "
@@ -727,14 +736,15 @@ class transform_owner_3pcf {
     finite_transform(real);
     finite_transform(imag);
 
-    const auto* physical = borrow_physics_grid_3pcf(grid);
+    const physics_grid_3pcf* physical = borrow_physics_grid_3pcf(grid);
     const int nfilter = static_cast<int>(real.shape(0));
     transform_array result(nfilter);
 
     // This call keeps the GIL, like every method here: the plan owns
     // one set of mutable FFT and interpolation scratch, and the lock
     // keeps a second Python thread out of it until the method returns.
-    transform_aperture_grid_3pcf(this->plan_.get(), physical, nfilter, real.data(),
+    transform_aperture_grid_3pcf(this->plan_.get(), physical, nfilter,
+        real.data(),
         imag.data(), result.mutable_data());
 
     finite_transform(result);
@@ -750,14 +760,16 @@ class transform_owner_3pcf {
       const py::object& imag // matching imaginary weights
     )
   {
-    const auto real_copy =
+    const arma::Cube<double> real_copy =
         notebook_transform_input<arma::Cube<double>>(real, 3);
-    const auto imag_copy =
+    const arma::Cube<double> imag_copy =
         notebook_transform_input<arma::Cube<double>>(imag, 3);
 
-    const auto* physical = borrow_physics_grid_3pcf(grid);
-    py::object output = carma::col_to_arr(aperture_grid_cpp_3pcf(this->plan_.get(),
-        physical, real_copy, imag_copy, this->ntheta_*this->ntheta_*this->nphi_));
+    const physics_grid_3pcf* physical = borrow_physics_grid_3pcf(grid);
+    py::object output =
+        carma::col_to_arr(aperture_grid_cpp_3pcf(this->plan_.get(),
+        physical, real_copy, imag_copy,
+            this->ntheta_*this->ntheta_*this->nphi_));
 
     // Armadillo columns arrive as [nfilter,1]. Both adapters expose the
     // same one-dimensional [nfilter] aperture vector to Python callers.
@@ -807,6 +819,9 @@ class transform_owner_3pcf {
     shape_transform(bins, 2);
     shape_transform(filters, 2);
     finite_transform(filters);
+    if (lower.size() != this->ntheta_ || phi.size() != this->nphi_) {
+      throw py::value_error("Aperture coordinates must match the plan.");
+    }
 
     // One guard covers the row tables and the quadrature controls:
     // both tables are [nrow, 3] and equally long, a batch holds at
@@ -832,7 +847,8 @@ class transform_owner_3pcf {
         throw py::value_error("side_keep must be a Boolean array.");
       }
       auto supplied = py::array_t<bool, py::array::c_style>::ensure(raw);
-      if (!supplied || supplied.ndim() != 1 || supplied.size() != this->ntheta_) {
+      if (!supplied || supplied.ndim() != 1 || supplied.size() !=
+          this->ntheta_) {
         throw py::value_error("side_keep must match the radial-bin count.");
       }
       for (int i=0; i<this->ntheta_; i++) {
@@ -880,7 +896,8 @@ class transform_owner_3pcf {
     // row passed its checks, so a refused request leaves the plan as it
     // was. The settings dictionary is converted first for the same
     // reason: a malformed one throws here, before anything changes.
-    const auto resolved_settings = settings_physics_grid(settings);
+    const physics_grid_settings_3pcf resolved_settings =
+        settings_physics_grid(settings);
     const py::dict settings_record = py::dict(settings.attr("copy")());
     std::vector<std::array<int,3>> triplets;
     std::vector<std::array<double,3>> radii;
@@ -928,13 +945,16 @@ class transform_owner_3pcf {
     // filters over every SAS bin, so the later step that turns
     // natural components into aperture moments is a plain weighted
     // sum over triangles.
-    const size_t triangles = static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
+    const size_t triangles =
+        static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
     this->aperture_nfilter_ = radii.size();
     this->aperture_real_.resize(radii.size()*4*triangles);
     this->aperture_imag_.resize(this->aperture_real_.size());
-    aperture_weights_3pcf(this->ntheta_, this->ntheta_, this->nphi_, this->aperture_nfilter_,
+    aperture_weights_3pcf(this->ntheta_, this->ntheta_, this->nphi_,
+        this->aperture_nfilter_,
       sides.data(), sides.data(), phi.data(), dlnt, dphi,
-      flat_filters.data(), this->aperture_real_.data(), this->aperture_imag_.data());
+      flat_filters.data(), this->aperture_real_.data(),
+          this->aperture_imag_.data());
 
     // Zero the weights of every triangle that touches a dropped side
     // bin. The weight table carries the mask, not the triangle grid,
@@ -990,8 +1010,8 @@ class transform_owner_3pcf {
     if (this->aperture_filter_.empty()) {
       throw py::value_error("Initialize aperture rows before evaluating them.");
     }
-    const auto* physical = borrow_physics_model_3pcf(model);
-    const auto parameters = parameters_physics(ia);
+    const physics_model_3pcf* physical = borrow_physics_model_3pcf(model);
+    const physics_ia_3pcf parameters = parameters_physics(ia);
     const int nrow = this->aperture_filter_.size();
 
     // Optional multiplicative shear calibration. Each leg of a row's
@@ -1028,7 +1048,8 @@ class transform_owner_3pcf {
     // grid and never fills it.
     std::vector<double> multipoles;
     if (!this->aperture_prepared_ || component != 0) {
-      multipoles.resize(static_cast<size_t>(this->lmax_+1)*this->nell_*this->nell_);
+      multipoles.resize(
+          static_cast<size_t>(this->lmax_+1)*this->nell_*this->nell_);
     }
 
     // Walk the unique triplets in batches. One batch prepares at
@@ -1047,7 +1068,8 @@ class transform_owner_3pcf {
       }
       if (this->aperture_prepared_) {
         physics_grid_create_many_3pcf(physical, &parameters, count,
-          this->aperture_triplets_.data()+3*start, &this->aperture_settings_, grids.data());
+          this->aperture_triplets_.data()+3*start, &this->aperture_settings_,
+              grids.data());
         for (int index=0; index<count; index++) {
           owned[index].reset(grids[index]);
         }
@@ -1061,19 +1083,24 @@ class transform_owner_3pcf {
       for (int i=0; i<count; i++) {
         const int triplet = start+i;
         if (this->aperture_prepared_ && component == 0) {
-          transform_aperture_grid_3pcf(this->plan_.get(), grids[i], this->aperture_nfilter_,
-            this->aperture_real_.data(), this->aperture_imag_.data(), values.data());
+          transform_aperture_grid_3pcf(this->plan_.get(), grids[i],
+              this->aperture_nfilter_,
+            this->aperture_real_.data(), this->aperture_imag_.data(),
+                values.data());
         } else {
           if (this->aperture_prepared_) {
-            physics_grid_multipoles_3pcf(grids[i], this->nell_, this->ell_.data(),
+            physics_grid_multipoles_3pcf(grids[i], this->nell_,
+                this->ell_.data(),
               component, multipoles.data());
           } else {
             physics_multipoles_3pcf(physical, &parameters,
-              this->aperture_triplets_.data()+3*triplet, this->nell_, this->ell_.data(),
+              this->aperture_triplets_.data()+3*triplet, this->nell_,
+                  this->ell_.data(),
               this->lmax_, this->aperture_nmu_, component, multipoles.data());
           }
           transform_aperture_3pcf(this->plan_.get(), multipoles.data(),
-                                  this->aperture_nfilter_, this->aperture_real_.data(),
+                                  this->aperture_nfilter_,
+                                      this->aperture_real_.data(),
                                   this->aperture_imag_.data(), values.data());
         }
         // Copy this triplet's values into every row that requested
@@ -1124,13 +1151,15 @@ class transform_owner_3pcf {
       throw py::value_error(
           "Aperture rows must be configured before components.");
     }
-    const auto parameters = parameters_physics(ia);
+    const physics_ia_3pcf parameters = parameters_physics(ia);
     if (parameters.operator_component != 0 || parameters.intrinsic_legs != -1
-        || (this->aperture_prepared_ && this->aperture_settings_.signed_baseline != 1)) {
+        || (this->aperture_prepared_ &&
+            this->aperture_settings_.signed_baseline != 1)) {
       throw py::value_error(
           "Components require full IA and signed_baseline=1.");
     }
-    const auto total = this->aperture_vector(model, ia, calibration, 0);
+    const transform_array total = this->aperture_vector(model, ia,
+        calibration, 0);
     const int nrow = total.size();
     transform_array values({5, 8, nrow});
     std::fill_n(values.mutable_data(), values.size(), 0.0);
@@ -1156,7 +1185,8 @@ class transform_owner_3pcf {
         py::dict selected(ia.attr("copy")());
         selected["operator_component"] = std::max(1, op);
         selected["intrinsic_legs"] = masks[place];
-        const auto part = this->aperture_vector(model, selected, calibration, 0);
+        const transform_array part = this->aperture_vector(model, selected,
+            calibration, 0);
         std::copy_n(part.data(), nrow,
           values.mutable_data()+(op*8+place)*nrow);
       }
@@ -1201,7 +1231,8 @@ class transform_owner_3pcf {
   // weights, [nfilter, 4, ntheta*ntheta*nphi].
   transform_array weights_real() const
   {
-    transform_array result({this->aperture_nfilter_, 4, this->ntheta_*this->ntheta_*this->nphi_});
+    transform_array result({this->aperture_nfilter_, 4,
+        this->ntheta_*this->ntheta_*this->nphi_});
     std::copy(this->aperture_real_.begin(), this->aperture_real_.end(),
               result.mutable_data());
     return result;
@@ -1210,7 +1241,8 @@ class transform_owner_3pcf {
   // Imaginary parts of the same weights, same shape.
   transform_array weights_imag() const
   {
-    transform_array result({this->aperture_nfilter_, 4, this->ntheta_*this->ntheta_*this->nphi_});
+    transform_array result({this->aperture_nfilter_, 4,
+        this->ntheta_*this->ntheta_*this->nphi_});
     std::copy(this->aperture_imag_.begin(), this->aperture_imag_.end(),
               result.mutable_data());
     return result;
@@ -1420,22 +1452,22 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
   // Resolve the accuracy multipliers first - fft_boost refines the
   // minimum FFT length and angular_boost the reference quadrature
   // count - so every later grid derives from the boosted values.
-  const auto controls = init_accuracy_3pcf(accuracy);
+  const py::dict controls = init_accuracy_3pcf(accuracy);
   minimum_size = accuracy_count_3pcf(controls, minimum_size,
     "fft_boost", false, false);
   nmu = accuracy_count_3pcf(controls, nmu, "angular_boost", true, false);
 
-  const auto aligned = aligned_fft_grid_3pcf(theta_lower, dlnt,
+  const py::tuple aligned = aligned_fft_grid_3pcf(theta_lower, dlnt,
     ell_min, ell_max, minimum_size);
-  const auto ell = aligned[0].cast<transform_array>();
-  const auto indices = aligned[1].cast<transform_indices>();
+  const transform_array ell = aligned[0].cast<transform_array>();
+  const transform_indices indices = aligned[1].cast<transform_indices>();
 
   // Fill the projection defaults from the aligned grid itself, then
   // insist on consistency: the projection must tabulate at least the
   // FFT's multipole range, at the same Legendre cutoff and with
   // multipole preparation on, or the prepared route would read
   // outside its table.
-  auto settings = accuracy_projection_3pcf(controls, projection_settings);
+  py::dict settings = accuracy_projection_3pcf(controls, projection_settings);
   if (!settings.contains("ell_min")) {
     settings["ell_min"] = ell.data()[0];
   }
@@ -1515,7 +1547,8 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
   }
   // Construct the plan on the aligned geometry, then prepare its
   // aperture rows: the result is ready for aperture_vector.
-  auto plan = std::make_unique<transform_owner_3pcf>(ell, phi, indices,
+  std::unique_ptr<transform_owner_3pcf> plan =
+      std::make_unique<transform_owner_3pcf>(ell, phi, indices,
     lmax, mmax, nu1, nu2, 1.0, dlnt, padding, window, window_width,
     npsi, averaging, "centroid", convention, ordered);
   plan->init_aperture_rows(
@@ -1544,7 +1577,7 @@ static void bind_transform_notebook_3pcf(
       const int mmax, // angular Fourier cutoff
       const int npsi // interpolation length
     ) {
-    const auto input =
+    const arma::Col<double> input =
         notebook_transform_input<arma::Col<double>>(psi, 1);
     return carma::cube_to_arr(coupling_cpp_3pcf(input, lmax, mmax, npsi));
   }, "Notebook twin of production.legendre_coupling: copy the opening "
@@ -1566,9 +1599,9 @@ static void bind_transform_notebook_3pcf(
       const bool window, // enable the coefficient taper
       const double window_width // tapered fraction
     ) {
-    const auto ell_copy =
+    const arma::Col<double> ell_copy =
         notebook_transform_input<arma::Col<double>>(ell, 1);
-    const auto values =
+    const arma::Mat<double> values =
         notebook_transform_input<arma::Mat<double>>(integrand, 2);
     return carma::mat_to_arr(bessel_cpp_3pcf(ell_copy, values, order1,
         order2, nu1, nu2, xy, dlnt, padding, window, window_width));

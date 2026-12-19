@@ -5,7 +5,6 @@
 #include "cosmolike/structs.h"
 #include "cosmolike/IA.h"
 #include "cosmolike/cosmo2D.h"
-#include "cosmolike/pt_cfastpt.h"
 
 #include <cmath>
 
@@ -100,7 +99,8 @@ void init_include_halo_IA(const int include_halo_IA)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void init_IA_fastpt(const int IA_MODEL, const int IA_REDSHIFT_EVOL, const int IA_code)
+void init_IA_fastpt(
+    const int IA_MODEL, const int IA_REDSHIFT_EVOL, const int IA_code)
 {
   static constexpr std::string_view fname = "init_IA_fastpt"sv;
   debug("{}: {}", fname, errbegins);
@@ -178,16 +178,20 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
   static constexpr std::string_view fname = "set_nuisance_IA"sv;
   debug("{}: {}", fname, errbegins);
   if (0 == redshift.shear_nbin) [[unlikely]] {
-    critical(errorns2, fname, "shear_Nbin", 0); exit(1);
+    critical(errorns2, fname, "shear_Nbin", 0);
+    exit(1);
   }
   if (redshift.shear_nbin > static_cast<int>(A1.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, A1.n_elem, redshift.shear_nbin); exit(1);
+    critical(errorsz1d, fname, erriiwz, A1.n_elem, redshift.shear_nbin);
+    exit(1);
   }
   if (redshift.shear_nbin > static_cast<int>(A2.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.shear_nbin); exit(1);
+    critical(errorsz1d, fname, erriiwz, A2.n_elem, redshift.shear_nbin);
+    exit(1);
   }
   if (redshift.shear_nbin > static_cast<int>(BTA.n_elem)) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin); exit(1);
+    critical(errorsz1d, fname, erriiwz, BTA.n_elem, redshift.shear_nbin);
+    exit(1);
   }
   // INTRINSIC ALIGNMENT -----------------------------------------
   // ia[0][0] = A_ia          if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
@@ -210,13 +214,16 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
   // ia[2][MAX_SIZE_ARRAYS] = b_ta_z[MAX_SIZE_ARRAYS]
 
   int cache_update = 0;
-  nuisance.c1rhocrit_ia = 0.01389;
+  constexpr double c1_times_rho_critical = 0.01389;
+  nuisance.c1rhocrit_ia = c1_times_rho_critical;
 
   if (nuisance.IA == IA_REDSHIFT_BINNING)
   {
     for (int i=0; i<redshift.shear_nbin; i++) {
-      if (std::isnan(A1(i)) || std::isnan(A2(i)) || std::isnan(BTA(i))) [[unlikely]] {
-        critical(errnance2, fname, i, errnance); exit(1);
+      if (std::isnan(A1(i)) || std::isnan(A2(i)) ||
+          std::isnan(BTA(i))) [[unlikely]] {
+        critical(errnance2, fname, i, errnance);
+        exit(1);
       }
       if (fdiff(nuisance.ia[0][i],A1(i)) ||
           fdiff(nuisance.ia[1][i],A2(i)) ||
@@ -243,9 +250,11 @@ void set_nuisance_IA(vector A1, vector A2, vector BTA)
         std::isnan(A2(0)) ||
         std::isnan(A2(1)) ||
         std::isnan(BTA(0))) [[unlikely]] {
-      critical(errnance2, fname, 0, errnance); exit(1);
+      critical(errnance2, fname, 0, errnance);
+      exit(1);
     }
-    nuisance.oneplusz0_ia = 1.62;
+    constexpr double one_plus_ia_reference_redshift = 1.62;
+    nuisance.oneplusz0_ia = one_plus_ia_reference_redshift;
     if (fdiff(nuisance.ia[0][0],A1(0)) ||
         fdiff(nuisance.ia[0][1],A1(1)) ||
         fdiff(nuisance.ia[1][0],A2(0)) ||

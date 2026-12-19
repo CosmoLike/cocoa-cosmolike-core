@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 #include <limits>
 #include <random>
 #include <string_view>
@@ -15,14 +17,17 @@ namespace cosmolike_interface
 {
 inline constexpr std::string_view errbegins = "Begins Execution";
 inline constexpr std::string_view errends = "Ends Execution";
-inline constexpr std::string_view erriiwz = "incompatible input vector with size = ";
+inline constexpr std::string_view erriiwz =
+    "incompatible input vector with size = ";
 inline constexpr std::string_view errnanit = "NaN found on interpolation table";
-inline constexpr std::string_view errnance = "common error if `params_values.get(p, None)` return None";
+inline constexpr std::string_view errnance =
+    "common error if `params_values.get(p, None)` return None";
 inline constexpr std::string_view errnance2 = "{}: NaN found on index {} ({}).";
 inline constexpr std::string_view errorns = "{}: {}={} not supported (max={})";
 inline constexpr std::string_view errorns2 = "{}: {} = {} not supported";
 inline constexpr std::string_view debugsel = "{}: {} = {} selected.";
-inline constexpr std::string_view errornset = "{}: {} not set (?ill-defined) prior to this function call";
+inline constexpr std::string_view errornset =
+    "{}: {} not set (?ill-defined) prior to this function call";
 inline constexpr std::string_view errorsz1d = "{}: {} {} (!= {})";
 inline constexpr std::string_view erroric0 = "{}: {} incompatible input";
 
@@ -54,8 +59,12 @@ struct ScopedSerialAlgebra
 {
 #ifdef _OPENMP
   const int team = omp_get_max_threads();
-  ScopedSerialAlgebra() { omp_set_num_threads(1); }
-  ~ScopedSerialAlgebra() { omp_set_num_threads(this->team); }
+  ScopedSerialAlgebra() {
+    omp_set_num_threads(1);
+  }
+  ~ScopedSerialAlgebra() {
+    omp_set_num_threads(this->team);
+  }
 #endif
   // without OpenMP the struct is empty and the guard is a no-op
 };
@@ -111,7 +120,7 @@ class RandomNumber
       rd_(),
       mt_(rd_()),
       dist_(1, std::numeric_limits<uint64_t>::max()) {
-      };
+    }
     RandomNumber(RandomNumber const&) = delete;
 };
 
@@ -148,7 +157,8 @@ static inline void check_wavenumber(const char* fname, const double k)
 //   nothing; an empty array or any k(i) <= 0 aborts (spdlog::critical +
 //   exit)
 // ---------------------------------------------------------------------------
-static inline void check_wavenumbers(const char* fname, const arma::Col<double>& k)
+static inline void check_wavenumbers(
+    const char* fname, const arma::Col<double>& k)
 {
   if (0 == k.n_elem) {
     spdlog::critical("{}: k array size = 0", fname);

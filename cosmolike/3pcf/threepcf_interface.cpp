@@ -3,9 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <limits>
 #include <memory>
-#include <type_traits>
 #include <vector>
 #include <utility>
 #include <string>
@@ -407,8 +405,8 @@ static void bridge_sources_3pcf(
       "contiguous float64 arrays");
     std::exit(1);
   }
-  const auto axis = py::reinterpret_borrow<array_3pcf>(source_z);
-  const auto density = py::reinterpret_borrow<array_3pcf>(sources);
+  const array_3pcf axis = py::reinterpret_borrow<array_3pcf>(source_z);
+  const array_3pcf density = py::reinterpret_borrow<array_3pcf>(sources);
   rank_3pcf(axis, 1, "source_z");
   rank_3pcf(density, 2, "sources");
   finite_3pcf(axis, "source_z");
@@ -465,10 +463,10 @@ static void bridge_feedback_3pcf(
     rank_3pcf(arrays.back(), 1, names[index]);
     finite_3pcf(arrays.back(), names[index]);
   }
-  const auto nz = static_cast<size_t>(arrays[0].size());
-  const auto nk = static_cast<size_t>(arrays[1].size());
-  const auto nu = static_cast<size_t>(arrays[2].size());
-  const auto nv = static_cast<size_t>(arrays[3].size());
+  const size_t nz = static_cast<size_t>(arrays[0].size());
+  const size_t nk = static_cast<size_t>(arrays[1].size());
+  const size_t nu = static_cast<size_t>(arrays[2].size());
+  const size_t nv = static_cast<size_t>(arrays[3].size());
   // one chained check, as in the model factory: every axis fits an
   // int, the products cannot wrap, and the flattened tables match
   if (!(INT_MAX >= nz && INT_MAX >= nk && INT_MAX >= nu && INT_MAX >= nv
@@ -533,19 +531,27 @@ static void bridge_baseline_3pcf(
     threepcf_bridge_set_baseline_bispectrum(NULL, NULL, 0, 0.0);
     return;
   }
-  if (!(py::isinstance<py::dict>(baseline))) { throw py::value_error(
-    "baseline must be a dictionary or None"); }
-  if (omega_m_z.is_none()
-      || sigma8.is_none()) { throw py::value_error(
-    "baseline requires omega_m_z and sigma8"); }
-  const auto dictionary = py::cast<py::dict>(baseline);
+  if (!(py::isinstance<py::dict>(baseline))) {
+    throw py::value_error(
+      "baseline must be a dictionary or None");
+  }
+  if (omega_m_z.is_none() || sigma8.is_none()) {
+    throw py::value_error("baseline requires omega_m_z and sigma8");
+  }
+  const py::dict dictionary = py::cast<py::dict>(baseline);
   const char* names[5] = {"z", "logk", "logu", "v", "log_bispectrum"};
-  if (!(7 == dictionary.size())) { throw py::value_error(
-    "baseline requires five arrays, boost and clamp"); }
-  if (!(dictionary.contains("boost"))) { throw py::value_error(
-    "baseline boost is missing"); }
-  if (!(dictionary.contains("clamp"))) { throw py::value_error(
-    "baseline clamp is missing"); }
+  if (!(7 == dictionary.size())) {
+    throw py::value_error(
+      "baseline requires five arrays, boost and clamp");
+  }
+  if (!(dictionary.contains("boost"))) {
+    throw py::value_error(
+      "baseline boost is missing");
+  }
+  if (!(dictionary.contains("clamp"))) {
+    throw py::value_error(
+      "baseline clamp is missing");
+  }
 
   // Validate each array in turn while accumulating the product of the
   // four axis lengths under an overflow guard: the flattened table
@@ -554,28 +560,41 @@ static void bridge_baseline_3pcf(
   std::vector<array_3pcf> arrays;
   size_t size = 1;
   for (int axis=0; 5 > axis; axis++) {
-    if (!(dictionary.contains(names[axis]))) { throw py::value_error(
-      "baseline array is missing"); }
-    if (!(array_3pcf::check_(dictionary[names[axis]]))) { throw py::value_error(
-      "baseline arrays must be contiguous float64 vectors"); }
+    if (!(dictionary.contains(names[axis]))) {
+      throw py::value_error(
+        "baseline array is missing");
+    }
+    if (!(array_3pcf::check_(dictionary[names[axis]]))) {
+      throw py::value_error(
+        "baseline arrays must be contiguous float64 vectors");
+    }
     arrays.push_back(py::reinterpret_borrow<array_3pcf>(
       dictionary[names[axis]]));
     rank_3pcf(arrays.back(), 1, names[axis]);
     finite_3pcf(arrays.back(), names[axis]);
     if (4 > axis) {
       const size_t count = arrays.back().size();
-      if (!(4 <= count)) { throw py::value_error(
-        "baseline axes need four nodes"); }
-      if (!(count <= INT_MAX/size)) { throw py::value_error(
-        "baseline dimensions exceed C storage"); }
+      if (!(4 <= count)) {
+        throw py::value_error(
+          "baseline axes need four nodes");
+      }
+      if (!(count <= INT_MAX/size)) {
+        throw py::value_error(
+          "baseline dimensions exceed C storage");
+      }
       size *= count;
     }
   }
-  if (!(size == static_cast<size_t>(arrays[4].size()))) { throw py::value_error(
-    "baseline values disagree with axis sizes"); }
-  if (!(array_3pcf::check_(omega_m_z))) { throw py::value_error(
-    "omega_m_z must be a contiguous float64 vector"); }
-  const auto matter_fraction = py::reinterpret_borrow<array_3pcf>(omega_m_z);
+  if (!(size == static_cast<size_t>(arrays[4].size()))) {
+    throw py::value_error(
+      "baseline values disagree with axis sizes");
+  }
+  if (!(array_3pcf::check_(omega_m_z))) {
+    throw py::value_error(
+      "omega_m_z must be a contiguous float64 vector");
+  }
+  const array_3pcf matter_fraction =
+      py::reinterpret_borrow<array_3pcf>(omega_m_z);
   const double* fractions = bridge_vector_3pcf(matter_fraction, "omega_m_z");
 
   // Assemble the plain C view of the validated arrays. The bridge
@@ -728,7 +747,8 @@ static void bind_threepcf_core_bridge(
       "matter density. Halo slopes are d ln sigma/d ln M.");
 
   core.def("variance_sampling", []() {
-    const auto sampling = threepcf_core_variance_sampling();
+    const threepcf_variance_sampling sampling =
+        threepcf_core_variance_sampling();
     py::dict result;
     result["mass_nodes"] = sampling.mass_nodes;
     result["scale_factor_nodes"] = sampling.scale_factor_nodes;
@@ -805,7 +825,7 @@ static void bind_threepcf_core_bridge(
         "contiguous float64 vector");
       std::exit(1);
     }
-    const auto values = py::reinterpret_borrow<array_3pcf>(window);
+    const array_3pcf values = py::reinterpret_borrow<array_3pcf>(window);
     threepcf_bridge_set_pixel_window(
         bridge_vector_3pcf(values, "pixel window"),
         static_cast<int>(values.size()));
@@ -1279,7 +1299,9 @@ public:
     if (!selected.is_finite()) {
       throw py::value_error("Selected joint theory must be finite.");
     }
-    if (this->compression_.n_elem != 0) { selected = this->compression_*selected; }
+    if (this->compression_.n_elem != 0) {
+      selected = this->compression_*selected;
+    }
     return selected;
   }
 
@@ -1300,9 +1322,16 @@ public:
     // r^T C^{-1} r becomes the plain dot product y^T y. One
     // triangular solve replaces every explicit use of C^{-1}.
     const arma::vec residual = prediction-this->data_;
-    const arma::vec whitened = arma::solve(arma::trimatl(this->cholesky_), residual,
-      arma::solve_opts::fast);
-    return arma::dot(whitened, whitened);
+    arma::vec whitened;
+    if (!arma::solve(whitened, arma::trimatl(this->cholesky_), residual,
+                     arma::solve_opts::fast + arma::solve_opts::no_approx)) {
+      throw py::value_error("Joint covariance solve failed.");
+    }
+    const double chi2 = arma::dot(whitened, whitened);
+    if (!std::isfinite(chi2)) {
+      throw py::value_error("Joint chi2 is not finite.");
+    }
+    return chi2;
   }
 
   // Log likelihood for one chi-squared value, with the stored
@@ -1315,7 +1344,9 @@ public:
     // Gaussian likelihood for an analytic covariance; the Percival
     // t-distribution otherwise, whose log1p tail falls more slowly
     // than the Gaussian's -chi2/2 and so widens the posterior.
-    if (this->mock_count_ == 0) { return this->log_normalization_ - 0.5*chi2; }
+    if (this->mock_count_ == 0) {
+      return this->log_normalization_ - 0.5*chi2;
+    }
     return this->log_normalization_ -
            0.5 * this->exponent_ * std::log1p(chi2 / (this->mock_count_ - 1.0));
   }
@@ -1331,11 +1362,13 @@ public:
   // Copy of the selected (and compressed) data vector.
   arma::vec data() const { this->require_data(); return this->data_; }
   // Copy of the selected (and compressed) covariance matrix.
-  arma::mat covariance() const { this->require_data(); return this->covariance_; }
+  arma::mat covariance() const { this->require_data(); return
+      this->covariance_; }
   // Percival exponent m; zero for an analytic covariance.
   double exponent() const { this->require_data(); return this->exponent_; }
   // Log normalization constant of the likelihood.
-  double normalization() const { this->require_data(); return this->log_normalization_; }
+  double normalization() const { this->require_data(); return
+      this->log_normalization_; }
 
 private:
   IP3PCF() = default;
@@ -1423,11 +1456,13 @@ py::dict init_accuracy_3pcf(
     "covariance_k_boost",
     "covariance_mass_boost"};
   for (const char* name : names) { result[name] = 1.0; }
-  if (value.is_none()) { return result; }
+  if (value.is_none()) {
+    return result;
+  }
   if (!py::isinstance<py::dict>(value)) {
     throw py::value_error("Accuracy controls must be a dictionary.");
   }
-  const auto supplied = py::cast<py::dict>(value);
+  const py::dict supplied = py::cast<py::dict>(value);
   for (auto item : supplied) {
     if (!result.contains(item.first)) {
       throw py::value_error("Unknown accuracy control: " +
@@ -1466,7 +1501,7 @@ int accuracy_count_3pcf(
   const bool endpoints // refine N-1 intervals while retaining both endpoints
 )
 {
-  const auto controls = init_accuracy_3pcf(accuracy);
+  const py::dict controls = init_accuracy_3pcf(accuracy);
   if (!controls.contains(stage.c_str())) {
     throw py::value_error("Unknown accuracy stage: " + stage);
   }
@@ -1515,7 +1550,7 @@ static int accuracy_los_3pcf(
   const double count // baseline Gauss-Legendre order, before refinement
 )
 {
-  const auto controls = init_accuracy_3pcf(accuracy);
+  const py::dict controls = init_accuracy_3pcf(accuracy);
   if (!(std::isfinite(count) && count >= 2.0
         && std::floor(count) == count)) {
     throw py::value_error("LOS order must be an integer of at least two.");
@@ -1571,7 +1606,7 @@ static py::dict accuracy_variance_3pcf(
   const py::dict& baseline // original five variance counts
 )
 {
-  const auto controls = init_accuracy_3pcf(accuracy);
+  const py::dict controls = init_accuracy_3pcf(accuracy);
   const char* names[] = {"mass_nodes", "scale_factor_nodes",
     "gaussian_radius_nodes", "gaussian_scale_factor_nodes",
     "gaussian_inverse_nodes"};
@@ -1720,13 +1755,20 @@ static py::array_t<double> xi_binding(
   const bool notebook
 )
 {
-  const auto ell = input_array_3pcf<double>(ell_object, 1, notebook);
-  const auto dell = input_array_3pcf<double>(dell_object, 1, notebook);
-  const auto theta = input_array_3pcf<double>(theta_object, 2, notebook);
-  const auto weight = input_array_3pcf<double>(weight_object, 2, notebook);
-  const auto spectra_e = input_array_3pcf<double>(e_object, 2, notebook);
-  const auto spectra_b = input_array_3pcf<double>(b_object, 2, notebook);
-  const auto sign = input_array_3pcf<int>(sign_object, 1, notebook);
+  const py::array_t<double, py::array::c_style> ell =
+      input_array_3pcf<double>(ell_object, 1, notebook);
+  const py::array_t<double, py::array::c_style> dell =
+      input_array_3pcf<double>(dell_object, 1, notebook);
+  const py::array_t<double, py::array::c_style> theta =
+      input_array_3pcf<double>(theta_object, 2, notebook);
+  const py::array_t<double, py::array::c_style> weight =
+      input_array_3pcf<double>(weight_object, 2, notebook);
+  const py::array_t<double, py::array::c_style> spectra_e =
+      input_array_3pcf<double>(e_object, 2, notebook);
+  const py::array_t<double, py::array::c_style> spectra_b =
+      input_array_3pcf<double>(b_object, 2, notebook);
+  const py::array_t<int, py::array::c_style> sign =
+      input_array_3pcf<int>(sign_object, 1, notebook);
 
   finite_3pcf(ell, "ell");
   finite_3pcf(dell, "dell");
@@ -1935,7 +1977,8 @@ py::tuple xi_bin_weights_3pcf(
   const py::object& pair_weight // uniform_area or [row,count] weights
 )
 {
-  const auto edges = input_array_3pcf<double>(angles, 2, true);
+  const py::array_t<double, py::array::c_style> edges =
+      input_array_3pcf<double>(angles, 2, true);
   const int nrow = kind.size();
   if (count < 2 || edges.shape(0) != nrow || edges.shape(1) != 3) {
     throw py::value_error("Xi bins require [row,3] edges and count>=2.");
@@ -1963,9 +2006,10 @@ py::tuple xi_bin_weights_3pcf(
   }
   py::array_t<double> theta({nrow, count}), weights({nrow, count});
   for (int row=0; row<nrow; row++) {
+    const size_t offset = static_cast<size_t>(row)*static_cast<size_t>(count);
     if (kind[row] == "map3") {
-      std::fill_n(theta.mutable_data()+row*count, count, 1.0);
-      std::fill_n(weights.mutable_data()+row*count, count, 1.0/count);
+      std::fill_n(theta.mutable_data()+offset, count, 1.0);
+      std::fill_n(weights.mutable_data()+offset, count, 1.0/count);
       continue;
     }
     if (kind[row] != "xip" && kind[row] != "xim") {
@@ -1974,16 +2018,16 @@ py::tuple xi_bin_weights_3pcf(
     if (!(edges.data()[3*row] > 0.0)) {
       throw py::value_error("Xi bin lower angle must be positive.");
     }
-    const auto rule = quadrature_3pcf(edges.data()[3*row],
+    const py::tuple rule = quadrature_3pcf(edges.data()[3*row],
       edges.data()[3*row+1], count, false);
-    const auto x = rule[0].cast<py::array_t<double>>();
-    const auto w = rule[1].cast<py::array_t<double>>();
+    const py::array_t<double> x = rule[0].cast<py::array_t<double>>();
+    const py::array_t<double> w = rule[1].cast<py::array_t<double>>();
     double norm = 0.0;
     for (int i=0; i<count; i++) {
-      theta.mutable_data()[row*count+i] = x.data()[i];
+      theta.mutable_data()[offset+i] = x.data()[i];
       const double weight = uniform ? w.data()[i]*x.data()[i] :
-        supplied.data()[row*count+i];
-      weights.mutable_data()[row*count+i] = weight;
+        supplied.data()[offset+i];
+      weights.mutable_data()[offset+i] = weight;
       norm += weight;
     }
     if (!(norm > 0.0) || !std::isfinite(norm)) {
@@ -1991,7 +2035,7 @@ py::tuple xi_bin_weights_3pcf(
           "Xi row has zero or nonfinite pair-weight normalization.");
     }
     for (int i=0; i<count; i++) {
-      weights.mutable_data()[row*count+i] /= norm;
+      weights.mutable_data()[offset+i] /= norm;
     }
   }
   return py::make_tuple(theta, weights);
@@ -2020,8 +2064,10 @@ static py::tuple shear_power_rows_3pcf(
   const py::array& pairs
 )
 {
-  const auto nodes = input_array_3pcf<double>(ell, 1, true);
-  const auto bins = input_array_3pcf<int>(pairs, 2, true);
+  const py::array_t<double, py::array::c_style> nodes =
+      input_array_3pcf<double>(ell, 1, true);
+  const py::array_t<int, py::array::c_style> bins =
+      input_array_3pcf<int>(pairs, 2, true);
   if (bins.shape(1) != 2) {
     throw py::value_error("Shear pairs require a nonempty [row,2] array.");
   }
@@ -2031,9 +2077,11 @@ static py::tuple shear_power_rows_3pcf(
     }
   }
   const arma::Col<double> copied(nodes.data(), nodes.size());
-  const auto cubes = C_ss_tomo_limber_cpp(copied);
-  const auto even = input_array_3pcf<double>(cubes[0], 3, true);
-  const auto odd = input_array_3pcf<double>(cubes[1], 3, true);
+  const py::tuple cubes = C_ss_tomo_limber_cpp(copied);
+  const py::array_t<double, py::array::c_style> even =
+      input_array_3pcf<double>(cubes[0], 3, true);
+  const py::array_t<double, py::array::c_style> odd =
+      input_array_3pcf<double>(cubes[1], 3, true);
   const int nrow = bins.shape(0), nell = nodes.size(), nbin = even.shape(1);
   py::array_t<double> e({nrow,nell}), b({nrow,nell});
   for (int row=0; row<nrow; row++) {
@@ -2081,17 +2129,19 @@ static py::array_t<double> nla_power_rows_3pcf(
   const py::dict& ia // NLA parameters; nonlinear IA requires CFASTPT
 )
 {
-  const auto parameters = parameters_physics(ia);
+  const physics_ia_3pcf parameters = parameters_physics(ia);
   if (parameters.a2 != 0.0 || parameters.bta != 0.0
       || parameters.ct != 0.0 || parameters.fb != 0.0) {
     throw py::value_error("Isolated NLA xi cannot include quadratic IA or fb.");
   }
-  const auto nodes = input_array_3pcf<double>(ell,1,true);
-  const auto bins = input_array_3pcf<int>(pairs, 2, true);
+  const py::array_t<double, py::array::c_style> nodes =
+      input_array_3pcf<double>(ell,1,true);
+  const py::array_t<int, py::array::c_style> bins =
+      input_array_3pcf<int>(pairs, 2, true);
   if (bins.shape(1) != 2) {
     throw py::value_error("NLA source pairs require [row,2].");
   }
-  const auto* physical = borrow_physics_model_3pcf(model);
+  const physics_model_3pcf* physical = borrow_physics_model_3pcf(model);
   const int nrow=bins.shape(0), nell=nodes.size();
   py::array_t<double> result({nrow,nell});
   std::map<std::pair<int,int>, int> previous;
@@ -2316,8 +2366,10 @@ void bind_threepcf(
           if (bins.is_none()) {
             throw py::value_error("Xi calibration requires source bins.");
           }
-          const auto sources = input_array_3pcf<int>(bins, 2, true);
-          const auto shear = input_array_3pcf<double>(calibration, 1, true);
+          const py::array_t<int, py::array::c_style> sources =
+              input_array_3pcf<int>(bins, 2, true);
+          const py::array_t<double, py::array::c_style> shear =
+              input_array_3pcf<double>(calibration, 1, true);
           finite_3pcf(shear, "xi calibration");
           if (sources.shape(0) != result.size() || sources.shape(1) != 2) {
             throw py::value_error("Xi calibration needs [row,2] source bins.");
@@ -2355,10 +2407,13 @@ void bind_threepcf(
       const double dphi, // opening-angle-bin width
       const py::object& filters // [filter,3], radii in radians
     ) {
-    const auto d2_input = notebook_input_3pcf<arma::Col<double>>(d2, 1);
-    const auto d3_input = notebook_input_3pcf<arma::Col<double>>(d3, 1);
-    const auto phi_input = notebook_input_3pcf<arma::Col<double>>(phi, 1);
-    const auto filters_input =
+    const arma::Col<double> d2_input =
+        notebook_input_3pcf<arma::Col<double>>(d2, 1);
+    const arma::Col<double> d3_input =
+        notebook_input_3pcf<arma::Col<double>>(d3, 1);
+    const arma::Col<double> phi_input =
+        notebook_input_3pcf<arma::Col<double>>(phi, 1);
+    const arma::Mat<double> filters_input =
         notebook_input_3pcf<arma::Mat<double>>(filters, 2);
 
     auto result = aperture_weights_cpp_3pcf(d2_input, d3_input, phi_input,
@@ -2377,10 +2432,14 @@ void bind_threepcf(
       const py::object& gr, // [sample,4,triangle], real components
       const py::object& gi // matching imaginary components
     ) {
-    const auto weights_real = notebook_input_3pcf<arma::Cube<double>>(wr, 3);
-    const auto weights_imag = notebook_input_3pcf<arma::Cube<double>>(wi, 3);
-    const auto gamma_real = notebook_input_3pcf<arma::Cube<double>>(gr, 3);
-    const auto gamma_imag = notebook_input_3pcf<arma::Cube<double>>(gi, 3);
+    const arma::Cube<double> weights_real =
+        notebook_input_3pcf<arma::Cube<double>>(wr, 3);
+    const arma::Cube<double> weights_imag =
+        notebook_input_3pcf<arma::Cube<double>>(wi, 3);
+    const arma::Cube<double> gamma_real =
+        notebook_input_3pcf<arma::Cube<double>>(gr, 3);
+    const arma::Cube<double> gamma_imag =
+        notebook_input_3pcf<arma::Cube<double>>(gi, 3);
 
     return carma::mat_to_arr(aperture_apply_cpp_3pcf(weights_real,
         weights_imag, gamma_real, gamma_imag));

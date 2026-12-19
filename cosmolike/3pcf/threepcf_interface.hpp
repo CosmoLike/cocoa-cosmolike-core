@@ -199,9 +199,8 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
 
 // Check the rank and axis lengths of a borrowed NumPy argument, naming
 // the offending argument in the diagnostic.
-template <typename Array>
 inline void rank_3pcf(
-    const Array& values, // borrowed NumPy argument
+    const py::array& values, // borrowed NumPy argument
     const int rank, // required number of physical axes
     const char* name // argument name for the diagnostic
   )

@@ -28,8 +28,9 @@ rept_spectra_wrapper(const arma::vec& redshifts,
                      double spectral_index,
                      double rdrag_mpc)
 {
-  auto anchor = prepare_rept_interface(redshifts, k_velocity_h, p_velocity,
-                                       k_observed_h, spectral_index, rdrag_mpc);
+  ReptAnchor anchor = prepare_rept_interface(
+      redshifts, k_velocity_h, p_velocity, k_observed_h,
+      spectral_index, rdrag_mpc);
   return {{"k", std::move(anchor.k)},
           {"pcb", std::move(anchor.pcb)},
           {"smooth", std::move(anchor.smooth)},

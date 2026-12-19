@@ -51,7 +51,7 @@ physics", "Physical scale cuts", "Galaxy clustering with thin lens bins").
   and `reset_cosmo2D_switches`;
 - from other files: `reset_variance_tables` and `reset_pdelta_dispatch`
   (cosmology), `reset_bary_struct` (baryons), `reset_FPT_from_python`
-  (FAST-PT) and the file-static `reset_boost_baselines`;
+  (FAST-PT), `reset_redshift_sample_selection_caches` and the file-static `reset_boost_baselines`;
 - the `reset` of the singletons `IP` and `BaryonScenario`, and an empty
   point-mass vector for `PointMass`.
 
@@ -77,7 +77,7 @@ registers these functions with pybind11. Physics and setter lists:
 | `cosmolike/bias_interface.cpp`, `.hpp` | Bias model and nuisances | `init_bias`, `init_include_HOD_GX`, `set_nuisance_nonlinear_bias`, `set_nuisance_magnification_bias`, `set_nuisance_bias_alpha2`, `set_nuisance_bias_selection` |
 | `cosmolike/IA_interface.cpp`, `.hpp` | IA model and amplitudes | `init_IA_fastpt`, `set_nuisance_IA`, `init_include_halo_IA`, `init_ntable_halo_ia_lmax` |
 | `cosmolike/baryons_interface.cpp`, `.hpp` | Baryon scenarios and PCs | `BaryonScenario`, `init_baryons_contamination`, `set_pcs` |
-| `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs` |
+| `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`, `reset_redshift_sample_selection_caches` |
 
 The non-Limber, CMB, cluster, pk_1loop, 3PCF and covariance interfaces
 are in their module folders (Section 6).

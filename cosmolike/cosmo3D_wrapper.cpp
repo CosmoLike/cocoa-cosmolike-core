@@ -1,15 +1,7 @@
-#include <carma.h>
-#include <armadillo>
-#include <cmath>
-#include <cstdlib>
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
-#include <spdlog/spdlog.h>
-#include <pybind11/pybind11.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
+#include "cosmolike/cosmo3D_wrapper.hpp"
+
 #include "cosmolike/basics_interface.hpp"
 #include "cosmolike/cosmo3D.h"
-#include "cosmolike/cosmo3D_wrapper.hpp"
 
 namespace cosmolike_interface
 {

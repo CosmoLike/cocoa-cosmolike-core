@@ -317,20 +317,32 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   //     at each step, so the flattened size fits the C int fields.
   baseline_input_3pcf supplied = {};
   if (nullptr != baseline) {
-    if (!(nullptr != omega_m_z)) { spdlog::critical(
-      "3pcf: supplied B needs Omega_m(z)"); std::exit(1); }
+    if (!(nullptr != omega_m_z)) {
+      spdlog::critical(
+        "3pcf: supplied B needs Omega_m(z)");
+      std::exit(1);
+    }
     const size_t counts[4] = {baseline->z.n_elem, baseline->logk.n_elem,
       baseline->logu.n_elem, baseline->v.n_elem};
     size_t size = 1;
     for (int axis=0; 4 > axis; axis++) {
-      if (!(4 <= counts[axis])) { spdlog::critical(
-        "3pcf: B axes need four nodes"); std::exit(1); }
-      if (!(counts[axis] <= INT_MAX/size)) { spdlog::critical(
-        "3pcf: B dimensions exceed C storage"); std::exit(1); }
+      if (!(4 <= counts[axis])) {
+        spdlog::critical(
+          "3pcf: B axes need four nodes");
+        std::exit(1);
+      }
+      if (!(counts[axis] <= INT_MAX/size)) {
+        spdlog::critical(
+          "3pcf: B dimensions exceed C storage");
+        std::exit(1);
+      }
       size *= counts[axis];
     }
-    if (!(size == baseline->log_bispectrum.n_elem)) { spdlog::critical(
-      "3pcf: B table size disagrees with axes"); std::exit(1); }
+    if (!(size == baseline->log_bispectrum.n_elem)) {
+      spdlog::critical(
+        "3pcf: B table size disagrees with axes");
+      std::exit(1);
+    }
     supplied.nz = static_cast<int>(counts[0]);
     supplied.nk = static_cast<int>(counts[1]);
     supplied.nu = static_cast<int>(counts[2]);
@@ -821,7 +833,8 @@ physics_grids_cpp_3pcf(
   std::vector<std::shared_ptr<physics_grid_owner_3pcf>> result;
   result.reserve(bins.n_rows);
   for (auto& table : owned) {
-    auto table_owner = std::make_shared<physics_grid_owner_3pcf>(table.get(),
+    std::shared_ptr<physics_grid_owner_3pcf> table_owner =
+        std::make_shared<physics_grid_owner_3pcf>(table.get(),
       settings.lmax);
     table.release();
     result.push_back(table_owner);

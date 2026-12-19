@@ -37,7 +37,7 @@ void init_redshift_distributions_from_files(
   );
 
 void init_ggl_exclude(
-	arma::Col<int> ggl_exclude
+    arma::Col<int> ggl_exclude
   );
 
 void init_gg_cross_pairs(
@@ -53,5 +53,8 @@ void set_source_sample_size(const int Ntomo);
 void set_source_sample(arma::Mat<double> input_table);
 
 void init_ntomo_powerspectra();
+
+// Clear file-selection caches after initial_setup resets the C state.
+void reset_redshift_sample_selection_caches();
 
 } // namespace cosmolike_interface

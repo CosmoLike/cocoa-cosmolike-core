@@ -5,6 +5,8 @@
 #include "cosmolike/structs.h"
 #include "cosmolike/cosmo3D.h"
 
+#include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstring>
 
@@ -15,6 +17,7 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+static constexpr double GRID_SEGMENT_TOLERANCE = 1e-9;
 // ---------------------------------------------------------------------------
 // Set Ntable.N_M[NODES_COARSE], the coarse mass-grid knob of the
 // sigma^2(M) halo-model table (0 = exact on every dense node).
@@ -33,7 +36,8 @@ namespace cosmolike_interface
 // bumps Ntable.random so every table rebuilds.
 //
 // Parameters:
-//   nm_internal - coarse node count (4 <= n <= Ntable.N_M[NODES_DENSE]), or 0 for
+// nm_internal - coarse node count (4 <= n <= Ntable.N_M[NODES_DENSE]), or 0
+// for
 //                 exact
 //
 // Returns:
@@ -129,6 +133,11 @@ void set_cosmological_parameters(
     critical("{}: omega_nu h^2 = {} must be >= 0", fname, omega_nu_h2);
     exit(1);
   }
+  if (!std::isfinite(omega_baryon) || omega_baryon < 0.0) [[unlikely]] {
+    critical("{}: omega_baryon = {} must be finite and >= 0",
+             fname, omega_baryon);
+    exit(1);
+  }
   // Omega_nu from the physical density omega_nu h^2 and h = H0/100
   const double h = hubble/100.0;
   const double omega_nu = omega_nu_h2/(h*h);
@@ -197,16 +206,19 @@ void set_distances(vector io_z, vector io_chi)
     }
   }
   if (debug_fail) [[unlikely]] {
-    critical("{}: {} = {:d} and G.size = {:d}", fname, erriiwz, io_z.n_elem, io_chi.n_elem);
+    critical("{}: {} = {:d} and chi.size = {:d}", fname, erriiwz,
+             io_z.n_elem, io_chi.n_elem);
     exit(1);
   }
   if(io_z.n_elem < 5) [[unlikely]] {
-    critical("{}: {} = {:d} and chi.size = {:d}", fname, erriiwz, io_z.n_elem, io_chi.n_elem);
+    critical("{}: {} = {:d} and chi.size = {:d}", fname, erriiwz,
+             io_z.n_elem, io_chi.n_elem);
     exit(1);
   }
 
   int cache_update = 0;
-  if (cosmology.chi_nz != static_cast<int>(io_z.n_elem) || NULL == cosmology.chi) {
+  if (cosmology.chi_nz != static_cast<int>(io_z.n_elem) ||
+      NULL == cosmology.chi) {
     cache_update = 1;
   }
   else {
@@ -226,19 +238,24 @@ void set_distances(vector io_z, vector io_chi)
     cosmology.chi = (double**) malloc2d(2, cosmology.chi_nz);
 
     cosmology.chi_z_nseg = detect_uniform_segments(
-        io_z.memptr(), cosmology.chi_nz, 1e-9, MAX_GRID_SEGMENTS,
+        io_z.memptr(), cosmology.chi_nz, GRID_SEGMENT_TOLERANCE,
+        MAX_GRID_SEGMENTS,
         cosmology.chi_z_seg_start, cosmology.chi_z_seg_len,
         cosmology.chi_z_seg_xmin,  cosmology.chi_z_seg_inv_dx,
         "chi z");
 
-    #pragma omp parallel for schedule(static)
+    int invalid_index = INT_MAX;
+    #pragma omp parallel for schedule(static) reduction(min:invalid_index)
     for (int i=0; i<cosmology.chi_nz; i++) {
-      if (std::isnan(io_z(i)) || std::isnan(io_chi(i))) [[unlikely]] {
-        critical("{}: {}", fname, errnanit);
-        exit(1);
+      if (std::isnan(io_z(i)) || std::isnan(io_chi(i))) {
+        invalid_index = std::min(invalid_index, i);
       }
       cosmology.chi[0][i] = io_z(i);
       cosmology.chi[1][i] = io_chi(i);
+    }
+    if (invalid_index != INT_MAX) {
+      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      exit(1);
     }
     set_chi_bucket_index(); // a_chi's bracket lookup (cosmo3D.c)
     cosmology.random = RandomNumber::get_instance().get();
@@ -274,7 +291,8 @@ void set_growth(vector io_z, vector io_G)
   static constexpr int stencil_width = 5;
   debug("{}: {}", fname, errbegins);
   if (io_z.n_elem != io_G.n_elem) [[unlikely]] {
-    critical(errorsz1d, fname, erriiwz, io_z.n_elem, io_G.n_elem); exit(1);
+    critical(errorsz1d, fname, erriiwz, io_z.n_elem, io_G.n_elem);
+    exit(1);
   }
   // the stencil needs stencil_width (= 5) nodes even at the two ends of
   // the table
@@ -291,7 +309,8 @@ void set_growth(vector io_z, vector io_G)
   }
   else {
     for (int i=0; i<cosmology.G_nz; i++) {
-      if (fdiff(cosmology.G[0][i], io_z(i)) || fdiff(cosmology.G[1][i], io_G(i))) {
+      if (fdiff(cosmology.G[0][i], io_z(i)) ||
+          fdiff(cosmology.G[1][i], io_G(i))) {
         cache_update = 1;
         break;
       }
@@ -307,23 +326,31 @@ void set_growth(vector io_z, vector io_G)
     // fields to skip the per-call binary search on z.
     // -----------------------------------------------------------------
     cosmology.G_z_nseg = detect_uniform_segments(
-        io_z.memptr(), cosmology.G_nz, 1e-9, MAX_GRID_SEGMENTS,
+        io_z.memptr(), cosmology.G_nz, GRID_SEGMENT_TOLERANCE,
+        MAX_GRID_SEGMENTS,
         cosmology.G_z_seg_start, cosmology.G_z_seg_len,
         cosmology.G_z_seg_xmin,  cosmology.G_z_seg_inv_dx,
         "G z");
 
-    if (cosmology.G != NULL) { free(cosmology.G); }
+    if (cosmology.G != NULL) {
+      free(cosmology.G);
+    }
     cosmology.G = (double**) malloc2d(3, cosmology.G_nz);
 
-    #pragma omp parallel for schedule(static)
+    int invalid_index = INT_MAX;
+    #pragma omp parallel for schedule(static) reduction(min:invalid_index)
     for (int i=0; i<cosmology.G_nz; i++) {
-      if (std::isnan(io_z(i)) || std::isnan(io_G(i))) [[unlikely]] {
-        critical("{}: {}", fname, errnanit); exit(1);
+      if (std::isnan(io_z(i)) || std::isnan(io_G(i))) {
+        invalid_index = std::min(invalid_index, i);
       }
       cosmology.G[0][i] = io_z(i);
       cosmology.G[1][i] = io_G(i);
     }
 
+    if (invalid_index != INT_MAX) {
+      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      exit(1);
+    }
     // -----------------------------------------------------------------
     // Row 2: the growth rate f = dlnD/dlna at every node. With D = G*a
     // and a = 1/(1+z),
@@ -450,7 +477,8 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   static constexpr std::string_view fname = "set_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
   if (io_z.n_elem*io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
-    critical(errorsz1d,fname,erriiwz,io_z.n_elem*io_log10k.n_elem,io_lnP.n_elem);
+    critical(errorsz1d, fname, erriiwz,
+             io_z.n_elem * io_log10k.n_elem, io_lnP.n_elem);
     exit(1);
   }
 
@@ -499,7 +527,8 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
       double s_xmin[MAX_GRID_SEGMENTS],  s_inv_dx[MAX_GRID_SEGMENTS];
       int nseg = detect_uniform_segments(io_log10k.memptr(),
                                          cosmology.lnPL_nk,
-                                         1e-9, MAX_GRID_SEGMENTS,
+                                         GRID_SEGMENT_TOLERANCE,
+                                         MAX_GRID_SEGMENTS,
                                          s_start, s_len, s_xmin, s_inv_dx,
                                          "lnPL log10k");
       if (nseg != 1) [[unlikely]] {
@@ -513,39 +542,48 @@ void set_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     {
       // z axis: piecewise-uniform allowed (1..MAX_GRID_SEGMENTS segments).
       cosmology.lnPL_z_nseg = detect_uniform_segments(
-          io_z.memptr(), cosmology.lnPL_nz, 1e-9, MAX_GRID_SEGMENTS,
+          io_z.memptr(), cosmology.lnPL_nz, GRID_SEGMENT_TOLERANCE,
+          MAX_GRID_SEGMENTS,
           cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
           cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
           "lnPL z");
     }
-    if (cosmology.lnPL != NULL) { free(cosmology.lnPL); }
-    cosmology.lnPL = (double**) malloc2d(cosmology.lnPL_nk+1,cosmology.lnPL_nz+1);
+    if (cosmology.lnPL != NULL) {
+      free(cosmology.lnPL);
+    }
+    cosmology.lnPL = (double**) malloc2d(cosmology.lnPL_nk + 1,
+                                        cosmology.lnPL_nz + 1);
 
-    #pragma omp parallel
+    int invalid_index = INT_MAX;
+    #pragma omp parallel reduction(min:invalid_index)
     {
       #pragma omp for schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
-        if (std::isnan(io_log10k(i))) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+        if (std::isnan(io_log10k(i))) {
+          invalid_index = std::min(invalid_index, i);
         }
         cosmology.lnPL[i][cosmology.lnPL_nz] = io_log10k(i);
       }
       #pragma omp for schedule(static) nowait
       for (int j = 0; j < cosmology.lnPL_nz; j++) {
-        if (std::isnan(io_z(j))) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+        if (std::isnan(io_z(j))) {
+          invalid_index = std::min(invalid_index, j);
         }
         cosmology.lnPL[cosmology.lnPL_nk][j] = io_z(j);
       }
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnPL_nk; i++) {
         for (int j = 0; j < cosmology.lnPL_nz; j++) {
-          if (std::isnan(io_lnP(i * cosmology.lnPL_nz + j))) [[unlikely]] {
-            critical("{}: {}", fname, errnanit); exit(1);
-          }
+          if (std::isnan(io_lnP(i * cosmology.lnPL_nz + j))) {
+          invalid_index = std::min(invalid_index, i);
+        }
           cosmology.lnPL[i][j] = io_lnP(i * cosmology.lnPL_nz + j);
         }
       }
+    }
+    if (invalid_index != INT_MAX) {
+      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      exit(1);
     }
     // the P_cb table of the replaced spectrum (structs.h: installed as a
     // pair with lnPL, after it)
@@ -593,7 +631,8 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
 
   // --- 1. THE GRID MUST BE lnPL's ---
   if (io_z.n_elem*io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
-    critical(errorsz1d,fname,erriiwz,io_z.n_elem*io_log10k.n_elem,io_lnP.n_elem);
+    critical(errorsz1d, fname, erriiwz,
+             io_z.n_elem * io_log10k.n_elem, io_lnP.n_elem);
     exit(1);
   }
   if (NULL == cosmology.lnPL) [[unlikely]] {
@@ -647,14 +686,20 @@ void set_linear_power_spectrum_cb(vector io_log10k, vector io_z, vector io_lnP)
     if (NULL == cosmology.lnPL_cb) {
       cosmology.lnPL_cb = (double**) malloc2d(nk, nz);
     }
-    #pragma omp parallel for collapse(2) schedule(static)
+    int invalid_index = INT_MAX;
+    #pragma omp parallel for collapse(2) schedule(static) \
+        reduction(min:invalid_index)
     for (int i=0; i<nk; i++) {
       for (int j=0; j<nz; j++) {
-        if (std::isnan(io_lnP(i*nz + j))) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+        if (std::isnan(io_lnP(i*nz + j))) {
+          invalid_index = std::min(invalid_index, i);
         }
         cosmology.lnPL_cb[i][j] = io_lnP(i*nz + j);
       }
+    }
+    if (invalid_index != INT_MAX) {
+      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      exit(1);
     }
     cosmology.random = RandomNumber::get_instance().get();
   }
@@ -710,7 +755,8 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
   static constexpr std::string_view fname = "set_non_linear_power_spectrum"sv;
   debug("{}: {}", fname, errbegins);
   if (io_z.n_elem*io_log10k.n_elem != io_lnP.n_elem) [[unlikely]] {
-    critical(errorsz1d,fname,erriiwz,io_z.n_elem*io_log10k.n_elem,io_lnP.n_elem);
+    critical(errorsz1d, fname, erriiwz,
+             io_z.n_elem * io_log10k.n_elem, io_lnP.n_elem);
     exit(1);
   }
 
@@ -761,7 +807,8 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
       double s_xmin[MAX_GRID_SEGMENTS],  s_inv_dx[MAX_GRID_SEGMENTS];
       int nseg = detect_uniform_segments(io_log10k.memptr(),
                                          cosmology.lnP_nk,
-                                         1e-9, MAX_GRID_SEGMENTS,
+                                         GRID_SEGMENT_TOLERANCE,
+                                         MAX_GRID_SEGMENTS,
                                          s_start, s_len, s_xmin, s_inv_dx,
                                          "lnP log10k");
       if (nseg != 1) [[unlikely]] {
@@ -775,39 +822,47 @@ void set_non_linear_power_spectrum(vector io_log10k, vector io_z, vector io_lnP)
     {
       // z axis: piecewise-uniform allowed (1..MAX_GRID_SEGMENTS segments).
       cosmology.lnP_z_nseg = detect_uniform_segments(
-          io_z.memptr(), cosmology.lnP_nz, 1e-9, MAX_GRID_SEGMENTS,
+          io_z.memptr(), cosmology.lnP_nz, GRID_SEGMENT_TOLERANCE,
+          MAX_GRID_SEGMENTS,
           cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
           cosmology.lnP_z_seg_xmin,  cosmology.lnP_z_seg_inv_dx,
           "lnP z");
     }
-    if (cosmology.lnP != NULL) { free(cosmology.lnP); }
+    if (cosmology.lnP != NULL) {
+      free(cosmology.lnP);
+    }
     cosmology.lnP = (double**) malloc2d(cosmology.lnP_nk+1,cosmology.lnP_nz+1);
 
-    #pragma omp parallel
+    int invalid_index = INT_MAX;
+    #pragma omp parallel reduction(min:invalid_index)
     {
       #pragma omp for schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
-        if (std::isnan(io_log10k(i))) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+        if (std::isnan(io_log10k(i))) {
+          invalid_index = std::min(invalid_index, i);
         }
         cosmology.lnP[i][cosmology.lnP_nz] = io_log10k(i);
       }
       #pragma omp for schedule(static) nowait
       for (int j = 0; j < cosmology.lnP_nz; j++) {
-        if (std::isnan(io_z(j))) [[unlikely]] {
-          critical("{}: {}", fname, errnanit); exit(1);
+        if (std::isnan(io_z(j))) {
+          invalid_index = std::min(invalid_index, j);
         }
         cosmology.lnP[cosmology.lnP_nk][j] = io_z(j);
       }
       #pragma omp for collapse(2) schedule(static) nowait
       for (int i = 0; i < cosmology.lnP_nk; i++) {
         for (int j = 0; j < cosmology.lnP_nz; j++) {
-          if (std::isnan(io_lnP(i * cosmology.lnP_nz + j))) [[unlikely]] {
-            critical("{}: {}", fname, errnanit); exit(1);
-          }
+          if (std::isnan(io_lnP(i * cosmology.lnP_nz + j))) {
+          invalid_index = std::min(invalid_index, i);
+        }
           cosmology.lnP[i][j] = io_lnP(i * cosmology.lnP_nz + j);
         }
       }
+    }
+    if (invalid_index != INT_MAX) {
+      critical("{}: {} at row {}", fname, errnanit, invalid_index);
+      exit(1);
     }
     cosmology.random = RandomNumber::get_instance().get();
   }

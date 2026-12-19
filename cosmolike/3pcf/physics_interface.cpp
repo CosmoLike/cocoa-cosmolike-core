@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -103,9 +102,8 @@ using physics_notebook_int = py::array;
 //   values - borrowed NumPy array of any dtype
 //   rank   - required number of axes
 // ---------------------------------------------------------------------------
-template <typename Array>
 static void shape_physics(
-  const Array& values, // input array whose rank and dimension sizes are checked
+  const py::array& values, // input array whose rank and dimensions are checked
   const int rank // required number of array axes
 )
 {
@@ -153,7 +151,8 @@ static void aligned_physics(
   const size_t alignment // required byte alignment for typed C reads
 )
 {
-  const auto address = reinterpret_cast<std::uintptr_t>(values.data());
+  const std::uintptr_t address =
+      reinterpret_cast<std::uintptr_t>(values.data());
   if (!(0 == address%alignment)) {
     spdlog::critical("3pcf physics interface: production input buffer is "
       "not aligned for its element type");
@@ -304,7 +303,8 @@ static arma::Col<int> copy_column_physics(
   const py::array& values // integer labels copied into an owned column
 )
 {
-  const auto integers = integer_notebook_physics(values, 1);
+  const py::array_t<int, py::array::forcecast> integers =
+      integer_notebook_physics(values, 1);
   return copy_column_physics<int>(integers);
 }
 
@@ -314,7 +314,8 @@ static arma::Mat<int> copy_matrix_physics(
   const py::array& values // integer labels copied into an owned matrix
 )
 {
-  const auto integers = integer_notebook_physics(values, 2);
+  const py::array_t<int, py::array::forcecast> integers =
+      integer_notebook_physics(values, 2);
   return copy_matrix_physics<int>(integers);
 }
 
@@ -569,9 +570,11 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
 {
   // Refuse a model without a supplied matter bispectrum before any
   // array is read (the header above states the reason).
-  if (baseline.empty()) { throw py::value_error(
-    "A theory-supplied matter bispectrum is required. Pass a nonempty "
-    "baseline dictionary and omega_m_z."); }
+  if (baseline.empty()) {
+    throw py::value_error(
+      "A theory-supplied matter bispectrum is required. Pass a nonempty "
+    "baseline dictionary and omega_m_z.");
+  }
 
   shape_physics(k, 1);
   shape_physics(p_linear0, 1);
@@ -758,26 +761,34 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     throw py::value_error("omega_m_redshift requires omega_m_z");
   }
   if (!omega_m_z.is_none()) {
-    if (!physics_array::check_(omega_m_z)) { throw py::value_error(
-      "Omega_m(z) must be contiguous float64"); }
+    if (!physics_array::check_(omega_m_z)) {
+      throw py::value_error(
+        "Omega_m(z) must be contiguous float64");
+    }
     matter_fraction = py::reinterpret_borrow<physics_array>(omega_m_z);
     shape_physics(matter_fraction, 1);
     finite_physics(matter_fraction);
     py::ssize_t count = z.size();
     if (!omega_m_redshift.is_none()) {
-      if (!physics_array::check_(omega_m_redshift)) { throw py::value_error(
-        "omega_m_redshift must be contiguous float64"); }
+      if (!physics_array::check_(omega_m_redshift)) {
+        throw py::value_error(
+          "omega_m_redshift must be contiguous float64");
+      }
       matter_axis = py::reinterpret_borrow<physics_array>(omega_m_redshift);
       shape_physics(matter_axis, 1);
       finite_physics(matter_axis);
       count = matter_axis.size();
-      if (INT_MAX < count) { throw py::value_error(
-        "omega_m_redshift exceeds C storage"); }
+      if (INT_MAX < count) {
+        throw py::value_error(
+          "omega_m_redshift exceeds C storage");
+      }
       input.nomega = static_cast<int>(count);
       input.omega_m_redshift = matter_axis.data();
     }
-    if (count != matter_fraction.size()) { throw py::value_error(
-      "Omega_m(z) must match its redshift axis"); }
+    if (count != matter_fraction.size()) {
+      throw py::value_error(
+        "Omega_m(z) must match its redshift axis");
+    }
     input.omega_m_z = matter_fraction.data();
   }
 
@@ -792,35 +803,56 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   // overflow the C int fields.
   if (!baseline.empty()) {
     const char* names[5] = {"z", "logk", "logu", "v", "log_bispectrum"};
-    if (!(7 == baseline.size())) { spdlog::critical(
-      "3pcf: baseline requires five arrays, boost and clamp"); std::exit(1); }
-    if (!(baseline.contains("boost"))) { spdlog::critical(
-      "3pcf: baseline boost is missing"); std::exit(1); }
-    if (!(baseline.contains("clamp"))) { spdlog::critical(
-      "3pcf: baseline clamp is missing"); std::exit(1); }
+    if (!(7 == baseline.size())) {
+      spdlog::critical(
+        "3pcf: baseline requires five arrays, boost and clamp");
+      std::exit(1);
+    }
+    if (!(baseline.contains("boost"))) {
+      spdlog::critical(
+        "3pcf: baseline boost is missing");
+      std::exit(1);
+    }
+    if (!(baseline.contains("clamp"))) {
+      spdlog::critical(
+        "3pcf: baseline clamp is missing");
+      std::exit(1);
+    }
     size_t size = 1;
     for (int axis=0; 5 > axis; axis++) {
-      if (!(baseline.contains(names[axis]))) { spdlog::critical(
-        "3pcf: baseline array is missing"); std::exit(1); }
-      if (!(physics_array::check_(baseline[names[axis]]))) { spdlog::critical(
-        "3pcf: production baseline arrays must be contiguous float64");
-        std::exit(1); }
+      if (!(baseline.contains(names[axis]))) {
+        spdlog::critical(
+          "3pcf: baseline array is missing");
+        std::exit(1);
+      }
+      if (!(physics_array::check_(baseline[names[axis]]))) {
+        spdlog::critical(
+          "3pcf: production baseline arrays must be contiguous float64");
+        std::exit(1);
+      }
       baseline_arrays.push_back(py::reinterpret_borrow<physics_array>(
         baseline[names[axis]]));
       shape_physics(baseline_arrays.back(), 1);
       finite_physics(baseline_arrays.back());
       if (4 > axis) {
         const size_t count = baseline_arrays.back().size();
-        if (!(4 <= count)) { spdlog::critical(
-          "3pcf: B axes need four nodes"); std::exit(1); }
-        if (!(count <= INT_MAX/size)) { spdlog::critical(
-          "3pcf: B dimensions exceed C storage"); std::exit(1); }
+        if (!(4 <= count)) {
+          spdlog::critical("3pcf: B axes need four nodes");
+          std::exit(1);
+        }
+        if (!(count <= INT_MAX/size)) {
+          spdlog::critical(
+            "3pcf: B dimensions exceed C storage");
+          std::exit(1);
+        }
         size *= count;
       }
     }
     if (!(size == static_cast<size_t>(baseline_arrays[4].size()))) {
       spdlog::critical(
-      "3pcf: B table size disagrees with axes"); std::exit(1); }
+        "3pcf: B table size disagrees with axes");
+      std::exit(1);
+    }
     supplied.nz = static_cast<int>(baseline_arrays[0].size());
     supplied.nk = static_cast<int>(baseline_arrays[1].size());
     supplied.nu = static_cast<int>(baseline_arrays[2].size());
@@ -849,7 +881,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
           || !physics_array::check_(variance[name])) {
         throw py::value_error("variance requires contiguous float64 arrays");
       }
-      const auto values = py::reinterpret_borrow<physics_array>(variance[name]);
+      const physics_array values =
+          py::reinterpret_borrow<physics_array>(variance[name]);
       shape_physics(values, 1);
       finite_physics(values);
       if (0 == anchors) {
@@ -951,10 +984,14 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_with_bispectrum(
   // An empty baseline is refused: the C model has no bispectrum of its
   // own. The four zeros below fill compatibility fields that the C
   // model never reads; they are not a background.
-  if (baseline.empty()) { throw py::value_error(
-    "supplied B requires a nonempty baseline dictionary"); }
-  if (omega_m_z.is_none()) { throw py::value_error(
-    "supplied B requires Omega_m(z) on the background grid"); }
+  if (baseline.empty()) {
+    throw py::value_error(
+      "supplied B requires a nonempty baseline dictionary");
+  }
+  if (omega_m_z.is_none()) {
+    throw py::value_error(
+      "supplied B requires Omega_m(z) on the background grid");
+  }
   return model_physics_common(k, p_linear0, z, p_nonlinear, chi, dz_dchi,
     growth,
     sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
@@ -1013,9 +1050,11 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
 {
   // Refuse a model without a supplied matter bispectrum before any
   // copy is made (model_physics_common states the reason).
-  if (baseline.empty()) { throw py::value_error(
-    "A theory-supplied matter bispectrum is required. Pass a nonempty "
-    "baseline dictionary and omega_m_z."); }
+  if (baseline.empty()) {
+    throw py::value_error(
+      "A theory-supplied matter bispectrum is required. Pass a nonempty "
+    "baseline dictionary and omega_m_z.");
+  }
 
   const arma::Col<double> wave = copy_column_physics(k);
   const arma::Col<double> linear = copy_column_physics(p_linear0);
@@ -1028,7 +1067,8 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
 
   arma::Col<double> source_axis;
   if (!source_z.is_none()) {
-    const auto supplied = py::cast<physics_notebook_array>(source_z);
+    const physics_notebook_array supplied =
+        py::cast<physics_notebook_array>(source_z);
     source_axis = copy_column_physics(supplied);
   }
 
@@ -1097,11 +1137,17 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   if (!baseline.empty()) {
     const char* names[7] = {"z", "logk", "logu", "v", "log_bispectrum",
       "boost", "clamp"};
-    if (!(7 == baseline.size())) { spdlog::critical(
-      "3pcf: baseline requires five arrays, boost and clamp"); std::exit(1); }
+    if (!(7 == baseline.size())) {
+      spdlog::critical(
+        "3pcf: baseline requires five arrays, boost and clamp");
+      std::exit(1);
+    }
     for (const char* name : names) {
-      if (!(baseline.contains(name))) { spdlog::critical(
-        "3pcf: missing notebook baseline field"); std::exit(1); }
+      if (!(baseline.contains(name))) {
+        spdlog::critical(
+          "3pcf: missing notebook baseline field");
+        std::exit(1);
+      }
     }
     supplied.z = copy_column_physics(
       py::cast<physics_notebook_array>(baseline["z"]));
@@ -1231,10 +1277,14 @@ model_notebook_physics_with_bispectrum(
 {
   // Same refusals and the same four compatibility zeros as
   // model_physics_with_bispectrum.
-  if (baseline.empty()) { throw py::value_error(
-    "supplied B requires a nonempty baseline dictionary"); }
-  if (omega_m_z.is_none()) { throw py::value_error(
-    "supplied B requires Omega_m(z) on the background grid"); }
+  if (baseline.empty()) {
+    throw py::value_error(
+      "supplied B requires a nonempty baseline dictionary");
+  }
+  if (omega_m_z.is_none()) {
+    throw py::value_error(
+      "supplied B requires Omega_m(z) on the background grid");
+  }
   return model_notebook_physics_common(k, p_linear0, z, p_nonlinear, chi,
     dz_dchi,
     growth, sources, omega_m, 0.0, 0.0, 0.0, 0.0, sigma8, los_zmin, nlos,
@@ -2316,7 +2366,8 @@ void bind_threepcf_physics(
     }
     py::list result;
     for (auto& table : owned) {
-      auto table_owner = std::make_shared<physics_grid_owner_3pcf>(table.get(),
+      std::shared_ptr<physics_grid_owner_3pcf> table_owner =
+          std::make_shared<physics_grid_owner_3pcf>(table.get(),
         configuration.lmax);
       table.release();
       result.append(table_owner);
@@ -2335,7 +2386,8 @@ void bind_threepcf_physics(
     const py::dict& settings
   ) {
     const arma::Mat<int> sources = copy_matrix_physics(bins);
-    const auto prepared = physics_grids_cpp_3pcf(owner, sources,
+    const std::vector<std::shared_ptr<physics_grid_owner_3pcf>> prepared =
+        physics_grids_cpp_3pcf(owner, sources,
       parameters_physics(parameters), settings_physics_grid(settings));
     py::list result;
     for (const auto& table : prepared) {

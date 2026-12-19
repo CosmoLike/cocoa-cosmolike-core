@@ -1,47 +1,14 @@
-#include <string>
-#include <vector>
-#include <numeric>
-#include <algorithm>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
-#include <cmath>
-#include <stdexcept>
-#include <array>
-#include <random>
-#include <variant>
-#include <cmath> 
+#include "cosmolike/cosmo2D_wrapper.hpp"
 
-// SPDLOG
-#define SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_DEBUG
-#include <spdlog/spdlog.h>
-#include <spdlog/sinks/basic_file_sink.h>
-#include <spdlog/cfg/env.h>
-
-// ARMADILLO LIB AND PYBIND WRAPPER (CARMA)
-#include <carma.h>
-#include <armadillo>
-
-// Python Binding
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
-#include <pybind11/numpy.h>
-#include <pybind11/pytypes.h>
-namespace py = pybind11;
-
-// cosmolike
 #include "cosmolike/basics.h"
-#include "cosmolike/bias.h"
-#include "cosmolike/IA.h"
-#include "cosmolike/cosmo2D_scuts.h"
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber_fkem.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
 
-using vector = arma::Col<double>;
-using matrix = arma::Mat<double>;
-using cube = arma::Cube<double>;
+#include <cmath>
+
+namespace py = pybind11;
 
 // ---------------------------------------------------------------------------
 // Pybind-facing batch evaluators of the 2D projections: the Python
@@ -88,14 +55,25 @@ namespace cosmolike_interface
 // ---------------------------------------------------------------------------
 arma::Col<double> get_binning_real_space()
 {  
+  if (Ntable.Ntheta <= 0 || !(Ntable.vt[RANGE_MIN] > 0.0) ||
+      !(Ntable.vt[RANGE_MAX] > Ntable.vt[RANGE_MIN])) {
+    spdlog::critical("get_binning_real_space: invalid angular binning");
+    exit(1);
+  }
+  constexpr double ARCMIN_TO_RAD = 2.90888208665721580e-4;
   arma::Col<double> result(Ntable.Ntheta, arma::fill::none);
-  const double logdt=(std::log(Ntable.vt[RANGE_MAX])-std::log(Ntable.vt[RANGE_MIN]))/Ntable.Ntheta;
+  const double logdt =
+      (std::log(Ntable.vt[RANGE_MAX]) - std::log(Ntable.vt[RANGE_MIN])) /
+      Ntable.Ntheta;
   for (int i = 0; i < Ntable.Ntheta; i++) {  
-    const double thetamin = std::exp(log(Ntable.vt[RANGE_MIN]) + (i + 0.0) * logdt);
-    const double thetamax = std::exp(log(Ntable.vt[RANGE_MIN]) + (i + 1.0) * logdt);
-    const double theta = (2./ 3.) * (std::pow(thetamax,3) - std::pow(thetamin,3)) /
+    const double thetamin =
+        std::exp(std::log(Ntable.vt[RANGE_MIN]) + (i + 0.0) * logdt);
+    const double thetamax =
+        std::exp(std::log(Ntable.vt[RANGE_MIN]) + (i + 1.0) * logdt);
+    const double theta =
+        (2. / 3.) * (std::pow(thetamax, 3) - std::pow(thetamin, 3)) /
                                     (thetamax*thetamax    - thetamin*thetamin);
-    result(i) = theta / 2.90888208665721580e-4; 
+    result(i) = theta / ARCMIN_TO_RAD;
   }
   return result;
 }
@@ -272,11 +250,11 @@ static void C_ss_tomo_limber_cubes(
   )
 {
   const int nell = (int) l.n_elem;
-  const int NSIZE = tomo.shear_Npowerspectra;
-  double** tmp_EE = (double**) malloc2d(NSIZE, nell);
-  double** tmp_BB = (double**) malloc2d(NSIZE, nell);
-  C_ss_tomo_limber_nointerp_ells(l.memptr(), nell, NSIZE, tmp_EE, tmp_BB);
-  for (int nz=0; nz<NSIZE; nz++) {
+  const int n_spectra = tomo.shear_Npowerspectra;
+  double** tmp_EE = (double**) malloc2d(n_spectra, nell);
+  double** tmp_BB = (double**) malloc2d(n_spectra, nell);
+  C_ss_tomo_limber_nointerp_ells(l.memptr(), nell, n_spectra, tmp_EE, tmp_BB);
+  for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       EE(i, Z1(nz), Z2(nz)) = tmp_EE[nz][i];
       BB(i, Z1(nz), Z2(nz)) = tmp_BB[nz][i];
@@ -432,10 +410,10 @@ arma::Cube<double> C_gs_tomo_limber_cpp(
                             redshift.shear_nbin,
                             arma::fill::zeros);
   const int nell = (int) l.n_elem;
-  const int NSIZE = tomo.ggl_Npowerspectra;
-  double** tmp = (double**) malloc2d(NSIZE, nell);
-  C_gs_tomo_limber_nointerp_ells(l.memptr(), nell, NSIZE, tmp);
-  for (int nz=0; nz<NSIZE; nz++) {
+  const int n_spectra = tomo.ggl_Npowerspectra;
+  double** tmp = (double**) malloc2d(n_spectra, nell);
+  C_gs_tomo_limber_nointerp_ells(l.memptr(), nell, n_spectra, tmp);
+  for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       result(i, ZL(nz), ZS(nz)) = tmp[nz][i];
     }
@@ -517,10 +495,10 @@ arma::Cube<double> C_gg_tomo_limber_cpp(
                             redshift.clustering_nbin,
                             arma::fill::zeros);
   const int nell = static_cast<int>(l.n_elem);
-  const int NSIZE = redshift.clustering_nbin;
-  double** tmp = (double**) malloc2d(NSIZE, nell);
-  C_gg_tomo_limber_nointerp_ells(l.memptr(), nell, NSIZE, tmp);
-  for (int nz=0; nz<NSIZE; nz++) {
+  const int n_spectra = redshift.clustering_nbin;
+  double** tmp = (double**) malloc2d(n_spectra, nell);
+  C_gg_tomo_limber_nointerp_ells(l.memptr(), nell, n_spectra, tmp);
+  for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       result(i, nz, nz) = tmp[nz][i];
     }
@@ -609,10 +587,10 @@ arma::Cube<double> C_gg_tomo_cpp(
   const int nell = static_cast<int>(l.n_elem);
   // one spectrum per lens bin (the gg autos): clustering_Npowerspectra
   // = clustering_nbin, so row nz of tmp is the auto pair (nz, nz)
-  const int NSIZE = tomo.clustering_Npowerspectra;
-  double** tmp = (double**) malloc2d(NSIZE, nell);
-  C_gg_tomo_ells(l.memptr(), nell, NSIZE, tmp);
-  for (int nz=0; nz<NSIZE; nz++) {
+  const int n_spectra = tomo.clustering_Npowerspectra;
+  double** tmp = (double**) malloc2d(n_spectra, nell);
+  C_gg_tomo_ells(l.memptr(), nell, n_spectra, tmp);
+  for (int nz=0; nz<n_spectra; nz++) {
     for (int i=0; i<nell; i++) {
       result(i, nz, nz) = tmp[nz][i];
     }

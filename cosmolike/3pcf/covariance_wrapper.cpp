@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <pybind11/pybind11.h>
 #include "covariance_3pcf.h"
-#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -256,7 +255,7 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   };
 
   for (const auto& item : arrays) {
-    const auto count = item.second.second;
+    const size_t count = item.second.second;
     arma::Col<double> values(count);
     std::copy_n(item.second.first, count, values.memptr());
     this->real.emplace(item.first, std::move(values));
@@ -277,15 +276,19 @@ covariance_request_cpp_3pcf::covariance_request_cpp_3pcf(
   // input, so the caller may change or discard them at once.
   if (0 < input.nhalo_z) {
     const size_t count = (size_t)input.nhalo_z*input.nmass;
-    this->real.emplace("halo_z", arma::Col<double>(input.halo_z, input.nhalo_z));
-    this->real.emplace("halo_mass", arma::Col<double>(input.halo_mass, input.nmass));
-    this->real.emplace("halo_sigma2", arma::Col<double>(input.halo_sigma2, count));
+    this->real.emplace("halo_z", arma::Col<double>(input.halo_z,
+        input.nhalo_z));
+    this->real.emplace("halo_mass", arma::Col<double>(input.halo_mass,
+        input.nmass));
+    this->real.emplace("halo_sigma2", arma::Col<double>(input.halo_sigma2,
+        count));
     this->real.emplace("halo_dlnsigma_dlnm",
       arma::Col<double>(input.halo_dlnsigma_dlnm, count));
     this->request.halo_z = this->real.at("halo_z").memptr();
     this->request.halo_mass = this->real.at("halo_mass").memptr();
     this->request.halo_sigma2 = this->real.at("halo_sigma2").memptr();
-    this->request.halo_dlnsigma_dlnm = this->real.at("halo_dlnsigma_dlnm").memptr();
+    this->request.halo_dlnsigma_dlnm =
+        this->real.at("halo_dlnsigma_dlnm").memptr();
   }
 
   // The integer label arrays copy the same way as the real ones.
@@ -353,7 +356,7 @@ std::pair<arma::Col<double>, arma::Cube<double>> covariance_physical_cpp_3pcf(
   const covariance_request_cpp_3pcf& input // privately owned quadrature arrays
 )
 {
-  const auto& request = input.get();
+  const covariance_input_3pcf& request = input.get();
   const size_t n = request.nrow;
   arma::Col<double> mean(n);
   arma::Col<double> packed(6*n*n);
@@ -407,7 +410,7 @@ covariance_halo_tables_cpp_3pcf covariance_halos_cpp_3pcf(
   const arma::Col<double>& k_profile // nonnegative h/Mpc profile nodes
 )
 {
-  const auto& request = input.get();
+  const covariance_input_3pcf& request = input.get();
   const size_t count = z.n_elem*request.nmass;
 
   covariance_halo_tables_cpp_3pcf result(count, k_profile.n_elem);
