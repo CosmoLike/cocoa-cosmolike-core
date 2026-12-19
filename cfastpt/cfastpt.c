@@ -381,9 +381,12 @@ void J_abJ1J2Jk(
     }
 
     if (N_extrap_high) {
-      for (long i = N - N_pad - N_extrap_high; i < N - N_pad; i++)
-        s_x_full[i] = exp(log(x[N_original-1])
-                      + (i - N_pad - N_extrap_low - N_original) * dlnx);
+      // x[N_original - 1] is already in the grid. One logarithmic
+      // step puts the first extra sample just beyond that endpoint.
+      const long first = N_pad + N_extrap_low + N_original;
+      for (long k = 0; k < N_extrap_high; k++) {
+        s_x_full[first + k] = exp(log(x[N_original - 1]) + (k + 1) * dlnx);
+      }
     }
  
     // -------------------------------------------------------------------------
@@ -513,9 +516,11 @@ void J_abJ1J2Jk(
     
     const double dlnf_high = log(fx[N_original-1] / fx[N_original-2]);
     
-    for (long i = N - N_pad - N_extrap_high; i < N - N_pad; i++) {
-      f_unbias[i] = sign * exp(log(fx[N_original-1]*sign)
-                    + (i - N_pad - N_extrap_low - N_original) * dlnf_high);
+    // Use the same step as the high-k coordinates in s_x_full.
+    const long first = N_pad + N_extrap_low + N_original;
+    for (long k = 0; k < N_extrap_high; k++) {
+      f_unbias[first + k] = sign * exp(log(fx[N_original - 1] * sign)
+                                      + (k + 1) * dlnf_high);
     }
   }
  
@@ -1299,12 +1304,14 @@ void J_abl(
 
     const double dlnf_high = log(fx[N_original - 1] / fx[N_original - 2]);
     
-    for (long i = N - N_pad - N_extrap_high; i < N - N_pad; i++) {
-      const double xi = exp(log(x[N_original - 1]) +
-        (i - N_pad - N_extrap_low - N_original) * dlnx);
-      fb[i] = sign * exp(log(fx[N_original - 1] * sign) +
-        (i - N_pad - N_extrap_low - N_original) * dlnf_high) /
-        pow(xi, config->nu);
+    // Rounding the FFT length can add slots to the right-hand pad.
+    // Keep those zeros after the extrapolation so the tail remains
+    // contiguous with the data even when the transform grows.
+    const long first = N_pad + N_extrap_low + N_original;
+    for (long k = 0; k < N_extrap_high; k++) {
+      const double xi = exp(log(x[N_original - 1]) + (k + 1) * dlnx);
+      fb[first + k] = sign * exp(log(fx[N_original - 1] * sign)
+                                 + (k + 1) * dlnf_high) / pow(xi, config->nu);
     }
   }
  
