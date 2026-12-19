@@ -179,9 +179,10 @@ Triage when chi2 wobbles:
   in one process.
 - **Second instance (2026-11-14):** the accuracy-boost baselines of
   `init_accuracy_boost` were captured once per process, so a second
-  likelihood kept the first one's internal FAST-PT boost. The project's
-  `initial_setup` binding resets each baseline it uses, including
-  `reset_pt_cfastpt_accuracy_baseline` for projects using FAST-PT.
+  likelihood kept the first one's internal FAST-PT boost.
+  `initial_setup` advances `ntable_reset_epoch` through
+  `reset_Ntable_struct`. Each grid saves its baseline on first use
+  in that setup. Zero can be a valid coarse-grid size.
 - **The rule, extended (the 2026-11-14 notebook-safety review):** every
   file-scope static outside the reset structs - model flags, switches,
   latches, loaded scenarios, and C++ singletons (`IP`, `IPCMB`,

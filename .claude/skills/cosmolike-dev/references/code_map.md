@@ -50,16 +50,18 @@ physics", "Physical scale cuts", "Galaxy clustering with thin lens bins").
   `reset_like_struct`, `reset_gg_cross_pairs`, `reset_gg_kwin_struct`
   and `reset_cosmo2D_switches`;
 - from other files: `reset_variance_tables` and `reset_pdelta_dispatch`
-  (cosmology), `reset_bary_struct` (baryons), `reset_FPT_from_python`
-  (FAST-PT) and `reset_redshift_sample_selection_caches` (photo-z choices);
+  (cosmology), `reset_bary_struct` (baryons) and `reset_FPT_from_python`
+  (FAST-PT);
 - the `reset` of the singletons `IP` and `BaryonScenario`, and an empty
   point-mass vector for `PointMass`.
 
 It sets `pdeltaparams.runmode` itself. It calls neither
 `reset_survey_struct` nor `reset_pdeltaparams_struct`.
 
-The project binding for `initial_setup` resets the baselines it uses.
-Its `init_accuracy_boost` checks the shared controls, applies the domain
+`reset_Ntable_struct` advances `ntable_reset_epoch`. Each grid captures
+its unboosted size on first use in the new setup. The lens and source
+setters also use this counter to invalidate their photo-z choices.
+Each project's `init_accuracy_boost` checks the controls, applies the domain
 updates and refreshes `Ntable.random` once. The standalone CMB and
 cluster setters refresh the key themselves.
 
@@ -74,15 +76,15 @@ registers these functions with pybind11. Physics and setter lists:
 
 | File | Sets up | Main names |
 |---|---|---|
-| `cosmolike/generic_interface.cpp`, `.hpp` | Model setup, data-vector layout, mask, data, covariance, chi2, baryon PCs, shear calibration | `initial_setup`, `validate_accuracy_boost`, `finalize_accuracy_boost`, `init_probes`, `init_survey`, `init_binning_fourier`, `init_binning_real_space`, `compute_3x2pt`, `DataVectorLayout`, `IP`, `PointMass`, `get_chi2`, `compute_baryon_pcas`, `set_nuisance_shear_calib` |
-| `cosmolike/basics_interface.cpp`, `.hpp` | Helpers shared by every interface | `read_table`, `RandomNumber`, `ScopedSerialAlgebra`, `set_blas_single_threaded`, `almost_equal`, `check_wavenumbers` |
-| `cosmolike/cosmo3D_interface.cpp`, `.hpp` | Cosmology, distances, growth, power tables and Gaussian variance grids | `set_cosmological_parameters`, `set_distances`, `set_growth`, `set_linear_power_spectrum`, `set_linear_power_spectrum_cb`, `set_non_linear_power_spectrum`, `init_cosmo_runmode`, `apply_cosmo3D_accuracy_boost`, `reset_cosmo3D_accuracy_baseline` |
-| `cosmolike/cosmo2D_interface.cpp`, `.hpp` | Limber choices, multipole grids and probe quadrature | `init_adopt_limber_gg`, `init_adopt_limber_gs`, `init_ntable_lmax`, `apply_cosmo2D_accuracy_boost`, `reset_cosmo2D_accuracy_baseline` |
-| `cosmolike/pt_cfastpt_interface.cpp`, `.hpp` | FAST-PT grids and Python tables | `set_IA_PS`, `set_bias_PS`, `init_fastpt_refinement`, `get_fastpt_nodes`, `apply_pt_cfastpt_accuracy_boost`, `reset_pt_cfastpt_accuracy_baseline`, `init_fpt_internal_boost` |
+| `cosmolike/generic_interface.cpp`, `.hpp` | Model setup, data-vector layout, mask, data, covariance, chi2, baryon PCs, shear calibration | `initial_setup`, `validate_accuracy_boost`, `cosmology_column`, `init_probes`, `init_survey`, `init_binning_fourier`, `init_binning_real_space`, `compute_3x2pt`, `DataVectorLayout`, `IP`, `PointMass`, `get_chi2`, `compute_baryon_pcas`, `set_nuisance_shear_calib` |
+| `cosmolike/basics_interface.cpp`, `.hpp` | Helpers shared by every interface | `read_table`, `RandomNumber`, `ScopedSerialAlgebra`, `set_blas_single_threaded`, `almost_equal`, `checked_grid_nodes` |
+| `cosmolike/cosmo3D_interface.cpp`, `.hpp` | Cosmology, distances, growth, power tables and Gaussian variance grids | `set_cosmological_parameters`, `set_distances`, `set_growth`, `set_linear_power_spectrum`, `set_linear_power_spectrum_cb`, `set_non_linear_power_spectrum`, `init_cosmo_runmode`, `apply_cosmo3D_accuracy_boost` |
+| `cosmolike/cosmo2D_interface.cpp`, `.hpp` | Limber choices, multipole grids and probe quadrature | `init_adopt_limber_gg`, `init_adopt_limber_gs`, `init_ntable_lmax`, `apply_cosmo2D_accuracy_boost` |
+| `cosmolike/pt_cfastpt_interface.cpp`, `.hpp` | FAST-PT grids and Python tables | `set_IA_PS`, `set_bias_PS`, `init_fastpt_refinement`, `get_fastpt_nodes`, `apply_pt_cfastpt_accuracy_boost`, `init_fpt_internal_boost` |
 | `cosmolike/bias_interface.cpp`, `.hpp` | Bias model and nuisances | `init_bias`, `init_include_HOD_GX`, `set_nuisance_nonlinear_bias`, `set_nuisance_magnification_bias`, `set_nuisance_bias_alpha2`, `set_nuisance_bias_selection` |
 | `cosmolike/IA_interface.cpp`, `.hpp` | IA model and amplitudes | `init_IA_fastpt`, `set_nuisance_IA`, `init_include_halo_IA` |
 | `cosmolike/baryons_interface.cpp`, `.hpp` | Baryon scenarios and PCs | `BaryonScenario`, `init_baryons_contamination`, `set_pcs` |
-| `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists and lensing efficiency | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`, `reset_redshift_sample_selection_caches`, `set_nuisance_shear_photoz`, `set_nuisance_clustering_photoz`, `set_nuisance_clustering_photoz_stretch`, `apply_redshift_spline_accuracy_boost`, `reset_redshift_spline_accuracy_baseline`, `init_lensing_efficiency_refinement`, `get_lensing_efficiency_nodes` |
+| `cosmolike/redshift_spline_interface.cpp`, `.hpp` | n(z) samples, photo-z conventions, pair lists and lensing efficiency | `set_lens_sample`, `set_source_sample`, `init_redshift_distributions_from_files`, `init_photoz_conventions`, `init_photoz_histogram_akima`, `init_ntomo_powerspectra`, `init_ggl_exclude`, `init_gg_cross_pairs`, `set_nuisance_shear_photoz`, `set_nuisance_clustering_photoz`, `set_nuisance_clustering_photoz_stretch`, `apply_redshift_spline_accuracy_boost`, `init_lensing_efficiency_refinement` |
 
 The non-Limber, CMB, cluster, pk_1loop, 3PCF and covariance interfaces
 are in their module folders (Section 6).
@@ -96,7 +98,7 @@ for Python notebooks").
 | File | Exposes | Main names |
 |---|---|---|
 | `cosmolike/cosmo2D_wrapper.cpp`, `.hpp` | Angular spectra, correlations, bin maps | `C_ss_tomo_limber_cpp`, `C_gs_tomo_limber_cpp`, `C_gg_tomo_cpp`, `C_gg_tomo_limber_cpp`, `w_gammat_tomo_cpp`, `w_gg_tomo_cpp`, `get_binning_real_space` |
-| `cosmolike/cosmo3D_wrapper.cpp`, `.hpp` | Growth, power, mass variance | `growfac_cpp`, `p_lin_cpp`, `Pdelta_cpp`, `compute_sigma2` |
+| `cosmolike/cosmo3D_wrapper.cpp`, `.hpp` | Growth and power | `growfac_cpp`, `p_lin_cpp`, `Pdelta_cpp` |
 | `cosmolike/bias_wrapper.cpp`, `.hpp` | One-loop bias templates at one a | `FPT_bias_templates_cpp` |
 | `cosmolike/cosmo2D_scuts_wrapper.cpp`, `.hpp` | Response functions, IR/UV split | `RF_C_ss_tomo_limber_cpp`, `RF_xi_tomo_limber_cpp`, `C_gg_kwindow_tomo_cpp`, `C_gg_kwindow_white_noise_cpp`, `gg_scale_cuts_tomo_cpp`, `ss_scale_cuts_tomo_cpp`, `gs_scale_cuts_tomo_cpp`, `w_gg_scale_cuts_tomo_cpp` |
 
@@ -110,12 +112,12 @@ and halo physics").
 
 | File | Computes | Main names |
 |---|---|---|
-| `cosmolike/halo_model/halo_interface.cpp`, `.hpp` | Halo grids and satellite alignment multipoles | `init_ntable_nm_internal`, `init_ntable_halo_ia_lmax`, `apply_halo_accuracy_boost`, `reset_halo_accuracy_baseline` |
+| `cosmolike/halo_model/halo_interface.cpp`, `.hpp` | Halo grids and satellite alignment multipoles | `init_ntable_nm_internal`, `init_ntable_halo_ia_lmax`, `apply_halo_accuracy_boost` |
 | `cosmolike/halo_model/halo.c`, `.h` | Mass function, halo bias, concentration, HOD tables, galaxy spectra, warm-up; the option macros of the mass function, bias, concentration and halo field (header) | `fnu`, `hb1nu`, `hb1nu_core`, `bias_norm`, `tinker_alpha`, `conc`, `u_nfw_c`, `dlognudlogm`, `set_HOD`, `ngal`, `bgal`, `hod_tables`, `hod_bgal_direct`, `p_gm`, `p_gg`, `halo_warmup`, `ln_k_spline_upsample`, `nfw_table`, `HMF_TINKER_2010`, `HMF_TINKER_2008`, `HALO_BIAS_TINKER_2010`, `HALO_BIAS_SHETH_MO_TORMEN_2001`, `CONCENTRATION_BHATTACHARYA_2013`, `CONCENTRATION_DUFFY_2008`, `HALO_FIELD_MATTER`, `HALO_FIELD_CB` |
 | `cosmolike/halo_model/halo_ia.c`, `.h` | Halo-model IA (Fortuna et al.) | `ia_f_red_central`, `ia_window_2h`, `ia_p1h_II`, `ia_p1h_dI`, `ia_tables` |
 | `cosmolike/halo_model/halo_profile.c`, `.h` | Truncated-NFW f/G table and its SIMDe readers (the header holds them) | `nfw_profile_prepare`, `nfw_profile_reset`, `nfw_u`, `nfw_um`, `nfw_pos`, `nfw_fg_read`, `nfw_fmadd4`, `NFW_TMIN`, `NFW_TASY` |
 | `cosmolike/halo_model/halo_shared.h` | Declarations shared only by `halo.c` and `halo_ia.c` | `fnu_core`, `fnu_params_at`, `fnu_shape`, `tinker_alpha`, `halo_warmup`, `nfw_table`, `ln_k_spline_upsample` |
-| `cosmolike/halo_model/halo_wrapper.cpp`, `.hpp` | Notebook halo quantities | `fnu_cpp`, `hb1nu_cpp`, `conc_cpp`, `u_nfw_c_cpp`, `ngal_cpp`, `bgal_cpp`, `p_gm_cpp`, `p_gg_cpp`, `set_HOD_cpp` |
+| `cosmolike/halo_model/halo_wrapper.cpp`, `.hpp` | Notebook halo quantities | `p_gm_cpp`, `p_gg_cpp`, `set_HOD_cpp` |
 | `cosmolike/halo_model/halo_ia_wrapper.cpp`, `.hpp` | Notebook halo-model IA | `ia_f_red_central_cpp`, `ia_window_2h_cpp`, `ia_p1h_II_cpp`, `ia_p1h_dI_cpp`, `set_nuisance_ia_halo_cpp` |
 
 ## 6. Module folders
@@ -129,7 +131,7 @@ Physics: `cosmolike/nonlimber/README.md`.
 | `cosmolike/nonlimber/cosmo2D_nonlimber.c`, `.h` | FFTLog phases shared by both routes, nonlinear Kaiser rows, early-exit tolerances, Fourier cross-pair block and its stash | `cfftlog_ells_p1`, `cfftlog_ells_p2`, `cfftlog_ells_p2_lowrank`, `nl_kaiser_rows`, `nl_kaiser_loop`, `nl_kaiser_templates_block`, `set_nonlinear_kaiser_GG`, `nonlimber_tolerance_gg`, `nonlimber_tolerance_gs`, `C_gg_cross_tomo_ells`, `ggx_stash_store`, `ggx_stash_key` |
 | `cosmolike/nonlimber/cosmo2D_nonlimber_fkem.c`, `.h` | FKEM route for gg and gs, FKEM cross pairs | `C_cl_tomo`, `C_gg_tomo_ells`, `C_gs_tomo`, `C_gs_tomo_ells`, `C_cl_tomo_core`, `C_gs_tomo_core`, `C_cl_tomo_fkem_pairs_core` |
 | `cosmolike/nonlimber/cosmo2D_nonlimber_svd.c`, `.h` | Low-rank gg route (`[SECTION] LOW-RANK`), white-noise correction of the k window | `set_lowrank_DD_GG`, `C_cl_tomo_lowrank`, `C_gg_tomo_lowrank_ells`, `C_gg_kwindow_white_noise_ells` |
-| `cosmolike/nonlimber/cosmo2D_nonlimber_interface.cpp`, `.hpp` | Non-Limber controls | `init_nonlimber_accuracy_boost`, `init_nonlimber_tolerance`, `init_nonlimber_zmax`, `init_lmax_nonlimber`, `init_lowrank_nonlimber_gg`, `init_nonlinear_kaiser_gg`, `set_nl_nchi`, `apply_nonlimber_accuracy_boost`, `reset_nonlimber_accuracy_baseline` |
+| `cosmolike/nonlimber/cosmo2D_nonlimber_interface.cpp`, `.hpp` | Non-Limber controls | `init_nonlimber_accuracy_boost`, `init_nonlimber_tolerance`, `init_nonlimber_zmax`, `init_lmax_nonlimber`, `init_lowrank_nonlimber_gg`, `set_nl_nchi`, `apply_nonlimber_accuracy_boost` |
 
 ### 6.2 Covariances (`cosmolike/covariances/`)
 
@@ -144,6 +146,7 @@ Physics and layering: `cosmolike/covariances/README.md`; skill records:
 | `cosmolike/covariances/cluster_cov.c`, `.h` | Cluster count shells, halo samples, moments, spectra | `counts_shell_cluster_cov`, `halo_samples_cluster_cov`, `moments_cluster_cov`, `limber_cluster_cov`, `cluster_nonlimber_cov` |
 | `cosmolike/covariances/*_interface_cov.cpp`, `.hpp` (spectra, gaussian, nongaussian, cluster) | Production bindings (NumPy storage) | `bind_covariance_production`, `bind_production_gaussian_cov`, `bind_production_nongaussian_cov`, `bind_production_cluster_cov`, `covariance_cluster_halo_samples` |
 | `cosmolike/covariances/*_wrapper_cov.cpp`, `.hpp` (same four) | Notebook bindings (Armadillo) | `bind_covariance_spectra_notebook`, `bind_covariance_gaussian_notebook`, `bind_covariance_nongaussian_notebook`, `bind_covariance_cluster_notebook`, `covariance_cluster_halo_samples_cpp` |
+| `cosmolike/covariances/dimensions_cov.hpp` | Shared production and notebook checks | `checked_count_cov`, `require_angle_edges_cov`, `require_scale_edges_cov`, `require_quadrature_cov`, `require_raw_mask_cov`, `require_finite_shift_cov` |
 | `cosmolike/covariances/notebook_bindings_cov.hpp` | NumPy-to-Armadillo copy helper | `notebook_input_cov` |
 
 ### 6.3 CMB lensing (`cosmolike/cmb_data_vector/`)
