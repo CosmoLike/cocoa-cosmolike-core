@@ -7,7 +7,8 @@ extern "C" {
 // fastpt_config: padding, extrapolation and window settings of one
 // FAST-PT call. N_pad, N_extrap_low and N_extrap_high count points of
 // the log-spaced input k grid (one point spans dlnx = ln(x[1]/x[0]));
-// check_grid rejects negative counts and unsupported FFT sizes.
+// check_grid rejects negative counts, unsupported FFT sizes, nonfinite
+// power samples, and nonpositive or nonfinite k samples.
 typedef struct fastpt_config 
 {
   // Power-law bias exponent of J_abl: J_abl divides the padded input by

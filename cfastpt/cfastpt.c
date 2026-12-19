@@ -15,13 +15,16 @@
 #include "../cosmolike/basics.h"
 #include "../log.c/src/log.h"
 
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 
 // The FFTW calls take int lengths. Check each addition before forming
 // the padded length and leave space for the length 2*N+1 convolution.
 // The next smooth FFT length is checked separately after rounding.
 static void check_grid(
     const double* x,             // sampled wavenumbers
+    const double* fx,            // sampled power spectrum
     const long n,                // original sample count
     const int terms,             // number of integrals
     const fastpt_config* config  // padding, extrapolation and window
@@ -45,6 +48,12 @@ static void check_grid(
     log_fatal("C-FAST-PT: expected a positive increasing grid and a window in [0,1]");
     exit(1);
   }
+  for (long i = 0; i < n; i++) {
+    if (!isfinite(x[i]) || !(x[i] > 0.) || !isfinite(fx[i])) {
+      log_fatal("C-FAST-PT: nonfinite power or invalid k at %ld", i);
+      exit(1);
+    }
+  }
 }
 
 // Allocate ordinary and FFTW-aligned storage with the matching allocator.
@@ -64,6 +73,23 @@ static void *checked_fftw_malloc(size_t bytes) {
     exit(1);
   }
   return ptr;
+}
+
+// Keep every FFTW runtime pointer in the plan template's SIMD class.
+static void check_alignment(const void *sample, const void *actual) {
+  if (fftw_alignment_of((double *)sample) !=
+      fftw_alignment_of((double *)actual)) {
+    log_fatal("C-FAST-PT: FFTW plan alignment mismatch");
+    exit(1);
+  }
+}
+
+static long complex_stride(long length) {
+  return (length + 3) / 4 * 4;
+}
+
+static long real_stride(long length) {
+  return (length + 7) / 8 * 8;
 }
 
 
@@ -140,6 +166,11 @@ void J_abJ1J2Jk(
   static long s_Ntotal;       // next_fft_size(2*N + 1) (convolution output size)
   static int s_Nterms_alloc = 0;
   static long s_c2r_size;     // 2N
+  static long s_complex_slot;
+  static long s_vary_stride;
+  static long s_ifft_stride;
+  static int s_r2c_real_alignment;
+  static int s_r2c_complex_alignment;
   static long s_Ncut;         // number of c_window tapering points
   static long s_eta_len;      // halfN + 1 (positive-frequency count)
   static long s_tau_len;      // N + 1
@@ -193,7 +224,7 @@ void J_abJ1J2Jk(
   const long N_pad = config->N_pad;
   const long N_extrap_low = config->N_extrap_low;
   const long N_extrap_high = config->N_extrap_high;
-  check_grid(x, N_original, Nterms, config);
+  check_grid(x, fx, N_original, Nterms, config);
 
   // Pad N: zero-padding + extrapolation regions on both sides
   N += (2*N_pad + N_extrap_low + N_extrap_high);
@@ -218,12 +249,14 @@ void J_abJ1J2Jk(
         s_low != N_extrap_low || s_high != N_extrap_high)) {
       s_N = 0; // force rebuild
     }
-    s_x0 = x0;
-    s_dlnx = dlnx;
-    s_width = config->c_window_width;
-    s_pad = N_pad;
-    s_low = N_extrap_low;
-    s_high = N_extrap_high;
+    if (s_N != N || s_Nterms_alloc != Nterms) {
+      s_x0 = x0;
+      s_dlnx = dlnx;
+      s_width = config->c_window_width;
+      s_pad = N_pad;
+      s_low = N_extrap_low;
+      s_high = N_extrap_high;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -249,7 +282,7 @@ void J_abJ1J2Jk(
       s_gm_valid[j] = 0;
     }
     if (NULL != s_dbl_block) {
-      free(s_dbl_block); 
+      fftw_free(s_dbl_block);
       fftw_free(s_fft_block2); 
       fftw_free(s_fft_block3);
     }
@@ -397,19 +430,39 @@ void J_abJ1J2Jk(
       double *tmp_in = checked_fftw_malloc(sizeof(double) * N);
       fftwc *tmp_out = checked_fftw_malloc(sizeof(fftwc) * (halfN + 1));
       s_plan_r2c = fftw_plan_dft_r2c_1d(N, tmp_in, tmp_out, FFTW_ESTIMATE);
+      if (NULL == s_plan_r2c) {
+        log_fatal("J_abJ1J2Jk: r2c plan failed");
+        exit(1);
+      }
+      s_r2c_real_alignment = fftw_alignment_of(tmp_in);
+      s_r2c_complex_alignment = fftw_alignment_of((double *)tmp_out);
       fftw_free(tmp_in);
       fftw_free(tmp_out);
     }
 
     // -------------------------------------------------------------------------
     // Contiguous memory blocks for Nterms ---
-    //   s_dbl_block:  Nterms * 2*N doubles    (out_ifft, c2r output)
-    //   s_fft_block2: Nterms * (N+1) complex  (out_vary, c2r input)
-    //   s_fft_block3: Nterms * 5*Ntotal complex (a, b, a1, b1, cv)
+    // Each per-term FFTW stride is rounded to a 64-byte boundary.
+    // Only the first 2*N, N+1, or Ntotal values of a slot are used.
     // -------------------------------------------------------------------------
-    s_dbl_block  = checked_malloc(sizeof(double) * Nterms * s_c2r_size);
-    s_fft_block2 = checked_fftw_malloc(sizeof(fftwc) * Nterms * (s_c2r_size/2 + 1));
-    s_fft_block3 = checked_fftw_malloc(sizeof(fftwc) * Nterms * 5 * s_Ntotal);
+    s_complex_slot = complex_stride(s_Ntotal);
+    s_vary_stride = complex_stride(s_c2r_size / 2 + 1);
+    s_ifft_stride = real_stride(s_c2r_size);
+    if ((size_t)Nterms > SIZE_MAX / sizeof(fftwc) / 5 /
+                         (size_t)s_complex_slot ||
+        (size_t)Nterms > SIZE_MAX / sizeof(fftwc) /
+                         (size_t)s_vary_stride ||
+        (size_t)Nterms > SIZE_MAX / sizeof(double) /
+                         (size_t)s_ifft_stride) {
+      log_fatal("J_abJ1J2Jk: workspace size exceeds range");
+      exit(1);
+    }
+    s_dbl_block = checked_fftw_malloc(sizeof(double) * Nterms *
+                                      s_ifft_stride);
+    s_fft_block2 = checked_fftw_malloc(sizeof(fftwc) * Nterms *
+                                       s_vary_stride);
+    s_fft_block3 = checked_fftw_malloc(sizeof(fftwc) * Nterms * 5 *
+                                       s_complex_slot);
  
     // -------------------------------------------------------------------------
     // 4 template plans using first term's arrays as prototypes
@@ -418,15 +471,20 @@ void J_abJ1J2Jk(
     fftwc *base0 = s_fft_block3;
     
     s_plan_pa = fftw_plan_dft_1d(s_Ntotal, base0,
-                    base0 + 2*s_Ntotal, FFTW_FORWARD, FFTW_ESTIMATE);
+                    base0 + 2*s_complex_slot, FFTW_FORWARD, FFTW_ESTIMATE);
     
-    s_plan_pb = fftw_plan_dft_1d(s_Ntotal, base0 + s_Ntotal,
-                    base0 + 3*s_Ntotal, FFTW_FORWARD, FFTW_ESTIMATE);
+    s_plan_pb = fftw_plan_dft_1d(s_Ntotal, base0 + s_complex_slot,
+                    base0 + 3*s_complex_slot, FFTW_FORWARD, FFTW_ESTIMATE);
     
-    s_plan_pc = fftw_plan_dft_1d(s_Ntotal, base0 + 2*s_Ntotal,
-                    base0 + 4*s_Ntotal, FFTW_BACKWARD, FFTW_ESTIMATE);
+    s_plan_pc = fftw_plan_dft_1d(s_Ntotal, base0 + 2*s_complex_slot,
+                    base0 + 4*s_complex_slot, FFTW_BACKWARD, FFTW_ESTIMATE);
     
     s_plan_back = fftw_plan_dft_c2r_1d(s_c2r_size, s_fft_block2, s_dbl_block, FFTW_ESTIMATE);
+    if (NULL == s_plan_pa || NULL == s_plan_pb || NULL == s_plan_pc ||
+        NULL == s_plan_back) {
+      log_fatal("J_abJ1J2Jk: convolution plan failed");
+      exit(1);
+    }
  
     // -------------------------------------------------------------------------
     // Pre-zero-pad a and b tails for all terms
@@ -436,9 +494,10 @@ void J_abJ1J2Jk(
     // input of an out-of-place complex DFT), so the tails stay zero.
     // -------------------------------------------------------------------------
     for (int i = 0; i < Nterms; i++) {
-      fftwc *base = s_fft_block3 + i * 5 * s_Ntotal;
+      fftwc *base = s_fft_block3 + i * 5 * s_complex_slot;
       memset(base + (N+1), 0, sizeof(fftwc) * (s_Ntotal - (N+1)));          // a tail
-      memset(base + s_Ntotal + (N+1), 0, sizeof(fftwc)*(s_Ntotal - (N+1))); // b tail
+      memset(base + s_complex_slot + (N+1), 0,
+             sizeof(fftwc) * (s_Ntotal - (N+1)));
     }
   }
  
@@ -544,7 +603,7 @@ void J_abJ1J2Jk(
   //   2. Find unique beta values  -> same
   //   3. Each term looks up its precomputed result by index
   // ---------------------------------------------------------------------------
-  int unique_alpha[Nterms];
+  int *unique_alpha = checked_malloc(sizeof(int) * (size_t)Nterms);
   int n_unique_alpha = 0;
   for (int i = 0; i < Nterms; i++) {
       int found = 0;
@@ -560,7 +619,7 @@ void J_abJ1J2Jk(
       }
   }
 
-  int unique_beta[Nterms];
+  int *unique_beta = checked_malloc(sizeof(int) * (size_t)Nterms);
   int n_unique_beta = 0;
   for (int i = 0; i < Nterms; i++) {
     int found = 0;
@@ -587,6 +646,11 @@ void J_abJ1J2Jk(
   // the same alignment for every grid size.
   double* fb_tmp = checked_fftw_malloc(sizeof(double)*N);
   fftwc* fft_tmp = checked_fftw_malloc(sizeof(fftwc)*fft_small);
+  if (s_r2c_real_alignment != fftw_alignment_of(fb_tmp) ||
+      s_r2c_complex_alignment != fftw_alignment_of((double *)fft_tmp)) {
+    log_fatal("J_abJ1J2Jk: r2c plan alignment mismatch");
+    exit(1);
+  }
  
   // Compute windowed FFT for each unique alpha value:
   //   1. Bias: fb_tmp[i] = f_unbias[i] / x_full[i]^nu,  where nu = -2 - alpha
@@ -634,13 +698,13 @@ void J_abJ1J2Jk(
   }
  
   // Build lookup: for each term, which unique alpha/beta index to use
-  int idx_alpha[Nterms];
+  int *idx_alpha = checked_malloc(sizeof(int) * (size_t)Nterms);
   for (int i = 0; i < Nterms; i++) {
     for (int u = 0; u < n_unique_alpha; u++) {
       if (unique_alpha[u] == alpha[i]) idx_alpha[i] = u;
     }
   }
-  int idx_beta[Nterms];
+  int *idx_beta = checked_malloc(sizeof(int) * (size_t)Nterms);
   for (int i = 0; i < Nterms; i++) {
     for (int u = 0; u < n_unique_beta; u++) {
       if (unique_beta[u] == beta[i]) idx_beta[i] = u;
@@ -655,38 +719,44 @@ void J_abJ1J2Jk(
   // of malloc'ing each array individually, we carve them out of the 
   // pre-allocated blocks using pointer arithmetic.
   //
-  // The pointer arrays themselves (a[], b[], out_ifft[], etc.) are cheap
-  // stack-allocated VLAs: just Nterms pointers each, not data. They are
-  // recomputed on every call since Nterms may vary, but the underlying
-  // memory they point into (the static blocks) persists across calls.
+  // The pointer arrays are allocated per call because Nterms can vary.
+  // The large FFTW buffers remain cached across calls.
   //
-  // s_dbl_block layout (doubles, stride = 2*N per term):
-  //   out_ifft[i] = s_dbl_block + i * 2*N
+  // s_dbl_block layout (doubles, stride = s_ifft_stride):
+  //   out_ifft[i] = s_dbl_block + i * s_ifft_stride
   //   (real-valued output of the final c2r IFFT, length 2*N)
   //
-  // s_fft_block2 layout (fftw_complex, stride = N+1 per term):
-  //   out_vary[i] = s_fft_block2 + i * (N+1)
+  // s_fft_block2 layout (complex, stride = s_vary_stride):
+  //   out_vary[i] = s_fft_block2 + i * s_vary_stride
   //   (complex input to the final c2r IFFT, length N+1)
   //
-  // s_fft_block3 layout (fftw_complex, stride = 5*Ntotal per term):
-  //   a[i]  = base + 0*Ntotal   convolution input 1 (from alpha/gl1)
-  //   b[i]  = base + 1*Ntotal   convolution input 2 (from beta/gl2)
-  //   a1[i] = base + 2*Ntotal   FFT(a) output, then overwritten by a1 *= b1
-  //   b1[i] = base + 3*Ntotal   FFT(b) output
-  //   cv[i] = base + 4*Ntotal   IFFT(a1*b1) convolution result
+  // s_fft_block3 has five s_complex_slot slots per term:
+  //   a and b hold the inputs; a1 and b1 hold their FFTs;
+  //   cv holds the inverse transform of their product.
   // --------------------------------------------------------------------------
-  double *out_ifft[Nterms];
-  fftwc *out_vary[Nterms];
-  fftwc *a[Nterms], *b[Nterms], *a1[Nterms], *b1[Nterms], *cv[Nterms];
+  double **out_ifft = checked_malloc(sizeof(double *) * (size_t)Nterms);
+  fftwc **out_vary = checked_malloc(sizeof(fftwc *) * (size_t)Nterms);
+  fftwc **a = checked_malloc(sizeof(fftwc *) * (size_t)Nterms);
+  fftwc **b = checked_malloc(sizeof(fftwc *) * (size_t)Nterms);
+  fftwc **a1 = checked_malloc(sizeof(fftwc *) * (size_t)Nterms);
+  fftwc **b1 = checked_malloc(sizeof(fftwc *) * (size_t)Nterms);
+  fftwc **cv = checked_malloc(sizeof(fftwc *) * (size_t)Nterms);
   for (int i = 0; i < Nterms; i++) {
-    out_ifft[i] = s_dbl_block + i * s_c2r_size;
-    out_vary[i] = s_fft_block2 + i * (s_c2r_size/2 + 1);
-    fftwc *base = s_fft_block3 + i * 5 * s_Ntotal;
+    out_ifft[i] = s_dbl_block + i * s_ifft_stride;
+    out_vary[i] = s_fft_block2 + i * s_vary_stride;
+    fftwc *base = s_fft_block3 + i * 5 * s_complex_slot;
     a[i]  = base;
-    b[i]  = base + s_Ntotal;
-    a1[i] = base + 2*s_Ntotal;
-    b1[i] = base + 3*s_Ntotal;
-    cv[i] = base + 4*s_Ntotal;
+    b[i]  = base + s_complex_slot;
+    a1[i] = base + 2*s_complex_slot;
+    b1[i] = base + 3*s_complex_slot;
+    cv[i] = base + 4*s_complex_slot;
+    check_alignment(s_fft_block3, a[i]);
+    check_alignment(s_fft_block3 + s_complex_slot, b[i]);
+    check_alignment(s_fft_block3 + 2*s_complex_slot, a1[i]);
+    check_alignment(s_fft_block3 + 3*s_complex_slot, b1[i]);
+    check_alignment(s_fft_block3 + 4*s_complex_slot, cv[i]);
+    check_alignment(s_fft_block2, out_vary[i]);
+    check_alignment(s_dbl_block, out_ifft[i]);
   }
  
   const double pi_factor = pow(M_PI, 1.5) / 8.;
@@ -841,6 +911,17 @@ void J_abJ1J2Jk(
   fftw_free(fft_tmp);
   fftw_free(fb_tmp);
   free(f_unbias);
+  free(unique_alpha);
+  free(unique_beta);
+  free(idx_alpha);
+  free(idx_beta);
+  free(out_ifft);
+  free(out_vary);
+  free(a);
+  free(b);
+  free(a1);
+  free(b1);
+  free(cv);
 }
 
 // -----------------------------------------------------------------------------
@@ -1028,7 +1109,7 @@ void J_abl(
   const long N_pad = config->N_pad;
   const long N_extrap_low = config->N_extrap_low;
   const long N_extrap_high = config->N_extrap_high;
-  check_grid(x, N_original, Nterms, config);
+  check_grid(x, fx, N_original, Nterms, config);
   if (!isfinite(config->nu)) {
     log_fatal("J_abl: nonfinite input exponent");
     exit(1);
@@ -1065,9 +1146,11 @@ void J_abl(
     {
       s_abl_N = 0; // force rebuild
     }
-    s_x0 = x0;
-    s_dlnx = dlnx;
-    s_width = config->c_window_width;
+    if (s_abl_N != N) {
+      s_x0 = x0;
+      s_dlnx = dlnx;
+      s_width = config->c_window_width;
+    }
   }
  
   // -------------------------------------------------------------------------
@@ -1101,13 +1184,13 @@ void J_abl(
     }
     if (s_abl_fb_template)
     {
-      free(s_abl_fb_template);
+      fftw_free(s_abl_fb_template);
       fftw_free(s_abl_r2c_template);
       fftw_free(s_abl_fwd_template);
       fftw_free(s_abl_fwd_out);
       fftw_free(s_abl_bwd_template);
       fftw_free(s_abl_c2r_in);
-      free(s_abl_c2r_out);
+      fftw_free(s_abl_c2r_out);
     }
  
     // -----------------------------------------------------------------------
@@ -1187,18 +1270,17 @@ void J_abl(
     // Plans are created once on these arrays; fftw_execute_dft_r2c /
     // fftw_execute_dft / fftw_execute_dft_c2r then applies the same
     // algorithm to the actual working arrays, which must match the
-    // templates' alignment: the complex templates and buffers come from
-    // fftw_malloc, while the real arrays (template and per-call) both
-    // come from plain malloc, so each pair is planned and executed with
-    // the same alignment class.
+    // templates' alignment. fftw_malloc supplies the templates and
+    // the working arrays for both real and complex values.
+    // Padded term strides below preserve the plan's alignment class.
     // -----------------------------------------------------------------------
-    s_abl_fb_template  = checked_malloc(sizeof(double) * N);
+    s_abl_fb_template = checked_fftw_malloc(sizeof(double) * N);
     s_abl_r2c_template = checked_fftw_malloc(sizeof(fftw_complex) * (halfN + 1));
     s_abl_fwd_template = checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
     s_abl_fwd_out      = checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
     s_abl_bwd_template = checked_fftw_malloc(sizeof(fftw_complex) * s_abl_Ntotal);
     s_abl_c2r_in       = checked_fftw_malloc(sizeof(fftw_complex) * (N + 1));
-    s_abl_c2r_out      = checked_malloc(sizeof(double) * (2 * N));
+    s_abl_c2r_out = checked_fftw_malloc(sizeof(double) * (2 * N));
  
     // -----------------------------------------------------------------------
     // Create template plans
@@ -1215,6 +1297,11 @@ void J_abl(
       s_abl_bwd_template, FFTW_BACKWARD, FFTW_ESTIMATE);
     s_abl_plan_c2r = fftw_plan_dft_c2r_1d(2 * N, s_abl_c2r_in,
       s_abl_c2r_out, FFTW_ESTIMATE);
+    if (NULL == s_abl_plan_r2c || NULL == s_abl_plan_fwd ||
+        NULL == s_abl_plan_bwd || NULL == s_abl_plan_c2r) {
+      log_fatal("J_abl: FFTW plan failed");
+      exit(1);
+    }
   }
  
   // -------------------------------------------------------------------------
@@ -1248,7 +1335,7 @@ void J_abl(
   //   - Log-extrapolation regions beyond the original data
   //   - Original fx data in the middle
   // -------------------------------------------------------------------------
-  double *fb = checked_malloc(sizeof(double) * N);
+  double *fb = checked_fftw_malloc(sizeof(double) * N);
   memset(fb, 0, sizeof(double) * N);
 
   // zero-pad
@@ -1319,8 +1406,10 @@ void J_abl(
   // Forward r2c FFT of the debiased input (using cached template plan)
   // ---------------------------------------------------------------------------
   fftw_complex *out = checked_fftw_malloc(sizeof(fftw_complex) * (halfN + 1));
+  check_alignment(s_abl_fb_template, fb);
+  check_alignment(s_abl_r2c_template, out);
   fftw_execute_dft_r2c(s_abl_plan_r2c, fb, out);
-  free(fb);
+  fftw_free(fb);
  
   // ---------------------------------------------------------------------------
   // c_window tapering of the forward-FFT coefficients. out[m] is the
@@ -1370,29 +1459,46 @@ void J_abl(
   // Allocated as contiguous blocks (one large malloc), then sliced
   // into per-term pointers (the same pattern as J_abJ1J2Jk).
   //
-  // Memory layout (stride per term shown):
-  //   pad_block:  Nterms * 2*(N+1) complex  (pad1 + pad2 interleaved)
-  //   conv_block: Nterms * 5*Ntotal complex (conv_a, conv_b, conv_a1, conv_b1, conv_out)
-  //   vary_block: Nterms * (N+1) complex    (out_vary, c2r input)
-  //   ifft_block: Nterms * 2*N doubles       (out_ifft, c2r output)
+  // The convolution and inverse FFT slots have 64-byte strides.
+  // Their active lengths remain Ntotal, N+1, and 2*N respectively.
   // -------------------------------------------------------------------------
   // The layout can change the number of terms at fixed FFT length.
-  if ((size_t)Nterms > SIZE_MAX / sizeof(fftw_complex) / 5 /
-                       (size_t)s_abl_Ntotal) {
+  const long pad_stride = 2 * (N + 1);
+  const long conv_slot = complex_stride(s_abl_Ntotal);
+  const long conv_stride = 5 * conv_slot;
+  const long vary_stride = complex_stride(N + 1);
+  const long ifft_stride = real_stride(2 * N);
+  if ((size_t)Nterms > SIZE_MAX / sizeof(fftw_complex) /
+                       (size_t)conv_stride ||
+      (size_t)Nterms > SIZE_MAX / sizeof(fftw_complex) /
+                       (size_t)pad_stride ||
+      (size_t)Nterms > SIZE_MAX / sizeof(fftw_complex) /
+                       (size_t)vary_stride ||
+      (size_t)Nterms > SIZE_MAX / sizeof(double) /
+                       (size_t)ifft_stride) {
     log_fatal("J_abl: workspace size exceeds supported range");
     exit(1);
   }
-  const long pad_stride  = 2 * (N + 1);
-  const long conv_stride = 5 * s_abl_Ntotal;
  
   // The grid can be larger than an OpenMP worker stack. Give each
   // worker a separate slice for its frequency-dependent factor.
-  const int workers = omp_get_max_threads();
-  double complex* factors = checked_malloc(sizeof(double complex)*workers*(N+1));
+  int workers = 1;
+#ifdef _OPENMP
+  workers = omp_get_max_threads();
+#endif
+  if ((size_t)workers > SIZE_MAX / sizeof(double complex) /
+                        (size_t)(N + 1)) {
+    log_fatal("J_abl: factor workspace exceeds supported range");
+    exit(1);
+  }
+  double complex *factors = checked_malloc(sizeof(double complex) *
+                                            workers * (N + 1));
   fftw_complex *pad_block  = checked_fftw_malloc(sizeof(fftw_complex)*Nterms * pad_stride);
   fftw_complex *conv_block = checked_fftw_malloc(sizeof(fftw_complex)*Nterms * conv_stride);
-  fftw_complex *vary_block = checked_fftw_malloc(sizeof(fftw_complex)*Nterms * (N+1));
-  double       *ifft_block = checked_malloc(sizeof(double) * Nterms * 2 * N);
+  fftw_complex *vary_block = checked_fftw_malloc(sizeof(fftw_complex) *
+                                                 Nterms * vary_stride);
+  double *ifft_block = checked_fftw_malloc(sizeof(double) * Nterms *
+                                           ifft_stride);
  
   // Pre-zero the conv_block tails: indices N+1..Ntotal-1 for conv_a/conv_b in each term
   // Parallel loop only writes indices 0..N, so the zero-padded tails must be set beforehand.
@@ -1401,7 +1507,15 @@ void J_abl(
     // conv_a tail
     memset(base + (N + 1), 0, sizeof(fftw_complex) * (s_abl_Ntotal - (N + 1)));
     // conv_b tail
-    memset(base + s_abl_Ntotal + (N + 1), 0, sizeof(fftw_complex) * (s_abl_Ntotal - (N + 1)));
+    memset(base + conv_slot + (N + 1), 0,
+           sizeof(fftw_complex) * (s_abl_Ntotal - (N + 1)));
+    check_alignment(s_abl_fwd_template, base);
+    check_alignment(s_abl_fwd_template, base + conv_slot);
+    check_alignment(s_abl_fwd_out, base + 2 * conv_slot);
+    check_alignment(s_abl_fwd_out, base + 3 * conv_slot);
+    check_alignment(s_abl_bwd_template, base + 4 * conv_slot);
+    check_alignment(s_abl_c2r_in, vary_block + i_term * vary_stride);
+    check_alignment(s_abl_c2r_out, ifft_block + i_term * ifft_stride);
   }
 
   #pragma omp parallel for
@@ -1411,12 +1525,12 @@ void J_abl(
     fftw_complex *pad1_buf = pad_block  + i_term * pad_stride;
     fftw_complex *pad2_buf = pad1_buf + (N + 1);
     fftw_complex *conv_a   = conv_block + i_term * conv_stride;
-    fftw_complex *conv_b   = conv_a  + s_abl_Ntotal;
-    fftw_complex *conv_a1  = conv_b  + s_abl_Ntotal;
-    fftw_complex *conv_b1  = conv_a1 + s_abl_Ntotal;
-    fftw_complex *conv_out = conv_b1 + s_abl_Ntotal;
-    fftw_complex *out_vary = vary_block + i_term * (N + 1);
-    double       *out_ifft = ifft_block + i_term * 2 * N;
+    fftw_complex *conv_b   = conv_a  + conv_slot;
+    fftw_complex *conv_a1  = conv_b  + conv_slot;
+    fftw_complex *conv_b1  = conv_a1 + conv_slot;
+    fftw_complex *conv_out = conv_b1 + conv_slot;
+    fftw_complex *out_vary = vary_block + i_term * vary_stride;
+    double *out_ifft = ifft_block + i_term * ifft_stride;
 
     // -------------------------------------------------------------------------
     // Step 1: Build pad1 from windowed FFT and g_m(ell, alpha) ---
@@ -1508,7 +1622,11 @@ void J_abl(
     conv_out[N] = creal(conv_out[N]);
  
     const double p = -5. - 2.*config->nu - alpha[i_term] - beta[i_term];
-    double complex* fz = factors + (size_t)omp_get_thread_num()*(N+1);
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double complex *fz = factors + (size_t)worker * (N + 1);
     f_z(p + 1, s_abl_tau_l, fz, N + 1);
  
     for (long i = 0; i <= N; i++)
@@ -1557,5 +1675,5 @@ void J_abl(
   fftw_free(pad_block);
   fftw_free(conv_block);
   fftw_free(vary_block);
-  free(ifft_block);
+  fftw_free(ifft_block);
 }
