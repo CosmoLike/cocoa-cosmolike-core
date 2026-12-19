@@ -792,14 +792,29 @@ void gaussian_matrix_cov(
   //   harmonics[1] - the B-mode G(ell)
   //   weighted     - K_left*G of one block
   //   block        - the projected nbin-by-nbin result
+  // Allocate the slots before the team so allocation failure has one
+  // serial caller. An inactive one-task team needs only slot zero.
+  int workers = 1;
+#ifdef _OPENMP
+  if (nobs > 1) {
+    workers = omp_get_max_threads();
+  }
+#endif
+  const int tile = GAUSSIAN_PROJECT_ELL_TILE_COV;
+  double*** harmonic_work = (double***) malloc3d(workers, 2, nell);
+  double*** weighted_work = (double***) malloc3d(
+      workers, nbin, nell < tile ? nell : tile);
+  double*** block_work = (double***) malloc3d(workers, nbin, nbin);
   #pragma omp parallel if(nobs > 1)
   {
-    double** harmonics = (double**) malloc2d(2, nell); // E and B Wick power
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double** harmonics = harmonic_work[worker]; // E and B Wick power
     double* harmonic = harmonics[0]; // combined angular covariance
-    const int tile = GAUSSIAN_PROJECT_ELL_TILE_COV;
-    double** weighted = (double**) malloc2d(nbin,
-                                             nell < tile ? nell : tile);
-    double** block = (double**) malloc2d(nbin, nbin); // one projected block
+    double** weighted = weighted_work[worker];
+    double** block = block_work[worker]; // one projected block
 
     #pragma omp for schedule(static)
     for (int index=0; index<ntask; index++) {
@@ -937,10 +952,10 @@ void gaussian_matrix_cov(
         }
       }
     }
-    free(harmonics);
-    free(weighted);
-    free(block);
   }
+  free(harmonic_work);
+  free(weighted_work);
+  free(block_work);
   free(tasks);
 }
 
@@ -1080,17 +1095,29 @@ void connected_matrix_cov(
   // over all workers. SIMD prepares two independent shells; the projection
   // still sums them in the established order and never divides a sum
   // among workers.
+  // Reserve one slot per possible worker, or one for the inactive
+  // single-task region. Failures occur before the OpenMP team starts.
+  int workers = 1;
+#ifdef _OPENMP
+  if (ntask > 1) {
+    workers = omp_get_max_threads();
+  }
+#endif
+  const int tile = GAUSSIAN_PROJECT_ELL_TILE_COV;
+  double** weight_work = (double**) malloc2d(workers, nnode);
+  double*** weighted_work = (double***) malloc3d(
+      workers, largest, nnode < tile ? nnode : tile);
+  double*** block_work = (double***) malloc3d(
+      workers, largest, largest);
   #pragma omp parallel if(ntask > 1)
   {
-    double* weight = malloc((size_t) nnode*sizeof(double)); // measure*T
-    if (NULL == weight) {
-      log_fatal("Connected covariance: cannot allocate radial weights");
-      exit(1);
-    }
-    const int tile = GAUSSIAN_PROJECT_ELL_TILE_COV;
-    double** weighted = (double**) malloc2d(largest,
-                                             nnode < tile ? nnode : tile);
-    double** block = (double**) malloc2d(largest, largest); // catalog block
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double* weight = weight_work[worker]; // measure*T
+    double** weighted = weighted_work[worker];
+    double** block = block_work[worker]; // catalog block
 
     #pragma omp for schedule(static, 1)
     for (int task=0; task<ntask; task++) {
@@ -1161,10 +1188,10 @@ void connected_matrix_cov(
         }
       }
     }
-    free(weight);
-    free(weighted);
-    free(block);
   }
+  free(weight_work);
+  free(weighted_work);
+  free(block_work);
   free(tasks);
   free(groups);
   free(windows);

@@ -2422,6 +2422,13 @@ void C_gg_kwindow_white_noise_ells(
 
   const int nspec = nbins + npairs;
   double** dN = (double**) malloc2d(nspec, nls); // N_K at the integers
+  // One Bessel column per worker is enough for both sides of each
+  // spectrum. Allocate it before entering the dynamic OpenMP loop.
+  int nworkers = 1;
+#ifdef _OPENMP
+  nworkers = omp_get_max_threads();
+#endif
+  double** col_work = (double**) malloc2d(nworkers, JROWS);
 
   // the GSL error handler aborts the process by default; the Bessel
   // calls below check their status codes instead (handler restored
@@ -2438,6 +2445,10 @@ void C_gg_kwindow_white_noise_ells(
   // the GSL status across threads through the OR reduction.
   #pragma omp parallel for schedule(dynamic, 1) reduction(|:bessel_failed)
   for (int s=0; s<nspec; s++) {
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
     const int bi = (s < nbins) ? s : gg_cross_i[s - nbins];
     const int bj = (s < nbins) ? s : gg_cross_j[s - nbins];
     const double K = ((s < nbins) ? gg_kwin.Kbin[s] :
@@ -2456,15 +2467,10 @@ void C_gg_kwindow_white_noise_ells(
     // tail cutoff leff remain zero.
     const int same = (bi == bj);
     double** Jt[2] = {NULL, NULL};
+    double* col = col_work[worker];
     for (int side=0; side<(same ? 1 : 2); side++) {
       const int b = (0 == side) ? bi : bj;
       double** J = (double**) malloc2d(JROWS, nq[b]);
-      double* col = (double*) malloc(sizeof(double)*JROWS);
-      if (NULL == col) {
-        free(J);
-        bessel_failed = 1;
-        break;
-      }
       for (int q=0; q<nq[b]; q++) {
         const double x = K*(q0[b] + q)*h;
         if (!(x > 0.0) || !isfinite(x)) {
@@ -2514,7 +2520,6 @@ void C_gg_kwindow_white_noise_ells(
           J[l][q] = col[l];
         }
       }
-      free(col);
       Jt[side] = J;
       if (bessel_failed) {
         break;
@@ -2596,6 +2601,7 @@ void C_gg_kwindow_white_noise_ells(
       free(Jt[1]);
     }
   }
+  free(col_work);
   gsl_set_error_handler(gsl_handler_saved);
   if (bessel_failed) {
     log_fatal("C_gg_kwindow_white_noise_ells: spherical Bessel "
