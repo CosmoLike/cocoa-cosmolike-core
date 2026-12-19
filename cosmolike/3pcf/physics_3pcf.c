@@ -2369,7 +2369,8 @@ static void ia_prepared(
   double* out, // 19 components, or the 7 all-E entries when e_only
   const physics_power_row* prepared, // optional prepared power row
   const physics_triangle_geometry* prepared_geometry, // optional shape
-  const int e_only // output[0..6] only; the public 19-component API uses zero
+  const int e_only, // output[0..6] only; public API uses zero
+  const double* cached_power // optional exact P(k1), P(k2) [2]
 )
 {
   if (0.0 == coefficients->quadratic && 0.0 == coefficients->density
@@ -2392,7 +2393,8 @@ static void ia_prepared(
   double vertices[3][3];
   double tree[3];
   for (int leg=0; leg<3; leg++) {
-    power[leg] = read_power_row(&row, sides[leg]);
+    power[leg] = cached_power && leg < 2
+      ? cached_power[leg] : read_power_row(&row, sides[leg]);
   }
 
   // A projection owns one immutable triangle geometry for its whole
@@ -2533,7 +2535,7 @@ void physics_ia_bispectra_3pcf(
     parameters, z, growth);
 
   ia_prepared(model, parameters, &coefficients, sides, z,
-    remove_alignment, out, NULL, NULL, 0);
+    remove_alignment, out, NULL, NULL, 0, NULL);
 }
 
 
@@ -2619,7 +2621,8 @@ void physics_ia_same_shape_3pcf(
     const physics_ia_coefficients coefficients = ia_coefficients(model,
       parameters, z[point], growth);
     ia_prepared(model, parameters, &coefficients, sides + (size_t)point*3,
-      z[point], remove_alignment, out + (size_t)point*19, NULL, &geometry, 0);
+      z[point], remove_alignment, out + (size_t)point*19, NULL,
+      &geometry, 0, NULL);
   }
 }
 
@@ -2966,7 +2969,8 @@ double physics_projected_3pcf(
       double intrinsic[19];
       ia_prepared(model, &projection->ia, projection->coefficients + node,
         sides, redshift, 1, intrinsic, model->los_power
-        + (size_t)projection->ia.power_mode*count + node, &geometry, 1);
+        + (size_t)projection->ia.power_mode*count + node,
+        &geometry, 1, NULL);
       for (int term=0; term<7; term++) {
         residual += projection->weights[(size_t)(term + 1)*count + node]
           *intrinsic[term];
@@ -3015,7 +3019,8 @@ double physics_projected_puv_extension_3pcf(
     double intrinsic[19];
     ia_prepared(model, &projection->ia, projection->coefficients + node,
       sides, model->los_z[node], 1, intrinsic, model->los_power
-      + (size_t)projection->ia.power_mode*count + node, &geometry, 1);
+      + (size_t)projection->ia.power_mode*count + node,
+      &geometry, 1, NULL);
     for (int term=0; term<7; term++) {
       // fastnc's IA bispectrum class passes each component through
       // numpy's nan_to_num, which replaces every non-finite entry
@@ -3154,7 +3159,8 @@ static double projected_node_physics(
   const int node, // LOS node index
   const int component, // 0 total, 1 baseline, 2 residual
   const int puv_extension, // nonzero zeroes non-finite residual terms
-  double* intrinsic // 19-entry scratch; the first seven are filled
+  double* intrinsic, // 19-entry scratch; the first seven are filled
+  const double* cached_power // optional exact P(k1), P(k2) [2]
 )
 {
   const physics_model_3pcf* model = first->model;
@@ -3177,7 +3183,8 @@ static double projected_node_physics(
   if (1 != component) {
     ia_prepared(model, &first->ia, first->coefficients + node,
       sides, redshift, 1, intrinsic, model->los_power
-      + (size_t)first->ia.power_mode*count + node, geometry, 1);
+      + (size_t)first->ia.power_mode*count + node, geometry, 1,
+      cached_power);
     if (puv_extension) {
       for (int term=0; term<7; term++) {
         if (!isfinite(intrinsic[term])) {
@@ -3255,7 +3262,7 @@ void physics_projected_batch_3pcf(
   for (int node=0; node<count; node++) {
     double intrinsic[19] = {0.0};
     const double baseline = projected_node_physics(first, angular_sides,
-      &geometry, node, component, puv_extension, intrinsic);
+      &geometry, node, component, puv_extension, intrinsic, NULL);
 
     // Each source triplet projects the same three-dimensional matter
     // and intrinsic bispectra through its own radial kernels. For one
@@ -3343,14 +3350,16 @@ void physics_projected_batch_3pcf(
 // of the batch projection. The physics per node is identical to
 // physics_projected_batch_3pcf; only the weight layout differs, with
 // all triplets of one node and term adjacent in memory.
-void physics_projection_batch_evaluate_3pcf(
+static void evaluate_batch_power_3pcf(
   const physics_projection_batch_3pcf* batch, // immutable packed preparation
   const double ell1, // ordered first Fourier side
   const double ell2, // ordered second Fourier side
   const double ell3, // closing side
   const int component, // total, baseline or residual
   const int puv_extension, // source continuation for residual grid corners
-  double* out // private [nprojection] output, never overlaps inputs
+  double* out, // private [nprojection] output, never overlaps inputs
+  const double* first_power, // cached [node] first leg, or NULL
+  const double* second_power // cached [node] second leg, or NULL
 )
 {
   if (!(batch && out && component >= 0 && component <= 2)) {
@@ -3383,8 +3392,13 @@ void physics_projection_batch_evaluate_3pcf(
     1 != component);
   for (int node=0; node<count; node++) {
     double intrinsic[19] = {0.0};
+    const double cached_power[2] = {
+      first_power ? first_power[node] : 0.0,
+      second_power ? second_power[node] : 0.0
+    };
     const double baseline = projected_node_physics(first, angular_sides,
-      &geometry, node, component, puv_extension, intrinsic);
+      &geometry, node, component, puv_extension, intrinsic,
+      first_power ? cached_power : NULL);
 
     const double* restrict weights = batch->weights
       + (size_t)node*8*nprojection;
@@ -3457,6 +3471,102 @@ void physics_projection_batch_evaluate_3pcf(
   }
 }
 
+
+
+// The ordinary entry keeps every direct call on the original path.
+void physics_projection_batch_evaluate_3pcf(
+  const physics_projection_batch_3pcf* batch,
+  const double ell1,
+  const double ell2,
+  const double ell3,
+  const int component,
+  const int puv_extension,
+  double* out
+)
+{
+  evaluate_batch_power_3pcf(batch, ell1, ell2, ell3, component,
+    puv_extension, out, NULL, NULL);
+}
+
+
+// The grid constructor needs the number of radial samples to size
+// its per-worker power rows. The underlying model remains opaque.
+int physics_radial_count_3pcf(const physics_model_3pcf* model)
+{
+  if (NULL == model) {
+    log_fatal("physics_3pcf: missing model for radial node count");
+    exit(1);
+  }
+  return model->nlos;
+}
+
+// Fill one perimeter slice with the exact first- and second-leg power
+// reads used by ia_prepared. The caller owns [npu,nlos] doubles.
+void physics_projection_batch_prepare_puv_legs_3pcf(
+  const physics_projection_batch_3pcf* batch,
+  const double perimeter,
+  const double* pu,
+  const int npu,
+  double* table
+)
+{
+  if (!(batch && batch->first && pu && table && npu > 0
+        && isfinite(perimeter) && perimeter > 0.0)) {
+    log_fatal("physics_3pcf: invalid PUV leg preparation");
+    exit(1);
+  }
+  const physics_projection_3pcf* first = batch->first;
+  const physics_model_3pcf* model = first->model;
+  const int count = model->nlos;
+  if (!(count > 0 && (size_t)npu <= SIZE_MAX/(size_t)count)) {
+    log_fatal("physics_3pcf: PUV leg table size overflows");
+    exit(1);
+  }
+  for (int iu=0; iu<npu; iu++) {
+    if (!(isfinite(pu[iu]) && pu[iu] > 0.0)) {
+      log_fatal("physics_3pcf: invalid PUV leg fraction");
+      exit(1);
+    }
+    const double angular_side = perimeter*pu[iu];
+    for (int node=0; node<count; node++) {
+      const physics_ia_coefficients* coefficients =
+        first->coefficients + node;
+      const size_t index = (size_t)iu*count + node;
+      if (0.0 == coefficients->quadratic
+          && 0.0 == coefficients->density
+          && 0.0 == coefficients->velocity) {
+        table[index] = 0.0;
+        continue;
+      }
+      const physics_power_row row = model->los_power
+        [(size_t)first->ia.power_mode*count + node];
+      const double side = angular_side/model->los_chi[node];
+      table[index] = read_power_row(&row, side);
+    }
+  }
+}
+
+
+// The cached rows change only where P(k1) and P(k2) come from. The
+// original corner guard, third-leg read and node/term sums stay in the
+// common evaluator above.
+void physics_projection_batch_evaluate_puv_legs_3pcf(
+  const physics_projection_batch_3pcf* batch,
+  const double ell1,
+  const double ell2,
+  const double ell3,
+  const double* first_power,
+  const double* second_power,
+  double* out
+)
+{
+  if (!(first_power && second_power)) {
+    log_fatal("physics_3pcf: missing prepared PUV leg powers");
+    exit(1);
+  }
+  evaluate_batch_power_3pcf(batch, ell1, ell2, ell3, 2, 1,
+    out, first_power, second_power);
+}
 
 
 // ===========================================================================

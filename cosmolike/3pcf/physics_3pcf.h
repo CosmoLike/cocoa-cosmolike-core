@@ -402,6 +402,29 @@ void physics_projection_batch_evaluate_3pcf(
   double* out // [nprojection], one private buffer per caller
 );
 
+// The grid constructor needs the number of radial samples to size
+// its per-worker power rows. The underlying model remains opaque.
+int physics_radial_count_3pcf(const physics_model_3pcf* model);
+
+// A PUV perimeter slice may borrow one [npu,nlos] power table.
+// The caller allocates it per worker and frees it after the slice.
+void physics_projection_batch_prepare_puv_legs_3pcf(
+  const physics_projection_batch_3pcf* batch,
+  double perimeter,
+  const double* pu,
+  int npu,
+  double* table
+);
+void physics_projection_batch_evaluate_puv_legs_3pcf(
+  const physics_projection_batch_3pcf* batch,
+  double ell1,
+  double ell2,
+  double ell3,
+  const double* first_power,
+  const double* second_power,
+  double* out
+);
+
 void physics_projection_batch_destroy_3pcf(
   physics_projection_batch_3pcf* batch // releases owned weights; NULL allowed
 );

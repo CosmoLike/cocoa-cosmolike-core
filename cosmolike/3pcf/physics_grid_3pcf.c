@@ -1999,6 +1999,11 @@ void physics_grid_create_many_3pcf(
   const size_t scratch_count = settings->signed_baseline
     ? 2*(size_t)ntriplet : (size_t)ntriplet;
   double* scratch = worker_storage(scratch_count, &worker_stride);
+  const int nlos = physics_radial_count_3pcf(model);
+  size_t leg_stride = 0;
+  double* leg_storage = nresidual
+    ? worker_storage(grid_product(first->npu, nlos, 1),
+      &leg_stride) : NULL;
   int failed = 0;
 
   #pragma omp parallel if(!omp_in_parallel())
@@ -2006,6 +2011,8 @@ void physics_grid_create_many_3pcf(
     double* values = scratch + (size_t)omp_get_thread_num()*worker_stride;
     double* gravity = settings->signed_baseline
       ? values + (size_t)ntriplet : NULL;
+    double* leg_table = leg_storage
+      ? leg_storage + (size_t)omp_get_thread_num()*leg_stride : NULL;
 
     // Fill the sorted RUV baseline. One iteration owns one (r,u,v)
     // cell: it decodes the flattened index into the three axis indices
@@ -2093,43 +2100,51 @@ void physics_grid_create_many_3pcf(
       }
     }
 
-    // Fill the PUV residual. One iteration owns one (p,u,v) cell: the
-    // ordered sides are ell1 = p*u, ell2 = p*v and the remainder
-    // ell3 = p*(1 - u - v), so the three fractions sum to one by
-    // construction. The preceding work-sharing barrier completes every
-    // scale before this loop reads it, and workers own distinct PUV
-    // cells throughout.
+    // Fill the PUV residual. One worker iteration owns a perimeter
+    // slice; its table reuses each first/second leg at every radial node.
+    // The inner loops keep ell1 = p*u, ell2 = p*v, ell3 = p*(1-u-v)
+    // in their original arithmetic order. The preceding work-sharing
+    // barrier completes every scale before a slice reads it.
     #pragma omp for schedule(static)
-    for (size_t index=0; index<nresidual; index++) {
-      const int iv = index%(size_t)first->npu;
-      const int iu = (index/(size_t)first->npu)%(size_t)first->npu;
-      const int ip = index/((size_t)first->npu*first->npu);
+    for (int ip=0; ip<(nresidual ? first->np : 0); ip++) {
       const double perimeter = perimeters[ip];
-      const double side1 = perimeter*first->pu[iu];
-      const double side2 = perimeter*first->pu[iv];
-      const double side3 = perimeter*(1.0 - first->pu[iu] - first->pu[iv]);
+      physics_projection_batch_prepare_puv_legs_3pcf(batch,
+        perimeter, first->pu, first->npu, leg_table);
+      for (int iu=0; iu<first->npu; iu++) {
+        const double side1 = perimeter*first->pu[iu];
+        const double* first_power = leg_table
+          + (size_t)iu*nlos;
+        for (int iv=0; iv<first->npu; iv++) {
+          const size_t index = ((size_t)ip*first->npu + iu)*first->npu
+            + iv;
+          const double side2 = perimeter*first->pu[iv];
+          const double side3 = perimeter
+            *(1.0 - first->pu[iu] - first->pu[iv]);
+          const double* second_power = leg_table
+            + (size_t)iv*nlos;
 
-      // component 2 selects the TATT residual; puv_extension 1 keeps
-      // the source's rectangular continuation, so corner cells outside
-      // the physical triangle still receive defined values for the
-      // interpolation stencil.
-      physics_projection_batch_evaluate_3pcf(batch,
-        side1, side2, side3, 2, 1, values);
-      for (int triplet=0; triplet<ntriplet; triplet++) {
-        if (!(isfinite(values[triplet]))) {
-          #pragma omp atomic write
-          failed = 1;
-          continue;
+          // The rectangular continuation and the side expressions are
+          // identical to the direct evaluator. Only the first two P(k)
+          // reads come from this perimeter's worker-owned table.
+          physics_projection_batch_evaluate_puv_legs_3pcf(batch,
+            side1, side2, side3, first_power, second_power, values);
+          for (int triplet=0; triplet<ntriplet; triplet++) {
+            if (!(isfinite(values[triplet]))) {
+              #pragma omp atomic write
+              failed = 1;
+              continue;
+            }
+            const double residual = scaled_residual
+              ? values[triplet]/scales[(size_t)ip*ntriplet + triplet]
+              : values[triplet];
+            if (!(isfinite(residual))) {
+              #pragma omp atomic write
+              failed = 1;
+              continue;
+            }
+            out[triplet]->residual[index] = residual;
+          }
         }
-        const double residual = scaled_residual
-          ? values[triplet]/scales[(size_t)ip*ntriplet + triplet]
-          : values[triplet];
-        if (!(isfinite(residual))) {
-          #pragma omp atomic write
-          failed = 1;
-          continue;
-        }
-        out[triplet]->residual[index] = residual;
       }
     }
   }
@@ -2139,6 +2154,7 @@ void physics_grid_create_many_3pcf(
     exit(1);
   }
 
+  free(leg_storage);
   free(scratch);
   free(radii);
   free(ratios);
