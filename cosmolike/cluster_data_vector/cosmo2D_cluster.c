@@ -1148,6 +1148,49 @@ static void cluster_leg_at_nodes(
 
 
 // ---------------------------------------------------------------------------
+// Maximum number of contiguous multipoles whose spectrum tables fit in the
+// 1 GiB target. The matter table has one row per cluster bin and multipole;
+// cluster lensing also needs one support-only row per richness bin.
+// Include a conservative bound on the allocator's 64-byte row padding,
+// 128-byte page-offset padding and row pointers. The pointer levels whose
+// size does not depend on the multipole count are charged separately.
+// Clamp to at least one column even if that column exceeds the target.
+// ---------------------------------------------------------------------------
+static int cluster_limber_batch_size(
+    const int nbin_cluster,  // cluster redshift bins
+    const int npts_max,      // maximum total nodes per cluster bin
+    const int nbin_richness, // one-halo richness bins (0 for cc/cg)
+    const int nsupport_max,  // maximum support-only nodes (0 for cc/cg)
+    const int nell          // total multipoles
+  )
+{
+  if (nbin_cluster < 1 || nbin_cluster > MAX_SIZE_ARRAYS ||
+      npts_max < 1 || nbin_richness < 0 ||
+      nbin_richness > MAX_SIZE_ARRAYS || nell < 1 ||
+      nsupport_max < 0 || nsupport_max > npts_max ||
+      (0 < nbin_richness && nsupport_max < 1)) {
+    log_fatal("invalid dimensions for the cluster Limber spectrum batch");
+    exit(1);
+  }
+  // Each row has at most 63 + 128 additional data bytes.
+  const size_t padding = 63 + 128 + sizeof(double*);
+  size_t row_bytes = (size_t)npts_max*sizeof(double) + padding;
+  size_t fixed_bytes = 2*64 + (size_t)nbin_cluster*sizeof(double**);
+  if (0 < nbin_richness) {
+    row_bytes += (size_t)nbin_richness*
+      ((size_t)nsupport_max*sizeof(double) + padding);
+    fixed_bytes += 3*64 + (size_t)nbin_cluster*
+      (sizeof(double***) + (size_t)nbin_richness*sizeof(double**));
+  }
+  const size_t count = ((1ULL << 30) - fixed_bytes)/nbin_cluster/row_bytes;
+  if (count >= (size_t)nell) {
+    return nell;
+  }
+  return count > 0 ? (int)count : 1;
+}
+
+
+// ---------------------------------------------------------------------------
 // Nonlinear matter power at every (cluster bin, multipole, node), at
 // the Limber wavenumber k = (l + 1/2)/f_K: the same Pdelta(k, a)
 // lookup the galaxy spectra of cosmo2D.c read.
@@ -1381,15 +1424,16 @@ static void validate_cg_state(void)
 // node quantities once per (bin, node), spectra once per (bin, l, node),
 // then one vectorized sum over the nodes per (row, l).
 //
-// Memory layout (padded to npts_max; unused entries are 0):
+// Memory layout (node arrays padded to npts_max; the spectrum tables
+// store only the current multipole batch, with unread padding):
 //   limber_weight          [cluster bin][node]
 //   cluster_kernel         [cluster bin][richness][node]   W_c
 //   cluster_density        [cluster bin][richness][node]   b W_c
 //   cluster_magnification  [cluster bin][richness][node]   C_c W_mag,c
 //   source_kappa           [cluster bin][source bin][node] W_kappa
 //   source_alignment       [cluster bin][source bin][node] W_source A_1
-//   p_nonlinear            [cluster bin][l][node]          P_NL(k, a)
-//   p_one_halo             [cluster bin][richness][l][node] P1h_nl(k, a)
+//   p_nonlinear            [cluster bin][batch l][node]          P_NL(k, a)
+//   p_one_halo             [cluster bin][richness][batch l][node] P1h_nl(k, a)
 //
 // Output: table[n*richness_nbin + nl][i] for cs pair n = (ZC_cs(n),
 // ZS_cs(n)), richness bin nl, multipole lx[i].
@@ -1471,8 +1515,6 @@ static void C_cs_tomo_limber_work(
   double*** source_kappa     = source_leg[0];
   double*** source_alignment = source_leg[1];
 
-  double*** p_nonlinear =
-    (double***) malloc3d(nbin_cluster, nell, npts_max);
   // The satellite term exists only on the cluster support. Each
   // richness row is filled up to nsupport and the foreground reads
   // a literal zero, so a second panel of zeros need not be stored.
@@ -1486,13 +1528,16 @@ static void C_cs_tomo_limber_work(
     log_fatal("invalid cluster one-halo support length");
     exit(1);
   }
+  const int width = cluster_limber_batch_size(nbin_cluster, npts_max,
+    nbin_richness, nsupport_max, nell);
+  double*** p_nonlinear =
+    (double***) malloc3d(nbin_cluster, width, npts_max);
   double**** p_one_halo = (double****) malloc4d(
-    nbin_cluster, nbin_richness, nell, nsupport_max);
+    nbin_cluster, nbin_richness, width, nsupport_max);
 
   zero2d(limber_weight, nbin_cluster, npts_max);
   zero4d(cluster_leg, ncluster_leg, nbin_cluster, nbin_richness, npts_max);
   zero4d(source_leg, nsource_leg, nbin_cluster, nbin_source, npts_max);
-  zero3d(p_nonlinear, nbin_cluster, nell, npts_max);
 
   // --- 4. NODE QUANTITIES: cluster leg, source leg ---
   cluster_leg_at_nodes(cn_all, nbin_cluster, npts_max, limber_weight,
@@ -1525,9 +1570,6 @@ static void C_cs_tomo_limber_work(
   }
 
   // --- 5. SPECTRA AT (NODE, l): P_NL everywhere, P1h on the support ---
-  nonlinear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx, nell,
-    p_nonlinear);
-
   // One (cluster bin, l) row of support nodes per task, read by the batch
   // reader of halo_cluster.c: pcm_1h_richness_fill takes the row's nodes
   // four per SIMDe vector and every richness bin at once (a node's place
@@ -1539,85 +1581,96 @@ static void C_cs_tomo_limber_work(
   nthreads = omp_get_max_threads();
   #endif
   double** K_NODE = (double**) malloc2d(nthreads, npts_max);
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int ni = 0; ni < nbin_cluster; ni++) {
-    for (int i = 0; i < nell; i++) {
-      const cosmo_nodes_cluster* cn = &cn_all[ni];
+  // Each valid matter and support row is overwritten before its batch
+  // is summed. Padding nodes are never read, so neither spectrum table
+  // needs zeroing; the foreground of P1h still contributes literal +0.
+  for (int offset = 0; offset < nell;) {
+    const int remaining = nell - offset;
+    const int n_batch = remaining < width ? remaining : width;
+    nonlinear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx + offset,
+      n_batch, p_nonlinear);
 
-      // the one-halo term lives where W_c does: the support panel
-      const int nsupport = cn->nsupport;
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int ni = 0; ni < nbin_cluster; ni++) {
+      for (int i = 0; i < n_batch; i++) {
+        const cosmo_nodes_cluster* cn = &cn_all[ni];
 
-      // Local restrict pointers (the cosmo2D.c idiom): the node rows are
-      // reached through pointer-to-pointer indirection inside a
-      // collapse(2) region, and without them the compiler reloads the
-      // row addresses at every node
-      const double* restrict a_node  = cn->data[CN_CLUSTER_A];
-      const double* restrict fK_node = cn->data[CN_CLUSTER_FK];
+        // the one-halo term lives where W_c does: the support panel
+        const int nsupport = cn->nsupport;
 
-      // Limber wavenumbers of the row, k = (l + 1/2)/f_K
-      int thread = 0;
-      #ifdef _OPENMP
-      thread = omp_get_thread_num();
-      #endif
-      double* k_node = K_NODE[thread];
-      for (int p = 0; p < nsupport; p++) {
-        k_node[p] = (lx[i] + 0.5)/fK_node[p];
+        // Local restrict pointers (the cosmo2D.c idiom): the node rows are
+        // reached through pointer-to-pointer indirection inside a
+        // collapse(2) region, and without them the compiler reloads the
+        // row addresses at every node
+        const double* restrict a_node  = cn->data[CN_CLUSTER_A];
+        const double* restrict fK_node = cn->data[CN_CLUSTER_FK];
+
+        // Limber wavenumbers of the row, k = (l + 1/2)/f_K
+        int thread = 0;
+        #ifdef _OPENMP
+        thread = omp_get_thread_num();
+        #endif
+        double* k_node = K_NODE[thread];
+        for (int p = 0; p < nsupport; p++) {
+          k_node[p] = (lx[offset + i] + 0.5)/fK_node[p];
+        }
+
+        // the output row of each richness bin at this (cluster bin, l)
+        double* p1h_rows[nbin_richness];
+        for (int nl = 0; nl < nbin_richness; nl++) {
+          p1h_rows[nl] = p_one_halo[ni][nl][i];
+        }
+
+        pcm_1h_richness_fill(k_node, a_node, nsupport, p1h_rows);
       }
-
-      // the output row of each richness bin at this (cluster bin, l)
-      double* p1h_rows[nbin_richness];
-      for (int nl = 0; nl < nbin_richness; nl++) {
-        p1h_rows[nl] = p_one_halo[ni][nl][i];
-      }
-
-      pcm_1h_richness_fill(k_node, a_node, nsupport, p1h_rows);
     }
+
+    // --- 6. LIMBER SUM: one row (pair, richness) and one l per task ---
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int row = 0; row < nrows; row++) {
+      for (int i = 0; i < n_batch; i++) {
+        const int n  = row/nbin_richness;
+        const int nl = row - n*nbin_richness;
+        const int ni = cluster_bin_of_pair[n];
+        const int ns = source_bin_of_pair[n];
+
+        const int npts  = cn_all[ni].npts;
+        const double ep = ep_mag[offset + i];
+
+        // Local restrict pointers: without them the compiler cannot prove
+        // that rows reached through pointer-to-pointer indirection do not
+        // alias inside the collapse(2) region, and it reloads every operand
+        // (the cosmo2D.c idiom)
+        const double* restrict weight        = limber_weight[ni];
+        const double* restrict kernel        = cluster_kernel[ni][nl];
+        const double* restrict density       = cluster_density[ni][nl];
+        const double* restrict magnification = cluster_magnification[ni][nl];
+        const double* restrict kappa         = source_kappa[ni][ns];
+        const double* restrict alignment     = source_alignment[ni][ns];
+        const double* restrict pnl           = p_nonlinear[ni][i];
+        const double* restrict p1h           = p_one_halo[ni][nl][i];
+
+        double sum = 0.0;
+        #pragma omp simd reduction(+:sum)
+        for (int p = 0; p < npts; p++) {
+          // two-halo: [W_kappa - W_source A_1][b W_c + C_c ep W_mag,c] P_NL
+          const double cluster_leg = density[p] + ep*magnification[p];
+          const double source_leg  = kappa[p] - alignment[p];
+          const double two_halo    = source_leg*cluster_leg*pnl[p];
+
+          // one-halo: W_kappa W_c P1h. The foreground has a +0 P1h
+          // slot in the full table; keep the same multiplication there.
+          const double own = p < cn_all[ni].nsupport ? p1h[p] : 0.0;
+          const double one_halo = kappa[p]*kernel[p]*own;
+
+          sum += (two_halo + one_halo)*weight[p];
+        }
+        table[row][offset + i] = ep_shear[offset + i]*sum;
+      }
+    }
+    offset += n_batch;
   }
   free(K_NODE);
-
-  // --- 6. LIMBER SUM: one row (pair, richness) and one l per task ---
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int row = 0; row < nrows; row++) {
-    for (int i = 0; i < nell; i++) {
-      const int n  = row/nbin_richness;
-      const int nl = row - n*nbin_richness;
-      const int ni = cluster_bin_of_pair[n];
-      const int ns = source_bin_of_pair[n];
-
-      const int npts  = cn_all[ni].npts;
-      const double ep = ep_mag[i];
-
-      // Local restrict pointers: without them the compiler cannot prove
-      // that rows reached through pointer-to-pointer indirection do not
-      // alias inside the collapse(2) region, and it reloads every operand
-      // (the cosmo2D.c idiom)
-      const double* restrict weight        = limber_weight[ni];
-      const double* restrict kernel        = cluster_kernel[ni][nl];
-      const double* restrict density       = cluster_density[ni][nl];
-      const double* restrict magnification = cluster_magnification[ni][nl];
-      const double* restrict kappa         = source_kappa[ni][ns];
-      const double* restrict alignment     = source_alignment[ni][ns];
-      const double* restrict pnl           = p_nonlinear[ni][i];
-      const double* restrict p1h           = p_one_halo[ni][nl][i];
-
-      double sum = 0.0;
-      #pragma omp simd reduction(+:sum)
-      for (int p = 0; p < npts; p++) {
-        // two-halo: [W_kappa - W_source A_1][b W_c + C_c ep W_mag,c] P_NL
-        const double cluster_leg = density[p] + ep*magnification[p];
-        const double source_leg  = kappa[p] - alignment[p];
-        const double two_halo    = source_leg*cluster_leg*pnl[p];
-
-        // one-halo: W_kappa W_c P1h. The foreground has a +0 P1h
-        // slot in the full table; keep the same multiplication there.
-        const double own = p < cn_all[ni].nsupport ? p1h[p] : 0.0;
-        const double one_halo = kappa[p]*kernel[p]*own;
-
-        sum += (two_halo + one_halo)*weight[p];
-      }
-      table[row][i] = ep_shear[i]*sum;
-    }
-  }
 
   // --- 7. RELEASE ---
   free(limber_weight);
@@ -1822,11 +1875,12 @@ static int cc_richness_npairs(void)
 // ---------------------------------------------------------------------------
 // Core of every cluster-clustering C_l (the C_gg_tomo_limber_work design).
 //
-// Memory layout (padded to npts_max; unused entries are 0):
+// Memory layout (node arrays padded to npts_max; the spectrum tables
+// store only the current multipole batch, with unread padding):
 //   limber_weight          [cluster bin][node]
 //   cluster_density        [cluster bin][richness][node]   b W_c
 //   cluster_magnification  [cluster bin][richness][node]   C_c W_mag,c
-//   p_matter               [cluster bin][l][node]          P_NL(k, a), or
+//   p_matter               [cluster bin][batch l][node]          P_NL(k, a), or
 //                          with apiv the separable linear spectrum
 //                          (linear_power_at_nodes)
 //
@@ -1883,57 +1937,66 @@ static void C_cc_tomo_limber_work(
   double*** cluster_density       = cluster_leg[0];
   double*** cluster_magnification = cluster_leg[1];
 
+  const int width = cluster_limber_batch_size(nbin_cluster, npts_max,
+    0, 0, nell);
   double*** p_matter =
-    (double***) malloc3d(nbin_cluster, nell, npts_max);
+    (double***) malloc3d(nbin_cluster, width, npts_max);
 
   zero2d(limber_weight, nbin_cluster, npts_max);
   zero4d(cluster_leg, ncluster_leg, nbin_cluster, nbin_richness, npts_max);
-  zero3d(p_matter, nbin_cluster, nell, npts_max);
 
   // --- 4. NODE QUANTITIES AND SPECTRA ---
   cluster_leg_at_nodes(cn_all, nbin_cluster, npts_max, limber_weight,
     NULL, cluster_density, cluster_magnification);
 
-  if (NULL == apiv) {
-    nonlinear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx, nell,
-      p_matter);
-  }
-  else {
-    linear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx, nell, apiv,
-      p_matter);
-  }
-
-  // --- 5. LIMBER SUM: one row (cluster bin, richness pair) and one l ---
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int row = 0; row < nrows; row++) {
-    for (int i = 0; i < nell; i++) {
-      const int ni  = row/npairs_richness;
-      const int n   = row - ni*npairs_richness;
-      const int nl1 = richness1_of_pair[n];
-      const int nl2 = richness2_of_pair[n];
-
-      const int npts  = cn_all[ni].npts;
-      const double ep = ep_mag[i];
-
-      // local restrict pointers (the cosmo2D.c idiom); for nl1 = nl2 two
-      // of them read the same row, which restrict allows (no writes)
-      const double* restrict weight         = limber_weight[ni];
-      const double* restrict density1       = cluster_density[ni][nl1];
-      const double* restrict density2       = cluster_density[ni][nl2];
-      const double* restrict magnification1 = cluster_magnification[ni][nl1];
-      const double* restrict magnification2 = cluster_magnification[ni][nl2];
-      const double* restrict pnl            = p_matter[ni][i];
-
-      double sum = 0.0;
-      #pragma omp simd reduction(+:sum)
-      for (int p = 0; p < npts; p++) {
-        const double cluster_leg1 = density1[p] + ep*magnification1[p];
-        const double cluster_leg2 = density2[p] + ep*magnification2[p];
-
-        sum += cluster_leg1*cluster_leg2*pnl[p]*weight[p];
-      }
-      table[row][i] = sum;
+  // Reuse the matter table at each multipole batch. Both spectrum
+  // readers overwrite every node used by the radial sum (p < cn->npts),
+  // so no zeroing of the matter table is required.
+  for (int offset = 0; offset < nell;) {
+    const int remaining = nell - offset;
+    const int n_batch = remaining < width ? remaining : width;
+    if (NULL == apiv) {
+      nonlinear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx + offset,
+        n_batch, p_matter);
     }
+    else {
+      linear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx + offset,
+        n_batch, apiv, p_matter);
+    }
+
+    // --- 5. LIMBER SUM: one row (cluster bin, richness pair) and one l ---
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int row = 0; row < nrows; row++) {
+      for (int i = 0; i < n_batch; i++) {
+        const int ni  = row/npairs_richness;
+        const int n   = row - ni*npairs_richness;
+        const int nl1 = richness1_of_pair[n];
+        const int nl2 = richness2_of_pair[n];
+
+        const int npts  = cn_all[ni].npts;
+        const double ep = ep_mag[offset + i];
+
+        // local restrict pointers (the cosmo2D.c idiom); for nl1 = nl2 two
+        // of them read the same row, which restrict allows (no writes)
+        const double* restrict weight         = limber_weight[ni];
+        const double* restrict density1       = cluster_density[ni][nl1];
+        const double* restrict density2       = cluster_density[ni][nl2];
+        const double* restrict magnification1 = cluster_magnification[ni][nl1];
+        const double* restrict magnification2 = cluster_magnification[ni][nl2];
+        const double* restrict pnl            = p_matter[ni][i];
+
+        double sum = 0.0;
+        #pragma omp simd reduction(+:sum)
+        for (int p = 0; p < npts; p++) {
+          const double cluster_leg1 = density1[p] + ep*magnification1[p];
+          const double cluster_leg2 = density2[p] + ep*magnification2[p];
+
+          sum += cluster_leg1*cluster_leg2*pnl[p]*weight[p];
+        }
+        table[row][offset + i] = sum;
+      }
+    }
+    offset += n_batch;
   }
 
   // --- 6. RELEASE ---
@@ -2149,14 +2212,15 @@ double C_cc_tomo_limber(
 // ---------------------------------------------------------------------------
 // Core of every cluster-galaxy C_l.
 //
-// Memory layout (padded to npts_max; unused entries are 0):
+// Memory layout (node arrays padded to npts_max; the spectrum tables
+// store only the current multipole batch, with unread padding):
 //   limber_weight          [cluster bin][node]
 //   cluster_density        [cluster bin][richness][node]   b W_c
 //   cluster_magnification  [cluster bin][richness][node]   C_c W_mag,c
 //   galaxy_density         [cg pair][node]   b_1 W_gal     (on the nodes of
 //   galaxy_magnification   [cg pair][node]   b_mag W_mag    the pair's
 //                                                            cluster bin)
-//   p_matter               [cluster bin][l][node]  P_NL(k, a), or with
+//   p_matter               [cluster bin][batch l][node]  P_NL(k, a), or with
 //                          apiv the separable linear spectrum
 //                          (linear_power_at_nodes: the FKEM split)
 //
@@ -2234,13 +2298,14 @@ static void C_cg_tomo_limber_work(
   double** galaxy_density       = galaxy_leg[0];
   double** galaxy_magnification = galaxy_leg[1];
 
+  const int width = cluster_limber_batch_size(nbin_cluster, npts_max,
+    0, 0, nell);
   double*** p_matter =
-    (double***) malloc3d(nbin_cluster, nell, npts_max);
+    (double***) malloc3d(nbin_cluster, width, npts_max);
 
   zero2d(limber_weight, nbin_cluster, npts_max);
   zero4d(cluster_leg, ncluster_leg, nbin_cluster, nbin_richness, npts_max);
   zero3d(galaxy_leg, ngalaxy_leg, npairs, npts_max);
-  zero3d(p_matter, nbin_cluster, nell, npts_max);
 
   // --- 4. NODE QUANTITIES: cluster leg, galaxy leg ---
   cluster_leg_at_nodes(cn_all, nbin_cluster, npts_max, limber_weight,
@@ -2267,44 +2332,52 @@ static void C_cg_tomo_limber_work(
     }
   }
 
-  if (NULL == apiv) {
-    nonlinear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx, nell,
-      p_matter);
-  }
-  else {
-    linear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx, nell, apiv,
-      p_matter);
-  }
-
-  // --- 5. LIMBER SUM: one row (pair, richness) and one l per task ---
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int row = 0; row < nrows; row++) {
-    for (int i = 0; i < nell; i++) {
-      const int n  = row/nbin_richness;
-      const int nl = row - n*nbin_richness;
-      const int ni = cluster_bin_of_pair[n];
-
-      const int npts  = cn_all[ni].npts;
-      const double ep = ep_mag[i];
-
-      // local restrict pointers (the cosmo2D.c idiom)
-      const double* restrict weight        = limber_weight[ni];
-      const double* restrict density       = cluster_density[ni][nl];
-      const double* restrict magnification = cluster_magnification[ni][nl];
-      const double* restrict gal_density   = galaxy_density[n];
-      const double* restrict gal_magnif    = galaxy_magnification[n];
-      const double* restrict pnl           = p_matter[ni][i];
-
-      double sum = 0.0;
-      #pragma omp simd reduction(+:sum)
-      for (int p = 0; p < npts; p++) {
-        const double cluster_leg = density[p] + ep*magnification[p];
-        const double galaxy_leg  = gal_density[p] + ep*gal_magnif[p];
-
-        sum += cluster_leg*galaxy_leg*pnl[p]*weight[p];
-      }
-      table[row][i] = sum;
+  // Reuse the matter table at each multipole batch. Both spectrum
+  // readers overwrite every node used by the radial sum (p < cn->npts),
+  // so no zeroing of the matter table is required.
+  for (int offset = 0; offset < nell;) {
+    const int remaining = nell - offset;
+    const int n_batch = remaining < width ? remaining : width;
+    if (NULL == apiv) {
+      nonlinear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx + offset,
+        n_batch, p_matter);
     }
+    else {
+      linear_power_at_nodes(cn_all, nbin_cluster, npts_max, lx + offset,
+        n_batch, apiv, p_matter);
+    }
+
+    // --- 5. LIMBER SUM: one row (pair, richness) and one l per task ---
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int row = 0; row < nrows; row++) {
+      for (int i = 0; i < n_batch; i++) {
+        const int n  = row/nbin_richness;
+        const int nl = row - n*nbin_richness;
+        const int ni = cluster_bin_of_pair[n];
+
+        const int npts  = cn_all[ni].npts;
+        const double ep = ep_mag[offset + i];
+
+        // local restrict pointers (the cosmo2D.c idiom)
+        const double* restrict weight        = limber_weight[ni];
+        const double* restrict density       = cluster_density[ni][nl];
+        const double* restrict magnification = cluster_magnification[ni][nl];
+        const double* restrict gal_density   = galaxy_density[n];
+        const double* restrict gal_magnif    = galaxy_magnification[n];
+        const double* restrict pnl           = p_matter[ni][i];
+
+        double sum = 0.0;
+        #pragma omp simd reduction(+:sum)
+        for (int p = 0; p < npts; p++) {
+          const double cluster_leg = density[p] + ep*magnification[p];
+          const double galaxy_leg  = gal_density[p] + ep*gal_magnif[p];
+
+          sum += cluster_leg*galaxy_leg*pnl[p]*weight[p];
+        }
+        table[row][offset + i] = sum;
+      }
+    }
+    offset += n_batch;
   }
 
   // --- 6. RELEASE ---
