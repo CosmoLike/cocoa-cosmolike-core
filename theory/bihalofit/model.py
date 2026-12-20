@@ -33,6 +33,7 @@ THE SOFTWARE.
 
 import hashlib
 import json
+from importlib import import_module
 
 import numpy as np
 from scipy.interpolate import CubicSpline
@@ -1257,7 +1258,8 @@ class BiHalofitProducer:
         v,  # second triangle-shape coordinate
         boost=2,  # multiplier on the interpolation-grid resolution
         domain="error",  # "error" raises on out-of-range triangles, "clamp" clips them
-        block_size=65536,  # number of triangle samples to evaluate in each block
+        block_size=65536,  # Python reference triangles per block
+        use_native_table=False,  # permit the installed OpenMP grid builder
     ):
         """Validate the uniform output axes and store the evaluation policy.
 
@@ -1315,7 +1317,94 @@ class BiHalofitProducer:
             if self.boost * (axis.size - 1) + 1 > np.iinfo(np.int32).max:
                 raise ValueError("Dense baseline axis exceeds the C range.")
         self.domain = domain
+        if not isinstance(use_native_table, (bool, np.bool_)):
+            raise ValueError("use_native_table must be a boolean.")
+        self.use_native_table = bool(use_native_table)
         self._latest_cache = None
+
+    def _python_table(self, model):
+        """Reference calculation for arbitrary triangles, in bounded blocks."""
+        shape = (
+            self.z.size,
+            self.logk.size,
+            self.logu.size,
+            self.v.size,
+        )
+        logarithm = np.empty(shape=shape, dtype=np.float64)
+        count = self.logk.size * self.logu.size * self.v.size
+        for row, redshift in enumerate(self.z):
+            output = logarithm[row].reshape(-1)
+            for start in range(
+                0,
+                count,
+                self.block_size,
+            ):
+                stop = min(start + self.block_size, count)
+                offsets = np.arange(
+                    start=start,
+                    stop=stop,
+                    dtype=np.intp,
+                )
+                # v varies fastest in C order, then u, then the middle side.
+                v_index = offsets % self.v.size
+                u_index = (offsets // self.v.size) % self.logu.size
+                k_index = offsets // (self.v.size * self.logu.size)
+                middle = np.exp(self.logk[k_index])
+                small = middle * np.exp(self.logu[u_index])
+                large = middle + self.v[v_index] * small
+                values = model.evaluate(
+                    k1=small,
+                    k2=middle,
+                    k3=large,
+                    z=redshift,
+                    component=0,
+                )
+                if np.any(~np.isfinite(values)) or np.any(0.0 >= values):
+                    raise ValueError("Full B must be positive to supply ln B.")
+                output[start:stop] = np.log(values)
+        return logarithm
+
+    def _native_table(self, model, fill):
+        """Reuse the ordered triangle sides across redshifts on the native path."""
+        k = np.exp(self.logk)
+        u = np.exp(self.logu)
+        short = k[:, None] * u
+        long = k[:, None, None] + self.v * short[:, :, None]
+
+        if np.any(short <= 0) or not np.isfinite(long).all():
+            raise ValueError("BiHalofit triangle sides must be finite and positive.")
+
+        def leg(wave):
+            # The reference factors the power into P(k,0) times D(z)^2.
+            # Interpolate it once for each distinct leg and keep both
+            # planes contiguous for the lifetime of the OpenMP call.
+            logp = model._linear.read(np.log(wave), endpoint_power=True)
+            return np.stack((wave, np.exp(logp)))
+
+        # The ratios depend on shape alone, independent of the middle side.
+        scale = 1.0 + u[:, None]*self.v
+        r1 = u[:, None]/scale
+        r2 = u[:, None]*(1.0-self.v)/scale
+        shape = np.empty((3, self.z.size, u.size, self.v.size))
+        coeff = np.empty((self.z.size, 14))
+        growth = model._growth.read(coordinates=self.z)
+        for row, redshift in enumerate(self.z):
+            c = model._coefficients(redshift=redshift)
+            shape[0, row] = 10.0**(c["loga"] - 0.310*r1**c["gamma"])
+            shape[1, row] = np.minimum(
+                10.0**(c["logalpha"] + c["alpha_shape"]*r2**2),
+                1.0 - 2.0*model.ns/3.0,
+            )
+            shape[2, row] = 10.0**(c["logbeta"] + 0.007*r2)
+            coeff[row] = (
+                growth[row]*growth[row], c["radius"], c["b"], c["c"],
+                c["f"], c["g"], c["h"], c["m"], c["n"], c["mu"],
+                c["nu"], c["p"], c["e"], c["d"],
+            )
+        return fill(
+            middle=leg(k), small=leg(short), large=leg(long),
+            shape=shape, coefficients=coeff,
+        )
 
     def prepare(
         self,
@@ -1327,6 +1416,7 @@ class BiHalofitProducer:
         slope_nodes=2000,  # number of nodes used to estimate the local spectral slope
         radius_rtol=1.0e-5,  # relative tolerance of the nonlinear-radius solve
         variance=None,  # provider of the smoothed variance used in the fit
+        native_input_hash=True,  # include the full native-table digest in metadata
     ):
         """Return the table for explicit supplied arrays, reusing exact matches.
 
@@ -1335,6 +1425,8 @@ class BiHalofitProducer:
         No source distribution, IA amplitude or baryon response enters this
         DMO fit. Hashes include every consumed input and every numeric control.
         Returned background_omega_m_z is on tables['z'] for the C factory.
+        native_input_hash=False omits only the optional digest of the built
+        table; direct reference and export calls retain it by default.
         """
         required = (
             "k",
@@ -1416,7 +1508,24 @@ class BiHalofitProducer:
                 fit_variance[name] = all_inputs["variance_" + name]
         controls["variance_source"] = "local" if variance is None else "supplied"
         hashes = input_hashes(arrays=all_inputs, settings=controls)
-        key = json.dumps(hashes, sort_keys=True)
+        if not isinstance(native_input_hash, (bool, np.bool_)):
+            raise ValueError("native_input_hash must be a boolean.")
+        # A cached result owns mutable arrays and metadata. A later explicit
+        # hash request must rebuild from its inputs, not hash a mutated result.
+        # Both Cobaya and standalone users load the extension from this
+        # package. Only an absent build selects the Python reference.
+        # A broken library or one of its dependencies must remain visible.
+        fill = None
+        if self.use_native_table:
+            try:
+                native_module = import_module("._native", package=__package__)
+            except ModuleNotFoundError as exc:
+                if exc.name != __package__ + "._native":
+                    raise
+            else:
+                fill = native_module.bihalofit_fill_baseline_table
+        key = (json.dumps(hashes, sort_keys=True), bool(native_input_hash),
+               fill is not None)
         latest = self._latest_cache
         if latest is not None and key == latest[0]:
             return latest[1]
@@ -1430,46 +1539,13 @@ class BiHalofitProducer:
             **settings,
             variance=fit_variance,
         )
-        shape = (
-            self.z.size,
-            self.logk.size,
-            self.logu.size,
-            self.v.size,
-        )
-        logarithm = np.empty(shape=shape, dtype=np.float64)
-        count = self.logk.size * self.logu.size * self.v.size
-        for row, redshift in enumerate(self.z):
-            output = logarithm[row].reshape(-1)
-            for start in range(
-                0,
-                count,
-                self.block_size,
-            ):
-                stop = min(start + self.block_size, count)
-                offsets = np.arange(
-                    start=start,
-                    stop=stop,
-                    dtype=np.intp,
-                )
-                # v varies fastest in C order, then u, then the middle side.
-                v_index = offsets % self.v.size
-                u_index = (offsets // self.v.size) % self.logu.size
-                k_index = offsets // (self.v.size * self.logu.size)
-                middle = np.exp(self.logk[k_index])
-                small = middle * np.exp(self.logu[u_index])
-                large = middle + self.v[v_index] * small
-                values = model.evaluate(
-                    k1=small,
-                    k2=middle,
-                    k3=large,
-                    z=redshift,
-                    component=0,
-                )
-                if np.any(~np.isfinite(values)) or np.any(0.0 >= values):
-                    raise ValueError("Full B must be positive to supply ln B.")
-                output[start:stop] = np.log(values)
+        if fill is None:
+            logarithm = self._python_table(model)
+        else:
+            logarithm = self._native_table(model, fill)
         record = {
             "model": "Takahashi et al. BiHalofit, DMO",
+            "table_builder": "native" if fill is not None else "python",
             "reference": "https://arxiv.org/abs/1911.07886",
             "source_url": "https://github.com/git-sunao/fastnc/tree/tatt",
             "fastnc_revision": "7b2336ce37a909bed51f07f32a2a4f096e71b6ce",
@@ -1517,10 +1593,11 @@ class BiHalofitProducer:
             native_arrays[name] = native[name]
         native_arrays["background_z"] = model.z.copy()
         native_arrays["background_omega_m_z"] = model.background_omega_m_z.copy()
-        record["native_input_sha256"] = input_hashes(
-            arrays=native_arrays,
-            settings={"boost": self.boost, "clamp": native["clamp"]},
-        )
+        if native_input_hash:
+            record["native_input_sha256"] = input_hashes(
+                arrays=native_arrays,
+                settings={"boost": self.boost, "clamp": native["clamp"]},
+            )
         result = {
             "native": native,
             "metadata": record,

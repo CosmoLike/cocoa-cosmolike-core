@@ -24,11 +24,11 @@ on an alternative matter-bispectrum model.
 
 The [bihalofit.py](bihalofit.py) module adapts the fit to Cobaya;
 [variance.py](variance.py) supplies the optional shared variance engine.
-The Python theory producer evaluates the dark-matter-only BiHalofit fit and
-always supplies its positive, full matter bispectrum as a table. C performs
-the line-of-sight projection, intrinsic alignment, aperture integration and
-covariance calculation. The C code holds no matter-bispectrum fit of its
-own, so it requires the supplied table. Configurations without explicit
+The theory block supplies the positive, full dark-matter-only bispectrum.
+Python computes the fit coefficients and interpolates the linear power.
+[The OpenMP kernel](bihalofit_table.c) fills the ordered triangle table.
+CosmoLike consumes the table for projection, intrinsic alignment, aperture
+integration and covariance. Configurations without explicit
 axes use the Cobaya adapter's default uniform sampling (see
 [Cobaya Theory adapter](#cobaya-adapter)), with the background z endpoint
 belonging to their own project.
@@ -262,10 +262,12 @@ of the projected C model.
 
 `baseline["metadata"]` contains the calculation record.
 It includes source credits, the pinned C source hash, physical-input
-hashes, numerical controls, the normalization factor, and hashes of every
-actual native table/background array. Data-vector, covariance and mask
-files are outside this producer; a likelihood comparison must hash them
-separately.
+hashes, numerical controls, the selected builder and the normalization
+factor. Direct `prepare()` calls also hash the native table and background.
+The Cobaya adapter skips this extra read of the 231 MiB table on sampling
+steps. For an export, set `native_input_hash: true` under `bihalofit` to
+include `native_input_sha256`. Likelihood comparisons must also hash the
+data vector, covariance and mask separately.
 
 ## Refinement controls <a name="refinement"></a>
 
@@ -305,6 +307,34 @@ dense C copy. Count the dense nodes before choosing a large boost on four
 axes.
 
 ## Cobaya Theory adapter <a name="cobaya-adapter"></a>
+
+### Building and checking the table
+
+Cocoa enables this module by default. Leave `IGNORE_BIHALOFIT_CODE`
+unset in `set_installation_options.sh`. The normal `compile_cocoa.sh`
+builds the extension. The start and stop scripts manage its link under
+`cobaya/cobaya/theories/`. To rebuild only the theory from an active
+`Cocoa/` directory, run
+
+```bash
+source external_modules/code/cosmolike_core/theory/bihalofit/compile_bihalofit.sh
+python -c 'from cobaya.theories.bihalofit import _native; print(_native.__file__)'
+```
+
+No DES 3PCF extension is needed to build or import the table builder.
+OpenMP distributes middle sides among workers within each MPI rank.
+Native AVX2 builds also evaluate four shapes at a time. Very squeezed
+triangles retain scalar effective powers on both long legs because their
+small difference enters a term multiplied by the long-to-short side ratio.
+
+In a Cobaya YAML, `use_native_table: true` selects the compiled builder
+when available. An absent extension falls back to the Python calculation.
+A broken installed extension raises its import error. Set
+`use_native_table: false` to run the Python comparison explicitly.
+Inspect `matter_bispectrum["metadata"]["table_builder"]` to see which
+ran. Direct `BiHalofitProducer` calls default to the Python reference.
+
+### Provider inputs
 
 [bihalofit.py](bihalofit.py) is an actual
 `cobaya.theory.Theory` subclass with two provider routes. With

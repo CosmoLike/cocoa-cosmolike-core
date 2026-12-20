@@ -69,6 +69,10 @@ class bihalofit(Theory):
     variance_nodes = 1000
     slope_nodes = 2000
     radius_rtol = 1.0e-5
+    # MCMC does not need a second pass over the 231 MiB table to hash it.
+    # Set true for an exported, fully hashed native-input record.
+    native_input_hash = False
+    use_native_table = True
     kmax_boltzmann = 5.0
     variance_source = "local"
     variance_module = None
@@ -94,6 +98,8 @@ class bihalofit(Theory):
                 )
         if self.variance_growth not in ("factorized", "evolving"):
             raise ValueError("variance_growth must be factorized or evolving.")
+        if not isinstance(self.native_input_hash, bool):
+            raise ValueError("native_input_hash must be a boolean.")
         if "local" == self.variance_source and "factorized" != self.variance_growth:
             raise ValueError("Evolving variance requires the shared engine.")
         if "local" == self.variance_source and self.variance_accuracy is not None:
@@ -140,6 +146,7 @@ class bihalofit(Theory):
             boost=self.baseline_boost,
             domain=self.baseline_domain,
             block_size=self.block_size,
+            use_native_table=self.use_native_table,
         )
         redshift = self.background_z
         if redshift is None:
@@ -377,6 +384,7 @@ class bihalofit(Theory):
             slope_nodes=self.slope_nodes,
             radius_rtol=self.radius_rtol,
             variance=variance,
+            native_input_hash=self.native_input_hash,
         )
         # The reference fit's finite k integral has a documented scalar
         # normalization. Record it explicitly for the matching linear-IA
