@@ -16,10 +16,10 @@ _bihalofit_compile() {
     echo "BiHalofit compile needs its core package, Makefile and Cocoa Python" >&2
     return 1
   fi
-  echo "  COMPILING BIHALOFIT"
+  ptop "COMPILING BIHALOFIT" || return 1
   ( cd "$package" && make all "PYTHON=$python" ) \
     >>"${OUT1:-/dev/stdout}" 2>>"${OUT2:-/dev/stderr}" || return 1
-  echo "  COMPILING BIHALOFIT DONE"
+  pbottom "COMPILING BIHALOFIT" || return 1
 }
 
 if ! _bihalofit_compile; then
