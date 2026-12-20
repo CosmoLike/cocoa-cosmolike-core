@@ -312,6 +312,13 @@ class _Curve:
         self.inverse_spacing = inverse
         self.cubics = None
 
+    def cells(self, query, segment):
+        """Locate samples on one dense uniform piece, including its ends."""
+        first, last = self.pieces[segment]
+        position = (query - self.x[first]) * self.inverse_spacing[segment]
+        left = np.floor(np.clip(position, 0, last - first - 1))
+        return first + left.astype(np.intp), position - left
+
     def read(
         self,
         coordinates,  # coordinates at which to sample or inspect the input grid
@@ -326,14 +333,7 @@ class _Curve:
             if self.inverse_spacing is None:
                 candidate = self.cubics[segment](x=query)
             else:
-                position = (query - self.x[first]) * self.inverse_spacing[segment]
-                local = np.floor(np.clip(
-                    position,
-                    0,
-                    last - first - 1,
-                ))
-                index = first + local.astype(np.intp)
-                fraction = position - local
+                index, fraction = self.cells(query, segment)
                 candidate = self.y[index] + fraction * (
                     self.y[index + 1] - self.y[index])
             if 0 == segment:
@@ -575,50 +575,66 @@ def reference_smoothed_variance(
     count,  # number of quadrature or grid nodes
     tail,  # True adds the analytic Gaussian tail above 100 h/Mpc
 ):
-    """Integrate k^3 P W^2/(2pi^2), sharing k nodes across redshift rows."""
-    coordinates = np.linspace(
-        start=logk_min,
-        stop=np.log(100.0),
-        num=count,
-    )
-    wave = np.exp(coordinates)
-    radius = np.asarray(radius, dtype=np.float64)
-    x = radius[..., None] * wave
-    if 0 == window:
-        square = x * x
-        small = 1.0e-3 > np.abs(x)
-        # Do not evaluate the cancellation-prone expression on the small
-        # branch; np.where would evaluate both of its array arguments.
-        kernel = np.empty_like(x)
-        kernel[small] = (1.0 - square[small] / 10.0
-                         + square[small]**2 / 280.0)
-        large = x[~small]
-        kernel[~small] = 3.0 * (
-            np.sin(large) - large * np.cos(large)) / large**3
-    else:
-        kernel = np.exp(-0.5 * x * x)
-        if 2 == window:
-            kernel *= x
-    power = np.exp(linear.read(coordinates, endpoint_power=True))
-    integrand = power * wave * wave * wave * INVERSE_TWO_PI_SQUARED
-    integrand = integrand * np.asarray(growth_squared)[..., None]
-    integrand = integrand * kernel * kernel
+    """Integrate k^3 P W^2/(2 pi^2) on a uniform log k grid."""
+    rule = _smoothing_rule(linear, window, logk_min, count, tail)
+    return rule(radius, growth_squared)
+
+
+def _smoothing_rule(linear, window, logk_min, count, tail):
+    """Prepare the k-dependent part once for all trial smoothing radii.
+
+    Window 0 is the spherical top hat for sigma8. Window 1 is the
+    Gaussian of Takahashi et al. (B1). Multiplying the Gaussian by kR
+    before squaring (window 2) gives -0.5 d(sigma_G^2)/d ln R.
+    """
+    coordinates = np.linspace(logk_min, np.log(100.0), count)
     spacing = (coordinates[-1] - coordinates[0]) / (count - 1)
-    result = _simpson_uniform(values=integrand, spacing=spacing)
+    wave = np.exp(coordinates)
+    power = np.exp(linear.read(coordinates, endpoint_power=True))
+    spectrum = power * wave * wave * wave * INVERSE_TWO_PI_SQUARED
     if tail:
+        # Continue k^3 P beyond 100 h/Mpc with the last log slope.
         end = coordinates[-1]
         previous = end - spacing
         log_last = linear.read(end, endpoint_power=True) + 3.0 * end
-        log_previous = linear.read(
-            previous, endpoint_power=True) + 3.0 * previous
+        log_previous = linear.read(previous, endpoint_power=True) + 3.0*previous
         slope = float((log_last - log_previous) / spacing)
-        gamma = _upper_gamma(shape=0.5 * slope, lower=(100.0 * radius)**2)
-        result += (0.5 * np.exp(log_last - slope * end)
-                   * radius**(-slope) * gamma
-                   * INVERSE_TWO_PI_SQUARED * growth_squared)
-    if np.any(~np.isfinite(result)) or np.any(0.0 >= result):
-        raise ValueError("BiHalofit variance must be positive and finite.")
-    return result
+        amplitude = 0.5 * np.exp(log_last - slope * end)
+
+    def integrate(radius, growth_squared):
+        # Each radius gives one row, with the k samples on the last axis.
+        radius = np.asarray(radius, dtype=np.float64)
+        x = radius[..., None] * wave
+        if 0 == window:
+            # sin(x) - x*cos(x) loses significant digits for small kR.
+            # Use the Taylor expansion only there, including x = 0.
+            square = x * x
+            small = 1.0e-3 > np.abs(x)
+            kernel = np.empty_like(x)
+            kernel[small] = (1.0 - square[small] / 10.0
+                             + square[small]**2 / 280.0)
+            large = x[~small]
+            kernel[~small] = 3.0 * (
+                np.sin(large) - large * np.cos(large)) / large**3
+        else:
+            kernel = np.exp(-0.5 * x * x)
+            if 2 == window:
+                kernel *= x
+
+        integrand = spectrum * np.asarray(growth_squared)[..., None]
+        values = integrand * kernel * kernel
+        result = _simpson_uniform(values=values, spacing=spacing)
+        if tail:
+            # With t=(kR)^2 the remaining Gaussian integral is an upper
+            # incomplete gamma function with lower limit (100 R)^2.
+            gamma = _upper_gamma(shape=0.5*slope, lower=(100.0*radius)**2)
+            result += (amplitude * radius**(-slope) * gamma
+                       * INVERSE_TWO_PI_SQUARED * growth_squared)
+        if np.any(~np.isfinite(result)) or np.any(0.0 >= result):
+            raise ValueError("BiHalofit variance must be positive and finite.")
+        return result
+
+    return integrate
 
 
 class BiHalofit:
@@ -645,7 +661,7 @@ class BiHalofit:
         fit_nz=33,  # redshift sampling of the BiHalofit fit
         table_boost=8,  # refinement of the 1D power, background and fit readers
         source_readers=False,  # True keeps the upstream not-a-knot cubic readers
-        omega_m_redshift=None,  # redshift grid of omega_m_z; None means the background z
+        omega_m_redshift=None,  # optional separate redshifts for omega_m_z
         variance_nodes=1000,  # number of nodes in the smoothed-variance integral
         slope_nodes=2000,  # number of nodes used to estimate the local spectral slope
         radius_rtol=1.0e-5,  # relative tolerance of the nonlinear-radius solve
@@ -875,27 +891,26 @@ class BiHalofit:
         """Solve sigma_G(R,z)=1 with the legacy bracket and stop criterion."""
         lower = np.full(growth_squared.shape, 0.01)
         upper = np.full(growth_squared.shape, 1.0e4)
-        options = {
-            "growth_squared": growth_squared,
-            "window": 1,
-            "logk_min": np.log(1.0e-4),
-            "count": self.variance_nodes,
-            "tail": True,
-        }
-        at_lower = self._variance(radius=lower, **options) - 1.0
+        # The bisection changes R alone. Reuse all k samples and the
+        # high-k slope, keeping the original quadrature and stopping test.
+        variance = _smoothing_rule(
+            self._linear, window=1, logk_min=np.log(1.0e-4),
+            count=self.variance_nodes, tail=True,
+        )
+        at_lower = variance(lower, growth_squared) - 1.0
         for retry in range(10):
             retrying = 0.0 > at_lower
             if not np.any(retrying):
                 break
             lower[retrying] *= 0.5
-            at_lower = self._variance(radius=lower, **options) - 1.0
-        at_upper = self._variance(radius=upper, **options) - 1.0
+            at_lower = variance(lower, growth_squared) - 1.0
+        at_upper = variance(upper, growth_squared) - 1.0
         if np.any(0.0 > at_lower) or np.any(0.0 < at_upper):
             raise ValueError("BiHalofit nonlinear radius is not bracketed.")
         active = np.ones(lower.shape, dtype=bool)
         for iteration in range(100):
             middle = 0.5 * (lower + upper)
-            value = self._variance(radius=middle, **options) - 1.0
+            value = variance(middle, growth_squared) - 1.0
             move_lower = active & (0.0 < value)
             move_upper = active & ~move_lower
             lower[move_lower] = middle[move_lower]
@@ -1307,9 +1322,10 @@ class BiHalofitProducer:
         self.use_native_table = bool(use_native_table)
         self._latest_cache = None
         self._geometry = None
+        self._power_cells = None
 
     def _axis_key(self):
-        """Include the array layout in the comparison of public grid values."""
+        """Include shape and dtype when comparing public grid values."""
         return (self.boost, tuple(
             (x.shape, x.dtype.str, x.tobytes())
             for x in (self.z, self.logk, self.logu, self.v)
@@ -1378,8 +1394,8 @@ class BiHalofitProducer:
 
     def _triangle_grid(self):
         """Reuse the side lengths and logs while the three shape axes match."""
-        # The axes are small, public arrays. Save their values so even an
-        # in-place notebook edit rebuilds every dependent side and ratio.
+        # Only the three triangle axes affect the legs. A change to the
+        # redshift grid alone can reuse the same triangle geometry.
         key = tuple((x.shape, x.dtype.str, x.tobytes())
                     for x in (self.logk, self.logu, self.v))
         previous = self._geometry
@@ -1401,47 +1417,108 @@ class BiHalofitProducer:
         r1 = u/scale
         r2 = u*(1.0-self.v)/scale
         sides = tuple((wave, np.log(wave)) for wave in (k, short, long))
-        grid = (sides, u, scale, r1, r2, r2*r2)
+        # Separate the shape part of beta in B8 from its redshift fit.
+        # These [nu,nv] planes are reused for all k and z.
+        grid = (sides, np.log(u), np.log(scale), np.log(r1),
+                10.0**(0.007*r2), r2*r2)
         self._geometry = (key, grid)
         return grid
 
+    def _leg_cells(self, sides, linear):
+        """Locate the legs once on the dense log k grid.
+
+        Within a cell, log P = log P_left + fraction * delta(log P).
+        The two extra cells extend the original end slopes in log k.
+        Only the indices and distances survive a change in cosmology.
+        """
+        previous = self._power_cells
+        if (previous is not None and previous[0] is sides
+                and np.array_equal(previous[1], linear.x)):
+            return previous[2]
+
+        cells = []
+        for wave, query in sides:
+            # The linear spectrum has a single uniform segment.
+            index, fraction = linear.cells(query, 0)
+            # For each extension the distance is in ln k, measured from
+            # the corresponding endpoint instead of in cell widths.
+            for slot, boundary, outside in (
+                (linear.x.size - 1, linear.x[-1], query > linear.x[-1]),
+                (linear.x.size, linear.x[0], query < linear.x[0]),
+            ):
+                index[outside] = slot
+                fraction[outside] = query[outside] - boundary
+            cells.append((wave, index, fraction))
+        self._power_cells = (sides, linear.x.copy(), cells)
+        return cells
+
+    def _leg_tables(self, sides, linear):
+        """Pair each side in h/Mpc with the current P_lin(k,0) in (Mpc/h)^3."""
+        if linear.inverse_spacing is None:
+            # The comparison reader evaluates the original cubic directly.
+            tables = []
+            for wave, logwave in sides:
+                power = np.exp(linear.read(logwave, endpoint_power=True))
+                tables.append(np.stack((wave, power)))
+            return tables
+
+        # Each end slope belongs to the original input grid. Computing
+        # it from the denser spline would change the extrapolated power.
+        # The last two entries extend the high and low ends, respectively.
+        origin = np.append(linear.y, linear.y[0])
+        slope = np.append(
+            np.diff(linear.y), [linear.high_slope, linear.low_slope],
+        )
+        tables = []
+        for wave, index, fraction in self._leg_cells(sides, linear):
+            table = np.empty((2, *wave.shape))
+            table[0] = wave
+            np.multiply(fraction, slope[index], out=table[1])
+            table[1] += origin[index]
+            np.exp(table[1], out=table[1])
+            tables.append(table)
+        return tables
+
     def _native_table(self, model, fill):
         """Prepare the current cosmology's powers and one-halo coefficients."""
-        sides, u, scale, r1, r2, r2_squared = self._triangle_grid()
+        (sides, logu, logscale, logr1,
+         beta_factor, r2_squared) = self._triangle_grid()
 
-        def leg(side):
-            # Plane 0 is the wavenumber in h/Mpc. Plane 1 is P_lin(k,0)
-            # in (Mpc/h)^3. Only the geometry survives a cosmology change.
-            wave, logwave = side
-            logp = model._linear.read(logwave, endpoint_power=True)
-            return np.stack((wave, np.exp(logp)))
+        middle, small, large = self._leg_tables(sides, model._linear)
 
         shape = np.empty((7, self.z.size, self.logu.size, self.v.size))
-        # The columns follow the BH_* enumeration in bihalofit_table.h.
-        coeff = np.empty((self.z.size, 14))
+        # Each column spans the output redshifts in BH_* order.
         growth = model._growth.read(coordinates=self.z)
-        for row, redshift in enumerate(self.z):
-            c = model._coefficients(redshift=redshift)
-            shape[0, row] = 10.0**(c["loga"] - 0.310*r1**c["gamma"])
-            shape[1, row] = np.minimum(
-                10.0**(c["logalpha"] + c["alpha_shape"]*r2_squared),
-                1.0 - 2.0*model.ns/3.0,
-            )
-            shape[2, row] = 10.0**(c["logbeta"] + 0.007*r2)
-            coeff[row] = (
-                growth[row]*growth[row], c["radius"], c["b"], c["c"],
-                c["f"], c["g"], c["h"], c["m"], c["n"], c["mu"],
-                c["nu"], c["p"], c["e"], c["d"],
-            )
+        c = model._coefficients(redshift=self.z)
+        coeff = np.column_stack((
+            growth*growth, c["radius"], c["b"], c["c"], c["f"], c["g"],
+            c["h"], c["m"], c["n"], c["mu"], c["nu"], c["p"], c["e"], c["d"],
+        ))
+        # A redshift column [nz,1,1] times a triangle plane [nu,nv]
+        # gives one fit value per (z,u,v). The first three planes are
+        # A, alpha and beta in the one-halo term (B4 and B8).
+        amp, alpha, beta = shape[:3]
+        amp[:] = 10.0**(c["loga"][:, None, None]
+                         - 0.310*np.exp(logr1*c["gamma"][:, None, None]))
+        alpha[:] = np.minimum(
+            10.0**(c["logalpha"][:, None, None]
+                   + c["alpha_shape"][:, None, None]*r2_squared),
+            1.0 - 2.0*model.ns/3.0,
+        )
+        beta[:] = (10.0**c["logbeta"][:, None, None])*beta_factor
         # Pull u and (1+uv) out of q^alpha and q^beta on the two outer
         # legs. Each shape factor now serves every middle wavenumber.
-        amp, alpha, beta = shape[:3]
         b = coeff[:, 2, None, None]
         with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-            shape[3] = amp * u**alpha
-            shape[4] = b * u**beta
-            shape[5] = amp * scale**alpha
-            shape[6] = b * scale**beta
+            # The short side contributes u, the long side contributes
+            # 1+uv. Store each power directly in its destination plane.
+            for row, logratio, exponent, weight in (
+                (3, logu, alpha, amp), (4, logu, beta, b),
+                (5, logscale, alpha, amp), (6, logscale, beta, b),
+            ):
+                np.multiply(logratio, exponent, out=shape[row])
+                np.exp(shape[row], out=shape[row])
+                shape[row] *= weight
         # Extreme user grids may exhaust the exponent range when a power
         # is factored. Subnormal values also lose significant digits.
         # Supply the original three planes in either case.
@@ -1449,7 +1526,7 @@ class BiHalofitProducer:
         if not (np.isfinite(shape[3:]).all() and np.all(shape[3:] >= tiny)):
             shape = shape[:3]
         return fill(
-            middle=leg(sides[0]), small=leg(sides[1]), large=leg(sides[2]),
+            middle=middle, small=small, large=large,
             shape=shape, coefficients=coeff,
         )
 

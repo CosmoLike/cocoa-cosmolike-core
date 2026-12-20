@@ -86,45 +86,57 @@ static inline v4d long_power4(
     int squeezed        // k/s > 100 amplifies errors in P(k)-P(l)
   )
 {
-  double q_lane[4], values[4];
+  double q_lane[4];
   // Keep the rounded arguments for the platform power and log calls.
   simde_mm256_storeu_pd(q_lane,q);
-  if (squeezed) {
-    // Match the scalar middle-leg powers to preserve P(k)-P(l).
-    for (int i=0; i<4; i++) values[i] = effective(q_lane[i],power[i],c);
-    // The same powers as the middle leg prevent cancellation errors.
-    return simde_mm256_loadu_pd(values);
-  }
-  // Form log(l R_nl) after the product. Adding two separately rounded
-  // logarithms can move the fitted powers at high wavenumber.
-  for (int i=0; i<4; i++) values[i] = log(q_lane[i]);
-  // Natural logs of the four scaled long sides.
-  const v4d logq = simde_mm256_loadu_pd(values);
-  // First exponent of the additive power.
-  const v4d mu = simde_mm256_set1_pd(c[BH_MU]);
-  // Second exponent of the additive power.
-  const v4d nu = simde_mm256_set1_pd(c[BH_NU]);
-  // Turn the first power into an exponential argument.
-  const v4d mu_log = simde_mm256_mul_pd(logq, mu);
-  // Use the same four logarithms for the second power.
-  const v4d nu_log = simde_mm256_mul_pd(logq, nu);
-  // q^mu in each triangle.
-  const v4d qmu = cosmolike_exp4(mu_log);
-  // q^nu in each triangle.
-  const v4d qnu = cosmolike_exp4(nu_log);
-
   // Unit numerator for the reciprocal factors.
   const v4d unit = simde_mm256_set1_pd(1.0);
-  // Low-q suppression scale for this redshift.
-  const v4d p = simde_mm256_set1_pd(c[BH_P]);
-  // Scale each long side by p.
-  const v4d pq = simde_mm256_mul_pd(p, q);
-  // Square p*q before forming its cube.
-  const v4d square = simde_mm256_mul_pd(pq, pq);
-  // Cubic factor (p*q)^3.
-  const v4d cube = simde_mm256_mul_pd(square, pq);
-  // Only the well-separated triangles use this reciprocal.
-  const v4d inverse = simde_mm256_div_pd(unit, cube);
+  v4d qmu, qnu, inverse;
+  if (squeezed) {
+    double mu_lane[4], nu_lane[4], inverse_lane[4];
+    // Match all three scalar pow calls on the middle leg: even a small
+    // rounding shift in the powers is amplified in P(k)-P(l).
+    for (int i=0; i<4; i++) {
+      mu_lane[i] = pow(q_lane[i],c[BH_MU]);
+      nu_lane[i] = pow(q_lane[i],c[BH_NU]);
+      inverse_lane[i] = pow(c[BH_P]*q_lane[i],-3.0);
+    }
+    // The four scalar powers q^mu.
+    qmu = simde_mm256_loadu_pd(mu_lane);
+    // The four scalar powers q^nu.
+    qnu = simde_mm256_loadu_pd(nu_lane);
+    // The four scalar powers (p*q)^(-3).
+    inverse = simde_mm256_loadu_pd(inverse_lane);
+  } else {
+    // Form log(l R_nl) after the product. Adding two separately rounded
+    // logarithms can move the fitted powers at high wavenumber.
+    double values[4];
+    for (int i=0; i<4; i++) values[i] = log(q_lane[i]);
+    // Natural logs of the four scaled long sides.
+    const v4d logq = simde_mm256_loadu_pd(values);
+    // First exponent of the additive power.
+    const v4d mu = simde_mm256_set1_pd(c[BH_MU]);
+    // Second exponent of the additive power.
+    const v4d nu = simde_mm256_set1_pd(c[BH_NU]);
+    // Turn the first power into an exponential argument.
+    const v4d mu_log = simde_mm256_mul_pd(logq, mu);
+    // Use the same four logarithms for the second power.
+    const v4d nu_log = simde_mm256_mul_pd(logq, nu);
+    // q^mu in each triangle.
+    qmu = cosmolike_exp4(mu_log);
+    // q^nu in each triangle.
+    qnu = cosmolike_exp4(nu_log);
+    // Low-q suppression scale for this redshift.
+    const v4d p = simde_mm256_set1_pd(c[BH_P]);
+    // Scale each long side by p.
+    const v4d pq = simde_mm256_mul_pd(p, q);
+    // Square p*q before forming its cube.
+    const v4d square = simde_mm256_mul_pd(pq, pq);
+    // Cubic factor (p*q)^3.
+    const v4d cube = simde_mm256_mul_pd(square, pq);
+    // Only the well-separated triangles use this reciprocal.
+    inverse = simde_mm256_div_pd(unit, cube);
+  }
   // Add one for the small-q denominator.
   const v4d suppression = simde_mm256_add_pd(unit, inverse);
   // Weight of q^mu.
