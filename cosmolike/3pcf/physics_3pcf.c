@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "simde/x86/sse2.h"
+#include "simde/x86/avx2.h"
 #include "physics_3pcf.h"
 #include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
@@ -283,6 +284,7 @@ struct physics_projection_batch_3pcf {
   const physics_projection_3pcf* first; // borrowed first projector
   int nprojection;                      // ordered source triplets
   double* weights; // [nlos,8,nprojection], baseline followed by seven IA terms
+  double* residual; // [nlos,3,nprojection] for the all-placement IA residual
 };
 
 static physics_power_row prepare_power_row(
@@ -3138,6 +3140,48 @@ physics_projection_batch_3pcf* physics_projection_batch_create_3pcf(
     }
   }
 
+  // With the linear tree removed, each IA placement contains exactly one
+  // second-order vertex. Every other intrinsic leg supplies C1. Collect
+  // the weights by the location of that vertex, in ddE, dEd, Edd order.
+  // In particular, dEE contributes to both ddE and dEd. A single-operator
+  // or single-placement diagnostic retains its seven separate terms.
+  if (0 == first->ia.operator_component && first->ia.intrinsic_legs < 0) {
+    const size_t reduced_rows = (size_t)count*3;
+    batch->residual = calloc1d((int)(reduced_rows*nprojection));
+    for (int node=0; node<count; node++) {
+      const physics_ia_coefficients* c = first->coefficients + node;
+      const double a = c->c1;
+      // Each contribution has at most seven factors (a weight, two
+      // linear IA amplitudes, two powers, one shape and its coefficient).
+      // Bounding each by 2^100 leaves over 300 binary exponents for sums.
+      // Larger or nonfinite inputs use the original per-placement checks.
+      if (!(fabs(a) < 0x1p100 && fabs(c->quadratic) < 0x1p100
+          && fabs(c->velocity) < 0x1p100 && fabs(c->density) < 0x1p100)) {
+        free(batch->residual);
+        batch->residual = NULL;
+        break;
+      }
+      double* out = batch->residual + (size_t)node*3*nprojection;
+      const double* w = batch->weights + (size_t)node*8*nprojection;
+      for (int i=0; i<nprojection; i++) {
+        for (int term=1; term<8; term++) {
+          if (!(fabs(w[term*nprojection+i]) < 0x1p100)) {
+            free(batch->residual);
+            batch->residual = NULL;
+            return batch;
+          }
+        }
+        const double dEE = w[4*nprojection+i];
+        const double EEd = w[5*nprojection+i];
+        const double EdE = w[6*nprojection+i];
+        const double triple = a*a*w[7*nprojection+i];
+        out[i] = w[nprojection+i] + a*(dEE+EdE) + triple;
+        out[nprojection+i] = w[2*nprojection+i] + a*(dEE+EEd) + triple;
+        out[2*nprojection+i] = w[3*nprojection+i] + a*(EEd+EdE) + triple;
+      }
+    }
+  }
+
   return batch;
 }
 
@@ -3151,6 +3195,7 @@ void physics_projection_batch_destroy_3pcf(
 )
 {
   if (NULL != batch) {
+    free(batch->residual);
     free(batch->weights);
     free(batch);
   }
@@ -3356,6 +3401,92 @@ void physics_projected_batch_3pcf(
 }
 
 
+// Project a TATT residual on the PUV grid, where the two input legs
+// already have tabulated powers. Return 0 to repeat the triangle with
+// the original seven-term corner rules if the inputs could overflow.
+static int residual_puv_3pcf(
+  const physics_projection_batch_3pcf* batch, // packed triplet weights
+  const physics_triangle_geometry* g, // triangle shared by all distances
+  const double ell3, // closing angular side, positive
+  const double* p1, // power of the first side at each distance
+  const double* p2, // power of the second side at each distance
+  double* out // one integral per source triplet
+)
+{
+  // The E projection is (sqrt(3/2) vertex_0 - vertex_2)/2. Insert
+  // ia_vertices with tree = 0 and collect the three shape coefficients.
+  // Only the power pair and the IA amplitudes vary along the line of sight.
+  double tidal[3], density[3], velocity[3];
+  for (int j=0; j<3; j++) {
+    tidal[j] = g->ia_quadratic_shape[j]
+      - 0.5*g->dot[j]*g->first_y[j]*g->second_y[j];
+    density[j] = 0.25*(g->ia_density_zero_shape[j]
+      - g->ia_density_two_shape[j]);
+    velocity[j] = (5.0/7.0)*g->sine_squared[j];
+    if (!(fabs(tidal[j]) < 0x1p100 && fabs(density[j]) < 0x1p100
+        && fabs(velocity[j]) < 0x1p100)) {
+      return 0;
+    }
+  }
+
+  const physics_projection_3pcf* first = batch->first;
+  const physics_model_3pcf* model = first->model;
+  const int n = batch->nprojection;
+  const physics_power_row* rows = model->los_power
+    + (size_t)first->ia.power_mode*model->nlos;
+  for (int node=0; node<model->nlos; node++) {
+    const physics_ia_coefficients* c = first->coefficients + node;
+    if (0.0 == c->quadratic && 0.0 == c->density && 0.0 == c->velocity) {
+      continue;
+    }
+    const double p3 = read_power_row(rows + node, ell3/model->los_chi[node]);
+    if (!(fabs(p1[node]) < 0x1p100 && fabs(p2[node]) < 0x1p100
+        && fabs(p3) < 0x1p100)) {
+      return 0;
+    }
+    // The second-order leg runs over 3, 1, 2 in the cyclic order of
+    // the triangle. Store it in the ddE, dEd, Edd order of the weights.
+    const double power[3] = {p1[node], p2[node], p3};
+    const int slot[3] = {0, 2, 1};
+    double value[3];
+    for (int j=0; j<3; j++) {
+      value[slot[j]] = power[j]*power[(j+1)%3]
+        *(c->quadratic*tidal[j] + c->density*density[j]
+        + c->velocity*velocity[j]);
+    }
+
+    // Scalar: out[i] += w[term*n+i]*value[term]. Four neighboring
+    // triplets share the vertex but have distinct radial weights.
+    const double* w = batch->residual + (size_t)node*3*n;
+    int i = 0;
+    for (; i <= n-4; i += 4) {
+      // Read out[i..i+3] without requiring an aligned address.
+      v4d sum = simde_mm256_loadu_pd(out+i);
+      for (int term=0; term<3; term++) {
+        // Read this placement's weights for i through i+3, unaligned.
+        const v4d weight = simde_mm256_loadu_pd(w+term*n+i);
+        // All four triplets see the same vertex at this radial node.
+        const v4d vertex = simde_mm256_set1_pd(value[term]);
+        // Weight each triplet's vertex by its own radial kernel.
+        const v4d contribution = simde_mm256_mul_pd(weight, vertex);
+        // Add that placement to each triplet's partial integral.
+        sum = simde_mm256_add_pd(sum, contribution);
+      }
+      // Write out[i..i+3] back without requiring alignment.
+      simde_mm256_storeu_pd(out+i, sum);
+    }
+    // Finish the remaining zero to three triplets in the same order.
+    for (; i<n; i++) {
+      for (int term=0; term<3; term++) {
+        volatile double contribution = w[term*n+i]*value[term];
+        out[i] += contribution;
+      }
+    }
+  }
+  return 1;
+}
+
+
 // ---------------------------------------------------------------------------
 // physics_projection_batch_evaluate_3pcf: the packed-weight variant
 // of the batch projection. The physics per node is identical to
@@ -3401,6 +3532,17 @@ static void evaluate_batch_power_3pcf(
   const double angular_sides[3] = {ell1, ell2, ell3};
   const physics_triangle_geometry geometry = triangle_geometry(angular_sides,
     1 != component);
+  if (2 == component && puv_extension && first_power && second_power
+      && batch->residual) {
+    if (residual_puv_3pcf(batch, &geometry, ell3,
+          first_power, second_power, out)) {
+      return;
+    }
+    // A late exceptional node invalidates the entire partial sum.
+    for (int triplet=0; triplet<nprojection; triplet++) {
+      out[triplet] = 0.0;
+    }
+  }
   for (int node=0; node<count; node++) {
     double intrinsic[19] = {0.0};
     const double cached_power[2] = {
