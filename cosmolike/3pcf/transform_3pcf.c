@@ -1534,7 +1534,6 @@ transform_plan_3pcf* transform_create_3pcf(
   plan->nphi = nphi;
   plan->lmax = lmax;
   plan->mmax = mmax;
-  plan->workers = workers;
   plan->projection = projection;
   plan->convention = convention;
   plan->ordered_legs = ordered_legs;
@@ -1545,12 +1544,12 @@ transform_plan_3pcf* transform_create_3pcf(
   const size_t nratio = 2*(size_t)nell-1;
   const size_t radial_pairs = (size_t)ntheta*ntheta;
   const size_t triangles = radial_pairs*nphi;
-  plan->workers = workers < (int)triangles ? workers : (int)triangles;
 
   if (!(triangles <= INT_MAX/8)) {
     log_fatal("transform_3pcf: too many triangles");
     exit(1);
   }
+  plan->workers = workers < (int)triangles ? workers : (int)triangles;
   if (!((size_t)(mmax+1) <= (size_t)INT_MAX/(lmax+1)/nratio)) {
     log_fatal("transform_3pcf: coupling size overflow");
     exit(1);
