@@ -165,6 +165,7 @@ def main():
     libraries.extend([
         "-lgsl",
         "-lgslcblas",
+        "-lfftw3",
         "-lm",
     ])
     common_sources = [

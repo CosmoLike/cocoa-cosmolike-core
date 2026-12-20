@@ -2177,7 +2177,6 @@ void threepcf_core_initial_setup(void)
   // Reset the shared structs and the state owned by the 3D physics,
   // FAST-PT and bridge modules.
   reset_core_structs();
-  reset_variance_tables();
   reset_bary_struct();
   reset_FPT_from_python();
   reset_threepcf_core_bridge();

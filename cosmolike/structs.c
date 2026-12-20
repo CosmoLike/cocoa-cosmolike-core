@@ -1,5 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include "basics.h"
 #include "structs.h"
 #include "cosmolike/halo_model/halo.h"
@@ -31,18 +34,22 @@ pdeltapara pdeltaparams =
 };
 
 
-lim limits = 
-{
-  .a_min = 1.0/(1.0 + 40.0),    // smallest scale factor: z = 40, for CMB
-                                //   lensing
-  .k_cH0 = {2.e-2, 3.e+6},     // k range in units of H0/c
-  .LMIN_tab = 20,               // first ell of the Limber C_l tables
-  .LMAX_NOLIMBER = 150,         // non-Limber below this ell, Limber above
-  .halo_m = {1.0e+4, 1.0e+17},  // halo.c mass range (M_sun/h)
-  .halo_sigma_min = 1.0e-40,     // sigma coverage, not the HOD mass cutoff
-  .halo_uks_c = {0.05, 100.0}   // u_KS concentration range (not compiled;
-                                //   queries outside are clamped to it)
-};
+// The same limits apply at process start and on every full reset.
+// z = 40 covers CMB lensing. The FFTLog extension in h/Mpc supports
+// both smoothing windows, including the low-mass covariance tail.
+#define DEFAULT_LIMITS {                  \
+  .a_min = 1.0/(1.0 + 40.0),              \
+  .k_cH0 = {2.e-2, 3.e+6},                \
+  .LMIN_tab = 20,                         \
+  .LMAX_NOLIMBER = 150,                   \
+  .halo_m = {1.0e+4, 1.0e+17},            \
+  .halo_sigma_min = 1.0e-40,              \
+  .halo_uks_c = {0.05, 100.0},            \
+  .sigma_gauss_r = {1.e-3, 1.e+2},        \
+  .sigma_k = {1.e-7, 1.e25}               \
+}
+
+lim limits = DEFAULT_LIMITS;
 
 Ntab Ntable;
 uint64_t ntable_reset_epoch = 1;
@@ -67,6 +74,14 @@ uint64_t cosmolike_next_tag(void)
 //  RESET STRUCT 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
+
+void reset_limits_struct(void)
+{
+  limits = (lim) DEFAULT_LIMITS;
+  // Tables that depend on limits share the Ntable cache key.
+  Ntable.random = cosmolike_next_tag();
+}
+#undef DEFAULT_LIMITS
 
 void reset_like_struct(void)
 {
@@ -105,13 +120,68 @@ void reset_like_struct(void)
   like.halo_model[3] = HALO_PROFILE_NFW;
 }
 
+// Destroy the plans before the aligned arrays they refer to. Every
+// multidimensional array is a single allocation including its row pointers.
+// Clearing the owner also makes a second reset safe.
+void free_sigma_fields_workspace(void)
+{
+  sigma_fields_data* const fields = &cosmology.sigma_fields;
+  if (NULL != fields->plan_forward) {
+    fftw_destroy_plan((fftw_plan)fields->plan_forward);
+  }
+  if (NULL != fields->plan_inverse) {
+    fftw_destroy_plan((fftw_plan)fields->plan_inverse);
+  }
+  free(fields->table);
+  free(fields->fft_real);
+  free(fields->spline_work);
+  free(fields->fft_modes);
+  free(fields->kernel);
+  free(fields->mellin);
+  *fields = (sigma_fields_data){0};
+}
+
+// The Gaussian window owns an inverse grid in addition to the forward
+// table. The three-point snapshots own copies and survive this reset.
+void free_sigma_gauss_workspace(void)
+{
+  sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
+  if (NULL != gauss->plan_forward) {
+    fftw_destroy_plan((fftw_plan)gauss->plan_forward);
+  }
+  if (NULL != gauss->plan_inverse) {
+    fftw_destroy_plan((fftw_plan)gauss->plan_inverse);
+  }
+  free(gauss->table);
+  free(gauss->inverse);
+  free(gauss->inverse_y);
+  free(gauss->fft_real);
+  free(gauss->spline_work);
+  free(gauss->fft_modes);
+  free(gauss->kernel);
+  *gauss = (sigma_gauss_data){0};
+}
+
+void reset_variance_tables(void)
+{
+#ifdef _OPENMP
+  // Destruction of FFTW plans must be serial.
+  if (omp_in_parallel()) {
+    log_fatal("reset_variance_tables must run outside OpenMP regions");
+    exit(1);
+  }
+#endif
+  free_sigma_fields_workspace();
+  free_sigma_gauss_workspace();
+}
+
 void reset_cosmology_struct(void)
 {
-  // coverH0 and rho_crit keep the values of the definition above.
-  //
-  // The struct owns these six tables (one malloc block each). Free them
-  // before the assignment below drops the pointers; free(NULL) does
-  // nothing, so a struct that holds no tables passes unchanged.
+  // Release both FFT workspaces before overwriting their owner. Normal
+  // MCMC power updates bypass this reset and reuse the plans.
+  reset_variance_tables();
+
+  // Each background or power table owns one block, including its rows.
   free(cosmology.lnP);
   free(cosmology.lnPL);
   free(cosmology.lnPL_cb);
@@ -198,6 +268,9 @@ void reset_pdeltaparams_struct(void)
 {
   snprintf(pdeltaparams.runmode, sizeof pdeltaparams.runmode, "%s", "Halofit");
   pdeltaparams.dispatch_type = -1;
+  // A direct reset can switch from linear to nonlinear power even when
+  // the input spectrum itself has not changed.
+  cosmology.random = cosmolike_next_tag();
 }
 
 void reset_nuisance_struct(void)
@@ -444,22 +517,6 @@ void reset_cosmo2D_switches(void)
   lowrank_DD_GG_nrank = 5;
   lowrank_DD_GG_lmax = 150;
   use_nonlinear_kaiser_GG = 0;
-}
-
-// Keep these defaults in sync with the process-start initializer above.
-void reset_limits_struct(void)
-{
-  limits = (lim) {
-    .a_min = 1.0/(1.0 + 40.0),
-    .k_cH0 = {2.e-2, 3.e+6},
-    .LMIN_tab = 20,
-    .LMAX_NOLIMBER = 150,
-    .halo_m = {1.0e+4, 1.0e+17},
-    .halo_sigma_min = 1.0e-40,
-    .halo_uks_c = {0.05, 100.0}
-  };
-  // Tables that depend on limits share the Ntable cache key.
-  Ntable.random = cosmolike_next_tag();
 }
 
 void reset_core_structs(void)

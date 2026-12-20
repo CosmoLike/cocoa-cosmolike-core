@@ -180,6 +180,8 @@ typedef struct
   double halo_sigma_min;  // sigma-table floor, including covariance tail
   double halo_uks_c[2];   // reserved u_KS concentration bounds
                           // [RANGE_MIN, RANGE_MAX]
+  double sigma_gauss_r[2]; // Gaussian smoothing radii in Mpc/h
+  double sigma_k[2];       // continued FFTLog wavenumbers in h/Mpc
 } lim;
 
 // Slots of Ntable.halo_uks_n[]: reserved u_KS coarse grid sizes.
@@ -344,6 +346,59 @@ typedef struct
                       // (init_lensing_efficiency_refinement)
 } Ntab;
 
+// Variance tables live with the cosmology that supplies the linear power.
+// Ntable owns the requested grid sizes and limits owns the physical bounds.
+// Only the derived spacings, FFT input grid and allocated capacity belong
+// here. The FFT handles are opaque so this header works in C and C++.
+//
+// The mass grid includes extra low masses for the covariance integrals.
+// The field index selects total matter (0) or cold matter plus baryons (1).
+typedef struct
+{
+  uint64_t cosmology_tag; // power used for the last fill
+  uint64_t ntable_tag;    // sampling used for the allocation
+  int nthreads_cap;       // number of workers with scratch rows
+  int nk;                 // supplied linear power samples in k
+  double lnk0, dlnk;      // first ln k and spacing, k in h/Mpc
+  int nmass;              // total mass nodes including the low-mass extension
+  double lnm0, lnm1;      // first and last ln M, M in solar masses/h
+  double dlnm, da;        // mass and scale-factor spacings
+
+  // [quantity][field][a][mass], storing ln(sigma^2/a^2) and dln sigma/dln M.
+  double**** table;
+  double** mellin;       // [amplitude or phase][frequency], fixed by the grid
+  double*** fft_real;    // [thread][input, variance or derivative][FFT node]
+  double*** spline_work; // [thread][coefficient or scratch][radial node]
+  void* fft_modes;       // [2*thread + forward or product][frequency]
+  void* kernel;          // [2*field + derivative order][frequency]
+  void* plan_forward;    // transform a real input row to Fourier modes
+  void* plan_inverse;    // transform filtered modes back to a real row
+} sigma_fields_data;
+
+// The Gaussian window uses total matter only. The inverse table locates
+// the radius where sigma_G = 1 at each tabulated scale factor.
+typedef struct
+{
+  uint64_t cosmology_tag; // power used for the last fill
+  uint64_t ntable_tag;    // sampling used for the allocation
+  int nthreads_cap;       // number of workers with scratch rows
+  int nk;                 // supplied linear power samples in k
+  double lnk0, dlnk;      // first ln k and spacing, k in h/Mpc
+  double lnr0, dlnr;      // first ln R and spacing, R in Mpc/h
+  double da;              // scale-factor spacing
+
+  // [quantity][a][radius], storing ln(sigma_G^2/a^2) and dln sigma_G^2/dln R.
+  double*** table;
+  double** inverse;      // ln R on each row's uniform ln sigma_G^2 grid
+  double** inverse_y;    // [a][origin or spacing] for that inverse grid
+  double*** fft_real;    // [thread][input, variance or derivative][FFT node]
+  double*** spline_work; // [thread][coefficient or scratch][radial node]
+  void* fft_modes;       // [2*thread + forward or product][frequency]
+  void* kernel;          // [derivative order][frequency]
+  void* plan_forward;    // real input to Fourier modes
+  void* plan_inverse;    // filtered modes to a real row
+} sigma_gauss_data;
+
 typedef struct
 {
   // ---------------------------------------------------
@@ -475,6 +530,10 @@ typedef struct
   int     G_z_seg_len   [MAX_GRID_SEGMENTS];
   double  G_z_seg_xmin  [MAX_GRID_SEGMENTS];
   double  G_z_seg_inv_dx[MAX_GRID_SEGMENTS];
+
+  // Both workspaces survive ordinary power updates on the same grid.
+  sigma_fields_data sigma_fields;
+  sigma_gauss_data sigma_gauss;
 } cosmopara;
 
 typedef struct
@@ -800,6 +859,10 @@ void reset_survey_struct(void);
 void reset_pdeltaparams_struct(void);
 void reset_nuisance_struct(void);
 void reset_redshift_struct(void);
+// Release a single workspace on a grid change, or both at a full reset.
+void free_sigma_fields_workspace(void);
+void free_sigma_gauss_workspace(void);
+void reset_variance_tables(void);
 void reset_cosmology_struct(void);
 void reset_tomo_struct(void);
 void reset_Ntable_struct(void);
