@@ -66,6 +66,14 @@ def _aligned(size):
     return max(64, 64 * ceil(size / 64))
 
 
+def _data_row_bytes(size):
+    """Match the C double-row stride, including page-conflict padding."""
+    padded = _aligned(size)
+    if padded >= 4096 and padded % 4096 == 0:
+        padded += 128
+    return padded
+
+
 def _array_bytes(*shape):
     """Count a malloc2d/3d/4d double block, including its pointer tables.
 
@@ -80,7 +88,7 @@ def _array_bytes(*shape):
     for extent in shape[:-1]:
         rows *= extent
         pointer_tables += _aligned(rows * 8)
-    data = rows * _aligned(shape[-1] * 8)
+    data = rows * _data_row_bytes(shape[-1] * 8)
     return pointer_tables + data
 
 
@@ -345,7 +353,10 @@ def estimate(
 
     if "ss" in active:
         nodes = _quadrature_nodes(native=native, block="ss", panels=1)
-        scratch["ss_limber_table"] = _array_bytes(11, coarse_ell, nodes)
+        # TATT uses ten loop spectra alongside P_delta. Keep the larger
+        # allocation when the caller did not specify the IA prescription.
+        spectra = 1 if native.get("IA_model") == 0 else 11
+        scratch["ss_limber_table"] = _array_bytes(spectra, coarse_ell, nodes)
     if "gk" in active:
         nodes = _quadrature_nodes(native=native, block="gk", panels=panels)
         scratch["gk_limber_table"] = _array_bytes(3, nlens, coarse_ell, nodes)

@@ -2534,9 +2534,9 @@ double C_ss_tomo_limber_nointerp(
 //     WC[3] = IA_A2      (quadratic tidal alignment amplitude, C2)
 //     WC[4] = IA_BTA     (density weighting of tidal field)
 //
-//   KIA[11][nell][npts]:  power spectrum and one-loop IA kernels
-//     KIA[0..9] = TATT one-loop kernels (see SS_IA_SRC mapping), zero for NLA
-//     KIA[10]   = P_delta(k, a), the nonlinear matter power spectrum
+//   KIA[matter+1][nell][npts]: power spectrum and IA kernels
+//     KIA[0..9] = one-loop kernels, allocated only for TATT
+//     KIA[matter] = P_delta(k, a), row 10 for TATT, row 0 otherwise
 //
 // Cache invalidation:
 // none here - every input arrives precomputed; the
@@ -2617,8 +2617,14 @@ static void C_ss_tomo_limber_work(
   // Allocate precomputed arrays
   // -----------------------------------------------------------------------
   double*** WC = (double***) malloc3d(5, redshift.shear_nbin, cn->npts);
-  double*** KIA = (double***) malloc3d(11, nell, cn->npts);
-  zero3d(KIA, 11, nell, cn->npts);
+  // Only TATT uses the ten loop spectra. Their out-of-range entries
+  // stay zero. The matter spectrum is written at every node for all models.
+  const int tatt = (IA_MODEL_TATT == nuisance.IA_MODEL);
+  const int matter = tatt ? 10 : 0;
+  double*** KIA = (double***) malloc3d(matter + 1, nell, cn->npts);
+  if (tatt) {
+    zero3d(KIA, matter, nell, cn->npts);
+  }
 
   // halo IA at the nodes: KHI[0] = P_delta f_2h, KHI[1] = P_1h,dI,
   // KHI[2] = P_1h,II; FRC = f_rc(a)
@@ -2671,7 +2677,7 @@ static void C_ss_tomo_limber_work(
       const double ell = lx[i] + 0.5;
       const double k = ell / fK;
       const double lnk = log(k);
-      KIA[10][i][p] = pn[i];
+      KIA[matter][i][p] = pn[i];
       if (nuisance.IA_MODEL == IA_MODEL_TATT) {
         // Top-of-table clamp (the idiom of every FPTIA/FPTbias LERP
         // read in this file): the table spacing is limTATT[2] =
@@ -2696,8 +2702,8 @@ static void C_ss_tomo_limber_work(
   }
   // -----------------------------------------------------------------------
   // The k window of the scale cuts (gg_kwin, structs.h): one step per
-  // (ell, node) on every 3D spectrum of the integrand - P_delta (KIA[10])
-  // and, under TATT, the one-loop IA kernels (KIA[0..9]; zero under NLA).
+  // (ell, node) on every 3D spectrum of the integrand - P_delta (KIA[matter])
+  // and, under TATT, the one-loop IA kernels (KIA[0..9]).
   //
   // The GG, GI and II terms all multiply these slots, so one step splits
   // them coherently. The threshold is always the node's own k_max/D(a):
@@ -2714,7 +2720,7 @@ static void C_ss_tomo_limber_work(
         const double k = (lx[i] + 0.5) / cn->data[CN_FK][p];
         const double K = gg_kwin.kmax/cn->data[CN_GROWFAC][p];
         const double pass = gg_kwin_pass(k, K);
-        for (int m = 0; m < 11; m++) {
+        for (int m = 0; m <= matter; m++) {
           KIA[m][i][p] *= pass;
         }
       }
@@ -2737,7 +2743,7 @@ static void C_ss_tomo_limber_work(
         const double a = cn->data[CN_A][p];
         const double k = (lx[i] + 0.5)/cn->data[CN_FK][p];
 
-        KHI[0][i][p] = KIA[10][i][p]*ia_window_2h(k); // P_delta f_2h
+        KHI[0][i][p] = KIA[matter][i][p]*ia_window_2h(k); // P_delta f_2h
         KHI[1][i][p] = ia_p1h_dI(k, a);               // satellites' dI
         KHI[2][i][p] = ia_p1h_II(k, a);               // satellites' II
       }
@@ -2747,13 +2753,8 @@ static void C_ss_tomo_limber_work(
   // -----------------------------------------------------------------------
   // Main integration loop.
   //
-  // It always uses the TATT core function, which reduces identically to
-  // NLA when the one-loop kernels KIA[0..9] are zero: every C2 and bta
-  // term multiplies one of them, and they keep their zero3d
-  // initialization unless the IA model is TATT.
-  //
-  // This keeps the IA model switch out of the loop, so the SIMD reduction
-  // over quadrature points (p) sees only pure arithmetic - no branches.
+  // Select the IA model once per spectrum. NLA only needs the matter
+  // power and the two linear amplitudes, and has no B modes.
   // The row pointers are hoisted before the p-loop, so the p index walks
   // each row contiguously (vector loads instead of gathers).
   //
@@ -2782,30 +2783,13 @@ static void C_ss_tomo_limber_work(
       const double* restrict fK     = cn->data[CN_FK];
       const double* restrict dchida = cn->data[CN_DCHIDA];
       const double* restrict wt     = cn->data[CN_WT];
-      const double* restrict PK     = KIA[10][i];
+      const double* restrict PK     = KIA[matter][i];
       const double* restrict WK1    = WC[0][Z1NZ];
       const double* restrict WK2    = WC[0][Z2NZ];
       const double* restrict WS1    = WC[1][Z1NZ];
       const double* restrict WS2    = WC[1][Z2NZ];
       const double* restrict C11    = WC[2][Z1NZ];
       const double* restrict C12    = WC[2][Z2NZ];
-      const double* restrict C21    = WC[3][Z1NZ];
-      const double* restrict C22    = WC[3][Z2NZ];
-      const double* restrict bta1   = WC[4][Z1NZ];
-      const double* restrict bta2   = WC[4][Z2NZ];
-
-      // the TATT one-loop kernels at this ell (zero under NLA)
-      const double* restrict tt     = KIA[0][i];
-      const double* restrict ta_dE1 = KIA[1][i];
-      const double* restrict ta_dE2 = KIA[2][i];
-      const double* restrict ta     = KIA[3][i];
-      const double* restrict mixA   = KIA[4][i];
-      const double* restrict mixB   = KIA[5][i];
-      const double* restrict mixEE  = KIA[6][i];
-      const double* restrict ttbb   = KIA[7][i];
-      const double* restrict tabb   = KIA[8][i];
-      const double* restrict mixbb  = KIA[9][i];
-
       // the spin-2 prefactor of both legs (see above)
       const double l = lx[i];
       const double ell = l + 0.5;
@@ -2841,7 +2825,39 @@ static void C_ss_tomo_limber_work(
         continue;
       }
 
-      // the always-TATT cores (NLA when KIA[0..9] are zero)
+      if (!tatt) {
+        // With only linear alignment, EE contains lensing, two GI terms
+        // and the II term. Keep the same multiplication order as TATT.
+        for (int p = 0; p < cn->npts; p++) {
+          const double amp = (dchida[p]/(fK[p]*fK[p]))*ell_pf;
+          const double ee = WK1[p]*WK2[p]*PK[p]
+                          - WS1[p]*WK2[p]*(C11[p]*PK[p])
+                          - WS2[p]*WK1[p]*(C12[p]*PK[p])
+                          + WS1[p]*WS2[p]*(C11[p]*C12[p]*PK[p]);
+          sEE += ee*amp*wt[p];
+        }
+        table[0][k][i] = sEE;
+        table[1][k][i] = 0.0;
+        continue;
+      }
+
+      const double* restrict C21    = WC[3][Z1NZ];
+      const double* restrict C22    = WC[3][Z2NZ];
+      const double* restrict bta1   = WC[4][Z1NZ];
+      const double* restrict bta2   = WC[4][Z2NZ];
+
+      // the TATT one-loop kernels at this ell
+      const double* restrict tt     = KIA[0][i];
+      const double* restrict ta_dE1 = KIA[1][i];
+      const double* restrict ta_dE2 = KIA[2][i];
+      const double* restrict ta     = KIA[3][i];
+      const double* restrict mixA   = KIA[4][i];
+      const double* restrict mixB   = KIA[5][i];
+      const double* restrict mixEE  = KIA[6][i];
+      const double* restrict ttbb   = KIA[7][i];
+      const double* restrict tabb   = KIA[8][i];
+      const double* restrict mixbb  = KIA[9][i];
+
       #pragma omp simd reduction(+:sEE, sBB)
       for (int p = 0; p < cn->npts; p++) {
         const double amp = (dchida[p]/(fK[p]*fK[p]))*ell_pf;
