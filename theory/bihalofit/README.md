@@ -405,8 +405,10 @@ expression with `use_emulator: 2`. All h-unit
 conversions occur at the Python boundary.
 
 The theory's `variance_accuracy` mapping accepts the shared controls
-described in [Accuracy](../../cosmolike/3pcf/README.md#shared-smoothing). Table counts derive
-from an unchanged baseline. The cached bispectrum includes every supplied
+described in [Accuracy](../../cosmolike/3pcf/README.md#shared-smoothing). The
+Cobaya shared owner reads the core's reset sampling defaults without resetting
+the likelihood's installed state. It restores the previous variance counts
+after a snapshot. Table counts derive from the unchanged reset baseline. The cached bispectrum includes every supplied
 variance array in its input identity, and old outputs retain their own
 copies after replacement. The physical-model and CLI tests compare C and
 Python equations with identical anchors, exercise both covariance adapters,
