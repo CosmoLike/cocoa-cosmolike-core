@@ -303,6 +303,38 @@ def _check_setting_keys(value, in_data_files=False):
         _check_setting_keys(child, in_data_files or "data_files" == key)
 
 
+def _unflatten_settings(flat):
+    """Rebuild the nested settings of a cache record from its slash-joined paths.
+
+    Arguments:
+      flat = the settings dictionary of a record, with the checksums removed.
+
+    Returns:
+      The nested settings in JSON types.
+
+    Raises:
+      ValueError if a path is empty or is also a parent of another setting.
+    """
+    if not isinstance(flat, dict):
+        raise ValueError("Cache settings must be a flat dictionary")
+
+    nested = {}
+    for path, value in flat.items():
+        parts = path.split("/")
+        if not all(parts):
+            raise ValueError(f"Invalid cache setting path {path!r}")
+        parent = nested
+        for index, part in enumerate(parts[:-1], start=1):
+            prefix = "/".join(parts[:index])
+            # A leaf, even an empty dictionary, cannot also be a branch.
+            # Check the complete flat mapping so the order cannot hide a collision.
+            if prefix in flat:
+                raise ValueError(f"Colliding cache setting paths {prefix!r} and {path!r}")
+            parent = parent.setdefault(part, {})
+        parent[parts[-1]] = value
+    return nested
+
+
 def cache_record(
     name,  # the cache name
     settings,  # the nested settings dict
@@ -699,7 +731,9 @@ def read_fisher_cache(
                    equal the stored one.
       comparable = None, or a function(settings) returning the settings without the
                    entries that may differ (file paths, for example). The entries it
-                   drops are ignored on both sides. Data-file checksums
+                   drops are ignored on both sides. Both inputs are nested settings
+                   in JSON types (arrays and tuples become lists), with data-file
+                   checksums removed. Those checksums are compared separately and
                    always have to match, even for a different file path.
       tier       = None, or the tier that every "tier" entry of the stored settings
                    must have (entries set to None pass). A stored record with no tier
@@ -746,20 +780,15 @@ def read_fisher_cache(
         compared_current = current["settings"]
         if comparable is not None:
             try:
-                kept = cache_record(name, comparable(settings))
+                nested_current = _unflatten_settings(current["settings"])
+                kept = cache_record(name, comparable(nested_current))
             except (AttributeError, KeyError, TypeError, ValueError) as error:
                 raise ValueError(
                     f"{path} cannot select current cache settings ({error!r}); "
                     "supply the required current settings"
                 ) from error
-            nested_stored = {}
-            for flat_path, value in stored.items():
-                parts = flat_path.split("/")
-                parent = nested_stored
-                for part in parts[:-1]:
-                    parent = parent.setdefault(part, {})
-                parent[parts[-1]] = value
             try:
+                nested_stored = _unflatten_settings(stored)
                 kept_stored = cache_record(name, comparable(nested_stored))
             except (AttributeError, KeyError, TypeError, ValueError) as error:
                 raise ValueError(

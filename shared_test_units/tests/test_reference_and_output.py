@@ -4880,6 +4880,74 @@ def test_notebook_cache_comparable_checks_stored_extra_key(tmp_path):
     )
 
 
+def test_notebook_cache_comparable_uses_same_schema(tmp_path):
+    """A selector sees JSON types and the checksums are compared separately."""
+    from cosmolike_notebook_utils import caches
+
+    settings = {
+        "yaml": "old.yaml",
+        "bins": np.array([1, 2]),
+        "survey": {"bounds": (0.1, 0.5), "data_files": {"old/nz.txt": "digest"}},
+        "model": {},
+    }
+    caches.write_fisher_cache(
+        result={"value": 1.0}, name="normalized", settings=settings, folder=tmp_path,
+    )
+
+    def comparable(settings):
+        assert [1, 2] == settings["bins"]
+        assert {"bounds": [0.1, 0.5]} == settings["survey"]
+        assert {} == settings["model"]
+        settings.pop("yaml")
+        return settings
+
+    settings["yaml"] = "new.yaml"
+    settings["survey"]["data_files"] = {"new/nz.txt": "digest"}
+    request = dict(name="normalized", settings=settings, comparable=comparable,
+                   folder=tmp_path)
+    assert {"value": 1.0} == caches.read_fisher_cache(**request)
+    assert "new.yaml" == settings["yaml"]
+    settings["survey"]["data_files"]["new/nz.txt"] = "changed"
+    with pytest.raises(ValueError, match="nz.txt: cache digest, now changed"):
+        caches.read_fisher_cache(**request)
+
+
+@pytest.mark.parametrize("flat", [
+    {"a": 1, "a/b": 2},
+    {"a/b": 2, "a": 1},
+    {"a": {}, "a/b": 2},
+    {"a/b": 2, "a": {}},
+    {"a//b": 1},
+    {"/a": 1},
+    {"a/": 1},
+])
+def test_notebook_cache_comparable_refuses_malformed_paths(tmp_path, flat):
+    """Even a selector dropping all settings cannot hide an ambiguous stored path."""
+    from cosmolike_notebook_utils import caches
+
+    record = caches.cache_record(name="broken", settings={})
+    record["settings"] = flat
+    np.savez_compressed(tmp_path / "broken.npz", __record__=np.array(json.dumps(record)),
+                        __values__=np.array("{}"))
+    with pytest.raises(ValueError, match="cache setting path"):
+        caches.read_fisher_cache(
+            name="broken", settings={}, comparable=lambda settings: {}, folder=tmp_path,
+        )
+
+
+def test_notebook_cache_comparable_reads_legacy_empty_settings(tmp_path):
+    """The historical empty root record is equivalent to an empty mapping."""
+    from cosmolike_notebook_utils import caches
+
+    record = caches.cache_record(name="empty", settings={})
+    record["settings"] = {"": {}}
+    np.savez_compressed(tmp_path / "empty.npz", __record__=np.array(json.dumps(record)),
+                        __values__=np.array("{}"))
+    assert {} == caches.read_fisher_cache(
+        name="empty", settings={}, comparable=lambda settings: settings, folder=tmp_path,
+    )
+
+
 def test_notebook_cache_types_and_exclusive_publication(tmp_path):
     """An empty mapping, a Boolean and a measured one have different meanings."""
     from cosmolike_notebook_utils import caches
