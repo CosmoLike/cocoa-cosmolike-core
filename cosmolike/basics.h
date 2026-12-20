@@ -1,6 +1,7 @@
 #if !defined(__APPLE__)
 #include <malloc.h>
 #endif
+#include <math.h>
 #include <stdint.h>
 #include <fftw3.h>
 #include <gsl/gsl_interp.h>
@@ -22,17 +23,21 @@ extern "C" {
 #define LERP(arr, b, dr) ((dr)*((arr)[(b)+1] - (arr)[(b)]) + (arr)[(b)])
 
 // ---------------------------------------------------------------------------
-// Portable wrapper for simultaneous sine and cosine computation.
-//
-// On macOS the standard sincos() is unavailable; the Apple-specific
-// __sincos() is used instead. Both variants compute sin(x) and cos(x)
-// in a single call, storing results through the pointers s and c.
+// Use a paired sine and cosine where math.h declares one. In glibc the
+// declaration depends on the feature macros at the first system include.
+// Passing x by value also evaluates the caller's expression only once.
 // ---------------------------------------------------------------------------
-#ifdef __APPLE__
-  #define cosmo_sincos(x, s, c) __sincos((x), (s), (c))
+static inline void cosmo_sincos(double x, double* s, double* c)
+{
+#if defined(__APPLE__)
+  __sincos(x, s, c);
+#elif defined(_GNU_SOURCE) && defined(__GLIBC__) && defined(__USE_GNU)
+  sincos(x, s, c);
 #else
-  #define cosmo_sincos(x, s, c) sincos((x), (s), (c))
+  *s = sin(x);
+  *c = cos(x);
 #endif
+}
 
 // ---------------------------------------------------------------------------
 // Portable alias for the restrict qualifier.

@@ -2,6 +2,7 @@
 #define __COSMOLIKE_HALO_PROFILE_H
 
 #include <gsl/gsl_sf.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -696,16 +697,18 @@ static inline __attribute__((always_inline)) v4d nfw_read4(
 // an approximate libm replacement, not bitwise equivalent to nfw_sin4.
 // Extreme and non-finite inputs use the platform sin/cos implementation.
 // ---------------------------------------------------------------------------
-static inline __attribute__((always_inline)) void nfw_sincos4(
+// Return one bit per lane using the reduced polynomial. The caller uses
+// the same mask to decide which full angles need the platform sine.
+static inline __attribute__((always_inline)) int nfw_sincos4(
     const v4d angle, v4d* sine, v4d* cosine)
 {
-  double x[4], safe_x[4];
-  simde_mm256_storeu_pd(x, angle);
-  for (int lane=0; lane<4; lane++) {
-    safe_x[lane] = isfinite(x[lane]) && fabs(x[lane]) <= 1.0e4
-        ? x[lane] : 0.0;
-  }
-  const v4d work = simde_mm256_loadu_pd(safe_x);
+  // Ordered comparisons also exclude NaN. Zero those lanes before the
+  // conversion to integer quadrants, including infinities and huge angles.
+  const v4d valid = simde_mm256_and_pd(
+      simde_mm256_cmp_pd(angle, simde_mm256_set1_pd(-1.e4), SIMDE_CMP_GE_OQ),
+      simde_mm256_cmp_pd(angle, simde_mm256_set1_pd(1.e4), SIMDE_CMP_LE_OQ));
+  const int valid_bits = simde_mm256_movemask_pd(valid);
+  const v4d work = simde_mm256_and_pd(angle, valid);
   const v4d nearest = simde_mm256_round_pd(
       simde_mm256_mul_pd(work, simde_mm256_set1_pd(
           0.63661977236758134308)),
@@ -737,27 +740,35 @@ static inline __attribute__((always_inline)) void nfw_sincos4(
   const v4d cr = nfw_fmadd4(simde_mm256_mul_pd(z, z), cp,
       simde_mm256_sub_pd(simde_mm256_set1_pd(1.0),
                          simde_mm256_mul_pd(simde_mm256_set1_pd(0.5), z)));
-  double n[4], sin_reduced[4], cos_reduced[4], out_s[4], out_c[4];
-  simde_mm256_storeu_pd(n,nearest);
-  simde_mm256_storeu_pd(sin_reduced,sr);
-  simde_mm256_storeu_pd(cos_reduced,cr);
-  for (int lane=0; lane<4; lane++) {
-    if (!isfinite(x[lane]) || fabs(x[lane]) > 1.0e4) {
-      cosmo_sincos(x[lane], &out_s[lane], &out_c[lane]);
-      continue;
+  // Odd quadrants exchange sine and cosine. Bit 1 of q gives the sign
+  // of sine, and bit 1 of q+1 gives the sign of cosine. Move those bits
+  // to the sign position of each double, including negative quadrants.
+  const simde__m256i q = simde_mm256_cvtepi32_epi64(
+      simde_mm256_cvtpd_epi32(nearest));
+  const simde__m256i next = simde_mm256_add_epi64(q, simde_mm256_set1_epi64x(1));
+  const simde__m256i two = simde_mm256_set1_epi64x(2);
+  const v4d swap = simde_mm256_castsi256_pd(simde_mm256_slli_epi64(q, 63));
+  const v4d sign_s = simde_mm256_castsi256_pd(
+      simde_mm256_slli_epi64(simde_mm256_and_si256(q, two), 62));
+  const v4d sign_c = simde_mm256_castsi256_pd(
+      simde_mm256_slli_epi64(simde_mm256_and_si256(next, two), 62));
+  *sine = simde_mm256_xor_pd(simde_mm256_blendv_pd(sr, cr, swap), sign_s);
+  *cosine = simde_mm256_xor_pd(simde_mm256_blendv_pd(cr, sr, swap), sign_c);
+  if (15 != valid_bits) {
+    double x[4], out_s[4], out_c[4];
+    simde_mm256_storeu_pd(x, angle);
+    simde_mm256_storeu_pd(out_s, *sine);
+    simde_mm256_storeu_pd(out_c, *cosine);
+    for (int lane=0; lane<4; lane++) {
+      if (!(valid_bits & (1 << lane))) {
+        cosmo_sincos(x[lane], &out_s[lane], &out_c[lane]);
+      }
     }
-    switch (((int)n[lane]) & 3) {
-      case 0: out_s[lane]=sin_reduced[lane]; out_c[lane]=cos_reduced[lane]; break;
-      case 1: out_s[lane]=cos_reduced[lane]; out_c[lane]=-sin_reduced[lane]; break;
-      case 2: out_s[lane]=-sin_reduced[lane]; out_c[lane]=-cos_reduced[lane]; break;
-      default: out_s[lane]=-cos_reduced[lane]; out_c[lane]=sin_reduced[lane];
-    }
+    *sine = simde_mm256_loadu_pd(out_s);
+    *cosine = simde_mm256_loadu_pd(out_c);
   }
-  *sine = simde_mm256_loadu_pd(out_s);
-  *cosine = simde_mm256_loadu_pd(out_c);
+  return valid_bits;
 }
-
-
 #else
 // ---------------------------------------------------------------------------
 // nfw_sin4: sin on each of four lanes, with the libm sin of the scalar path.
@@ -1128,24 +1139,22 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
 
 #if COSMOLIKE_NATIVE_AVX2_FMA
   v4d vsin_half, vcos_half;
-  nfw_sincos4(vhalf_cx, &vsin_half, &vcos_half);
+  const int valid_bits = nfw_sincos4(vhalf_cx, &vsin_half, &vcos_half);
   // One reduced angle supplies both sines on ordinary lanes. For extreme
   // lanes, use the original full-angle sin on the rounded c*x argument.
   v4d vsin_full = simde_mm256_mul_pd(
       simde_mm256_mul_pd(simde_mm256_set1_pd(2.0), vsin_half), vcos_half);
-  double half_angle[4], full_angle[4], full_sine[4];
-  simde_mm256_storeu_pd(half_angle, vhalf_cx);
-  simde_mm256_storeu_pd(full_sine, vsin_full);
-  const v4d vcx = simde_mm256_mul_pd(vc, vx);
-  simde_mm256_storeu_pd(full_angle, vcx);
-  int fallback = 0;
-  for (int lane=0; lane<4; lane++) {
-    if (!isfinite(half_angle[lane]) || fabs(half_angle[lane]) > 1.0e4) {
-      full_sine[lane] = sin(full_angle[lane]);
-      fallback = 1;
+  if (15 != valid_bits) {
+    double full_angle[4], full_sine[4];
+    simde_mm256_storeu_pd(full_sine, vsin_full);
+    simde_mm256_storeu_pd(full_angle, simde_mm256_mul_pd(vc, vx));
+    for (int lane=0; lane<4; lane++) {
+      if (!(valid_bits & (1 << lane))) {
+        full_sine[lane] = sin(full_angle[lane]);
+      }
     }
+    vsin_full = simde_mm256_loadu_pd(full_sine);
   }
-  if (fallback) vsin_full = simde_mm256_loadu_pd(full_sine);
 #else
   // sin(c x/2)
   const v4d vsin_half = nfw_sin4(vhalf_cx);
