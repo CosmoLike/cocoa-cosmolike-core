@@ -1343,6 +1343,7 @@ def _joint_limber(
     ell,  # all signal multipoles
     settings,  # radial panels and window resolution
     nquad,  # one common rule for all galaxy, cluster and source fields
+    selected_windows_fn=None,  # supplied cluster window reader, or shared default
 ):
     """Return geometry, windows, selected catalogs and all observed spectra."""
     snapshot = limber_spectra(
@@ -1360,7 +1361,8 @@ def _joint_limber(
     nlens = snapshot['nlens']
     if np.any(0.0 != base[1, :nlens]):
         raise ValueError("cluster forecast requires zero galaxy magnification")
-    catalogs = selected_windows(interface=interface, geometry=geometry)
+    reader = selected_windows if selected_windows_fn is None else selected_windows_fn
+    catalogs = reader(interface=interface, geometry=geometry)
     spectra = all_pairs_spectra(
         interface=interface,
         ell=ell,
@@ -1380,6 +1382,7 @@ def compute_forecast(
     settings,  # resolved survey and numerical covariance settings
     progress=None,  # optional callable receiving stage and elapsed seconds
     backend=None,  # None uses notebook wrappers
+    selected_windows_fn=None,  # supplied cluster window reader, or shared default
 ):
     """Return the joint angular forecast with separate G, SSC and cNG.
 
@@ -1422,6 +1425,8 @@ def compute_forecast(
         progress  = optional callable receiving stage and elapsed seconds.
         backend   = None uses notebook wrappers; interface.covariance selects the
                     direct production bindings to the same C calculations.
+        selected_windows_fn = optional reader called with interface and geometry
+                    on both radial grids; None uses selected_windows.
 
     Returns:
         Dict with these owned entries, where ndata=nrow*nbin+ncount:
@@ -1605,6 +1610,7 @@ def compute_forecast(
     )
     geometry, base, nlens, catalogs, signal = _joint_limber(
         interface=interface, ell=ell, settings=settings, nquad=gaussian_order,
+        selected_windows_fn=selected_windows_fn,
     )
     nsource = base.shape[1]-nlens
     ncount = len(catalogs['number_per_sr'])
@@ -1788,6 +1794,7 @@ def compute_forecast(
         geometry, base, _, catalogs, halo_signal = _joint_limber(
             interface=interface, ell=ell, settings=settings,
             nquad=settings["radial_nquad"],
+            selected_windows_fn=selected_windows_fn,
         )
         ssc_means = project_means(halo_signal)
         del halo_signal

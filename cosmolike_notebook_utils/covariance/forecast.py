@@ -256,6 +256,7 @@ def initialize_forecast(
     interface,  # caller's compiled project interface
     settings,  # resolved project mapping. cosmology supplies CAMB inputs
     project,  # project directory, a Path or string
+    camb_arrays=None,  # optional already resolved CAMB tuple for this cosmology
 ):
     """Install the specified galaxy/shear forecast and return its CAMB tables.
 
@@ -279,6 +280,8 @@ def initialize_forecast(
                     present, supplies the per-bin width factors required by the
                     DES x Planck, DES Y6 and DES cluster setters.
         project   = project directory, a Path or string.
+        camb_arrays = optional get_camb_cosmology tuple already evaluated
+                      for settings["cosmology"]; None runs CAMB here.
 
     Returns:
         Installed power and background arrays in the set_cosmology format.
@@ -389,7 +392,9 @@ def initialize_forecast(
 
     # The ordered tuple is the documented CAMB/set_cosmology interchange.
     # Keep the tables so a notebook can archive the inputs of its forecast.
-    arrays = get_camb_cosmology(**cosmology)
+    arrays = camb_arrays
+    if arrays is None:
+        arrays = get_camb_cosmology(**cosmology)
     names = (
         "log10k_2D",
         "z_2D",
