@@ -422,6 +422,24 @@ static gamma_run* gamma_slot(
   return runs;
 }
 
+// Keep the direct complex sine in the ordinary safe range. Above this
+// imaginary argument, its hyperbolic terms approach double overflow;
+// the omitted exponential correction to the asymptote is negligible.
+static inline double complex log_sin_pi_nonlimber(double complex z)
+{
+  const double y = cimag(z);
+  if (fabs(y) < 200.0) {
+    return clog(csin(M_PI*z));
+  }
+  const double nearest = round(creal(z));
+  const double remainder = creal(z) - nearest;
+  const int odd = 1.0 == fmod(fabs(nearest), 2.0);
+  const double phase = copysign(1.0, y)
+    *(M_PI/2.0 - M_PI*remainder) + (odd ? M_PI : 0.0);
+  return M_PI*fabs(y) - M_LN2 + I*phase;
+}
+
+
 // Lanczos approximation to lnGamma, the standard g = 7, n = 9
 // coefficient set: with t = a + 6.5, i.e. t = (a-1) + g + 1/2,
 //
@@ -455,7 +473,7 @@ static inline double complex lanczos_lngamma(
       tmp += pfac[w] / ((-a) + w);
     }
     const double complex t = (-a) + 7.5;
-    return clogpi - clog(csin(M_PI*a)) -
+    return clogpi - log_sin_pi_nonlimber(a) -
       (ln2pio2 + ((-a) + 0.5)*clog(t) - t + clog(tmp));
   }
   else {
