@@ -427,6 +427,9 @@ def estimate(
     if "gk" in active:
         nodes = _quadrature_nodes(native=native, block="gk", panels=panels)
         scratch["gk_limber_table"] = _array_bytes(3, nlens, coarse_ell, nodes)
+        if nonlinear_bias:
+            # The three one-loop spectra live in their own KB allocation.
+            scratch["gk_limber_table"] += _array_bytes(3, nlens, coarse_ell, nodes)
     if "ks" in active:
         nodes = _quadrature_nodes(native=native, block="ks", panels=1)
         scratch["ks_limber_table"] = _array_bytes(nsource, coarse_ell, nodes)

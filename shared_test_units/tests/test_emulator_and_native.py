@@ -60,7 +60,7 @@ from shared_test_units.projection_suites import (
     _print_focused_native_summary,
     _print_native_broad_summary,
 )
-from shared_test_units.cost_and_memory import _array_bytes, estimate
+from shared_test_units.cost_and_memory import _array_bytes, _lens_width, estimate
 from shared_test_units import native_integration
 from shared_test_units import reference_store
 from shared_test_units import w0wa_scoring as w0wa_jobs
@@ -3166,20 +3166,19 @@ class TestProjectionMemory(unittest.TestCase):
         )
 
     def test_lens_batch_boundary(self):
-        """A request can stop one column before, at, or beyond the limit."""
-        # These multipoles all need the non-Limber correction. Six lens
-        # bins and two panels leave room for 28 complete gs columns.
-        for count in (27, 28, 29):
-            result = estimate(
-                native=_native(), active=("gs",), nlens=6, nsource=4,
-                nonlinear_bias=False, panels=2,
-                centers=[ell + 0.5 for ell in range(10, 10 + count - 1)],
-            )
-            expected = _array_bytes(10, 6, min(count, 28), 65536)
-            self.assertEqual(
-                result["scratch"]["gs_nonlimber_limber_batch"],
-                expected,
-            )
+        """Check the last full group and a one-column tail in both kernels."""
+        # The longest lens bin sets the width. At the finer setting a
+        # second integration panel doubles the number of radial nodes.
+        for block, planes, one, two in (("gs", 12, 56, 28), ("gg", 14, 48, 24)):
+            for panels, limit in ((1, one), (2, two)):
+                nodes = 32768*panels
+                for count in (limit-1, limit, limit+1):
+                    self.assertEqual(
+                        _lens_width(count, planes, 6, nodes), min(count, limit),
+                    )
+            # One column still makes progress when it exceeds the target.
+            self.assertEqual(_lens_width(50, planes, 512, 65536), 1)
+            self.assertEqual(_lens_width(0, planes, 6, 65536), 0)
 
     def test_fourier_band_centers(self):
         """Only the temporary Limber batch shrinks with sparse band centers."""
@@ -3338,7 +3337,13 @@ class TestProjectionMemory(unittest.TestCase):
         )
         self.assertGreater(result["persistent"]["source_lensing_trapezoids"], 0)
         self.assertGreater(result["persistent"]["lens_lensing_trapezoids"], 0)
-        self.assertGreater(result["scratch"]["gk_limber_table"], 0)
+        plain = result["scratch"]["gk_limber_table"]
+        self.assertEqual(plain, _array_bytes(3, 6, 576, 65536))
+        biased = estimate(
+            native=native, active=("gk",), nlens=6, nsource=4,
+            nonlinear_bias=True,
+        )
+        self.assertEqual(biased["scratch"]["gk_limber_table"], 2*plain)
         self.assertGreater(result["scratch"]["ks_limber_table"], 0)
         self.assertNotIn("gs_nonlimber_limber_batch", result["scratch"])
 

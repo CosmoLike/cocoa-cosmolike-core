@@ -4098,13 +4098,17 @@ static int lens_batch_size(
 {
   int nodes = 0;
   const int bins = redshift.clustering_nbin;
+  if (NULL == cn_all || planes < 1 || bins < 1 || nell < 1) {
+    log_fatal("invalid dimensions for the Limber spectrum batch");
+    exit(1);
+  }
   for (int zl = 0; zl < bins; zl++) {
     if (nodes < cn_all[zl].npts) {
       nodes = cn_all[zl].npts;
     }
   }
-  if (nodes < 1 || bins < 1 || nell < 1) {
-    log_fatal("invalid dimensions for the Limber spectrum batch");
+  if (nodes < 1) {
+    log_fatal("no lens nodes for the Limber spectrum batch");
     exit(1);
   }
   const size_t count = (1ULL << 30)/sizeof(double)/planes/bins/nodes;
