@@ -1379,6 +1379,7 @@ struct transform_plan_3pcf {
   int projection; // 0 x projection, 1 or 2 centroid (see create)
   int convention; // 0 fastnc order, 1 TreeCorr order and sign
   int ordered_legs; // 1 general b_L; 0 fastnc main-branch shortcut
+  int equal_bias; // the transpose shortcut needs nu1 == nu2
   int* indices; // [ntheta], the plan's copy of the radial selection
   double* ell; // [nell], exact Fourier nodes for prepared-grid queries
   double* ell2; // [nell], squared Fourier radii
@@ -1537,6 +1538,7 @@ transform_plan_3pcf* transform_create_3pcf(
   plan->projection = projection;
   plan->convention = convention;
   plan->ordered_legs = ordered_legs;
+  plan->equal_bias = nu1 == nu2;
 
   const int nmodes = ordered_legs ? 2*mmax+1 : mmax+1;
   plan->fft_workers = workers < nmodes ? workers : nmodes;
@@ -1967,6 +1969,70 @@ static void transform_mode_input_3pcf(
 }
 
 
+// Transpose the two radial legs of a symmetric input. A real FFT stores
+// the second frequency axis only from 0 to h = N/2. At h its kernel
+// contributes only its real part. On the first axis h instead has a
+// complex kernel. Transposition exchanges those rules. Restore their
+// difference on the two Nyquist lines before applying the radial tilts.
+//
+// For an interior frequency k and output index x the missing term is
+//   2 Im(K2[h]) Im(conj(F[k,h] K1[k]) exp(2 pi i k x/N)).
+// The other line enters with opposite sign. Its transverse phase at h
+// is (-1)^x. The corners are unchanged. Both sums vanish for a taper
+// that suppresses h. Use the worker's finished inverse buffer for two
+// rows of length ntheta. The saved forward spectrum remains read-only.
+static void transpose_radial_mode_3pcf(
+    const transform_plan_3pcf* plan, // common equal-bias radial grid
+    const int worker,               // owner of the completed FFT
+    const int order1,               // absolute order on the first axis
+    const int order2,               // absolute order on the second axis
+    const double prefactor,         // Bessel signs and angular normalization
+    const double* source,           // output at M
+    double* target                  // partner at -M, with axes exchanged
+  )
+{
+  const fftlog_workspace_3pcf* fft = plan->fft;
+  const int n = fft->padded;
+  const int h = n/2;
+  const size_t stride = (size_t)h+1;
+  const size_t side = plan->ntheta;
+  const double complex* first = fft->kernel+(size_t)order1*n;
+  const double complex* second = fft->kernel+(size_t)(fft->max_order+1)*n
+    +(size_t)order2*stride;
+  const double complex* forward =
+    fft->forward+(size_t)worker*fft->complex_stride;
+  double* row = fft->real+(size_t)worker*fft->real_stride;
+  double* column = row+side;
+  for (size_t i=0; i<side; i++) {
+    row[i] = 0.0;
+    column[i] = 0.0;
+    if (0.0 == cimag(first[h]) && 0.0 == cimag(second[h])) {
+      continue;
+    }
+    const int x = plan->indices[i]+fft->padding;
+    const double angle = 2.0*M_PI*x/n;
+    for (int k=1; k<h; k++) {
+      const double complex phase = cos(k*angle)+I*sin(k*angle);
+      row[i] += cimag(conj(forward[(size_t)k*stride+h]*first[k])*phase);
+      column[i] += cimag(conj(forward[(size_t)h*stride+k]*second[k])*phase);
+    }
+    row[i] *= cimag(second[h]);
+    column[i] *= cimag(first[h]);
+  }
+  const double scale = 2.0*prefactor/(8.0*n*n);
+  for (size_t i=0; i<side; i++) {
+    const double sign1 = (plan->indices[i]+fft->padding)%2 ? -1.0 : 1.0;
+    for (size_t j=0; j<side; j++) {
+      const double sign2 = (plan->indices[j]+fft->padding)%2 ? -1.0 : 1.0;
+      const size_t cell = i*side+j;
+      const double delta = sign2*row[i] - sign1*column[j];
+      target[j*side+i] = source[cell] + scale*delta
+        *fft->selected_first[cell]*fft->selected_second[cell];
+    }
+  }
+}
+
+
 // PHYSICAL DERIVATION & LOGIC FLOW
 // Each natural component selects its two Bessel orders. Reflect negative
 // integer orders into a sign and reuse identical order pairs before
@@ -1976,6 +2042,7 @@ static void transform_mode_bessel_3pcf(
     const int mode,             // signed Fourier mode
     const int mode_slot,        // storage row for this mode
     const int worker,           // owner of the transform workspace
+    const int reflect,           // use the leg-exchange symmetry
     const double normalization  // prefactor for the radial transform
   )
 {
@@ -2069,6 +2136,16 @@ static void transform_mode_bessel_3pcf(
     }
 
     completed[component] = target;
+    if (reflect && mode > 0) {
+      // Component 1 is stored at the opposite sign already. Components
+      // 2 and 3 exchange their conjugated vertex under transposition.
+      const int partner[4] = {0, 1, 3, 2};
+      const int other = 2*plan->mmax - destination;
+      double* reflected = plan->modes
+        + ((size_t)other*4 + partner[component])*radial_pairs;
+      transpose_radial_mode_3pcf(plan, worker, abs(first_order),
+        abs(second_order), normalization*sign1*sign2, target, reflected);
+    }
   }
 
 }
@@ -2087,9 +2164,26 @@ static void transform_modes_3pcf(
   // modes carry their combined (2*pi)^-4 factor, so the angle sum
   // below has no additional normalization.
   const double normalization = 1.0/pow(2.0*M_PI, 4);
-  const int nmodes = plan->ordered_legs ? 2*plan->mmax+1 : plan->mmax+1;
+  // Test the actual input after projection. Equal source bins alone
+  // cannot establish this symmetry for a TATT residual. Here both
+  // radial axes use the same nodes and FFTLog bias, and every b_L
+  // must be exactly symmetric before the negative modes can be reused.
+  int reflect = plan->ordered_legs && plan->equal_bias;
+  for (int l=0; l<=plan->lmax && reflect; l++) {
+    const double* plane = multipoles + (size_t)l*plan->nell*plan->nell;
+    for (int i=0; i<plan->nell && reflect; i++) {
+      for (int j=0; j<i; j++) {
+        if (plane[(size_t)i*plan->nell+j] != plane[(size_t)j*plan->nell+i]) {
+          reflect = 0;
+          break;
+        }
+      }
+    }
+  }
+  const int both_signs = plan->ordered_legs && !reflect;
+  const int nmodes = both_signs ? 2*plan->mmax+1 : plan->mmax+1;
 
-  // Each job computes one signed multipole M: it fills the FFT input
+  // Each job computes one independent multipole M: it fills the FFT input
   // with ell1^2 ell2^2 H_M, runs one forward FFT, and stores the four
   // transformed components in that M's block of plan->modes. Jobs are
   // independent (each owns one worker slice and one output block),
@@ -2113,7 +2207,7 @@ static void transform_modes_3pcf(
     // third covers +2..+mmax, and the last two append -1 and +1. The
     // symmetric shortcut keeps nonnegative modes only, again with
     // mode 1 last.
-    if (plan->mmax > 0 && plan->ordered_legs) {
+    if (plan->mmax > 0 && both_signs) {
       if (job < plan->mmax - 1) {
         mode = job - plan->mmax;
       } else if (job == plan->mmax - 1) {
@@ -2145,7 +2239,7 @@ static void transform_modes_3pcf(
     transform_mode_input_3pcf(plan, multipoles, mode, input);
     fftlog_forward_3pcf(plan->fft, worker);
     transform_mode_bessel_3pcf(
-        plan, mode, mode_slot, worker, normalization);
+        plan, mode, mode_slot, worker, reflect, normalization);
   }
 }
 
