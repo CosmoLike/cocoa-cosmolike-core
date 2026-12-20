@@ -386,7 +386,11 @@ def _tree_ratio_geometry(coarse_ell, corner):
     Returns:
       log10s[d,n] = log10(|K+Q|/K) and the tuple (r, A, A+B), where
       r[d] = Q/K for mode separation d, A = F2(k+q,-q) and B = F2(k+q,-k).
-      Every shell uses these same ratios in both F2 and the paired F3 term.
+      On a uniform ln k grid, Q/K = exp((j-i)*step) depends only on
+      separation j-i. Every shell uses the same tabulated ratio in both
+      F2 and paired F3. At large Q/K, F3's negative ratio-squared term
+      cancels a positive ratio-squared tree term; recomputing Q/K with
+      different rounding would spoil that infrared cancellation.
     """
     _, step = log_multipole_grid(samples=coarse_ell)
     ratio = np.exp(step*np.arange(len(coarse_ell)))
@@ -398,9 +402,10 @@ def _tree_ratio_geometry(coarse_ell, corner):
     projection_q = diff+corner
     projection_k = r*corner-diff
     square_diff = diff*(r+1.0)
-    # The combined kernel has no difference-of-squares correction in A+B.
-    # Tabulating the sum directly lets C evaluate A*(P_Q-P_K)+(A+B)*P_K:
-    # the cancellation near opposite, nearly equal momenta is analytic.
+    # Near Q=K and theta=pi, s^2 is small and separate large F2 terms
+    # nearly cancel. Form A+B analytically, then C uses
+    # G=A*(P_Q-P_K)+(A+B)*P_K; the small power difference is multiplied
+    # before the sum, avoiding a subtraction of two large products.
     coeff_a = (-1.0/28.0-0.5*mu/r
                + ((2.0/7.0)*projection_q**2-0.25*square_diff)/s2)
     coeff_sum = (-1.0/14.0-0.5*mu*(r+1.0/r)
@@ -594,6 +599,9 @@ def _matter_covariance_tables(
                 weight=angle_weight,
                 a=a,
                 log10s=log_magnitude,
+                # Relative log10s already describes |K+Q|/K, while k[first]
+                # carries the shell's 1/f_K scale. Adding -log10(f_K)
+                # again would apply the distance twice.
                 shift=-np.log10(distance) if ratio_reader is None else 0.0,
                 **tree_options,
             )

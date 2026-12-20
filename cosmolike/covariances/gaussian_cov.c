@@ -20,8 +20,8 @@
 // own comment says what its lanes hold. The AVX2 path also uses v4d for
 // four independent columns or four angular recurrence nodes.
 //
-// SIMDe calls are named simde_mm_<operation>_pd: "mm" marks a 128-bit
-// vector and "pd" means packed doubles. SIMDe translates each call into
+// simde_mm_ names 128-bit operations and simde_mm256_ names 256-bit ones;
+// "pd" means packed doubles. SIMDe translates each call into
 // the matching x86 SSE2/FMA instruction, the NEON instruction on 64-bit
 // ARM (Apple silicon), or portable C when neither is available.
 // set_pd(high, low) takes lane 1 first; set1_pd copies one value into
@@ -35,7 +35,7 @@
 //
 // A fused multiply-add evaluates a*b + c exactly and rounds once; a
 // separate multiply and add rounds twice, so the last bit can differ.
-// The two fused calls of this file round as follows:
+// The two-lane fused calls round as follows:
 //
 //   fmadd_pd(a, b, c) = a*b + c: one rounding with native x86 FMA and on
 //     arm64 (vfmaq_f64); an x86 build without FMA rounds a*b, then the sum.
@@ -45,28 +45,13 @@
 //
 // The last bits can therefore differ between x86 and arm64. On one
 // machine they do not depend on the number of threads.
+// The four-lane branch uses the shared cosmo_fmadd4/cosmo_fmsub4 helpers;
+// on ARM64 they split into two hardware-fused 128-bit halves.
 //
 // loadu/storeu (u for unaligned) accept the address of any double. The
 // two-lane calls access two doubles; four-lane calls access four.
 
-#if COSMOLIKE_NATIVE_AVX2
-// Use the same multiply-add convention as the two-lane kernel. When
-// native FMA is unavailable each half follows that original operation.
-static inline v4d gaussian_fmadd4(v4d a, v4d b, v4d c)
-{
-#ifdef SIMDE_X86_FMA_NATIVE
-  return simde_mm256_fmadd_pd(a, b, c);
-#else
-  const v2d low = simde_mm_fmadd_pd(
-      simde_mm256_castpd256_pd128(a), simde_mm256_castpd256_pd128(b),
-      simde_mm256_castpd256_pd128(c));
-  const v2d high = simde_mm_fmadd_pd(
-      simde_mm256_extractf128_pd(a, 1), simde_mm256_extractf128_pd(b, 1),
-      simde_mm256_extractf128_pd(c, 1));
-  return simde_mm256_set_m128d(high, low);
-#endif
-}
-#endif
+
 
 // ============================================================================
 // GAUSSIAN COVARIANCE AT INTEGER MULTIPOLES
@@ -359,7 +344,12 @@ void gaussian_project_cov(
         const double* restrict kernel2 = kernel_right[right2];
         const double* restrict kernel3 = kernel_right[right3];
 
-#if COSMOLIKE_NATIVE_AVX2
+        // Scalar equivalent for every valid output (i,j): start at zero
+        // for the first ell tile, otherwise resume covariance[i][j]; then
+        // add weighted_left[i][node-ell_start]*kernel_right[j][node] for
+        // each increasing node. Each SIMD lane owns one such sum, and the
+        // repeated edge rows and columns are discarded after the tile.
+#if defined(SIMDE_X86_AVX2_NATIVE)
         // Four columns occupy four independent lanes; the ell sums keep
         // their original order. Repeated edge rows and columns are dropped.
         const double* weighted_rows[tile_rows];
@@ -378,7 +368,7 @@ void gaussian_project_cov(
           for (int row=0; row<tile_rows; row++) {
             const v4d vweight = simde_mm256_set1_pd(
                 weighted_rows[row][node-ell_start]);
-            vtotals[row] = gaussian_fmadd4(vweight, vkernels, vtotals[row]);
+            vtotals[row] = cosmo_fmadd4(vweight, vkernels, vtotals[row]);
           }
         }
 #else
@@ -487,7 +477,7 @@ void gaussian_project_cov(
              row++) {
           double results[4]; // the four column totals of this left row
 
-#if COSMOLIKE_NATIVE_AVX2
+#if defined(SIMDE_X86_AVX2_NATIVE)
           simde_mm256_storeu_pd(results, vtotals[row]);
 #else
           // storeu_pd writes lane 0 to results[0] and lane 1 to results[1]:
@@ -1798,7 +1788,7 @@ void realspace_operator_cov(
         // loop the rows hold P_n and P_(n+1), ready for degree n+1. The last
         // degree also computes an unused P_(n+1) beyond ell_max.
 
-#if COSMOLIKE_NATIVE_AVX2
+#if defined(SIMDE_X86_AVX2_NATIVE)
         const v4d va = simde_mm256_set1_pd(coefficient[probe][0][degree]);
         const v4d vb = simde_mm256_set1_pd(coefficient[probe][1][degree]);
         const v4d vc = simde_mm256_set1_pd(coefficient[probe][2][degree]);
@@ -1816,9 +1806,9 @@ void realspace_operator_cov(
               simde_mm256_castpd256_pd128(vcurrent), vsum);
           vsum = simde_mm_fmadd_pd(simde_mm256_extractf128_pd(vweight, 1),
               simde_mm256_extractf128_pd(vcurrent, 1), vsum);
-          const v4d vlinear = gaussian_fmadd4(va, vx, vb);
+          const v4d vlinear = cosmo_fmadd4(va, vx, vb);
           const v4d vbackward = simde_mm256_mul_pd(vc, vprevious);
-          const v4d vnext = simde_mm256_fmsub_pd(
+          const v4d vnext = cosmo_fmsub4(
               vlinear, vcurrent, vbackward);
           simde_mm256_storeu_pd(previous+node, vcurrent);
           simde_mm256_storeu_pd(current+node, vnext);

@@ -1725,17 +1725,8 @@ void spline2d_upsample_uniform(
   //
   // scalar: for (j = 0; j < nyf; j++) { c1[j] -= m*c2[j]; }
   //
-  // Rounding: on x86 with FMA, simde_mm256_fnmadd_pd is the native fused
-  // instruction, and the compiler fuses the scalar tail's c1[j] - m*c2[j]
-  // too (contraction is on by default).
-  //
-  // On arm64 there is no NEON branch at 256 bits, but unlike the
-  // four-lane fmadd (a mul, then an add: two roundings) SIMDe writes
-  // fnmadd as the per-lane expression -(a*b) + c, the tail's own
-  // expression, so lanes and tail round alike whether or not the
-  // compiler contracts them (the arm64 clang build fuses both). Vector
-  // and tail columns agree bitwise here; the Horner rows below do not on
-  // arm64.
+  // cosmo_fnmadd4 keeps the product unrounded until the subtraction
+  // on machines with a fused multiply-add, including both NEON halves.
   for (int q=nxc-2; q>0; q--) {
     const double m = mq[q];
     const double* restrict c2 = cx[q+1];
@@ -1750,7 +1741,7 @@ void spline2d_upsample_uniform(
       // result back to cx[q][j..j+3] (the loads complete before the store)
       const v4d vc2 = simde_mm256_loadu_pd(c2 + j);
       const v4d vc1 = simde_mm256_loadu_pd(c1 + j);
-      const v4d updated = simde_mm256_fnmadd_pd(vm, vc2, vc1);
+      const v4d updated = cosmo_fnmadd4(vm, vc2, vc1);
       simde_mm256_storeu_pd(c1 + j, updated);
     }
     for (; j<nyf; j++) {
@@ -1832,15 +1823,8 @@ void spline2d_upsample_uniform(
     //         }
     // Lane l holds column j + l; lanes never mix.
     //
-    // Rounding: the compiler contracts the scalar Horner form into three
-    // fused multiply-adds. simde_mm256_fmadd_pd matches that on x86 with
-    // FMA (one instruction, one rounding), but on arm64 SIMDe writes the
-    // four-lane fmadd as simde_mm256_add_pd(simde_mm256_mul_pd(a, b), c),
-    // two roundings (the two-lane simde_mm_fmadd_pd would be fused; see
-    // limber_fmadd4 in cosmo2D_cluster.c). On arm64 the first 4*(nyf/4)
-    // columns of zf can therefore differ from the last nyf % 4 in the
-    // last bit.
-    //
+    // Evaluate each cubic from the highest power down. The shared
+    // helper fuses each stage where the hardware permits it.
     // set1: the offset del in all four lanes
     const v4d vdel = simde_mm256_set1_pd(del);
     for (; j <= nyf - 4; j += 4) {
@@ -1848,14 +1832,14 @@ void spline2d_upsample_uniform(
       // cx[q][j..j+3], and fmadd computes a*b + c lane by lane
       const v4d vdq = simde_mm256_loadu_pd(dq + j);
       const v4d vc0 = simde_mm256_loadu_pd(c0 + j);
-      const v4d h = simde_mm256_fmadd_pd(vdel, vdq, vc0);
+      const v4d h = cosmo_fmadd4(vdel, vdq, vc0);
       // g = del*h + bq[j..j+3]: loadu reads bx[q][j..j+3], then fmadd
       const v4d vbq = simde_mm256_loadu_pd(bq + j);
-      const v4d g = simde_mm256_fmadd_pd(vdel, h, vbq);
+      const v4d g = cosmo_fmadd4(vdel, h, vbq);
       // out[j..j+3] = del*g + t0[j..j+3]: loadu reads tmp[q][j..j+3],
       // fmadd completes the Horner form, and storeu writes zf[i][j..j+3]
       const v4d vt0 = simde_mm256_loadu_pd(t0 + j);
-      const v4d result = simde_mm256_fmadd_pd(vdel, g, vt0);
+      const v4d result = cosmo_fmadd4(vdel, g, vt0);
       simde_mm256_storeu_pd(out + j, result);
     }
     for (; j<nyf; j++) {

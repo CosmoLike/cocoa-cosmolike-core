@@ -169,13 +169,10 @@ static struct {
 // subtraction and one multiply-add per lane, no gathers, plus a
 // scalar tail for the last nell % 4 entries.
 //
-// Rounding: simde_mm256_fmadd_pd is one fused instruction (one
-// rounding) on x86 built with FMA. Elsewhere, arm64 included, SIMDe
-// computes it as simde_mm256_mul_pd followed by simde_mm256_add_pd:
-// the product t*(r1 - r0) is rounded, then the sum. The compiler
-// contracts the scalar tail's a[i] + t*(b[i] - a[i]) into one fused
-// multiply-add where the CPU has one, so on arm64 the tail entries and
-// the vector entries can differ in the last bit.
+// Rounding: cosmo_fmadd4 fuses t*(r1-r0) + r0 on x86 FMA and on
+// arm64 NEON by applying two two-lane hardware FMAs. The scalar tail
+// uses the same operation order; small platform differences remain
+// possible when a compiler does not contract its expression.
 //
 // Parameters:
 //   ntab   - number of planes blended together (1 or 2)
@@ -233,10 +230,8 @@ void limber_krow_blend(
       // delta = b[i] - a[i] on each lane
       const v4d delta = simde_mm256_sub_pd(v1, v0);
 
-      // blended = t*delta + a[i] on each lane (one rounding with x86
-      // FMA; on arm64 the product is rounded, then the sum - see the
-      // header)
-      const v4d blended = simde_mm256_fmadd_pd(vt, delta, v0);
+      // blended = t*delta + a[i] on each lane, fused where supported
+      const v4d blended = cosmo_fmadd4(vt, delta, v0);
 
       // write the four lanes to o[i..i+3] (no aligned address required)
       simde_mm256_storeu_pd(out_row + i, blended);
@@ -758,7 +753,8 @@ double dlnC_ss_dlnk_tomo_limber(
 // The C_l and xi response tables include both ends of the k interval.
 // Reconstructing an endpoint with exp(log(k)) can put it outside the
 // table after rounding, so the reader would silently return zero there.
-// Return the physical endpoints exactly and keep log spacing inside.
+// Return the physical endpoints exactly and keep uniform ln k spacing
+// inside. The reader's out-of-range checks use NaN-safe comparisons.
 // ---------------------------------------------------------------------------
 double* scuts_response_nodes(
     const int n,          // dense k sample count

@@ -605,7 +605,7 @@ void limber_fill_interp(
       // On arm64 the compiler does fuse the scalar tail's expression into
       // one fma, so there the tail and the lanes can differ in the last
       // bit.
-      const v4d value = simde_mm256_fmadd_pd(vt, difference, v0);
+      const v4d value = cosmo_fmadd4(vt, difference, v0);
 
       // write out[q][l..l+3] (storeu: no aligned address is required)
       simde_mm256_storeu_pd(out[q] + l, value);
@@ -658,20 +658,10 @@ static const int GS_BIAS_SRC[] = {
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
-#if COSMOLIKE_NATIVE_AVX2
-// Consume successive multipoles in groups of four. Only the final
-// reduction regroups products, so roundoff can differ from a serial sum.
-static inline double legendre_four_lane_sum(const v4d value)
-{
-  double lane[4];
-  simde_mm256_storeu_pd(lane, value);
-  return (lane[0] + lane[1]) + (lane[2] + lane[3]);
-}
-
-// Keep the two passes in separate calls so the eight inactive vector
-// sums stay in the caller across the loop over l. The caller's tile
-// holds all sixteen sums; only this pass's eight are loaded and stored
-// at a block boundary. Each call handles at most 1024 multipoles.
+// A 4-by-4 tile has 16 vector sums, the full YMM register budget on
+// x86-64. Separate two-spectrum passes keep only eight live here, so
+// HEDLEY_NEVER_INLINE prevents the compiler from merging them and
+// spilling registers. Each pass handles at most 1024 multipoles.
 HEDLEY_NEVER_INLINE static void legendre_block_2x4(
     const int lb,                // first multipole in this block
     const int le,                // upper bound, excluded
@@ -699,14 +689,14 @@ HEDLEY_NEVER_INLINE static void legendre_block_2x4(
     const v4d vpl1 = simde_mm256_loadu_pd(pl1 + l);
     const v4d vpl2 = simde_mm256_loadu_pd(pl2 + l);
     const v4d vpl3 = simde_mm256_loadu_pd(pl3 + l);
-    sum00 = simde_mm256_fmadd_pd(vpl0, vcl0, sum00);
-    sum01 = simde_mm256_fmadd_pd(vpl1, vcl0, sum01);
-    sum02 = simde_mm256_fmadd_pd(vpl2, vcl0, sum02);
-    sum03 = simde_mm256_fmadd_pd(vpl3, vcl0, sum03);
-    sum10 = simde_mm256_fmadd_pd(vpl0, vcl1, sum10);
-    sum11 = simde_mm256_fmadd_pd(vpl1, vcl1, sum11);
-    sum12 = simde_mm256_fmadd_pd(vpl2, vcl1, sum12);
-    sum13 = simde_mm256_fmadd_pd(vpl3, vcl1, sum13);
+    sum00 = cosmo_fmadd4(vpl0, vcl0, sum00);
+    sum01 = cosmo_fmadd4(vpl1, vcl0, sum01);
+    sum02 = cosmo_fmadd4(vpl2, vcl0, sum02);
+    sum03 = cosmo_fmadd4(vpl3, vcl0, sum03);
+    sum10 = cosmo_fmadd4(vpl0, vcl1, sum10);
+    sum11 = cosmo_fmadd4(vpl1, vcl1, sum11);
+    sum12 = cosmo_fmadd4(vpl2, vcl1, sum12);
+    sum13 = cosmo_fmadd4(vpl3, vcl1, sum13);
   }
   sums[0][0] = sum00;
   sums[0][1] = sum01;
@@ -717,7 +707,6 @@ HEDLEY_NEVER_INLINE static void legendre_block_2x4(
   sums[1][2] = sum12;
   sums[1][3] = sum13;
 }
-#endif
 
 // ---------------------------------------------------------------------------
 // Legendre sums of the real-space functions below, for every spectrum nz
@@ -734,12 +723,13 @@ HEDLEY_NEVER_INLINE static void legendre_block_2x4(
 // Pl[i] again for every spectrum: two values fetched from memory per
 // multiply-add, and the loop waits on memory, not on arithmetic.
 //
-// Four spectra and four angular bins share the kernel reads. The AVX2
-// path handles a block of 1024 multipoles in two passes, each taking
-// two spectra. The four kernel slices total 32 KiB and can be reused
-// in the second pass. The fallback leaves the reduction to OpenMP.
-// Each version sums all of the same terms. Grouping the multipoles in
-// lanes changes the order of addition and can alter the last digits.
+// Four spectra and four angular bins share the kernel reads. A block of
+// 1024 multipoles needs 4 * 1024 * 8 = 32768 bytes of kernel rows,
+// approximately one L1 data cache on Intel. Two separate passes consume
+// two spectra each while reusing those rows. Lane j sums the multipoles
+// lmin + j + 4m; cosmo_hsum4 combines neighbouring lane pairs, then the
+// scalar tail begins at lmax - (lmax-lmin)%4. This order may differ by
+// roundoff from a scalar left fold but is independent of worker count.
 //
 // Thread safety: call outside parallel regions.
 //
@@ -754,7 +744,6 @@ void legendre_sums(
     double* w_vec     // output [NSIZE*ntheta], indexed nz*ntheta + i
   )
 {
-#if COSMOLIKE_NATIVE_AVX2
   const int block_size = 1024;
   // Only the last block can have a scalar tail, since 1024 is divisible
   // by four. Its first index is measured relative to lmin.
@@ -790,7 +779,7 @@ void legendre_sums(
       for (int a=0; a<4; a++) {
         for (int b=0; b<4; b++) {
           if (nz + a < NSIZE && i + b < ntheta) {
-            double sum = legendre_four_lane_sum(sums[a][b]);
+            double sum = cosmo_hsum4(sums[a][b]);
             for (int l=tail; l<lmax; l++) {
               sum += pl[b][l] * cl[a][l];
             }
@@ -800,91 +789,8 @@ void legendre_sums(
       }
     }
   }
-#else
-  // nz and i are the first spectrum and the first theta bin of the group,
-  // which covers spectra nz .. nz+3 and theta bins i .. i+3
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int nz=0; nz<NSIZE; nz+=4) {
-    for (int i=0; i<ntheta; i+=4) {
-      // Past the end (NSIZE or ntheta not a multiple of 4) the extra slots
-      // point at the last valid spectrum / theta bin: the loop below always
-      // reads valid memory, and those repeats are computed but never stored
-      const int nz1 = (nz + 1 < NSIZE) ? nz + 1 : NSIZE - 1;
-      const int nz2 = (nz + 2 < NSIZE) ? nz + 2 : NSIZE - 1;
-      const int nz3 = (nz + 3 < NSIZE) ? nz + 3 : NSIZE - 1;
-      const int i1  = (i + 1 < ntheta) ? i + 1 : ntheta - 1;
-      const int i2  = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
-      const int i3  = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
-
-      // Local restrict pointers promise the compiler that these rows do
-      // not overlap. Without them it cannot prove that rows of the
-      // pointer-to-pointer arrays Cl and Pl are distinct inside the
-      // collapse(2) region, and it emits slower code that guards against
-      // aliasing in the loop over l.
-      const double* restrict cl0 = Cl[nz];   // C_l of spectra nz .. nz+3
-      const double* restrict cl1 = Cl[nz1];
-      const double* restrict cl2 = Cl[nz2];
-      const double* restrict cl3 = Cl[nz3];
-      const double* restrict pl0 = Pl[i];    // kernel of theta bins i .. i+3
-      const double* restrict pl1 = Pl[i1];
-      const double* restrict pl2 = Pl[i2];
-      const double* restrict pl3 = Pl[i3];
-
-      // sum<a><b>: the sum of spectrum nz + a and theta bin i + b. Sixteen
-      // separate sums over l; nothing is added across spectra or bins,
-      // they only share the reads of cl and pl
-      double sum00 = 0.0, sum01 = 0.0, sum02 = 0.0, sum03 = 0.0;
-      double sum10 = 0.0, sum11 = 0.0, sum12 = 0.0, sum13 = 0.0;
-      double sum20 = 0.0, sum21 = 0.0, sum22 = 0.0, sum23 = 0.0;
-      double sum30 = 0.0, sum31 = 0.0, sum32 = 0.0, sum33 = 0.0;
-
-      // omp simd lets the compiler vectorize the loop over l. The
-      // reduction clause gives each listed sum a private copy per SIMD
-      // lane and adds the copies at the end of the loop.
-      #pragma omp simd reduction(+:sum00,sum01,sum02,sum03,\
-                                   sum10,sum11,sum12,sum13,\
-                                   sum20,sum21,sum22,sum23,\
-                                   sum30,sum31,sum32,sum33)
-      for (int l=lmin; l<lmax; l++) {
-        sum00 += pl0[l] * cl0[l];
-        sum01 += pl1[l] * cl0[l];
-        sum02 += pl2[l] * cl0[l];
-        sum03 += pl3[l] * cl0[l];
-
-        sum10 += pl0[l] * cl1[l];
-        sum11 += pl1[l] * cl1[l];
-        sum12 += pl2[l] * cl1[l];
-        sum13 += pl3[l] * cl1[l];
-
-        sum20 += pl0[l] * cl2[l];
-        sum21 += pl1[l] * cl2[l];
-        sum22 += pl2[l] * cl2[l];
-        sum23 += pl3[l] * cl2[l];
-
-        sum30 += pl0[l] * cl3[l];
-        sum31 += pl1[l] * cl3[l];
-        sum32 += pl2[l] * cl3[l];
-        sum33 += pl3[l] * cl3[l];
-      }
-
-      // store the sums of the spectra and theta bins that exist
-      const double sum[4][4] = {{sum00, sum01, sum02, sum03},
-                                {sum10, sum11, sum12, sum13},
-                                {sum20, sum21, sum22, sum23},
-                                {sum30, sum31, sum32, sum33}};
-      for (int a=0; a<4; a++) {
-        for (int b=0; b<4; b++) {
-          if (nz + a < NSIZE && i + b < ntheta) {
-            w_vec[(nz + a)*ntheta + (i + b)] = sum[a][b];
-          }
-        }
-      }
-    }
-  }
-#endif
 }
 
-#if COSMOLIKE_NATIVE_AVX2
 // Consume successive multipoles in groups of four. Only the final
 // reduction regroups products, so roundoff can differ from a serial sum.
 HEDLEY_NEVER_INLINE static void legendre_block_xipm_2x2(
@@ -923,17 +829,17 @@ HEDLEY_NEVER_INLINE static void legendre_block_xipm_2x2(
     const v4d vsub1 = simde_mm256_sub_pd(vee1, vbb1);
     const v4d vgp0 = simde_mm256_loadu_pd(gp0 + l);
     const v4d vgp1 = simde_mm256_loadu_pd(gp1 + l);
-    xip00 = simde_mm256_fmadd_pd(vgp0, vadd0, xip00);
-    xip01 = simde_mm256_fmadd_pd(vgp1, vadd0, xip01);
-    xip10 = simde_mm256_fmadd_pd(vgp0, vadd1, xip10);
-    xip11 = simde_mm256_fmadd_pd(vgp1, vadd1, xip11);
+    xip00 = cosmo_fmadd4(vgp0, vadd0, xip00);
+    xip01 = cosmo_fmadd4(vgp1, vadd0, xip01);
+    xip10 = cosmo_fmadd4(vgp0, vadd1, xip10);
+    xip11 = cosmo_fmadd4(vgp1, vadd1, xip11);
 
     const v4d vgm0 = simde_mm256_loadu_pd(gm0 + l);
     const v4d vgm1 = simde_mm256_loadu_pd(gm1 + l);
-    xim00 = simde_mm256_fmadd_pd(vgm0, vsub0, xim00);
-    xim01 = simde_mm256_fmadd_pd(vgm1, vsub0, xim01);
-    xim10 = simde_mm256_fmadd_pd(vgm0, vsub1, xim10);
-    xim11 = simde_mm256_fmadd_pd(vgm1, vsub1, xim11);
+    xim00 = cosmo_fmadd4(vgm0, vsub0, xim00);
+    xim01 = cosmo_fmadd4(vgm1, vsub0, xim01);
+    xim10 = cosmo_fmadd4(vgm0, vsub1, xim10);
+    xim11 = cosmo_fmadd4(vgm1, vsub1, xim11);
   }
 
   plus[0][0] = xip00;
@@ -945,7 +851,6 @@ HEDLEY_NEVER_INLINE static void legendre_block_xipm_2x2(
   minus[0][1] = xim10;
   minus[1][1] = xim11;
 }
-#endif
 
 // ---------------------------------------------------------------------------
 // Legendre sums of xi_pm_tomo, for every shear pair nz and theta bin i:
@@ -959,10 +864,10 @@ HEDLEY_NEVER_INLINE static void legendre_block_xipm_2x2(
 // for every theta bin.
 //
 // Two source pairs and four angular bins share the EE and BB spectra.
-// The AVX2 path handles two angular bins at a time in each block and
-// keeps the plus and minus partial sums across blocks. The fallback
-// uses an OpenMP reduction. As above, rounding depends on the order
-// in which the partial sums are combined.
+// Two-angle passes keep the plus and minus sums within the x86-64
+// 16-YMM register budget. The accumulators are [angle][pair], while
+// each published output is [pair][angle]; the final store transposes
+// those indices. As above, lane-wise addition may change roundoff.
 //
 // Thread safety: call outside parallel regions.
 //
@@ -980,7 +885,6 @@ void legendre_sums_xipm(
     double* xim       // output [NSIZE*ntheta], indexed nz*ntheta + i
   )
 {
-#if COSMOLIKE_NATIVE_AVX2
   const int block_size = 1024;
   const int tail = lmax - (lmax - lmin) % 4;
 
@@ -1017,8 +921,8 @@ void legendre_sums_xipm(
       for (int a=0; a<2; a++) {
         for (int b=0; b<4; b++) {
           if (nz + a < NSIZE && i + b < ntheta) {
-            double sp = legendre_four_lane_sum(plus[b][a]);
-            double sm = legendre_four_lane_sum(minus[b][a]);
+            double sp = cosmo_hsum4(plus[b][a]);
+            double sm = cosmo_hsum4(minus[b][a]);
             for (int l=tail; l<lmax; l++) {
               sp += gp[b][l] * (ee[a][l] + bb[a][l]);
               sm += gm[b][l] * (ee[a][l] - bb[a][l]);
@@ -1030,86 +934,6 @@ void legendre_sums_xipm(
       }
     }
   }
-#else
-  // nz and i are the first pair and the first theta bin of the group,
-  // which covers pairs nz, nz+1 and theta bins i .. i+3
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int nz=0; nz<NSIZE; nz+=2) {
-    for (int i=0; i<ntheta; i+=4) {
-      // past the end: repeats of the last valid pair / theta bin,
-      // computed but never stored (see legendre_sums)
-      const int nz1 = (nz + 1 < NSIZE) ? nz + 1 : NSIZE - 1;
-      const int i1  = (i + 1 < ntheta) ? i + 1 : ntheta - 1;
-      const int i2  = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
-      const int i3  = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
-
-      const double* restrict ee0 = Cl_EE[nz];   // pair nz
-      const double* restrict bb0 = Cl_BB[nz];
-      const double* restrict ee1 = Cl_EE[nz1];  // pair nz+1
-      const double* restrict bb1 = Cl_BB[nz1];
-      const double* restrict gp0 = Glp[i];      // Gl+ of theta bins i .. i+3
-      const double* restrict gp1 = Glp[i1];
-      const double* restrict gp2 = Glp[i2];
-      const double* restrict gp3 = Glp[i3];
-      const double* restrict gm0 = Glm[i];      // Gl- of theta bins i .. i+3
-      const double* restrict gm1 = Glm[i1];
-      const double* restrict gm2 = Glm[i2];
-      const double* restrict gm3 = Glm[i3];
-
-      // xip<a><b>, xim<a><b>: the sums of pair nz + a and theta bin i + b.
-      // Sixteen separate sums over l; nothing is added across pairs or bins
-      double xip00 = 0.0, xip01 = 0.0, xip02 = 0.0, xip03 = 0.0;
-      double xip10 = 0.0, xip11 = 0.0, xip12 = 0.0, xip13 = 0.0;
-      double xim00 = 0.0, xim01 = 0.0, xim02 = 0.0, xim03 = 0.0;
-      double xim10 = 0.0, xim11 = 0.0, xim12 = 0.0, xim13 = 0.0;
-
-      #pragma omp simd reduction(+:xip00,xip01,xip02,xip03,\
-                                   xip10,xip11,xip12,xip13,\
-                                   xim00,xim01,xim02,xim03,\
-                                   xim10,xim11,xim12,xim13)
-      for (int l=lmin; l<lmax; l++) {
-        const double sum_eb0 = ee0[l] + bb0[l];  // EE + BB of pair nz
-        const double dif_eb0 = ee0[l] - bb0[l];  // EE - BB of pair nz
-        const double sum_eb1 = ee1[l] + bb1[l];  // EE + BB of pair nz+1
-        const double dif_eb1 = ee1[l] - bb1[l];  // EE - BB of pair nz+1
-
-        xip00 += gp0[l] * sum_eb0;
-        xip01 += gp1[l] * sum_eb0;
-        xip02 += gp2[l] * sum_eb0;
-        xip03 += gp3[l] * sum_eb0;
-
-        xip10 += gp0[l] * sum_eb1;
-        xip11 += gp1[l] * sum_eb1;
-        xip12 += gp2[l] * sum_eb1;
-        xip13 += gp3[l] * sum_eb1;
-
-        xim00 += gm0[l] * dif_eb0;
-        xim01 += gm1[l] * dif_eb0;
-        xim02 += gm2[l] * dif_eb0;
-        xim03 += gm3[l] * dif_eb0;
-
-        xim10 += gm0[l] * dif_eb1;
-        xim11 += gm1[l] * dif_eb1;
-        xim12 += gm2[l] * dif_eb1;
-        xim13 += gm3[l] * dif_eb1;
-      }
-
-      // store the sums of the pairs and theta bins that exist
-      const double sp[2][4] = {{xip00, xip01, xip02, xip03},
-                               {xip10, xip11, xip12, xip13}};
-      const double sm[2][4] = {{xim00, xim01, xim02, xim03},
-                               {xim10, xim11, xim12, xim13}};
-      for (int a=0; a<2; a++) {
-        for (int b=0; b<4; b++) {
-          if (nz + a < NSIZE && i + b < ntheta) {
-            xip[(nz + a)*ntheta + (i + b)] = sp[a][b];
-            xim[(nz + a)*ntheta + (i + b)] = sm[a][b];
-          }
-        }
-      }
-    }
-  }
-#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -6080,14 +5904,18 @@ static void C_gg_tomo_limber_work(
   // -----------------------------------------------------------------------
   // Allocate precomputed arrays (padded to npts_max)
   // -----------------------------------------------------------------------
-  // Cache the first-radius density, expansion rate and growth rate per
-  // quadrature node. Keep the factors separate to retain W_RSD's order of
-  // multiplications, including the unit-growth selection term.
+  // The first Limber RSD radius is chi_0 = ell/k = f_K physically, so
+  // cache n(z_0), H(a_0)/H0 and f(a_0) once per (bin, node). Using f_K
+  // directly can differ by one input ULP from ell/(ell/f_K); this is
+  // the measured roundoff choice, not a change of radial support.
+  // Keep the three factors separate: W_RSD multiplies c0*nz0*H0*f0,
+  // while W_RSD_unit reuses c0*nz0*H0 without the growth rate.
   double*** RSD0 = (1 == rsd) ? (double***) malloc3d(3, nbin, npts_max) : NULL;
   double** rsd_coeff = (1 == rsd) ? (double**) malloc2d(2, nell_all) : NULL;
   if (1 == rsd) {
     for (int ri=0; ri<nell_all; ri++) {
       const double ell = lx_all[ri] + 0.5;
+      // Coefficients of the chi_0 and chi_1 density terms, respectively.
       rsd_coeff[0][ri] = (1 + 8. * ell) /
           ((2. * ell + 1.) * (2. * ell + 1.));
       rsd_coeff[1][ri] = 4. / (2 * ell + 3.) *
@@ -6299,6 +6127,8 @@ static void C_gg_tomo_limber_work(
               // whose second radius chi_1 reaches beyond that cannot be
               // converted by a_chi, so the whole node is masked to zero
               // instead of extrapolated.
+              // chi_1 = ((ell+1)/ell)*f_K depends on ell and reaches
+              // beyond chi_0; preserve its original distance-table mask.
               const double chi_1 = (ell + 1.0)/k;
               if (chi_1 > chi_a_min) {
                 KG[2][zl][i][p] = 0.0;

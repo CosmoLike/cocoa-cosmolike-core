@@ -9,41 +9,23 @@
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/halo_model/halo.h"
-#if 4 == COV_NG_LANES
 #include "cosmolike/halo_model/halo_shared.h"
-#endif
 #include "cosmolike/structs.h"
 #include "log.c/src/log.h"
 #include "simde/x86/sse2.h"
 #include "simde/x86/fma.h"
 
 
-// SIMD (single instruction, multiple data) applies one operation to
-// several numbers at once. A v2d holds two doubles, in positions called
-// lanes 0 and 1. Halo profiles and tree averages can also group four
-// independent masses or four (K,Q) pairs. In every function each lane
-// belongs to one output. Sums never combine different physical points.
+// SIMD (single instruction, multiple data) keeps independent integrals in
+// separate lanes. v2d holds two wavenumbers in each halo-moment sum; v4d
+// holds four masses in the profile builder or four (K,Q) pairs in the tree
+// average. No horizontal sum mixes different physical points.
 //
-// SIMDe turns each simde_mm_* call into the vector instructions of the
-// build machine (SSE2/FMA on x86, NEON on arm64), or into plain C where
-// neither exists. set_pd(x1, x0) puts x0 in lane 0 and x1 in lane 1: the
-// high lane is written first. set1_pd(x) copies one number into both
-// lanes; setzero_pd() gives [0, 0].
-//
-// A fused multiply-add evaluates the product exactly and rounds once; a
-// separate multiply and add rounds twice, so the last bit can differ.
-// The three fused calls of this file round as follows:
-//
-//   fmadd_pd(a, b, c) = a*b + c and fnmadd_pd(a, b, c) = c - a*b: one
-//     rounding on arm64 and on x86 builds with FMA enabled (the optimized
-//     -march=native build on FMA hardware); other x86 builds round a*b
-//     first.
-//   fmsub_pd(a, b, c) = a*b - c: one rounding only on x86 with FMA.
-//     Elsewhere, arm64 included, SIMDe evaluates sub_pd(mul_pd(a, b), c):
-//     the product is rounded, then the difference.
-//
-// loadu/storeu (u for unaligned) accept addresses that are not multiples
-// of 16 bytes. They still require two valid adjacent doubles in the array.
+// SIMDe maps a v4d to one AVX register on x86 and two NEON registers on
+// arm64. cosmo_fmadd4/fnmadd4/fmsub4 split those halves where needed so
+// a*b+c, c-a*b and a*b-c receive the same single rounding as the v2d
+// path. The indexed table reads remain scalar; loadu/storeu accept an
+// unaligned address but still require the vector's full lane count.
 
 // ---------------------------------------------------------------------------
 // Estimate the limit of eleven integrals with progressively smaller M_min.
@@ -545,9 +527,10 @@ void halo_moments_cov(
 
   // --- 3. SHARED PROFILES, INCLUDING THE M_min COMPLETION PROFILE ---
 
-#if 4 == COV_NG_LANES
-  // The halo radius is comoving and independent of k. Concentration
-  // varies with the shell. Store its normalization for every mass once.
+  // R_200m = [3M/(4 pi Delta rho_m)]^(1/3) is a comoving radius, with
+  // Delta=200 and rho_m=rho_crit Omega_m. It depends on mass, not k or a.
+  // For each shell and mass, shape[0] stores ln(1+c), while shape[1]
+  // stores the NFW mass normalization f_NFW(c)=ln(1+c)-c/(1+c).
   const double rho_delta = Delta * cosmology.rho_crit * cosmology.Omega_m;
   double* radius = (double*) malloc1d(nmass+1);
   for (int node=0; node<=nmass; node++) {
@@ -564,7 +547,6 @@ void halo_moments_cov(
       shape[1][row][node] = ln1c - c/(1.0+c);
     }
   }
-#endif
   double*** profile = (double***) malloc3d(na, nk, nmass+1);
 
   // At a fixed (a,k), every halo mass has an independent NFW profile.
@@ -595,10 +577,12 @@ void halo_moments_cov(
         const int begin = (int) (((int64_t) nmass+1)*chunk/nchunk); // first owned mass slot
         const int end = (int) (((int64_t) nmass+1)*(chunk+1)/nchunk); // first unowned mass slot
 
-#if 4 == COV_NG_LANES
-        // At k=0 all profiles equal one exactly. For positive k, a four
-        // mass block shares a table read through nfw_um4. The radius,
-        // log and normalization of each lane use u_nfw_c's scalar order.
+        // At k=0 every normalized profile equals one. At positive k,
+        // x=k R_200m/c is the dimensionless inverse scale radius. Each
+        // of four lanes reads the same NFW table but owns one mass. A
+        // positive k can still round x to zero for a tail mass near
+        // 10^-40 M_sun/h; then call the scalar reader, as for a short
+        // final group, rather than taking log(0) in the SIMD reader.
         const double kval = k[row][index];
         int node = begin;
         if (kval > 0.0) {
@@ -637,23 +621,6 @@ void halo_moments_cov(
           profile[row][index][node] = kval > 0.0
               ? u_nfw_c(concentration[row][node], kval, m, a[row]) : 1.0;
         }
-#else
-        // Evaluate each mass in the owned interval. The final physical
-        // slot belongs to the minimum-mass completion profile; it is
-        // included in the partition just like every resolved halo mass.
-        for (int node=begin; node<end; node++) {
-          const double m = node < nmass ? mass[0][node] : mass_min;
-          // u(0|M) = 1 exactly by normalization; u_nfw_c needs k > 0.
-          double value = 1.0; // normalized profile at zero wavenumber
-
-          if (k[row][index] > 0.0) {
-            value = u_nfw_c(concentration[row][node], k[row][index], m,
-                            a[row]);
-          }
-
-          profile[row][index][node] = value;
-        }
-#endif
       }
     }
   }
@@ -926,10 +893,8 @@ void halo_moments_cov(
   }
 
   // The caller keeps only i11 and moments; all construction tables end here.
-#if 4 == COV_NG_LANES
   free(shape);
   free(radius);
-#endif
   free(profile);
   free(completion);
   free(concentration);
@@ -1068,7 +1033,7 @@ static double paired_f3_cov(
 // than these reduced formulas.
 //
 // Inputs and units:
-//   pair - first pair index of this two- or four-lane SIMD group
+//   pair - first pair index of this four-lane SIMD group
 //   k[2][npair] - positive K,Q, both in the same inverse-length unit
 //   pk[2][npair] - finite, nonnegative P_K,P_Q, in length^3
 //   corner[nangle] - stable 1+cos(theta), positive and at most 2
@@ -1085,40 +1050,31 @@ static double paired_f3_cov(
 // Each SIMD lane sums one pair in increasing angular-node order. Callers
 // assign groups to workers; input and output rows must not overlap.
 // ---------------------------------------------------------------------------
-// Both widths use the same pair equations. The lane count also sets the
-// number of power rows that spectra_cov.c prepares for this group.
-// Keep the aliases local to this kernel and its direct caller.
-#if 4 == COV_NG_LANES
-#define TREE_PACK(row) simde_mm256_set_pd((row)[i3], (row)[i2], \
-                                           (row)[i1], (row)[i0])
-#define TREE_PACK_PS(rows, n) simde_mm256_set_pd((rows)[i3][n], \
-    (rows)[i2][n], (rows)[i1][n], (rows)[i0][n])
-typedef v4d tree_vec;
-#define TREE_SET1 simde_mm256_set1_pd
-#define TREE_SETZERO simde_mm256_setzero_pd
-#define TREE_ADD simde_mm256_add_pd
-#define TREE_SUB simde_mm256_sub_pd
-#define TREE_MUL simde_mm256_mul_pd
-#define TREE_DIV simde_mm256_div_pd
-#define TREE_FMADD cosmo_fmadd4
-#define TREE_FMSUB simde_mm256_fmsub_pd
-#define TREE_FNMADD cosmo_fnmadd4
-#define TREE_STOREU simde_mm256_storeu_pd
-#else
-#define TREE_PACK(row) simde_mm_set_pd((row)[i1], (row)[i0])
-#define TREE_PACK_PS(rows, n) simde_mm_set_pd((rows)[i1][n], (rows)[i0][n])
-typedef v2d tree_vec;
-#define TREE_SET1 simde_mm_set1_pd
-#define TREE_SETZERO simde_mm_setzero_pd
-#define TREE_ADD simde_mm_add_pd
-#define TREE_SUB simde_mm_sub_pd
-#define TREE_MUL simde_mm_mul_pd
-#define TREE_DIV simde_mm_div_pd
-#define TREE_FMADD simde_mm_fmadd_pd
-#define TREE_FMSUB simde_mm_fmsub_pd
-#define TREE_FNMADD simde_mm_fnmadd_pd
-#define TREE_STOREU simde_mm_storeu_pd
-#endif
+// Four neighboring (K,Q) pairs are independent SIMD lanes. The final
+// group repeats its last valid pair for safe reads; only real lanes write.
+static inline v4d tree_pack4(
+    const double* row, // [npair] one scalar per pair
+    const int i0,      // first pair in this group
+    const int i1,      // second pair or final valid pair
+    const int i2,      // third pair or final valid pair
+    const int i3       // fourth pair or final valid pair
+  )
+{
+  return simde_mm256_set_pd(row[i3], row[i2], row[i1], row[i0]);
+}
+
+static inline v4d tree_pack_node4(
+    const double* const* rows, // [npair][nangle] angular power/coefficients
+    const int node,            // common angular quadrature node
+    const int i0,              // first pair in this group
+    const int i1,              // second pair or final valid pair
+    const int i2,              // third pair or final valid pair
+    const int i3               // fourth pair or final valid pair
+  )
+{
+  return simde_mm256_set_pd(rows[i3][node], rows[i2][node],
+                             rows[i1][node], rows[i0][node]);
+}
 
 void tree_averages_pair_cov(
     const int npair,
@@ -1134,77 +1090,79 @@ void tree_averages_pair_cov(
 {
   // A lane owns one complete (K,Q) pair. Duplicate a valid pair into
   // short tail lanes so every SIMD read is in bounds; only real lanes write.
+  // Scalar equivalent for each pair: sum P_s*w, P_s*G*w, and P_s*G^2*w
+  // in angular-node order, then apply the analytic Wick factors below.
+  // G combines the two F2 kernels; its regular and fractional pieces
+  // avoid subtracting large nearly equal terms near K=Q, theta=pi.
   const int i0 = pair;
   const int i1 = pair+1 < npair ? pair+1 : npair-1;
-#if 4 == COV_NG_LANES
   const int i2 = npair-pair > 2 ? pair+2 : npair-1;
   const int i3 = npair-pair > 3 ? pair+3 : npair-1;
-#endif
-  const tree_vec vk = TREE_PACK(k[0]);
-  const tree_vec vq = TREE_PACK(k[1]);
-  const tree_vec vpk = TREE_PACK(pk[0]);
-  const tree_vec vpq = TREE_PACK(pk[1]);
+  const v4d vk = tree_pack4(k[0], i0, i1, i2, i3);
+  const v4d vq = tree_pack4(k[1], i0, i1, i2, i3);
+  const v4d vpk = tree_pack4(pk[0], i0, i1, i2, i3);
+  const v4d vpq = tree_pack4(pk[1], i0, i1, i2, i3);
 
   // For c = 1+cos(theta), |K+Q|^2 = (Q-K)^2 + 2*K*Q*c.
   // Use the difference before squaring, since K and Q nearly cancel
   // for opposite momenta. Keep all pair-dependent terms outside the
   // angular loop. No terms are summed across different pairs.
-  const tree_vec vdiff = TREE_SUB(vq, vk);
-  const tree_vec vdiff2 = TREE_MUL(vdiff, vdiff);
-  const tree_vec vtwokq = TREE_MUL(TREE_SET1(2.0), TREE_MUL(vk, vq));
-  const tree_vec vbase = TREE_MUL(TREE_SET1(-1.0/28.0), TREE_ADD(vpk, vpq));
+  const v4d vdiff = simde_mm256_sub_pd(vq, vk);
+  const v4d vdiff2 = simde_mm256_mul_pd(vdiff, vdiff);
+  const v4d vtwokq = simde_mm256_mul_pd(simde_mm256_set1_pd(2.0), simde_mm256_mul_pd(vk, vq));
+  const v4d vbase = simde_mm256_mul_pd(simde_mm256_set1_pd(-1.0/28.0), simde_mm256_add_pd(vpk, vpq));
 
   // The slope multiplies mu. Form Q^2-K^2 as (Q-K)(Q+K) below.
-  const tree_vec vk_pq = TREE_MUL(vk, vpq);
-  const tree_vec vk_pq_over_q = TREE_DIV(vk_pq, vq);
-  const tree_vec vq_pk = TREE_MUL(vq, vpk);
-  const tree_vec vq_pk_over_k = TREE_DIV(vq_pk, vk);
-  const tree_vec vratio_sum = TREE_ADD(vk_pq_over_q, vq_pk_over_k);
-  const tree_vec vslope = TREE_MUL(TREE_SET1(0.5), vratio_sum);
-  const tree_vec vpower_diff = TREE_SUB(vpq, vpk);
-  const tree_vec vsum_kq = TREE_ADD(vq, vk);
-  const tree_vec vsquare_diff = TREE_MUL(vdiff, vsum_kq);
-  const tree_vec vcorrection_product = TREE_MUL(vsquare_diff, vpower_diff);
-  const tree_vec vcorrection = TREE_MUL(TREE_SET1(0.25), vcorrection_product);
-  const tree_vec vtwo_sevenths = TREE_SET1(2.0/7.0);
+  const v4d vk_pq = simde_mm256_mul_pd(vk, vpq);
+  const v4d vk_pq_over_q = simde_mm256_div_pd(vk_pq, vq);
+  const v4d vq_pk = simde_mm256_mul_pd(vq, vpk);
+  const v4d vq_pk_over_k = simde_mm256_div_pd(vq_pk, vk);
+  const v4d vratio_sum = simde_mm256_add_pd(vk_pq_over_q, vq_pk_over_k);
+  const v4d vslope = simde_mm256_mul_pd(simde_mm256_set1_pd(0.5), vratio_sum);
+  const v4d vpower_diff = simde_mm256_sub_pd(vpq, vpk);
+  const v4d vsum_kq = simde_mm256_add_pd(vq, vk);
+  const v4d vsquare_diff = simde_mm256_mul_pd(vdiff, vsum_kq);
+  const v4d vcorrection_product = simde_mm256_mul_pd(vsquare_diff, vpower_diff);
+  const v4d vcorrection = simde_mm256_mul_pd(simde_mm256_set1_pd(0.25), vcorrection_product);
+  const v4d vtwo_sevenths = simde_mm256_set1_pd(2.0/7.0);
 
   // Each angular weight contributes to P, P G, and P G^2.
-  tree_vec vsum_p = TREE_SETZERO();
-  tree_vec vsum_b = TREE_SETZERO();
-  tree_vec vsum_t = TREE_SETZERO();
+  v4d vsum_p = simde_mm256_setzero_pd();
+  v4d vsum_b = simde_mm256_setzero_pd();
+  v4d vsum_t = simde_mm256_setzero_pd();
   for (int node=0; node<nangle; node++) {
-    const tree_vec vc = TREE_SET1(corner[node]);
-    const tree_vec vmu = TREE_SET1(corner[node]-1.0);
-    const tree_vec vs2 = TREE_FMADD(vtwokq, vc, vdiff2);
-    const tree_vec vproj_q = TREE_FMADD(vk, vc, vdiff);
-    const tree_vec vqc = TREE_MUL(vq, vc);
-    const tree_vec vproj_k = TREE_SUB(vqc, vdiff);
-    const tree_vec vproj_q2 = TREE_MUL(vproj_q, vproj_q);
-    const tree_vec vterm_q = TREE_MUL(vpq, vproj_q2);
-    const tree_vec vproj_k2 = TREE_MUL(vproj_k, vproj_k);
-    const tree_vec vterm_k = TREE_MUL(vpk, vproj_k2);
-    const tree_vec vprojection_sum = TREE_ADD(vterm_q, vterm_k);
-    const tree_vec vnumerator = TREE_FMSUB(
+    const v4d vc = simde_mm256_set1_pd(corner[node]);
+    const v4d vmu = simde_mm256_set1_pd(corner[node]-1.0);
+    const v4d vs2 = cosmo_fmadd4(vtwokq, vc, vdiff2);
+    const v4d vproj_q = cosmo_fmadd4(vk, vc, vdiff);
+    const v4d vqc = simde_mm256_mul_pd(vq, vc);
+    const v4d vproj_k = simde_mm256_sub_pd(vqc, vdiff);
+    const v4d vproj_q2 = simde_mm256_mul_pd(vproj_q, vproj_q);
+    const v4d vterm_q = simde_mm256_mul_pd(vpq, vproj_q2);
+    const v4d vproj_k2 = simde_mm256_mul_pd(vproj_k, vproj_k);
+    const v4d vterm_k = simde_mm256_mul_pd(vpk, vproj_k2);
+    const v4d vprojection_sum = simde_mm256_add_pd(vterm_q, vterm_k);
+    const v4d vnumerator = cosmo_fmsub4(
         vtwo_sevenths, vprojection_sum, vcorrection);
     // Combine both F2 terms before dividing by |K+Q|^2.
-    const tree_vec vregular = TREE_FNMADD(vmu, vslope, vbase);
-    const tree_vec vfraction = TREE_DIV(vnumerator, vs2);
-    const tree_vec vg = TREE_ADD(vregular, vfraction);
-    const tree_vec vps = TREE_PACK_PS(ps, node);
-    const tree_vec vw = TREE_SET1(weight[node]);
-    const tree_vec vweighted_p = TREE_MUL(vw, vps);
-    const tree_vec vg2 = TREE_MUL(vg, vg);
-    vsum_p = TREE_ADD(vsum_p, vweighted_p);
-    vsum_b = TREE_FMADD(vweighted_p, vg, vsum_b);
-    vsum_t = TREE_FMADD(vweighted_p, vg2, vsum_t);
+    const v4d vregular = cosmo_fnmadd4(vmu, vslope, vbase);
+    const v4d vfraction = simde_mm256_div_pd(vnumerator, vs2);
+    const v4d vg = simde_mm256_add_pd(vregular, vfraction);
+    const v4d vps = tree_pack_node4(ps, node, i0, i1, i2, i3);
+    const v4d vw = simde_mm256_set1_pd(weight[node]);
+    const v4d vweighted_p = simde_mm256_mul_pd(vw, vps);
+    const v4d vg2 = simde_mm256_mul_pd(vg, vg);
+    vsum_p = simde_mm256_add_pd(vsum_p, vweighted_p);
+    vsum_b = cosmo_fmadd4(vweighted_p, vg, vsum_b);
+    vsum_t = cosmo_fmadd4(vweighted_p, vg2, vsum_t);
   }
 
   // Apply the Wick factors only to the physically present lanes.
-  double sums[3][COV_NG_LANES];
-  TREE_STOREU(sums[0], vsum_p);
-  TREE_STOREU(sums[1], vsum_b);
-  TREE_STOREU(sums[2], vsum_t);
-  for (int lane=0; lane<COV_NG_LANES; lane++) {
+  double sums[3][4];
+  simde_mm256_storeu_pd(sums[0], vsum_p);
+  simde_mm256_storeu_pd(sums[1], vsum_b);
+  simde_mm256_storeu_pd(sums[2], vsum_t);
+  for (int lane=0; lane<4; lane++) {
     if (lane < npair-pair) {
       const int index = pair+lane;
       const double p = pk[0][index];
@@ -1238,34 +1196,32 @@ void tree_averages_ratio_pair_cov(
   // Unused lanes read the final valid pair. The write below stops at count.
   const int i0 = 0;
   const int i1 = count > 1 ? 1 : 0;
-#if 4 == COV_NG_LANES
   const int i2 = count > 2 ? 2 : i1;
   const int i3 = count-1;
-#endif
-  const tree_vec vpk = TREE_PACK(pk[0]);
-  const tree_vec vpq = TREE_PACK(pk[1]);
-  const tree_vec difference = TREE_SUB(vpq, vpk);
-  tree_vec integral_p = TREE_SETZERO();
-  tree_vec integral_b = TREE_SETZERO();
-  tree_vec integral_t = TREE_SETZERO();
+  const v4d vpk = tree_pack4(pk[0], i0, i1, i2, i3);
+  const v4d vpq = tree_pack4(pk[1], i0, i1, i2, i3);
+  const v4d difference = simde_mm256_sub_pd(vpq, vpk);
+  v4d integral_p = simde_mm256_setzero_pd();
+  v4d integral_b = simde_mm256_setzero_pd();
+  v4d integral_t = simde_mm256_setzero_pd();
   for (int node=0; node<nangle; node++) {
-    const tree_vec va = TREE_PACK_PS(coeff_a, node);
-    const tree_vec vsum = TREE_PACK_PS(coeff_sum, node);
+    const v4d va = tree_pack_node4(coeff_a, node, i0, i1, i2, i3);
+    const v4d vsum = tree_pack_node4(coeff_sum, node, i0, i1, i2, i3);
     // G = A*P_Q+B*P_K = A*(P_Q-P_K)+(A+B)*P_K.
-    const tree_vec vg = TREE_FMADD(va, difference, TREE_MUL(vsum, vpk));
-    const tree_vec power = TREE_PACK_PS(ps, node);
-    const tree_vec weighted = TREE_MUL(TREE_SET1(weight[node]), power);
-    const tree_vec vg2 = TREE_MUL(vg, vg);
-    integral_p = TREE_ADD(integral_p, weighted);
-    integral_b = TREE_FMADD(weighted, vg, integral_b);
-    integral_t = TREE_FMADD(weighted, vg2, integral_t);
+    const v4d vg = cosmo_fmadd4(va, difference, simde_mm256_mul_pd(vsum, vpk));
+    const v4d power = tree_pack_node4(ps, node, i0, i1, i2, i3);
+    const v4d weighted = simde_mm256_mul_pd(simde_mm256_set1_pd(weight[node]), power);
+    const v4d vg2 = simde_mm256_mul_pd(vg, vg);
+    integral_p = simde_mm256_add_pd(integral_p, weighted);
+    integral_b = cosmo_fmadd4(weighted, vg, integral_b);
+    integral_t = cosmo_fmadd4(weighted, vg2, integral_t);
   }
 
   // Apply the Wick factors only to the physically present lanes.
-  double sums[3][COV_NG_LANES];
-  TREE_STOREU(sums[0], integral_p);
-  TREE_STOREU(sums[1], integral_b);
-  TREE_STOREU(sums[2], integral_t);
+  double sums[3][4];
+  simde_mm256_storeu_pd(sums[0], integral_p);
+  simde_mm256_storeu_pd(sums[1], integral_b);
+  simde_mm256_storeu_pd(sums[2], integral_t);
   for (int lane=0; lane<count; lane++) {
     const double p = pk[0][lane];
     const double q = pk[1][lane];
@@ -1354,29 +1310,16 @@ void tree_averages_cov(
   // P_s, P_s*G and P_s*G^2, so accumulate those three integrals together.
   // The remaining F2/F3 contributions are analytic and are added afterward.
   //
-  // One group owns COV_NG_LANES independent pairs. Each lane keeps its
+  // One group owns 4 independent pairs. Each lane keeps its
   // angular sum in node order; groups write disjoint output entries.
-  const int groups = npair/COV_NG_LANES + (npair%COV_NG_LANES != 0);
+  const int groups = npair/4 + (npair%4 != 0);
   #pragma omp parallel for schedule(static)
   for (int group=0; group<groups; group++) {
     tree_averages_pair_cov(npair, nangle, k, pk, corner, weight, ps,
-                           average, COV_NG_LANES*group);
+                           average, 4*group);
   }
 }
 
-
-#undef TREE_PACK
-#undef TREE_PACK_PS
-#undef TREE_SET1
-#undef TREE_SETZERO
-#undef TREE_ADD
-#undef TREE_SUB
-#undef TREE_MUL
-#undef TREE_DIV
-#undef TREE_FMADD
-#undef TREE_FMSUB
-#undef TREE_FNMADD
-#undef TREE_STOREU
 
 // SIMD in halo_response_cov and halo_trispectrum_cov below (conventions in
 // the SIMD note at the top of this file): every operation acts separately

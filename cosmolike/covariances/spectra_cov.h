@@ -96,7 +96,7 @@ void linear_power_logk_rows_cov(
   );
 
 // Compute linear power and tree averages in one OpenMP team per shell.
-// Each worker holds two angle rows; no npair-by-nangle table is allocated.
+// Each worker holds four angle rows; no npair-by-nangle table is allocated.
 // Shapes match the two separate stages. log10s is [npair][nangle], shift
 // is -log10(f_K), and the caller invokes this function outside a team.
 void tree_averages_logk_cov(
@@ -113,10 +113,12 @@ void tree_averages_logk_cov(
   );
 
 
-// Read-only pair views for the compressed log grid. The optional ratio
-// and coefficients share one run-constant row per index separation j-i.
+// Read-only pair views for the compressed log grid. In relative mode,
+// pair (i,j) points at a row indexed only by j-i: on a uniform ln k grid,
+// Q/K and the angular F2 coefficients depend on that separation, not on
+// the absolute pair. Many pair pointers can therefore alias one row.
 struct tree_ratio_rows_cov {
-  const double* log10k;          // [npair], log10(K), hoisted by mode
+  const double* log10k;          // [npair], hoisted log10(K)
   const double* ratio;           // [npair], canonical Q/K
   const double* const* coeff_a;  // [npair][nangle], F2(k+q,-q)
   const double* const* coeff_sum;// [npair][nangle], sum of the two F2 kernels
@@ -132,7 +134,7 @@ void tree_averages_scaled_logk_cov(
     const double* corner, // [nangle], stable 1+cos(theta)
     const double* weight, // [nangle], normalized dtheta/pi
     const double a, // shell scale factor
-    const double* const* log10s, // [npair][nangle], log10 |K+Q|
+    const double* const* log10s, // absolute log10|K+Q| or relative log10(|K+Q|/K)
     const double shift, // shared log10 wavenumber offset
     const struct tree_ratio_rows_cov* ratio_rows, // NULL for absolute logs
     double* const* average // [3][npair], AvgP/B/T

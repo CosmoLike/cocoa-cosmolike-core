@@ -1112,6 +1112,7 @@ class transform_owner_3pcf {
     // Installing new bins or a new quadrature invalidates the previous
     // projection even if the physical model is unchanged.
     this->last_aperture_model_.reset();
+    this->uncalibrated_.clear();
     this->aperture_nfilter_ = aperture_nfilter;
     this->aperture_keep_.swap(keep);
     this->aperture_sides_.swap(sides);
@@ -1127,9 +1128,11 @@ class transform_owner_3pcf {
   // natural components, contract it with each unique weight table
   // and assign the values back to their original rows.
   //
-  // Physical grids are rebuilt on every call, so no cosmology-dependent
-  // table survives between likelihood evaluations; only geometry and
-  // FFT scratch persist in this plan.
+  // The plan retains geometry and FFT scratch. For component zero it also
+  // retains the last uncalibrated moment vector, while a weak model owner
+  // remains alive and every IA field matches. New aperture rows clear it;
+  // a new model or IA choice recomputes it. Components one and two always
+  // evaluate their own physical content.
   //
   // component selects the physical content:
   //   0 - the total prediction
@@ -1191,12 +1194,15 @@ class transform_owner_3pcf {
     // result holds one moment per row; values holds the moments of one
     // triplet, one per unique radius triplet.
     transform_array result(nrow);
-    // Shear calibration multiplies the final moments only. The model
-    // owns all its physical tables, and the plan owns the fixed bins and
-    // integration controls. Reuse the uncalibrated row only if the same
-    // model is still alive and every alignment parameter matches.
+    // Shear calibration multiplies the final moments only. Reuse the raw
+    // vector for component zero when the owner and IA are unchanged, then
+    // apply fresh factors. There is no division by an old 1+m factor, so
+    // m = -1 is valid. lock() identifies the live shared owner, avoiding
+    // reuse after destruction even if a later allocation takes its address.
     const auto handle = model.cast<std::shared_ptr<physics_owner_3pcf>>();
-    if (0 == component && this->last_aperture_model_.lock() == handle &&
+    if (0 == component &&
+        this->uncalibrated_.size() == static_cast<size_t>(nrow) &&
+        this->last_aperture_model_.lock() == handle &&
         same_aperture_parameters(this->last_ia_, parameters)) {
       for (int row=0; row<nrow; row++) {
         result.mutable_data()[row] =
@@ -1298,15 +1304,23 @@ class transform_owner_3pcf {
       }
     }
 
+    std::vector<double> uncalibrated;
     if (0 == component) {
-      this->uncalibrated_.assign(result.data(), result.data()+nrow);
-      this->last_ia_ = parameters;
-      this->last_aperture_model_ = handle;
+      // A failed projection or calibration must leave the previous cache
+      // intact. Validate the raw result before saving its values, then
+      // publish them only after the calibrated result also passes.
+      finite_transform(result);
+      uncalibrated.assign(result.data(), result.data()+nrow);
     }
     for (int row=0; row<nrow; row++) {
       result.mutable_data()[row] *= calibration_factors[row];
     }
     finite_transform(result);
+    if (0 == component) {
+      this->uncalibrated_.swap(uncalibrated);
+      this->last_ia_ = parameters;
+      this->last_aperture_model_ = handle;
+    }
     return result;
   }
 
@@ -1471,12 +1485,14 @@ class transform_owner_3pcf {
 
  private:
   // A weak pointer cannot keep an old cosmology's large table alive.
+  // Matching the locked shared owner also avoids raw-address reuse (ABA).
   std::weak_ptr<physics_owner_3pcf> last_aperture_model_;
   physics_ia_3pcf last_ia_ = {};
   std::vector<double> uncalibrated_;
 
-  // Compare physical fields explicitly. Padding in the C struct can
-  // differ even for two identical parameter sets.
+  // Compare physical fields explicitly. C struct padding is not part of
+  // any physical parameter and can differ for identical values, so a
+  // bytewise memcmp would invalidate a correct cache hit.
   static bool same_aperture_parameters(const physics_ia_3pcf& a,
                                        const physics_ia_3pcf& b)
   {

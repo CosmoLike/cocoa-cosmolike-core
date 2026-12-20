@@ -3686,13 +3686,14 @@ baseline_3pcf* baseline_create_3pcf(
 }
 
 
-// Compare all entries with the already owned dense ln B table. When
-// boost is one, the supplied grid and the dense grid have the same
-// dimensions. The caller checks the four axes and all model controls.
+// Return 1 only if the owned dense ln B table has the supplied length
+// and identical bytes; return 0 otherwise. At boost = 1 the dense and
+// supplied lengths agree. A larger boost adds interpolation nodes, so
+// its dense table cannot match this raw input by length alone.
 int baseline_matches_logb_3pcf(
-  const baseline_3pcf* owner, // prepared model or dense baseline
-  const double* values, // supplied contiguous ln B values
-  const int count // number of entries in values
+  const baseline_3pcf* owner, // owned dense baseline table
+  const double* values, // supplied contiguous flat ln B values
+  const int count // number of supplied double values
 )
 {
   if (NULL == owner || NULL == values || count < 1 ||

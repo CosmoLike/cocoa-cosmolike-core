@@ -26,9 +26,10 @@
 
 
 
-#if COSMOLIKE_NATIVE_AVX2
-// Consume successive multipoles in groups of four. Only the final
-// reduction regroups products, so roundoff can differ from a serial sum.
+// One pass holds four spectra and two angles (eight vector sums).
+// The two filter-times-kernel rows and four spectrum rows each cover
+// at most 1024 multipoles, about 48 KiB together; the two-angle passes
+// reuse the four spectra without keeping all 16 sums live in registers.
 HEDLEY_NEVER_INLINE static void legendre_block_filtered_4x2(
     const int lb,                // first multipole in this block
     const int le,                // upper bound, excluded
@@ -60,14 +61,14 @@ HEDLEY_NEVER_INLINE static void legendre_block_filtered_4x2(
     const v4d vcl1 = simde_mm256_loadu_pd(cl1 + l);
     const v4d vcl2 = simde_mm256_loadu_pd(cl2 + l);
     const v4d vcl3 = simde_mm256_loadu_pd(cl3 + l);
-    sum00 = simde_mm256_fmadd_pd(vpf0, vcl0, sum00);
-    sum01 = simde_mm256_fmadd_pd(vpf1, vcl0, sum01);
-    sum10 = simde_mm256_fmadd_pd(vpf0, vcl1, sum10);
-    sum11 = simde_mm256_fmadd_pd(vpf1, vcl1, sum11);
-    sum20 = simde_mm256_fmadd_pd(vpf0, vcl2, sum20);
-    sum21 = simde_mm256_fmadd_pd(vpf1, vcl2, sum21);
-    sum30 = simde_mm256_fmadd_pd(vpf0, vcl3, sum30);
-    sum31 = simde_mm256_fmadd_pd(vpf1, vcl3, sum31);
+    sum00 = cosmo_fmadd4(vpf0, vcl0, sum00);
+    sum01 = cosmo_fmadd4(vpf1, vcl0, sum01);
+    sum10 = cosmo_fmadd4(vpf0, vcl1, sum10);
+    sum11 = cosmo_fmadd4(vpf1, vcl1, sum11);
+    sum20 = cosmo_fmadd4(vpf0, vcl2, sum20);
+    sum21 = cosmo_fmadd4(vpf1, vcl2, sum21);
+    sum30 = cosmo_fmadd4(vpf0, vcl3, sum30);
+    sum31 = cosmo_fmadd4(vpf1, vcl3, sum31);
   }
 
   sums[0][0] = sum00;
@@ -79,22 +80,22 @@ HEDLEY_NEVER_INLINE static void legendre_block_filtered_4x2(
   sums[0][3] = sum30;
   sums[1][3] = sum31;
 }
-#endif
 
 // ---------------------------------------------------------------------------
 // Legendre sums with a multipole filter, for every spectrum nz and theta bin i:
 //
 //   w_vec[nz*ntheta + i] = sum_{l=lmin}^{lmax-1} (Pl[i][l]*filter[l])*Cl[nz][l]
 //
-// The filtered counterpart of legendre_sums (cosmo2D.c; the reasons for
-// the grouping are given there): 4 spectra and 4 theta bins per pass over
-// l.
+// The filtered counterpart of legendre_sums (cosmo2D.c): four spectra
+// and four theta bins per tile, handled in two-angle passes.
 //
 // The product keeps the left-to-right order of the plain reference
 // loop, sum += Pl[i][l]*filter[l]*Cl[nz][l], that is (Pl*filter)*Cl,
-// and every (nz, i) keeps its own sum, so the results are bitwise those
-// of that loop. Pl*filter is formed once per theta bin of the group
-// instead of once per (nz, i).
+// and every (nz, i) keeps its own sum. Pl*filter is formed once per
+// theta bin, but the four-lane accumulation groups multipoles by their
+// index modulo four and can differ from a scalar left fold by roundoff.
+// simd_horizontal_sum then adds lanes left to right, unlike the pairwise
+// cosmo_hsum4 used by the unfiltered Legendre kernel.
 //
 // (w_ks_tomo, cmb_data_vector/cosmo2D_cmb.c, multiplies Cl*filter first;
 // the two orders agree to rounding.)
@@ -113,7 +114,6 @@ static void legendre_sums_filtered(
     double* w_vec          // result indexed by spectrum then angle
   )
 {
-#if COSMOLIKE_NATIVE_AVX2
   const int block_size = 1024;
   const int tail = lmax - (lmax - lmin) % 4;
 
@@ -156,97 +156,6 @@ static void legendre_sums_filtered(
       }
     }
   }
-#else
-  // nz and i are the first spectrum and the first theta bin of the group,
-  // which covers spectra nz .. nz+3 and theta bins i .. i+3
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int nz=0; nz<NSIZE; nz+=4) {
-    for (int i=0; i<ntheta; i+=4) {
-      // past the end: repeats of the last valid spectrum / theta bin,
-      // computed but never stored (see legendre_sums in cosmo2D.c)
-      const int nz1 = (nz + 1 < NSIZE) ? nz + 1 : NSIZE - 1;
-      const int nz2 = (nz + 2 < NSIZE) ? nz + 2 : NSIZE - 1;
-      const int nz3 = (nz + 3 < NSIZE) ? nz + 3 : NSIZE - 1;
-      const int i1  = (i + 1 < ntheta) ? i + 1 : ntheta - 1;
-      const int i2  = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
-      const int i3  = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
-
-      const double* restrict cf  = filter;
-      const double* restrict cl0 = Cl[nz];   // spectra nz .. nz+3
-      const double* restrict cl1 = Cl[nz1];
-      const double* restrict cl2 = Cl[nz2];
-      const double* restrict cl3 = Cl[nz3];
-      const double* restrict pl0 = Pl[i];    // kernel of theta bins i .. i+3
-      const double* restrict pl1 = Pl[i1];
-      const double* restrict pl2 = Pl[i2];
-      const double* restrict pl3 = Pl[i3];
-
-      // sum<a><b>: the sum of spectrum nz + a and theta bin i + b
-      double sum00 = 0.0;
-      double sum01 = 0.0;
-      double sum02 = 0.0;
-      double sum03 = 0.0;
-      double sum10 = 0.0;
-      double sum11 = 0.0;
-      double sum12 = 0.0;
-      double sum13 = 0.0;
-      double sum20 = 0.0;
-      double sum21 = 0.0;
-      double sum22 = 0.0;
-      double sum23 = 0.0;
-      double sum30 = 0.0;
-      double sum31 = 0.0;
-      double sum32 = 0.0;
-      double sum33 = 0.0;
-
-      #pragma omp simd reduction(+:sum00,sum01,sum02,sum03,\
-                                   sum10,sum11,sum12,sum13,\
-                                   sum20,sum21,sum22,sum23,\
-                                   sum30,sum31,sum32,sum33)
-      for (int l=lmin; l<lmax; l++) {
-        // Pl*filter of the four theta bins: (Pl*filter)*Cl below is the
-        // product order of the reference loop
-        const double pf0 = pl0[l] * cf[l];
-        const double pf1 = pl1[l] * cf[l];
-        const double pf2 = pl2[l] * cf[l];
-        const double pf3 = pl3[l] * cf[l];
-
-        sum00 += pf0 * cl0[l];
-        sum01 += pf1 * cl0[l];
-        sum02 += pf2 * cl0[l];
-        sum03 += pf3 * cl0[l];
-
-        sum10 += pf0 * cl1[l];
-        sum11 += pf1 * cl1[l];
-        sum12 += pf2 * cl1[l];
-        sum13 += pf3 * cl1[l];
-
-        sum20 += pf0 * cl2[l];
-        sum21 += pf1 * cl2[l];
-        sum22 += pf2 * cl2[l];
-        sum23 += pf3 * cl2[l];
-
-        sum30 += pf0 * cl3[l];
-        sum31 += pf1 * cl3[l];
-        sum32 += pf2 * cl3[l];
-        sum33 += pf3 * cl3[l];
-      }
-
-      // store the sums of the spectra and theta bins that exist
-      const double sum[4][4] = {{sum00, sum01, sum02, sum03},
-                                {sum10, sum11, sum12, sum13},
-                                {sum20, sum21, sum22, sum23},
-                                {sum30, sum31, sum32, sum33}};
-      for (int a=0; a<4; a++) {
-        for (int b=0; b<4; b++) {
-          if (nz + a < NSIZE && i + b < ntheta) {
-            w_vec[(nz + a)*ntheta + (i + b)] = sum[a][b];
-          }
-        }
-      }
-    }
-  }
-#endif
 }
 
 // Shared state between dC_ks_dlnk_tomo_limber (which builds the dC table)

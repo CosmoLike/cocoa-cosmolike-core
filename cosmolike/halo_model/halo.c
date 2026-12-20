@@ -2381,10 +2381,10 @@ double p_gm(
               // scalar: gm02 += um*(w1[q]*um + w0[q])
 
               // W1 um + W0, fused: satellites at u_g = u, the central at 1
-              const v4d vgal_weight = nfw_fmadd4(vw1, vum, vw0);
+              const v4d vgal_weight = cosmo_fmadd4(vw1, vum, vw0);
 
               // um (W1 um + W0) + gm02, lane by lane, fused
-              vgm02 = nfw_fmadd4(vum, vgal_weight, vgm02);
+              vgm02 = cosmo_fmadd4(vum, vgal_weight, vgm02);
             }
           }
           else {
@@ -2449,10 +2449,10 @@ double p_gm(
               // scalar: gm02 += um*(w1[q]*ug + w0[q])
 
               // W1 ug + W0, fused: satellites at u_g, the central at 1
-              const v4d vgal_weight = nfw_fmadd4(vw1, vug, vw0);
+              const v4d vgal_weight = cosmo_fmadd4(vw1, vug, vw0);
 
               // um (W1 ug + W0) + gm02, lane by lane, fused
-              vgm02 = nfw_fmadd4(vum, vgal_weight, vgm02);
+              vgm02 = cosmo_fmadd4(vum, vgal_weight, vgm02);
             }
           }
 
@@ -2932,10 +2932,10 @@ double p_gg(
             // scalar: g02 += ug*(w2[q]*ug + w1[q])
 
             // W2 ug + W1, fused: satellite and central-satellite pairs
-            const v4d vpair_weight = nfw_fmadd4(vw2, vug, vw1);
+            const v4d vpair_weight = cosmo_fmadd4(vw2, vug, vw1);
 
             // ug (W2 ug + W1) + g02, lane by lane, fused
-            vg02 = nfw_fmadd4(vug, vpair_weight, vg02);
+            vg02 = cosmo_fmadd4(vug, vpair_weight, vg02);
           }
 
           // lane 0 + lane 1 + lane 2 + lane 3 of the partial sums

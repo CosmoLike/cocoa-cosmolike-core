@@ -2448,11 +2448,13 @@ void bind_threepcf_physics(
     "notebook adapter; physics_model_production_with_bispectrum "
     "documents the contract.");
 
-  // Compare against the model's independent copy in C. Keep the GIL
-  // throughout this read, as for the other borrowed input arrays.
+  // Compare against the model's independent copy in C. A true result
+  // proves byte identity for the flat ln B table at boost = 1; a boosted
+  // dense table or any changed value returns false. Keep the GIL while
+  // C reads the borrowed NumPy buffer.
   model.def("matches_bispectrum", [](
-      const physics_owner_3pcf& owner,
-      const physics_array& values) {
+      const physics_owner_3pcf& owner, // prepared model owning dense ln B
+      const physics_array& values) {  // borrowed flat ln B double array
     if (1 != values.ndim() || values.size() > INT_MAX) {
       return false;
     }

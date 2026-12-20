@@ -79,13 +79,13 @@ double feedback_bispectrum_3pcf(
 
 typedef struct baseline_3pcf baseline_3pcf;
 
-// Compare all entries with the already owned dense ln B table. When
-// boost is one, the supplied grid and the dense grid have the same
-// dimensions. The caller checks the four axes and all model controls.
+// Return 1 only for equal-length, byte-identical flat ln B tables; return
+// 0 otherwise. A boost > 1 makes the owned dense table longer than the
+// supplied raw table, so only boost = 1 can match directly.
 int baseline_matches_logb_3pcf(
-  const baseline_3pcf* owner, // prepared model or dense baseline
-  const double* values, // supplied contiguous ln B values
-  const int count // number of entries in values
+  const baseline_3pcf* owner, // owned dense baseline table
+  const double* values, // supplied contiguous flat ln B values
+  const int count // number of supplied double values
 );
 
 // Validate axes and finite logarithms without allocating or upsampling.

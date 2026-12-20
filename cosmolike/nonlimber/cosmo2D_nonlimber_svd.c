@@ -1703,6 +1703,7 @@ static double** C_cl_tomo_lowrank_core(
       }
     }
 
+    // Like Fy above, give y an absolute-k pointer into this block's pool.
     for (int k=ks; k<ke; k++) {
       y_rows[k] = y_pool[k - ks];
     }

@@ -2757,8 +2757,9 @@ double g_tomo(
   }
   
   // one row per source bin: cache[4] holds the bin count of the tables
-  // The global integration level determines the fine-grid length.
-  // Both shapes matter when the level changes without a new stamp.
+  // Ntable.N_a sets the coarse table length; Na is the fine integration
+  // length and also changes with high_def_integration. Check both even
+  // when Ntable.random has not changed.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
       cache[4] != (uint64_t) redshift.shear_nbin ||
       cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
@@ -2957,8 +2958,9 @@ double g2_tomo(
   }
 
   // one row per source bin: cache[4] holds the bin count of the tables
-  // The global integration level determines the fine-grid length.
-  // Both shapes matter when the level changes without a new stamp.
+  // Ntable.N_a sets the coarse table length; Na is the fine integration
+  // length and also changes with high_def_integration. Check both even
+  // when Ntable.random has not changed.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
       cache[4] != (uint64_t) redshift.shear_nbin ||
       cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
@@ -3158,8 +3160,9 @@ double g_lens(
   }
 
   // one row per lens bin: cache[4] holds the bin count of the tables
-  // The global integration level determines the fine-grid length.
-  // Both shapes matter when the level changes without a new stamp.
+  // Ntable.N_a sets the coarse table length; Na is the fine integration
+  // length and also changes with high_def_integration. Check both even
+  // when Ntable.random has not changed.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
       cache[4] != (uint64_t) redshift.clustering_nbin ||
       cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;

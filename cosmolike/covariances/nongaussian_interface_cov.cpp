@@ -585,15 +585,18 @@ static cov_array covariance_tree_averages(
 // ---------------------------------------------------------------------------
 // Tree-level averages fed by the log-domain power reader, pair by pair.
 //
-// Same physics and bit-for-bit the same numbers as covariance_power_logk
-// followed by covariance_tree_averages.
+// In absolute-log mode this gives the same physics and arithmetic as
+// covariance_power_logk followed by covariance_tree_averages. Relative
+// mode uses one log-momentum and F2 row per separation on a uniform ln k
+// grid; it changes floating-point grouping but no quadrature or model.
 //
-// The npair x nangle power table never exists in full:
-// tree_averages_logk_cov runs one fused OpenMP team with two angle rows
-// per worker; its header in covariances/spectra_cov.c gives the rule.
+// The npair x nangle power table never exists in full: one fused OpenMP
+// team holds four angle rows per worker. Relative mode aliases pointers
+// to nk run-constant rows rather than copying nk(nk+1)/2 rows.
 //
-// log10s is the run-constant [npair,nangle] base-10 log of the internal
-// momenta; shift is -log10(f_K) for the shell. Validation covers the
+// Absolute log10s has [npair,nangle] entries and shift=-log10(f_K).
+// Relative log10s has [nk,nangle] entries for separations d=j-i;
+// log10(K) supplies the shell's scale. Validation covers the
 // shapes, the a and shift ranges, K,Q > 0 and the normalized angle rule,
 // as in the two separate entry points.
 // ---------------------------------------------------------------------------
@@ -704,7 +707,9 @@ static cov_array covariance_tree_averages_logk(
   struct tree_ratio_rows_cov ratio_rows{};
   if constexpr (relative) {
     const int nk = static_cast<int>(log10s.shape(0));
-    const double* modes = k_rows[1];  // first row of the upper triangle
+    // Upper-triangle row 0 pairs K_0 with Q_0,...,Q_(nk-1), so its Q
+    // entries list every distinct mode without another allocation.
+    const double* modes = k_rows[1];
     std::vector<double> mode_log10k(nk);
     for (int mode=0; mode<nk; mode++) {
       mode_log10k[mode] = std::log10(modes[mode]);
@@ -772,6 +777,10 @@ static cov_array covariance_tree_averages_logk(
       pair_sum.reserve(npair);
     }
 
+    // Pair (i,j) points directly at separation row j-i. The backing
+    // NumPy arrays stay alive through this call; only pointers are
+    // replicated, reducing geometry storage from O(nk^2*nangle) to
+    // O(nk*nangle) for each of log momentum, A and A+B.
     logs_rows.reserve(npair);
     pair_log10k.reserve(npair);
     int pair = 0;
@@ -809,13 +818,13 @@ static cov_array covariance_tree_averages_logk(
 
 // Keep the existing absolute-log binding's call signature and arithmetic.
 static cov_array covariance_tree_averages_absolute_logk(
-    const py::object& k,
-    const py::object& pk,
-    const py::object& corner,
-    const py::object& weight,
-    const double a,
-    const py::object& log10s,
-    const double shift
+    const py::object& k,      // [2,npair] positive K and Q
+    const py::object& pk,     // [2,npair] matching linear power
+    const py::object& corner, // [nangle] stable 1+cos(theta)
+    const py::object& weight, // [nangle] normalized dtheta/pi
+    const double a,           // shell scale factor
+    const py::object& log10s, // [npair,nangle] absolute log10|K+Q|
+    const double shift        // shared shell log10 wavenumber shift
   )
 {
   return covariance_tree_averages_logk<false>(k, pk, corner, weight, a,

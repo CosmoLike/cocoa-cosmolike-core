@@ -3,21 +3,6 @@
 
 #ifdef __cplusplus
 extern "C" {
-#else
-#include "simde/simde-features.h"
-
-// The power rows in spectra_cov.c and the tree averages in
-// nongaussian_cov.c must use the same group size. On Apple silicon,
-// SIMDe maps four doubles to two NEON registers. This also lets four
-// halo masses reuse their comoving radii and profile normalizations.
-// The trigonometric functions and power interpolation keep their own
-// hardware checks.
-#if defined(SIMDE_X86_AVX2_NATIVE) || \
-    (defined(__APPLE__) && defined(SIMDE_ARM_NEON_A64V8_NATIVE))
-#define COV_NG_LANES 4
-#else
-#define COV_NG_LANES 2
-#endif
 #endif
 
 // Halo moments of the cold-dark-matter-plus-baryon (cb) field,
@@ -34,6 +19,9 @@ extern "C" {
 // encloses 200 times the mean matter density) keep the core's mass
 // definition. With massive neutrinos these are cb moments, not a complete
 // total-matter trispectrum (connected four-point function).
+// Four independent mass profiles or tree pairs fit in one v4d. On Apple
+// silicon SIMDe uses two NEON halves, exposing independent work to the
+// processor while the four masses reuse one halo radius table.
 //
 // Inputs: k[a][node] uses (c/H0)^-1; a is inside [limits.a_min,1); the
 // mass-panel edges are increasing ln(M/[M_sun/h]) inside the core
@@ -74,15 +62,15 @@ void halo_moments_cov(
 // coeff_a = F2(k+q,-q); coeff_sum = F2(k+q,-q)+F2(k+q,-k).
 // ratio uses the same canonical Q/K as both kernels.
 void tree_averages_ratio_pair_cov(
-    const int count,
-    const int nangle,
-    const double* const* pk,
-    const double* weight,
-    const double* const* ps,
-    const double* ratio,
-    const double* const* coeff_a,
-    const double* const* coeff_sum,
-    double* const* average
+    const int count,               // valid pairs in this four-lane group
+    const int nangle,              // shared angular nodes
+    const double* const* pk,       // [2][count], P(K) and P(Q)
+    const double* weight,          // [nangle], normalized dtheta/pi
+    const double* const* ps,       // [count][nangle], P(|K+Q|)
+    const double* ratio,           // [count], canonical Q/K
+    const double* const* coeff_a,  // [count][nangle], first F2 kernel A
+    const double* const* coeff_sum,// [count][nangle], A+B
+    double* const* average         // [3][count], AvgP/B/T
   );
 
 // Both public paths check this geometry before sharing the SIMD kernel.

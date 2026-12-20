@@ -6,9 +6,7 @@
 #include "spectra_cov.h"
 #include "nongaussian_cov.h"
 #include "cosmolike/basics.h"
-#if COSMOLIKE_NATIVE_AVX2
 #include "cosmolike/exp4.h"
-#endif
 #include "cosmolike/bias.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/IA.h"
@@ -284,13 +282,11 @@ static inline int eval_logk_slice_row_cov(
 {
   // One angular sample per lane. The last group can have 1 to 3
   // nodes, which retain scalar exp and never read past the input.
-#if COSMOLIKE_NATIVE_AVX2
   const v4d scale = simde_mm256_set1_pd(
       cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
-#endif
   for (int m=0; m<ncol; ) {
     double values[4];
-    const int count = COSMOLIKE_NATIVE_AVX2 && ncol-m >= 4 ? 4 : 1;
+    const int count = ncol-m >= 4 ? 4 : 1;
     for (int lane=0; lane<count; lane++) {
       // The cell index is clamped while it is still a double: it gives
       // p_lin_at_a's index, and a sample far outside the table cannot
@@ -312,14 +308,12 @@ static inline int eval_logk_slice_row_cov(
                            +      dx  * node[3];
       values[lane] = out_lnP;
     }
-#if COSMOLIKE_NATIVE_AVX2
     if (4 == count) {
       const v4d logs = simde_mm256_loadu_pd(values);
       simde_mm256_storeu_pd(power+m, simde_mm256_div_pd(cosmolike_exp4(logs), scale));
       m += 4;
       continue;
     }
-#endif
     power[m] = exp(values[0])
                         / (cosmology.coverH0
                            * cosmology.coverH0
@@ -329,29 +323,30 @@ static inline int eval_logk_slice_row_cov(
   return 1;
 }
 
-// The ratio path also precomputes each cell's slope in the z slice.
-// Multiplication by the inverse volume and the slope replaces two divisions
-// per sample. Like the shifted z slice itself this regroups floating-point
-// arithmetic; the unrestricted absolute-log reader keeps its arithmetic.
+// The ratio path precomputes each cell's slope
+//   slope[i] = (lnP[i+1]-lnP[i])/(log10k[i+1]-log10k[i]).
+// Then lnP(q) = lnP[i] + (q-log10k[i])*slope[i] needs only a multiply
+// per sample, while one inverse volume replaces a division after exp.
+// This regroups arithmetic; the unrestricted absolute-log reader above
+// retains its original interpolation. A full group calls the shared exp4
+// leaf, and a short tail evaluates scalar exp without reading past ncol.
 static inline int eval_logk_slope_row_cov(
-    const double* slice,
-    const double* slope,
-    const double inverse_volume,
-    const double total_shift,
-    const double* log10k,
-    const int ncol,
-    double* power
+    const double* slice,       // interleaved log10 k and ln P at this shell
+    const double* slope,       // [lnPL_nk-1], precomputed cell slopes
+    const double inverse_volume, // (c/H0)^-3
+    const double total_shift,  // shared log10 wavenumber shift
+    const double* log10k,      // [ncol], input log modes
+    const int ncol,            // input and output samples
+    double* power             // [ncol], P in (c/H0)^3
   )
 {
   // One angular sample per lane. The last group can have 1 to 3
   // nodes, which retain scalar exp and never read past the input.
-#if COSMOLIKE_NATIVE_AVX2
   const v4d scale = simde_mm256_set1_pd(
       inverse_volume);
-#endif
   for (int m=0; m<ncol; ) {
     double values[4];
-    const int count = COSMOLIKE_NATIVE_AVX2 && ncol-m >= 4 ? 4 : 1;
+    const int count = ncol-m >= 4 ? 4 : 1;
     for (int lane=0; lane<count; lane++) {
       const double lg = log10k[m+lane] + total_shift;
       if (!isfinite(lg)) {
@@ -366,14 +361,12 @@ static inline int eval_logk_slope_row_cov(
       const double out_lnP = node[1]+(lg-node[0])*slope[i];
       values[lane] = out_lnP;
     }
-#if COSMOLIKE_NATIVE_AVX2
     if (4 == count) {
       const v4d logs = simde_mm256_loadu_pd(values);
       simde_mm256_storeu_pd(power+m, simde_mm256_mul_pd(cosmolike_exp4(logs), scale));
       m += 4;
       continue;
     }
-#endif
     power[m] = exp(values[0])*inverse_volume;
     ++m;
   }
@@ -513,7 +506,7 @@ void tree_averages_scaled_logk_cov(
 #ifdef _OPENMP
   threads = omp_get_max_threads();
 #endif
-  const int width = COV_NG_LANES;
+  const int width = 4;
   if (threads > INT_MAX/width) {
     log_fatal("%s: too many worker rows", caller);
     exit(1);
@@ -532,7 +525,9 @@ void tree_averages_scaled_logk_cov(
     inverse_volume = 1.0/(cosmology.coverH0*cosmology.coverH0*cosmology.coverH0);
   }
 
-  // Both kernels use the same group width and short final group.
+  // Both absolute and relative kernels use four independent pair lanes.
+  // A short final group leaves unused rows untouched; the pair kernel
+  // duplicates only its safe reads and writes the valid pairs.
   double** ps = (double**) malloc2d(width*threads, nangle);
   int invalid = 0;
   const int groups = npair/width + (npair%width != 0);
@@ -1612,12 +1607,12 @@ void limber_spectra_cov(
   // needed by the covariance.
   //
   // collapse(2) lets OpenMP divide the combined (ell, pair-group)
-  // iterations among workers. Each group holds four pairs on AVX2
-  // and two pairs on the other targets.
+  // iterations among workers. Each group holds four pairs on every target.
   // SIMD shares the matter power and radial weight, but each lane keeps
   // its own pair of windows and its own complete spectrum through storage.
-#if COSMOLIKE_NATIVE_AVX2
-  // A lane is a complete pair of fields. Keep the radial sum in order.
+  // Scalar equivalent for each pair: C_AB(ell) is the node-order sum of
+  // W_A(node)*W_B(node)*[dchi P/f_K^2](node,ell). Each lane holds one
+  // such sum; four lanes change neither the radial nodes nor their order.
   // Duplicate the last valid pair in unused lanes of the final group.
   const int ngroup = npair/4 + (npair%4 != 0);
   #pragma omp parallel for collapse(2) schedule(static)
@@ -1639,7 +1634,7 @@ void limber_spectra_cov(
         const v4d b = simde_mm256_set_pd(right[3][node], right[2][node],
                                          right[1][node], right[0][node]);
         const v4d measure = simde_mm256_set1_pd(power[0][node][index]);
-        total = simde_mm256_fmadd_pd(simde_mm256_mul_pd(a,b), measure, total);
+        total = cosmo_fmadd4(simde_mm256_mul_pd(a,b), measure, total);
       }
       double result[4];
       simde_mm256_storeu_pd(result, total);
@@ -1648,92 +1643,6 @@ void limber_spectra_cov(
       }
     }
   }
-#else
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int index=0; index<nell; index++) {
-    // At this ell, process two catalog pairs together using the prepared
-    // windows. Lane 0 and lane 1 each produce one independent spectrum.
-    for (int first_pair=0; first_pair<npair; first_pair+=2) {
-      // Repeat the last valid pair in an unused lane of an odd-sized
-      // block. Only valid outputs are stored, so no padding is required.
-      const int next_pair = first_pair+1 < npair ? first_pair+1 : npair-1;
-
-      // Windows of the two fields of each pair at this ell: left0/right0
-      // for first_pair, left1/right1 for next_pair. restrict promises the
-      // compiler that no store in this loop changes these rows; two of
-      // them may be the same row, which is allowed because none is written.
-      const double* restrict left0 = window[index][pairs[0][first_pair]];
-      const double* restrict right0 = window[index][pairs[1][first_pair]];
-      const double* restrict left1 = window[index][pairs[0][next_pair]];
-      const double* restrict right1 = window[index][pairs[1][next_pair]];
-
-      // scalar: for each catalog pair p = first_pair (lane 0) and
-      // p = next_pair (lane 1),
-      //   sum = 0;
-      //   for (int node=0; node<nnode; node++) {
-      //     product = window[index][pairs[0][p]][node]
-      //               *window[index][pairs[1][p]][node];
-      //     sum = fma(product, power[0][node][index], sum);
-      //   }
-      //   spectra[p][index] = sum;
-      // power[0][node][index] already holds dchi P/f_K^2, so the sum is the
-      // radial quadrature of C_AB. SIMD carries the two pairs' sums in
-      // separate lanes; it never adds one pair's sum to the other's.
-
-      // vtotal = [C(first_pair), C(next_pair)] = [0, 0] (setzero sets both
-      // lanes to 0.0). Neither lane is part of the other's sum.
-      v2d vtotal = simde_mm_setzero_pd();
-
-      // Walk all radial nodes in increasing order. SIMD updates the two
-      // spectra together using the same dchi*P/f_K^2, but their own W_A W_B.
-      for (int node=0; node<nnode; node++) {
-        // vleft = [left0[node], left1[node]]: the first field's window of
-        // first_pair (lane 0) and of next_pair (lane 1) at this node.
-        // set_pd takes lane 1 first and lane 0 last.
-        const v2d vleft = simde_mm_set_pd(left1[node], left0[node]);
-
-        // vright = [right0[node], right1[node]]: the second field's window
-        // of each pair, in the same lane order as vleft.
-        const v2d vright = simde_mm_set_pd(right1[node], right0[node]);
-
-        // vmeasure = [w, w] with w = power[0][node][index] = dchi P/f_K^2
-        // at this node and ell: set1 copies the shared weight into both
-        // lanes.
-        const v2d vmeasure = simde_mm_set1_pd(power[0][node][index]);
-
-        // scalar: product = window of field A times window of field B.
-        // mul multiplies lane by lane: vproduct = [W_A W_B of first_pair,
-        // W_A W_B of next_pair], each rounded once, with no cross-lane
-        // products.
-        const v2d vproduct = simde_mm_mul_pd(vleft, vright);
-
-        // scalar: sum = fma(product, power[0][node][index], sum) per pair.
-        // fmadd computes vproduct*vmeasure + vtotal in each lane, adding
-        // this node's W_A W_B dchi P/f_K^2 to that pair's own radial sum,
-        // with one rounding per lane where the processor has a fused
-        // instruction.
-        vtotal = simde_mm_fmadd_pd(vproduct, vmeasure, vtotal);
-      }
-
-      double result[2];
-
-      // result[0..1] = [C(first_pair), C(next_pair)]: storeu writes lane 0
-      // to result[0] and lane 1 to result[1]. This ordinary two-double
-      // array needs no special vector alignment.
-      simde_mm_storeu_pd(result, vtotal);
-
-      // scalar: spectra[p][index] = sum. Store only real pairs: for an odd
-      // pair count the last group's lane 1 repeats first_pair and is
-      // discarded, so each output row is written once.
-      spectra[first_pair][index] = result[0];
-      if (first_pair+1 < npair) {
-        spectra[first_pair+1][index] = result[1];
-      }
-    }
-  }
-
-  // Release the scratch: one free per grouped array.
-#endif
   free(window);
   free(power);
   free(pairs);

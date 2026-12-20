@@ -124,12 +124,22 @@ void Pdelta_at_a(
     const int n,     // number of wavenumbers
     double* out      // power values [n]
   );
-// A common log multipole grid for repeated fixed-distance reads. The
-// caller frees it with the other scratch arrays after the last row.
-double* limber_log_ell(const double* ell, const int n);
-void limber_power_row(const double a, const double* k, const int n,
-                      double* out, const double* logell, const double fk,
-                      const int linear);
+// A common log multipole grid for repeated fixed-distance reads.
+// log10(k/coverH0) = log10(ell+1/2) - log10(f_K*coverH0) for Limber
+// k=(ell+1/2)/f_K. The caller frees the returned array after the rows.
+double* limber_log_ell(
+    const double* ell, // [n] multipoles
+    const int n        // number of multipoles
+  );
+void limber_power_row(
+    const double a,       // cosmic scale factor
+    const double* k,      // [n] wavenumbers in (c/H0)^-1
+    const int n,          // number of multipoles
+    double* out,          // [n] power in (c/H0)^3
+    const double* logell, // [n] log10(ell+1/2)
+    const double fk,      // transverse distance f_K in c/H0
+    const int linear      // 1 linear power, 0 configured run mode
+  );
 
 
 // modified-gravity Sigma(a); this implementation is GR only and returns 0

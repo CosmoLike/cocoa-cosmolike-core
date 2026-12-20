@@ -219,13 +219,13 @@ typedef struct physics_model_3pcf physics_model_3pcf;
 typedef struct physics_projection_3pcf physics_projection_3pcf;
 typedef struct physics_projection_batch_3pcf physics_projection_batch_3pcf;
 
-// Compare all entries with the already owned dense ln B table. When
-// boost is one, the supplied grid and the dense grid have the same
-// dimensions. The caller checks the four axes and all model controls.
+// Return 1 only if the prepared model owns these flat ln B bytes; return
+// 0 for a missing model or any difference. A boost > 1 changes the dense
+// length, so only boost = 1 can match a supplied table byte for byte.
 int physics_matches_logb_3pcf(
-  const physics_model_3pcf* owner, // prepared model or dense baseline
-  const double* values, // supplied contiguous ln B values
-  const int count // number of entries in values
+  const physics_model_3pcf* owner, // prepared model owning the dense ln B table
+  const double* values, // supplied contiguous flat ln B values
+  const int count // number of supplied double values
 );
 
 physics_model_3pcf* physics_create_3pcf(

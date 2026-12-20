@@ -27,7 +27,13 @@ extern "C" {
 // declaration depends on the feature macros at the first system include.
 // Passing x by value also evaluates the caller's expression only once.
 // ---------------------------------------------------------------------------
-static inline void cosmo_sincos(double x, double* s, double* c)
+// glibc exposes sincos only when GNU extensions were requested before
+// the first system header. Check both the request and the declaration.
+static inline void cosmo_sincos(
+    double x,  // angle in radians
+    double* s, // sine of x
+    double* c  // cosine of x
+  )
 {
 #if defined(__APPLE__)
   __sincos(x, s, c);
@@ -889,21 +895,6 @@ long next_even_fft_size_radix7(
 #ifndef __cplusplus
 #include "simd4.h"
 
-// These kernels benefit from four native doubles per register. SIMDe can
-// emulate that width on narrower machines, where we keep the existing
-// kernels. The trigonometric reduction also needs fused arithmetic.
-#if defined(SIMDE_X86_AVX2_NATIVE)
-#define COSMOLIKE_NATIVE_AVX2 1
-#else
-#define COSMOLIKE_NATIVE_AVX2 0
-#endif
-#if COSMOLIKE_NATIVE_AVX2 && defined(SIMDE_X86_FMA_NATIVE)
-#define COSMOLIKE_NATIVE_AVX2_FMA 1
-#else
-#define COSMOLIKE_NATIVE_AVX2_FMA 0
-#endif
-
-// ---------------------------------------------------------------------------
 // SIMD type aliases for readability.
 //
 // A v4d holds four doubles side by side, its "lanes" 0, 1, 2, 3, and one

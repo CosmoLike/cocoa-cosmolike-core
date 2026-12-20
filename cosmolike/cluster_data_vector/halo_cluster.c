@@ -129,9 +129,9 @@
 // SIMD: the P1h sums evaluate the NFW kernel on four mass nodes per SIMDe
 // vector, and the batch read pcm_1h_richness_fill takes four (k, a)
 // points per vector (AVX2 on x86-64, NEON on arm64, from one source).
-// Both vector paths perform the scalar path's floating-point operations
-// in the scalar order on every element, so their values are bitwise the
-// scalar path's. Both optimized and debug builds use these vector loops.
+// The batched P1h table read preserves each scalar interpolation's order.
+// NFW profile trig can differ by roundoff across vector and scalar tails;
+// both keep the mass-node summation order. These loops run in all builds.
 // ---------------------------------------------------------------------------
 
 
@@ -1458,10 +1458,10 @@ static void cluster_p1h_table(void)
           sum[nl] = 0.0;
         }
 
-        // Each lane evaluates one active mass. The values enter the
-        // richness sums in node order. On AVX2 with FMA the two sines
-        // use a shared half angle, so the profile can differ by roundoff
-        // from the scalar tail even when the sum order is unchanged.
+        // Each lane evaluates one active mass. The richness sums retain
+        // scalar node order; those additions cost little beside the
+        // profile's trigonometric kernel. On x86 FMA the two sines share
+        // a half angle, so vector and scalar tails can differ by roundoff.
         const v4d vk   = simde_mm256_set1_pd(k);    // k
         const v4d vlnk = simde_mm256_set1_pd(lnk);  // ln k
 
@@ -1713,7 +1713,7 @@ static inline __attribute__((always_inline)) void cluster_load_pairs4(
 // Why it is bitwise spline_horner: the same operations in the same order,
 // the divisions kept as divisions (a vector division rounds as the scalar
 // one does), and the three multiply-adds of the Horner form fused
-// (nfw_fmadd4), as the compiler fuses the scalar expression. In b,
+// (cosmo_fmadd4), as the compiler fuses the scalar expression. In b,
 // c_{j+1} + 2 c_j is the same double fused or not (2 c_j is exact), and
 // neither difference of b has a product as a direct operand, so nothing
 // else can fuse.
@@ -1770,13 +1770,13 @@ static inline __attribute__((always_inline)) v4d cluster_spline_horner4(
   // each t*(..) + .. fused
 
   // c_j + t d
-  const v4d vinner = nfw_fmadd4(vt, vd, vc0);
+  const v4d vinner = cosmo_fmadd4(vt, vd, vc0);
 
   // b + t (c_j + t d)
-  const v4d vouter = nfw_fmadd4(vt, vinner, vb);
+  const v4d vouter = cosmo_fmadd4(vt, vinner, vb);
 
   // y_j + t (b + t (c_j + t d))
-  return nfw_fmadd4(vt, vouter, vy0);
+  return cosmo_fmadd4(vt, vouter, vy0);
 }
 
 
@@ -1999,7 +1999,7 @@ void pcm_1h_richness_fill(
       const v4d vrise = simde_mm256_sub_pd(vln_p_hi, vln_p_lo);
 
       // ln_p_lo + t_a (ln_p_hi - ln_p_lo), fused as the scalar sum
-      const v4d vln_p = nfw_fmadd4(vt_a, vrise, vln_p_lo);
+      const v4d vln_p = cosmo_fmadd4(vt_a, vrise, vln_p_lo);
 
       // the four ln P1h to a plain double[4], then the libm exp of the
       // scalar path on each

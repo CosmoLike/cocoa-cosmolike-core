@@ -1363,13 +1363,15 @@ physics_model_3pcf* physics_create_3pcf(const physics_input_3pcf* input)
 }
 
 
-// Compare all entries with the already owned dense ln B table. When
-// boost is one, the supplied grid and the dense grid have the same
-// dimensions. The caller checks the four axes and all model controls.
+// Return 1 only when the prepared model owns the same flat ln B bytes;
+// return 0 for a missing model, different length or changed values. At
+// boost = 1 the dense and supplied tables have equal lengths, so this
+// can prove reuse without rebuilding. A boosted dense table has a
+// different length and deliberately cannot match the supplied table.
 int physics_matches_logb_3pcf(
-  const physics_model_3pcf* owner, // prepared model or dense baseline
-  const double* values, // supplied contiguous ln B values
-  const int count // number of entries in values
+  const physics_model_3pcf* owner, // prepared model owning the dense ln B table
+  const double* values, // supplied contiguous flat ln B values
+  const int count // number of supplied double values
 )
 {
   return NULL != owner &&
