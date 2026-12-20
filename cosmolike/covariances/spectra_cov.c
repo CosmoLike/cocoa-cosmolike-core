@@ -513,7 +513,7 @@ void tree_averages_scaled_logk_cov(
 #ifdef _OPENMP
   threads = omp_get_max_threads();
 #endif
-  const int width = COSMOLIKE_NATIVE_AVX2 ? 4 : 2;
+  const int width = COV_NG_LANES;
   if (threads > INT_MAX/width) {
     log_fatal("%s: too many worker rows", caller);
     exit(1);

@@ -3,6 +3,21 @@
 
 #ifdef __cplusplus
 extern "C" {
+#else
+#include "simde/simde-features.h"
+
+// The power rows in spectra_cov.c and the tree averages in
+// nongaussian_cov.c must use the same group size. On Apple silicon,
+// SIMDe maps four doubles to two NEON registers. This also lets four
+// halo masses reuse their comoving radii and profile normalizations.
+// The trigonometric functions and power interpolation keep their own
+// hardware checks.
+#if defined(SIMDE_X86_AVX2_NATIVE) || \
+    (defined(__APPLE__) && defined(SIMDE_ARM_NEON_A64V8_NATIVE))
+#define COV_NG_LANES 4
+#else
+#define COV_NG_LANES 2
+#endif
 #endif
 
 // Halo moments of the cold-dark-matter-plus-baryon (cb) field,

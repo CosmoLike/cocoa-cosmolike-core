@@ -9,7 +9,7 @@
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/halo_model/halo.h"
-#if COSMOLIKE_NATIVE_AVX2
+#if 4 == COV_NG_LANES
 #include "cosmolike/halo_model/halo_shared.h"
 #endif
 #include "cosmolike/structs.h"
@@ -20,10 +20,9 @@
 
 // SIMD (single instruction, multiple data) applies one operation to
 // several numbers at once. A v2d holds two doubles, in positions called
-// lanes 0 and 1. This note serves every SIMD loop of the file; each
-// function's comment says what its two lanes hold (two wavenumbers, two
-// (K,Q) pairs, two (k,a) points or two radial nodes). In every function
-// the lanes belong to different outputs and are never added together.
+// lanes 0 and 1. Halo profiles and tree averages can also group four
+// independent masses or four (K,Q) pairs. In every function each lane
+// belongs to one output. Sums never combine different physical points.
 //
 // SIMDe turns each simde_mm_* call into the vector instructions of the
 // build machine (SSE2/FMA on x86, NEON on arm64), or into plain C where
@@ -546,7 +545,7 @@ void halo_moments_cov(
 
   // --- 3. SHARED PROFILES, INCLUDING THE M_min COMPLETION PROFILE ---
 
-#if COSMOLIKE_NATIVE_AVX2
+#if 4 == COV_NG_LANES
   // The halo radius is comoving and independent of k. Concentration
   // varies with the shell. Store its normalization for every mass once.
   const double rho_delta = Delta * cosmology.rho_crit * cosmology.Omega_m;
@@ -596,14 +595,14 @@ void halo_moments_cov(
         const int begin = (int) (((int64_t) nmass+1)*chunk/nchunk); // first owned mass slot
         const int end = (int) (((int64_t) nmass+1)*(chunk+1)/nchunk); // first unowned mass slot
 
-#if COSMOLIKE_NATIVE_AVX2
+#if 4 == COV_NG_LANES
         // At k=0 all profiles equal one exactly. For positive k, a four
         // mass block shares a table read through nfw_um4. The radius,
         // log and normalization of each lane use u_nfw_c's scalar order.
         const double kval = k[row][index];
         int node = begin;
         if (kval > 0.0) {
-          for (; node+3<end; node+=4) {
+          for (; end-node>=4; node+=4) {
             double x[4], lnx[4];
             int valid = 1;
             for (int lane=0; lane<4; lane++) {
@@ -927,7 +926,7 @@ void halo_moments_cov(
   }
 
   // The caller keeps only i11 and moments; all construction tables end here.
-#if COSMOLIKE_NATIVE_AVX2
+#if 4 == COV_NG_LANES
   free(shape);
   free(radius);
 #endif
@@ -941,7 +940,7 @@ void halo_moments_cov(
 
 
 // SIMD in tree_averages_cov below (conventions in the SIMD note at the
-// top of this file): the two lanes hold independent (K,Q) pairs, each
+// top of this file): the lanes hold independent (K,Q) pairs, each
 // with its own complete angle sum; no instruction combines numbers from
 // different pairs.
 
@@ -1086,11 +1085,10 @@ static double paired_f3_cov(
 // Each SIMD lane sums one pair in increasing angular-node order. Callers
 // assign groups to workers; input and output rows must not overlap.
 // ---------------------------------------------------------------------------
-// The same per-pair arithmetic serves the baseline two-lane path and the
-// native AVX2 path. The lane count selects how pairs are packed.
+// Both widths use the same pair equations. The lane count also sets the
+// number of power rows that spectra_cov.c prepares for this group.
 // Keep the aliases local to this kernel and its direct caller.
-#if COSMOLIKE_NATIVE_AVX2
-#define TREE_WIDTH 4
+#if 4 == COV_NG_LANES
 #define TREE_PACK(row) simde_mm256_set_pd((row)[i3], (row)[i2], \
                                            (row)[i1], (row)[i0])
 #define TREE_PACK_PS(rows, n) simde_mm256_set_pd((rows)[i3][n], \
@@ -1107,7 +1105,6 @@ typedef v4d tree_vec;
 #define TREE_FNMADD simde_mm256_fnmadd_pd
 #define TREE_STOREU simde_mm256_storeu_pd
 #else
-#define TREE_WIDTH 2
 #define TREE_PACK(row) simde_mm_set_pd((row)[i1], (row)[i0])
 #define TREE_PACK_PS(rows, n) simde_mm_set_pd((rows)[i1][n], (rows)[i0][n])
 typedef v2d tree_vec;
@@ -1139,7 +1136,7 @@ void tree_averages_pair_cov(
   // short tail lanes so every SIMD read is in bounds; only real lanes write.
   const int i0 = pair;
   const int i1 = pair+1 < npair ? pair+1 : npair-1;
-#if COSMOLIKE_NATIVE_AVX2
+#if 4 == COV_NG_LANES
   const int i2 = npair-pair > 2 ? pair+2 : npair-1;
   const int i3 = npair-pair > 3 ? pair+3 : npair-1;
 #endif
@@ -1203,11 +1200,11 @@ void tree_averages_pair_cov(
   }
 
   // Apply the Wick factors only to the physically present lanes.
-  double sums[3][TREE_WIDTH];
+  double sums[3][COV_NG_LANES];
   TREE_STOREU(sums[0], vsum_p);
   TREE_STOREU(sums[1], vsum_b);
   TREE_STOREU(sums[2], vsum_t);
-  for (int lane=0; lane<TREE_WIDTH; lane++) {
+  for (int lane=0; lane<COV_NG_LANES; lane++) {
     if (lane < npair-pair) {
       const int index = pair+lane;
       const double p = pk[0][index];
@@ -1241,7 +1238,7 @@ void tree_averages_ratio_pair_cov(
   // Unused lanes read the final valid pair. The write below stops at count.
   const int i0 = 0;
   const int i1 = count > 1 ? 1 : 0;
-#if COSMOLIKE_NATIVE_AVX2
+#if 4 == COV_NG_LANES
   const int i2 = count > 2 ? 2 : i1;
   const int i3 = count-1;
 #endif
@@ -1265,7 +1262,7 @@ void tree_averages_ratio_pair_cov(
   }
 
   // Apply the Wick factors only to the physically present lanes.
-  double sums[3][TREE_WIDTH];
+  double sums[3][COV_NG_LANES];
   TREE_STOREU(sums[0], integral_p);
   TREE_STOREU(sums[1], integral_b);
   TREE_STOREU(sums[2], integral_t);
@@ -1357,17 +1354,17 @@ void tree_averages_cov(
   // P_s, P_s*G and P_s*G^2, so accumulate those three integrals together.
   // The remaining F2/F3 contributions are analytic and are added afterward.
   //
-  // One group owns TREE_WIDTH independent pairs. Each lane keeps its
+  // One group owns COV_NG_LANES independent pairs. Each lane keeps its
   // angular sum in node order; groups write disjoint output entries.
+  const int groups = npair/COV_NG_LANES + (npair%COV_NG_LANES != 0);
   #pragma omp parallel for schedule(static)
-  for (int group=0; group<npair/TREE_WIDTH+(npair%TREE_WIDTH != 0); group++) {
+  for (int group=0; group<groups; group++) {
     tree_averages_pair_cov(npair, nangle, k, pk, corner, weight, ps,
-                           average, TREE_WIDTH*group);
+                           average, COV_NG_LANES*group);
   }
 }
 
 
-#undef TREE_WIDTH
 #undef TREE_PACK
 #undef TREE_PACK_PS
 #undef TREE_SET1
