@@ -4763,10 +4763,13 @@ columns show the effect of this split where the lens parameters allow it.
 
 The non-Limber transform stores one wavenumber grid up to the
 multipole cap. The three transforms for each radial row reuse storage
-for 16 multipoles at a time. Their companion Limber integral can still
-need a much larger workspace. In real space that integral covers every
-integer below the cap. In Fourier space it needs only the integers
-bracketing the band centers.
+for 16 multipoles at a time. Their companion Limber integral covers every
+integer below the cap in real space and the neighboring integers of the
+band centers in Fourier space. Galaxy–shear and the clustering of each
+lens bin with itself process independent groups of multipoles. The
+temporary spectra target about 1 GiB per call. This excludes padding,
+CAMB and other tables. Cross-spectra of distinct lens bins use separate
+temporary arrays that this estimate omits.
 
 An overrun means that the modeled allocations alone exceed the budget if
 all ranks peak together. Try fewer ranks. If one rank still exceeds the

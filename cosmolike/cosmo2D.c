@@ -4076,6 +4076,45 @@ double C_gs_tomo_limber_nointerp(
 }
 
 // ---------------------------------------------------------------------------
+// Each multipole has its own sum over the full radial grid. Group columns
+// so the temporary spectra occupy about 1 GiB or less. Other arrays, row
+// padding and the rest of the process need additional memory.
+//
+// Parameters:
+//   cn_all - integration nodes for each lens bin. The longest bin sets
+//            the row length, including the second panel for magnification.
+//   planes - largest simultaneous set of spectral tables in this kernel
+//   nell   - number of multipoles requested
+//
+// Returns:
+//   Number of whole columns to compute together. Always take at least
+//   one column so the loop advances even if one exceeds the target.
+// ---------------------------------------------------------------------------
+static int lens_batch_size(
+    const cosmo_nodes* cn_all, // nodes per lens bin
+    const int planes,          // maximum spectrum planes per bin
+    const int nell             // total number of multipoles
+  )
+{
+  int nodes = 0;
+  const int bins = redshift.clustering_nbin;
+  for (int zl = 0; zl < bins; zl++) {
+    if (nodes < cn_all[zl].npts) {
+      nodes = cn_all[zl].npts;
+    }
+  }
+  if (nodes < 1 || bins < 1 || nell < 1) {
+    log_fatal("invalid dimensions for the Limber spectrum batch");
+    exit(1);
+  }
+  const size_t count = (1ULL << 30)/sizeof(double)/planes/bins/nodes;
+  if (count >= (size_t)nell) {
+    return nell;
+  }
+  return count > 0 ? (int)count : 1;
+}
+
+// ---------------------------------------------------------------------------
 // Core workhorse for all galaxy-shear C_l computations (both the interpolation
 // table in C_gs_tomo_limber and the low-ell batch in
 // C_gs_tomo_limber_nointerp_batch).
@@ -4133,15 +4172,19 @@ double C_gs_tomo_limber_nointerp(
 // warm-up prelude initializes the lazily-built statics of the kernel and
 // power-spectrum functions single-threaded before the parallel regions.
 //
+// Output rows hold total_ell columns. This group writes columns offset
+// through offset + nell - 1. The input pointers start at that group.
+//
 // Parameters:
 //   cn_all - array of cosmo_nodes, one per lens bin [clustering_nbin]
 //   lx     - array of multipole values, length nell
 //   ell_prefactor  - l*(l+1)/(l+0.5)^2 per ell (magnification)
 //   ell_prefactor2 - sqrt(l*(l-1)*(l+1)*(l+2))/(l+0.5)^2 per ell (shear)
-//   nell   - number of multipole values
-//   table  - output array [ggl_Npowerspectra][nell], the full model
+//   offset - first column to write in each full output table
+//   nell   - number of multipoles in this group
+//   table  - output array [ggl_Npowerspectra][total_ell], the full model
 //            (Limber path; NULL: not computed)
-//   table_lin - output array [ggl_Npowerspectra][nell], the linear
+//   table_lin - output array [ggl_Npowerspectra][total_ell], the linear
 //            counterpart of the FFTLog term of C_gs_tomo ((D(a)/D(a_piv))^2
 //            P_lin(k, a_piv) per lens bin, no one-loop bias, IA through C1
 //            only; NULL: not computed)
@@ -4156,14 +4199,15 @@ double C_gs_tomo_limber_nointerp(
 // Returns:
 //   nothing; the results are written into table and table_lin
 // ---------------------------------------------------------------------------
-static void C_gs_tomo_limber_work(
+static void C_gs_tomo_limber_work_batch(
     const cosmo_nodes* cn_all,    // quadrature nodes per lens bin
     const double* lx,             // multipole values (length nell)
     const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell (magnification)
     const double* ell_prefactor2, // sqrt(l*(l-1)*(l+1)*(l+2))/(l+0.5)^2 per ell
-    const int nell,               // number of multipole values
-    double** table,               // full C_l output [ggl_Npowerspectra][nell] (or NULL)
-    double** table_lin            // linear C_l output [ggl_Npowerspectra][nell] (or NULL)
+    const int offset,             // first column of the output
+    const int nell,               // number of multipoles in this group
+    double** table,               // full C_l output (or NULL)
+    double** table_lin            // linear C_l output (or NULL)
   )
 {
   // the lens kernel has no selection term (has_selection_galaxies)
@@ -4725,7 +4769,7 @@ static void C_gs_tomo_limber_work(
             sum += ans*amp*wt[p];
           }
         }
-        out[j][i] = sum;
+        out[j][offset + i] = sum;
       }
     }
   }
@@ -4742,6 +4786,29 @@ static void C_gs_tomo_limber_work(
   if (NULL != KHI) {
     free(KHI);
     free(FRC);
+  }
+}
+
+// Visit every column, including a short final batch. Only the output
+// index needs the offset. The input pointers already start at that ell.
+static void C_gs_tomo_limber_work(
+    const cosmo_nodes* cn_all,    // quadrature nodes per lens bin
+    const double* lx,             // multipole values (length nell)
+    const double* ell_prefactor,  // l*(l+1)/(l+0.5)^2 per ell (magnification)
+    const double* ell_prefactor2, // sqrt(l*(l-1)*(l+1)*(l+2))/(l+0.5)^2 per ell
+    const int nell,               // number of multipole values
+    double** table,               // full spectra by pair and ell, or NULL
+    double** table_lin            // linear spectra by pair and ell, or NULL
+  )
+{
+  // Ten common planes plus two for halo IA. HOD is mutually exclusive.
+  const int width = lens_batch_size(cn_all, 12, nell);
+  for (int start = 0; start < nell; ) {
+    const int count = width < nell-start ? width : nell-start;
+    C_gs_tomo_limber_work_batch(cn_all, lx + start, ell_prefactor + start,
+        ell_prefactor2 + start,
+        start, count, table, table_lin);
+    start += count;
   }
 }
 
@@ -5546,21 +5613,25 @@ double C_gg_tomo_limber_nointerp(
 // warm-up prelude initializes the lazily-built statics of the kernel and
 // power-spectrum functions single-threaded before the parallel regions.
 //
+// Output rows hold total_ell columns. This group writes columns offset
+// through offset + nell - 1. The input pointers start at that group.
+//
 // Parameters:
 //   cn_all        - quadrature nodes per lens bin [clustering_nbin]
 //   lx            - multipole values (length nell)
 //   ell_prefactor - l (l+1)/(l + 1/2)^2 per multipole
-//   nell          - number of multipole values
-//   table         - output [clustering_nbin][nell], the full model
+//   offset        - first column to write in each full output table
+//   nell          - number of multipoles in this group
+//   table         - output [clustering_nbin][total_ell], the full model
 //                   (NULL: not computed)
-//   table_lin     - output [clustering_nbin][nell], the subtraction
+//   table_lin     - output [clustering_nbin][total_ell], the subtraction
 //                   template of the non-Limber splice (C_cl_tomo): the
 //                   separable linear spectrum, no one-loop galaxy bias
 //                   (NULL: not computed). Content: below.
-//   table_dd      - output [clustering_nbin][nell], the density-density
+//   table_dd      - output [clustering_nbin][total_ell], the density-density
 //                   part of the full model alone (NULL: not computed).
 //                   Content: below.
-//   table_dd_lin  - output [clustering_nbin][nell], the density-density
+//   table_dd_lin  - output [clustering_nbin][total_ell], the density-density
 //                   part of the linear term: W_dd against the separable
 //                   linear spectrum, b1 only (NULL: not computed)
 //
@@ -5606,13 +5677,14 @@ double C_gg_tomo_limber_nointerp(
 // Returns:
 //   nothing; the results are written into the non-NULL outputs
 // ---------------------------------------------------------------------------
-static void C_gg_tomo_limber_work(
+static void C_gg_tomo_limber_work_batch(
     const cosmo_nodes* cn_all,   // quadrature nodes per lens bin
     const double* lx,            // multipole values (length nell)
     const double* ell_prefactor, // l*(l+1)/(l+0.5)^2 per ell (magnification)
-    const int nell,              // number of multipole values
-    double** table,              // full C_l output [clustering_nbin][nell] (or NULL)
-    double** table_lin,          // linear C_l output [clustering_nbin][nell] (or NULL)
+    const int offset,            // first column of the output
+    const int nell,              // number of multipoles in this group
+    double** table,              // full C_l output (or NULL)
+    double** table_lin,          // linear C_l output (or NULL)
     double** table_dd,           // DD part of the full model (or NULL)
     double** table_dd_lin        // DD part of the linear term (or NULL)
   )
@@ -6215,7 +6287,7 @@ static void C_gg_tomo_limber_work(
           sum += sum_nlk;
         }
 
-        out[zl][i] = sum;
+        out[zl][offset + i] = sum;
       }
     }
   }
@@ -6235,6 +6307,29 @@ static void C_gg_tomo_limber_work(
   }
   if (NULL != KN) {
     free(KN);
+  }
+}
+
+// Visit every column, including a short final batch. Only the output
+// index needs the offset. The input pointers already start at that ell.
+static void C_gg_tomo_limber_work(
+    const cosmo_nodes* cn_all,   // quadrature nodes per lens bin
+    const double* lx,            // multipole values (length nell)
+    const double* ell_prefactor, // l*(l+1)/(l+0.5)^2 per ell (magnification)
+    const int nell,              // number of multipole values
+    double** table,              // full spectra by bin and ell, or NULL
+    double** table_lin,          // linear spectra by bin and ell, or NULL
+    double** table_dd,           // DD part of the full model (or NULL)
+    double** table_dd_lin        // DD part of the linear term (or NULL)
+  )
+{
+  // Up to five power, seven galaxy-bias and two velocity planes.
+  const int width = lens_batch_size(cn_all, 14, nell);
+  for (int start = 0; start < nell; ) {
+    const int count = width < nell-start ? width : nell-start;
+    C_gg_tomo_limber_work_batch(cn_all, lx + start, ell_prefactor + start,
+        start, count, table, table_lin, table_dd, table_dd_lin);
+    start += count;
   }
 }
 

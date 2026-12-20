@@ -172,6 +172,22 @@ def _quadrature_nodes(
     return nodes
 
 
+def _lens_width(
+    count,   # requested multipoles
+    planes,  # largest number of spectral tables in this kernel
+    bins,    # lens bins
+    nodes,   # nodes in the longest integration, including all panels
+):
+    """Use the same independent column groups as lens_batch_size in cosmo2D.c.
+
+    All multipoles are still evaluated. Reserve a group for the optional
+    tables too, then charge only the arrays that the trial actually uses.
+    A single column is the smallest possible group.
+    """
+    columns = GIB // 8 // planes // bins // nodes
+    return min(count, max(1, columns))
+
+
 def _batch_size(
     cap,  # first multipole outside the non-Limber run
     centers,  # Fourier band centers, or None for real space
@@ -205,10 +221,11 @@ def estimate(
 
     Each non-Limber engine keeps one shared wavenumber grid up to its
     cap. The three-component FFTLog transform uses 16 multipoles at once.
-    In real space, the companion Limber call can use far more memory
-    because it batches every integer below the cap. The interpolation
-    tables instead use 512 dense and 192 coarse multipoles, each
-    scaled by accuracyboost. Lens quadrature may split into two panels when
+    The companion Limber call visits every requested multipole in groups
+    sized for the largest lens bin. The gg scratch estimate covers auto
+    spectra. Pairs of distinct lens bins use a separate kernel. The
+    interpolation grids have 512 dense and 192 coarse multipoles, scaled
+    by accuracyboost. Lens quadrature may split into two panels when
     magnification extends past a lens bin's density support; the default is
     the conservative maximum. Each scratch entry is a separate call peak.
 
@@ -313,10 +330,11 @@ def estimate(
 
     if "gg" in active:
         nodes = _quadrature_nodes(native=native, block="gg", panels=panels)
-        scratch["gg_limber_table"] = _array_bytes(3, nlens, dense_ell, nodes)
+        width = _lens_width(dense_ell, 14, nlens, nodes)
+        scratch["gg_limber_table"] = _array_bytes(3, nlens, width, nodes)
         if nonlinear_bias:
             scratch["gg_limber_table"] += _array_bytes(
-                6, nlens, dense_ell, nodes,
+                6, nlens, width, nodes,
             )
         if 0 == native.get("adopt_limber_gg"):
             lowrank = native.get("nonlimber_lowrank_gg")
@@ -332,6 +350,7 @@ def estimate(
                         or not 1 <= rank <= 16):
                     raise ValueError("Resolve nonlimber_lowrank_rank to an integer 1..16")
             batch = _batch_size(cap=gg_cap, centers=centers)
+            batch = _lens_width(batch, 14, nlens, nodes)
             if batch and lowrank:
                 # Include the optional two nonlinear-Kaiser rows per bin.
                 # The shared y table alone retains the full low-rank cap;
@@ -388,8 +407,10 @@ def estimate(
 
     if "gs" in active:
         nodes = _quadrature_nodes(native=native, block="gs", panels=panels)
-        scratch["gs_limber_table"] = _array_bytes(10, nlens, coarse_ell, nodes)
+        width = _lens_width(coarse_ell, 12, nlens, nodes)
+        scratch["gs_limber_table"] = _array_bytes(10, nlens, width, nodes)
         batch = _batch_size(cap=cap, centers=centers)
+        batch = _lens_width(batch, 12, nlens, nodes)
         if 0 == native.get("adopt_limber_gs") and batch:
             persistent["gs_fkem_full_cap"] = _fkem_block_pools(
                 cap=cap, radial=nchi, rows=nlens + nsource)
@@ -789,7 +810,7 @@ def inspect_trials(
     project,  # absolute project path
     run,  # optional run folder
 ):
-    """Estimate both panel counts and keep the two scenarios separate."""
+    """Compare one panel with the peak across the allowed panel counts."""
 
     counts = {}
     rows = []
@@ -803,18 +824,20 @@ def inspect_trials(
         nlens, nsource, centers = counts[key]
         row = {"label": label, "dataset": key[1]}
 
-        # Magnification can require two integration panels. Include both estimates to
-        # expose that extra allocation.
+        # Magnification can split a lens integral into two panels.
         for panels in (1, 2):
             arrays = estimate(
                 native=native, active=active, nlens=nlens, nsource=nsource,
                 nonlinear_bias=bias, panels=panels if magnification else 1,
                 centers=centers,
             )
-            row[panels] = footprint(arrays)
-            if panels == 2:
+            # Halving the allowed group width rounds down. One panel
+            # can therefore use slightly more scratch than two panels.
+            size = footprint(arrays)
+            if panels == 1 or size >= row[1]:
                 row["arrays"] = arrays
-                notes.update(arrays["notes"])
+            row[panels] = max(row.get(1, 0), size)
+            notes.update(arrays["notes"])
         rows.append(row)
     if not rows:
         raise ValueError(f"No data-vector settings found for {project.name}")
@@ -860,14 +883,15 @@ def report(
               f"\t{left / GIB:+.2f}{warning}")
     if peak[2] + extra > budget:
         print("Even one rank exceeds this budget in the largest scenario.")
-    if peak[2] > peak[1]:
+    if peak[2] > one_panel:
         print("With magnification, one split bin pads the whole table to two panels.")
     else:
-        print("The largest estimate uses one lens panel.")
+        print("A second panel does not raise the largest estimate.")
     print("Projection arrays only. All ranks are assumed to peak together.")
     print("The budget left is for everything outside these arrays.")
     print("Allow extra RAM for CAMB, Python, FFTW, FAST-PT, optional halo")
-    print("and velocity terms, other tables, per-thread storage and other stages.")
+    print("and velocity terms, cross-bin clustering scratch space, per-thread")
+    print("storage, other tables and other stages.")
     for note in notes:
         print(f"\t{note}")
     if details:
