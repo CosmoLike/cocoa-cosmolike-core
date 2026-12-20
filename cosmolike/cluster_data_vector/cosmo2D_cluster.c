@@ -2737,15 +2737,13 @@ double C_cg_tomo_limber(
 // ---------------------------------------------------------------------------
 // Pl[Ntheta][LMAX] of the given spin (0 or 2), l = 0 set to 0.
 //
-// Cache invalidation: rebuilt when Ntable.random, Ntable.Ntheta or
-// Ntable.LMAX change. Call outside parallel regions.
+// Cache invalidation: Ntable.random covers the angular and multipole
+// grids. Call outside parallel regions.
 // ---------------------------------------------------------------------------
 static double** legendre_kernel_cluster(const int spin)
 {
   static double** Pl[2]            = {NULL, NULL};  // [0]: spin 0, [1]: spin 2
   static uint64_t cache_ntable[2]  = {0, 0};
-  static int ntheta_built[2]       = {0, 0};
-  static int lmax_built[2]         = {0, 0};
 
   int kind = 0;
   if (2 == spin) {
@@ -2757,9 +2755,7 @@ static double** legendre_kernel_cluster(const int spin)
   }
 
   if (NULL == Pl[kind] ||
-      fdiff2(cache_ntable[kind], Ntable.random) ||
-      ntheta_built[kind] != Ntable.Ntheta ||
-      lmax_built[kind] != Ntable.LMAX)
+      fdiff2(cache_ntable[kind], Ntable.random))
   {
     const int ntheta = Ntable.Ntheta;
     const int lmax   = Ntable.LMAX;
@@ -2834,8 +2830,6 @@ static double** legendre_kernel_cluster(const int spin)
     free(P);
 
     cache_ntable[kind] = Ntable.random;
-    ntheta_built[kind] = ntheta;
-    lmax_built[kind]   = lmax;
   }
   return Pl[kind];
 }
@@ -3558,11 +3552,6 @@ typedef struct
   double* w_vec;     // [nrows][Ntheta]: the real-space block
   double* lnell;     // [LMAX + 1]: ln l, read by limber_fill_interp
   int nrows;         // spectra before applying the mask
-  int ntheta;        // angular bins per spectrum
-  int lmax;          // exclusive multipole limit
-  int lmin_tab;      // first multipole interpolated from the Limber table
-  int dense_nodes;   // input grid sizes for Limber interpolation
-  int coarse_nodes;
   uint64_t cache_ntable;              // Ntable.random of the allocation
   uint64_t cache[CLUSTER_NKEYS_MAX];  // keys of the values
 } real_space_cluster;
@@ -3575,7 +3564,7 @@ typedef void (*nonlimber_rows)(double** Cl, const int nrows);
 // ---------------------------------------------------------------------------
 // Bring a real-space block up to date.
 //
-//   1. GEOMETRY (Ntable.random, Ntheta, LMAX, block size): allocate.
+//   1. GEOMETRY (Ntable.random, block size): allocate.
 //   2. VALUES (the statistic's keys): C_l at every integer l (exact batch
 //      below the table, table fill above); with a non-Limber hook, the
 //      multipoles below each row's freeze point are then replaced by the
@@ -3606,12 +3595,7 @@ static void real_space_cluster_update(
   }
   if (NULL == R->Cl ||
       fdiff2(R->cache_ntable, Ntable.random) ||
-      nrows != R->nrows ||
-      Ntable.Ntheta != R->ntheta ||
-      Ntable.LMAX != R->lmax ||
-      limits.LMIN_tab != R->lmin_tab ||
-      Ntable.N_ell[NODES_DENSE] != R->dense_nodes ||
-      Ntable.N_ell[NODES_COARSE] != R->coarse_nodes)
+      nrows != R->nrows)
   {
     if (Ntable.LMAX < 2 || Ntable.LMAX == INT_MAX ||
         Ntable.LMAX <= limits.LMIN_tab) {
@@ -3629,12 +3613,7 @@ static void real_space_cluster_update(
       free(R->lnell);
     }
 
-    R->nrows  = nrows;
-    R->ntheta = Ntable.Ntheta;
-    R->lmax   = Ntable.LMAX;
-    R->lmin_tab = limits.LMIN_tab;
-    R->dense_nodes = Ntable.N_ell[NODES_DENSE];
-    R->coarse_nodes = Ntable.N_ell[NODES_COARSE];
+    R->nrows = nrows;
 
     R->lnell = (double*) malloc1d(Ntable.LMAX + 1);
     R->lnell[0] = 0.0; // never read (the fill starts at l >= 1)

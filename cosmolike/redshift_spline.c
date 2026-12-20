@@ -2757,12 +2757,9 @@ double g_tomo(
   }
   
   // one row per source bin: cache[4] holds the bin count of the tables
-  // Ntable.N_a sets the coarse table length; Na is the fine integration
-  // length and also changes with high_def_integration. Check both even
-  // when Ntable.random has not changed.
+  // Ntable.random covers the coarse and fine grid sizes.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.shear_nbin ||
-      cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
+      cache[4] != (uint64_t) redshift.shear_nbin;
   if (rebuild) {
     if (NULL != table) {
       free(table);
@@ -2839,8 +2836,6 @@ double g_tomo(
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
-    cache[5] = (uint64_t) Ntable.N_a;
-    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -2958,12 +2953,9 @@ double g2_tomo(
   }
 
   // one row per source bin: cache[4] holds the bin count of the tables
-  // Ntable.N_a sets the coarse table length; Na is the fine integration
-  // length and also changes with high_def_integration. Check both even
-  // when Ntable.random has not changed.
+  // Ntable.random covers the coarse and fine grid sizes.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.shear_nbin ||
-      cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
+      cache[4] != (uint64_t) redshift.shear_nbin;
   if (rebuild) {
     if (NULL != table) {
       free(table);
@@ -3044,8 +3036,6 @@ double g2_tomo(
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
-    cache[5] = (uint64_t) Ntable.N_a;
-    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -3160,12 +3150,9 @@ double g_lens(
   }
 
   // one row per lens bin: cache[4] holds the bin count of the tables
-  // Ntable.N_a sets the coarse table length; Na is the fine integration
-  // length and also changes with high_def_integration. Check both even
-  // when Ntable.random has not changed.
+  // Ntable.random covers the coarse and fine grid sizes.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.clustering_nbin ||
-      cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
+      cache[4] != (uint64_t) redshift.clustering_nbin;
   if (rebuild) {
     if (NULL != table) {
       free(table);
@@ -3240,8 +3227,6 @@ double g_lens(
     cache[2] = nuisance.random_photoz_clustering;
     cache[3] = redshift.random_clustering;
     cache[4] = (uint64_t) redshift.clustering_nbin;
-    cache[5] = (uint64_t) Ntable.N_a;
-    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {

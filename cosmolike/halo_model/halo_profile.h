@@ -38,11 +38,11 @@ extern "C" {
 // {0} - so the first preparation sees NULL rows: the builders free
 // whatever row pointers they find.
 //
-// The caller decides when to rebuild: compare its own cache key and
-// also the node count itself against the built descriptor, then call
-// nfw_profile_prepare (halo.c's nfw_table shows the idiom). The table
-// depends only on the node count, never on cosmology or nuisance
-// parameters.
+// The caller decides when to rebuild and calls nfw_profile_prepare.
+// The node count is covered by Ntable.random in halo.c and
+// halo_cluster.c; the three-point covariance uses a fixed node count.
+// The table depends only on the node count, never on cosmology or
+// nuisance parameters.
 //
 // The builders are defined inline in this header, so every target
 // that compiles a consumer links without a dedicated halo_profile
@@ -83,7 +83,7 @@ static const double NFW_TASY = 50.0;  // asymptotic series above NFW_TASY
 
 typedef struct {
   uint64_t cache;      // the caller's key of the table (Ntable.random
-                       // in halo.c; the caller also compares n_nodes)
+                       // in halo.c and halo_cluster.c)
   int n_nodes;         // number of ln t nodes
   double lim[3];       // ln t axis: first, last, spacing
   double inv_spacing;  // 1/spacing (nfw_pos multiplies by it)

@@ -239,10 +239,9 @@ double w_gk_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
 
   if (1 != limber) {
     log_fatal("w_gk_tomo requires limber = 1");
@@ -389,7 +388,6 @@ double w_gk_tomo(
 
   if (fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_gk ||
-      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[1], nuisance.random_photoz_clustering) ||
       fdiff2(cache[2], redshift.random_clustering) ||
       fdiff2(cache[3], Ntable.random) ||
@@ -435,7 +433,6 @@ double w_gk_tomo(
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_gk;
-    cached_hdi = Ntable.high_def_integration;
     cache[1] = nuisance.random_photoz_clustering;
     cache[2] = redshift.random_clustering;
     cache[3] = Ntable.random;
@@ -519,10 +516,9 @@ double w_ks_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
 
   if (1 != limber) {
     log_fatal("w_ks_tomo requires limber = 1");
@@ -674,7 +670,6 @@ double w_ks_tomo(
 
   if (fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_ks ||
-      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
@@ -716,7 +711,6 @@ double w_ks_tomo(
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_ks;
-    cached_hdi = Ntable.high_def_integration;
     cache[1] = nuisance.random_photoz_shear;
     cache[2] = nuisance.random_ia;
     cache[3] = redshift.random_shear;
@@ -1127,13 +1121,11 @@ void C_gk_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
-      cached_boost != cmb.integration_accuracy_gk ||
-      cached_hdi != Ntable.high_def_integration) {
+      cached_boost != cmb.integration_accuracy_gk) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1149,7 +1141,6 @@ void C_gk_tomo_limber_nointerp_ells(
         2, "integration_accuracy_gk");
     cache[0] = Ntable.random;
     cached_boost = cmb.integration_accuracy_gk;
-    cached_hdi = Ntable.high_def_integration;
   }
 
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
@@ -1374,10 +1365,9 @@ double C_gk_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
   static double** table = NULL;
   static int nell;
   static double lim[3];
@@ -1499,7 +1489,6 @@ double C_gk_tomo_limber(
 
   if (fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_gk ||
-      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[7], cmb.random) ||
       fdiff2(cache[1], nuisance.random_photoz_clustering) ||
       fdiff2(cache[2], redshift.random_clustering) ||
@@ -1588,7 +1577,6 @@ double C_gk_tomo_limber(
     }
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_gk;
-    cached_hdi = Ntable.high_def_integration;
     cache[7] = cmb.random;
     cache[1] = nuisance.random_photoz_clustering;
     cache[2] = redshift.random_clustering;
@@ -1941,13 +1929,11 @@ void C_ks_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
-      cached_boost != cmb.integration_accuracy_ks ||
-      cached_hdi != Ntable.high_def_integration) {
+      cached_boost != cmb.integration_accuracy_ks) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1963,7 +1949,6 @@ void C_ks_tomo_limber_nointerp_ells(
         1, "integration_accuracy_ks");
     cache[0] = Ntable.random;
     cached_boost = cmb.integration_accuracy_ks;
-    cached_hdi = Ntable.high_def_integration;
   }
 
   if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
@@ -2503,10 +2488,9 @@ double C_ks_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
   static double** table = NULL;
   static int nell;
   static double lim[3];
@@ -2602,7 +2586,6 @@ double C_ks_tomo_limber(
 
   if (fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_ks ||
-      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[6], cmb.random) ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
@@ -2652,7 +2635,6 @@ double C_ks_tomo_limber(
 
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_ks;
-    cached_hdi = Ntable.high_def_integration;
     cache[6] = cmb.random;
     cache[1] = nuisance.random_photoz_shear;
     cache[2] = nuisance.random_ia;
@@ -2798,15 +2780,13 @@ double C_kk_limber_nointerp(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
   static gsl_integration_glfixed_table* gl_table = NULL;
 
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
-      cached_boost != cmb.integration_accuracy_kk ||
-      cached_hdi != Ntable.high_def_integration) {
+      cached_boost != cmb.integration_accuracy_kk) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -2822,7 +2802,6 @@ double C_kk_limber_nointerp(
         1, "integration_accuracy_kk");
     cache[0] = Ntable.random;
     cached_boost = cmb.integration_accuracy_kk;
-    cached_hdi = Ntable.high_def_integration;
   }
 
   double ar[1] = {l};
@@ -2880,10 +2859,9 @@ double C_kk_limber(const double l)
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // These impossible initial values force the first table build; later
-  // calls compare the stored boost and integration level to live settings.
+  // Ntable.random covers the integration level. The CMB factor can
+  // change independently of that tag; NAN also forces the first build.
   static double cached_boost = NAN;
-  static int cached_hdi = INT_MIN;
   static double* table = NULL;
   static double lim[3];
 
@@ -2902,7 +2880,6 @@ double C_kk_limber(const double l)
   }
   if (rebuilt || fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_kk ||
-      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[2], cmb.random) ||
       fdiff2(cache[1], Ntable.random)) {
     (void) C_kk_limber_nointerp(exp(lim[0]), 1); // init static vars
@@ -2913,7 +2890,6 @@ double C_kk_limber(const double l)
     }
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_kk;
-    cached_hdi = Ntable.high_def_integration;
     cache[2] = cmb.random;
     cache[1] = Ntable.random;
   }

@@ -473,8 +473,7 @@ static void cluster_nfw_table(void)
     exit(1);
   }
   if (NULL == cluster_nfw_.tab ||
-      fdiff2(cluster_nfw_.cache, Ntable.random) ||
-      cluster_nfw_.n_nodes != Ntable.halo_nfw_n) {
+      fdiff2(cluster_nfw_.cache, Ntable.random)) {
     nfw_profile_prepare(&cluster_nfw_, Ntable.halo_nfw_n, Ntable.random);
   }
 }
@@ -770,9 +769,7 @@ static void cluster_mass_tables(void)
       fdiff2(cl_.cache[1], Ntable.random) ||
       fdiff2(cl_.cache[2], cluster.random_model) ||
       cl_.nl_bins != cluster.richness_nbin ||
-      cl_.n_mass != n_mass ||
-      cl_.n_a != Ntable.halo_na_lens ||
-      cl_.pad != Ntable.halo_spline_pad)
+      cl_.n_mass != n_mass)
   {
     if (NULL != cl_.ln_n) {
       free(cl_.gl);

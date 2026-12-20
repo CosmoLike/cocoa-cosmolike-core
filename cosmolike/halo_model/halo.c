@@ -1009,7 +1009,7 @@ void nfw_table(void)
 //
 // Cache invalidation:
 //   f, G depend on no parameter: built on the first call, rebuilt when
-//   Ntable.random or the node count halo_nfw_n changes (nfw_table).
+//   Ntable.random changes (including a new halo_nfw_n; nfw_table).
 //   The build is not thread-safe: the first call is halo_warmup's
 //   nfw_table(), single-threaded.
 //
