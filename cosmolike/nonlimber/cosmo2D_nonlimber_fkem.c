@@ -179,7 +179,8 @@ static double** C_cl_tomo_core(
   static double* x = NULL;
   static double*** fx= NULL;
   static double*** y = NULL;
-  static double** y_rows = NULL;
+  static double** y_rows = NULL;   // absolute multipole pointers
+  static double** y_pool = NULL;   // grid data [BLOCK][nchi]
   static double**** Fy = NULL;
   static double**** Fy_pool = NULL;
   static double** CLnl = NULL;
@@ -207,6 +208,7 @@ static double** C_cl_tomo_core(
   if (NULL == x ||
       NULL == y ||
       NULL == y_rows ||
+      NULL == y_pool ||
       NULL == Fy ||
       NULL == Fy_pool ||
       NULL == fx ||
@@ -225,7 +227,13 @@ static double** C_cl_tomo_core(
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
-    y_rows = (double**) malloc2d(limits.LMAX_NOLIMBER, nchi);
+    if (NULL != y_pool) {
+      free((void*) y_pool);
+    }
+    // The absolute-multipole table owns pointers only. Just the current
+    // run has grid data, with the same padded rows as before.
+    y_rows = (double**) malloc1d_generic(limits.LMAX_NOLIMBER, sizeof(*y_rows));
+    y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
       free((void*) y);
     }
@@ -538,6 +546,10 @@ static double** C_cl_tomo_core(
           Fy[i][j][k] = Fy_pool[i][j][k - ks];
         }
       }
+    }
+    // p2 and all consumers use absolute multipoles within this run.
+    for (int k=ks; k<ke; k++) {
+      y_rows[k] = y_pool[k - ks];
     }
     cfftlog_ells_p2((double* const) x,
                      nchi,
@@ -990,7 +1002,8 @@ static double** C_gs_tomo_core(
   static double* x = NULL;
   static double*** fx = NULL;
   static double*** y = NULL;
-  static double** y_rows = NULL;
+  static double** y_rows = NULL;   // absolute multipole pointers
+  static double** y_pool = NULL;   // grid data [BLOCK][nchi]
   static double**** Fy = NULL;
   static double**** Fy_pool = NULL;
   static double** CLnl = NULL;
@@ -1019,6 +1032,7 @@ static double** C_gs_tomo_core(
   if (NULL == x ||
       NULL == y ||
       NULL == y_rows ||
+      NULL == y_pool ||
       NULL == Fy ||
       NULL == Fy_pool ||
       NULL == fx ||
@@ -1036,7 +1050,13 @@ static double** C_gs_tomo_core(
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
-    y_rows = (double**) malloc2d(LNL, nchi);
+    if (NULL != y_pool) {
+      free((void*) y_pool);
+    }
+    // The absolute-multipole table owns pointers only. Just the current
+    // run has grid data, with the same padded rows as before.
+    y_rows = (double**) malloc1d_generic(LNL, sizeof(*y_rows));
+    y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
       free((void*) y);
     }
@@ -1319,6 +1339,10 @@ static double** C_gs_tomo_core(
       }
     }
 
+    // p2 and all consumers use absolute multipoles within this run.
+    for (int k=ks; k<ke; k++) {
+      y_rows[k] = y_pool[k - ks];
+    }
     cfftlog_ells_p2((double* const) x,
                      nchi,
                      cfg,
@@ -1705,7 +1729,8 @@ static double** C_cl_tomo_fkem_pairs_core(
   static double* x = NULL;
   static double*** fx = NULL;         // radial kernels [SIZE1][3][nchi]
   static double*** y = NULL;          // row view: y[i] == y_rows for all i
-  static double** y_rows = NULL;      // shared wavenumber grid [LNL][nchi]
+  static double** y_rows = NULL;     // absolute multipole pointers [LNL]
+  static double** y_pool = NULL;     // shared grid data [BLOCK][nchi]
   static double**** Fy = NULL;        // view [SIZE1][3][LNL] -> pool rows
   static double**** Fy_pool = NULL;   // data [SIZE1][3][BLOCK][nchi]
   static double*** vres_pool = NULL;  // auto integrands [nbins][BLOCK][nchi]
@@ -1739,6 +1764,8 @@ static double** C_cl_tomo_fkem_pairs_core(
     exit(1);
   }
   if (NULL == x ||
+      NULL == y_rows ||
+      NULL == y_pool ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) LNL ||
@@ -1759,7 +1786,13 @@ static double** C_cl_tomo_fkem_pairs_core(
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
-    y_rows = (double**) malloc2d(LNL, nchi);
+    if (NULL != y_pool) {
+      free((void*) y_pool);
+    }
+    // The absolute-multipole table owns pointers only. Just the current
+    // run has grid data, with the same padded rows as before.
+    y_rows = (double**) malloc1d_generic(LNL, sizeof(*y_rows));
+    y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
       free((void*) y);
     }
@@ -2079,6 +2112,10 @@ static double** C_cl_tomo_fkem_pairs_core(
       }
     }
 
+    // p2 and all consumers use absolute multipoles within this run.
+    for (int k=ks; k<ke; k++) {
+      y_rows[k] = y_pool[k - ks];
+    }
     cfftlog_ells_p2_lowrank((double* const) x,
                             nchi,
                             cfg,

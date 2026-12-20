@@ -1012,10 +1012,12 @@ static double** C_cl_tomo_lowrank_core(
   // a dense Fy would require. The pointer tables still grow with LNL.
   //
   // All rows use y[i][k][q] = (k+1)/x[Nx-1-q]. They share one table
-  // indexed by multipole and radial node. The transform recognizes
-  // that shared address and writes the grid only once.
+  // of up to BLOCK rows, indexed through an absolute-multipole pointer
+  // view. The transform recognizes the shared address and fills only
+  // the current run, once.
   static double*** y = NULL;        // row view: y[i] == y_rows for all i
-  static double** y_rows = NULL;    // shared wavenumber grid [LNL][nchi]
+  static double** y_rows = NULL;    // absolute multipole pointers [LNL]
+  static double** y_pool = NULL;    // shared grid data [BLOCK][nchi]
   static double**** Fy = NULL;      // view [SIZE1][SIZE2][LNL] -> pool rows
   static double**** Fy_pool = NULL; // data [SIZE1][SIZE2][BLOCK][nchi]
   static double*** CL4 = NULL; // [4][nbins][LNL]: the four Limber
@@ -1104,6 +1106,8 @@ static double** C_cl_tomo_lowrank_core(
 
   if (NULL == x ||
       NULL == y ||
+      NULL == y_rows ||
+      NULL == y_pool ||
       NULL == Fy ||
       NULL == fx ||
       fdiff2(cache[0], Ntable.random) ||
@@ -1127,7 +1131,11 @@ static double** C_cl_tomo_lowrank_core(
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
-    y_rows = (double**) malloc2d(LNL, nchi);
+    if (NULL != y_pool) {
+      free((void*) y_pool);
+    }
+    y_rows = (double**) malloc1d_generic(LNL, sizeof(*y_rows));
+    y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
       free((void*) y);
     }
@@ -1695,6 +1703,9 @@ static double** C_cl_tomo_lowrank_core(
       }
     }
 
+    for (int k=ks; k<ke; k++) {
+      y_rows[k] = y_pool[k - ks];
+    }
     cfftlog_ells_p2_lowrank((double* const) x,
                      nchi,
                      cfg,
