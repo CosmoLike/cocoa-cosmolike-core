@@ -2448,6 +2448,31 @@ def test_forecast_coordinates_and_ia_arrays():
         np.testing.assert_array_equal(arrays[key], model[key])
 
 
+@pytest.mark.parametrize("count", [9, 11])
+def test_forecast_rejects_camb_array_count_before_native_setup(tmp_path, count):
+    """The ten-element CAMB interchange must be complete before C state changes."""
+    from cosmolike_notebook_utils.covariance.forecast import initialize_forecast
+
+    class Interface:
+        has_covariance = True
+
+        def initial_setup(self):
+            pytest.fail("An invalid CAMB tuple reached initial_setup")
+
+    (tmp_path / "lens.nz").write_text("0.1 1.0\n")
+    (tmp_path / "source.nz").write_text("0.5 1.0\n")
+    settings = {
+        "lens_file": "lens.nz", "source_file": "source.nz",
+        "lens_density_arcmin2": [1.], "source_density_arcmin2": [1.],
+        "sigma_e_component": [0.25], "bias": [1.],
+        "cosmology": {"mnu": 0.}, "power_refinement": 1,
+    }
+    arrays = (np.array([0., 1.]),)*count
+    with pytest.raises(ValueError, match="zip"):
+        initialize_forecast(interface=Interface(), settings=settings,
+                            project=tmp_path, camb_arrays=arrays)
+
+
 def test_invalid_forecast_settings_stop_before_interface():
     """Malformed surveys must fail before any compiled setup changes state."""
     from cosmolike_notebook_utils.covariance import forecast, forecast_cluster
@@ -2680,7 +2705,8 @@ def test_dkit_validates_vector_before_derivkit_import():
     assert not calls
 
 
-def test_sigma_plot_rejects_empty_retained_angle_range(capsys):
+@pytest.mark.parametrize("bounds", [[2., 3.], [np.nan, 3.], [1., np.nan]])
+def test_sigma_plot_rejects_empty_retained_angle_range(capsys, bounds):
     """Clamping a requested range must not invert the plotted x-axis."""
     from cosmolike_notebook_utils.plot_datavectors_cluster import (
         plot_sigma_cluster_tomo,
@@ -2689,7 +2715,7 @@ def test_sigma_plot_rejects_empty_retained_angle_range(capsys):
     theta = np.array([1.0, 2.0, 3.0])
     values = np.ones((3, 1, 1, 1))
     result = plot_sigma_cluster_tomo(
-        [(theta, values)], thetashow=[2.0, 3.0], show=None,
+        [(theta, values)], thetashow=bounds, show=None,
     )
     assert result == 0
     assert "no retained angular range" in capsys.readouterr().out

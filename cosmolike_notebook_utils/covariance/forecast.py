@@ -302,7 +302,7 @@ def initialize_forecast(
             the lens count, nonfinite bias2/bias_s2 entries, a nonzero
             bias_s2 with bias2 zero in every bin, nonzero mnu, invalid
             densities or dispersions, an invalid lens_photoz_stretch or an
-            invalid Gaussian model.
+            invalid Gaussian model, or a CAMB tuple with a count other than ten.
     """
     # --- 1. PREFLIGHT CHECKS: THE INTERFACE IS NOT TOUCHED UNTIL THESE PASS ---
 
@@ -407,11 +407,12 @@ def initialize_forecast(
         "omegan2",
         "lnP_linear_cb",
     )
-    # zip pairs each name with the corresponding CAMB array. dict
-    # stores those pairs so the spline can refine the k intervals while
-    # leaving the z nodes in place.
+    # zip pairs each name with the corresponding CAMB array. strict=True
+    # requires the full tuple before any native setup. dict stores those
+    # pairs so the spline can refine the k intervals while leaving the z
+    # nodes in place.
     tables = refine_power_tables(
-        tables=dict(zip(names, arrays)),
+        tables=dict(zip(names, arrays, strict=True)),
         refinement=settings["power_refinement"],
     )
 
