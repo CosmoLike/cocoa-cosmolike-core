@@ -356,7 +356,7 @@ Their C++ signatures document the physical axes and units.
 | [cosmo2D_wrapper.cpp](cosmolike/cosmo2D_wrapper.cpp) | Angular spectra and real-space correlations. |
 | [cosmo3D_wrapper.cpp](cosmolike/cosmo3D_wrapper.cpp) | Growth factor and linear and nonlinear matter power. |
 | [bias_wrapper.cpp](cosmolike/bias_wrapper.cpp) | One-loop galaxy-bias templates of C-FAST-PT. |
-| [halo_model/halo_wrapper.cpp](cosmolike/halo_model/halo_wrapper.cpp) | Halo statistics and mass-dependent quantities. |
+| [halo_model/halo_wrapper.cpp](cosmolike/halo_model/halo_wrapper.cpp) | Galaxy-matter and galaxy-galaxy halo spectra (`p_gm_cpp`, `p_gg_cpp`) and HOD setters (`set_HOD_cpp`, `set_nuisance_hod_cpp`). |
 | [halo_model/halo_ia_wrapper.cpp](cosmolike/halo_model/halo_ia_wrapper.cpp) | Halo-model intrinsic-alignment fractions, windows and spectra. |
 | [cosmo2D_scuts_wrapper.cpp](cosmolike/cosmo2D_scuts_wrapper.cpp) | Scale-response diagnostics. |
 | [spectra_wrapper_cov.cpp](cosmolike/covariances/spectra_wrapper_cov.cpp) | Covariance spectra and their radial windows. |

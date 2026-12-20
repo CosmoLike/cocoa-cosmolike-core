@@ -88,7 +88,7 @@ lists the C files and the physical role of each.
 | [spectra_cov.c](spectra_cov.c), [header](spectra_cov.h) | Radial geometry, galaxy and lensing windows, all lens/source Limber cross spectra, and their one-loop galaxy-bias terms. All-pairs separable-linear spectra and their matched Limber subtraction for Gaussian gg/gs corrections, with an optional lens Kaiser term and the optional SVD projection of gg; one entry point accepts caller-built snapshots with more density fields. Reusable spherical-Bessel (FFTLog) transforms for density, lensing and redshift-space radial functions. All-pairs TATT E corrections and B-mode spectra using the core FAST-PT tables. |
 | [gaussian_cov.c](gaussian_cov.c), [header](gaussian_cov.h) | Gaussian pairings, projection of their covariance, analytic pair noise, and the available galaxy-pair area within the survey footprint. Full-sky transformations into angular bins and weights for multipole bands. Shared Gaussian matrix assembly and connected radial projections, including block scheduling. |
 | [nongaussian_cov.c](nongaussian_cov.c), [header](nongaussian_cov.h) | Mass integrals of halo profiles, abundance and bias. Angular averages of leading-order gravitational mode coupling. Halo trispectrum terms and the power-spectrum response to a background density change. Survey-averaged background fluctuations and the response of projected observables (SSC). |
-| [cluster_cov.c](cluster_cov.c), [header](cluster_cov.h) | Shell volumes that convert supplied selected cluster abundances and their density responses into count quantities. Samples of the initialized halo and richness model on a supplied covariance mass rule, and the selected-moment integrator that uses them. The projection of supplied cluster windows, biases and mass profiles into every cluster–galaxy, cluster–shear and cluster–cluster spectrum. The non-Limber correction of the joint cluster forecast: selected clusters inserted as density fields, every pair with a galaxy or cluster leg. |
+| [cluster_cov.c](cluster_cov.c), [header](cluster_cov.h) | Shell volumes that convert supplied selected cluster abundances and their density responses into count quantities. Samples of the initialized halo and richness model on a supplied covariance mass rule, and the selected-moment integrator that uses them. The batched `cluster_all_pairs_cov` projects supplied cluster windows, biases and mass profiles into every cluster–galaxy, cluster–shear and cluster–cluster spectrum. The non-Limber correction of the joint cluster forecast: selected clusters inserted as density fields, every pair with a galaxy or cluster leg. |
 
 The opening comment of `spectra_cov.c`, the longest file, lists its
 functions in reading order.
@@ -119,7 +119,7 @@ notebook conversions. Table 2 lists its four sources.
 | [gaussian_interface_cov.cpp](gaussian_interface_cov.cpp), [header](gaussian_interface_cov.hpp) | The Gauss-Legendre rule, angular-bin and band operators, Wick covariance, projection, pair areas and pair noise; calls to the shared Gaussian matrix assembler (`covariance_gaussian_real`, `covariance_gaussian_fourier`). It checks its Python array inputs; shared numerical dimension checks live in `dimensions_cov.hpp`. |
 | [nongaussian_interface_cov.cpp](nongaussian_interface_cov.cpp), [header](nongaussian_interface_cov.hpp) | Matter power, halo moments, tree-level angle averages, halo trispectra and responses, the SSC mask variance and shell response; calls to the shared connected matrix assembler (`covariance_project_connected`). |
 | [dimensions_cov.hpp](dimensions_cov.hpp) | Shared shape, count and numerical input checks used by production and notebook bindings. |
-| [cluster_interface_cov.cpp](cluster_interface_cov.cpp), [header](cluster_interface_cov.hpp) | Cluster count shells, halo samples, selected moments, spectra and their non-Limber correction, and the catalog readers `phi_cluster`, `ncl_richness`, `bcl_richness` and `pcm_1h_richness`. It also defines `bind_covariance_cluster`, the cluster registration entry point. |
+| [cluster_interface_cov.cpp](cluster_interface_cov.cpp), [header](cluster_interface_cov.hpp) | Cluster count shells, halo samples, selected moments and their non-Limber correction; `covariance_cluster_all_pairs` fills the cluster blocks of a caller-owned field spectrum, and the catalog readers are `phi_cluster`, `ncl_richness`, `bcl_richness` and `pcm_1h_richness`. It also defines `bind_covariance_cluster`, the cluster registration entry point. |
 
 All four share the borrowed-input/owned-output array contract written in
 [spectra_interface_cov.hpp](spectra_interface_cov.hpp).
@@ -187,7 +187,7 @@ files; Table 4 lists them, with the functions that hold each layer.
 | Connected non-Gaussian part | [nongaussian_cov.c](nongaussian_cov.c): `halo_trispectrum_cov`, `halo_response_cov` | The five halo-trispectrum terms and the power response dP/d(delta_b). |
 | Super-sample part | [nongaussian_cov.c](nongaussian_cov.c): `ssc_mask_variance_cov`, `ssc_shell_response_cov` | The mask-averaged background strength and the shell response Phi_AB. |
 | Projection to measured bins | [gaussian_cov.c](gaussian_cov.c): `realspace_operator_cov`, `bandpower_operator_cov`, `gaussian_project_cov`, `gaussian_matrix_cov`, `connected_matrix_cov` | Angular-bin and band operators; Gaussian projection processes at most 2,048 multipoles per tile before the shared matrix assembly. |
-| Cluster blocks | [cluster_cov.c](cluster_cov.c): `counts_shell_cluster_cov`, `limber_cluster_cov`, `moments_cluster_cov`, `halo_samples_cluster_cov` | Count shells, cluster cross spectra and selected halo moments. |
+| Cluster blocks | [cluster_cov.c](cluster_cov.c): `counts_shell_cluster_cov`, `limber_cluster_cov`, `cluster_all_pairs_cov`, `moments_cluster_cov`, `halo_samples_cluster_cov` | Count shells, cluster cross spectra in one batched call and selected halo moments. |
 | Interfaces | the `*_interface_cov.cpp` and `*_wrapper_cov.cpp` files | Production NumPy bindings and Armadillo notebook wrappers over the same C. |
 
 In the Python survey assembly, halo moments for SSC and cNG are
@@ -1195,10 +1195,13 @@ transfer factor. Inputs have zero IA, magnification and RSD. Angular
 catalog noise is added separately, using $`1/\bar n_c`$ per steradian
 for exclusive cluster categories.
 
-The Python call `interface.covariance_cluster_spectra` accepts common
-radial arrays and returns `cluster_base` and `cluster_cluster`. Combine
-these with the galaxy/shear spectra, retaining all field pairs, before
-calling the Gaussian covariance wrapper. Check the noise-inclusive field
+The production call `interface.covariance_cluster_all_pairs` accepts the
+common radial arrays, galaxy/shear windows, cluster windows and biases,
+and fills the cluster blocks of a caller-owned `[ell, field, field]` array.
+The galaxy/shear block is filled first. The notebook binding
+`interface.covariance_cluster_spectra` remains available for inspecting
+`cluster_base` and `cluster_cluster` separately. Retain all field pairs
+before calling the Gaussian covariance wrapper. Check the noise-inclusive field
 matrix for negative modes as well as the final measured covariance.
 This component supplies neither cluster SSC/cNG nor count–spectrum
 covariance, and does not replace those terms by zeros in a joint result.

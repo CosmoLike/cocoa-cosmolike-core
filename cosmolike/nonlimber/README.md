@@ -166,7 +166,7 @@ in `cosmo2D_nonlimber.c`. The other controls live in
 | `init_nonlimber_accuracy_boost` | `nonlimber_accuracyboost` | 1 | A refinement of the radial grid (512 points by default) on top of the global accuracy boost. |
 | `init_nonlimber_zmax` | `nonlimber_zmax` | 4 | The finite upper redshift of the radial grid, at least 4 and within the distance grid (`1/(1+zmax) >= limits.a_min`). |
 | `init_lowrank_nonlimber_gg` | `nonlimber_lowrank_gg`, `nonlimber_lowrank_rank`, `nonlimber_lowrank_lmax` | 0, 5, 150 | The low-rank clustering route, its number of kept terms (1 to 16) and its own multipole cap (32 to `Ntable.LMAX`). |
-| `set_nonlinear_kaiser_GG` | `nonlinear_kaiser` | 0 | The one-loop velocity spectra in the redshift-space rows of every clustering route. |
+| `init_nonlinear_kaiser_gg` | `nonlinear_kaiser` | 0 | The one-loop velocity spectra in the redshift-space rows of every clustering route. |
 
 The global `accuracyboost` also refines the radial grid, and above 1 it
 divides both tolerances by $`1+2(\mathrm{boost}-1)`$. Narrow lens bins

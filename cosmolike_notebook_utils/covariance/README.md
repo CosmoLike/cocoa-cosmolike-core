@@ -384,7 +384,10 @@ halo bias. See [To et al., Sec. 4.1](https://arxiv.org/abs/2008.10757).
 `forecast_cluster.all_pairs_spectra` combines the ordinary galaxy and shear
 fields with all cluster categories. Cluster clustering and cluster-galaxy
 spectra use biased nonlinear matter power; cluster lensing also includes
-the selected halo's own mass profile. Noise remains separate.
+the selected halo's own mass profile. Noise remains separate. When the
+production `covariance_cluster_all_pairs` binding is available, one call
+fills every cluster block of the owned field-ordered spectrum. An interface
+without that binding uses the individual pair projection.
 
 The field order is galaxies, clusters, then sources; cluster categories
 run through richness inside each observed redshift bin.

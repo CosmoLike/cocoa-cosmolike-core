@@ -4167,7 +4167,7 @@ modules that implement the checks and handle their saved outputs.
 | [covariance_fom_and_checks.py](covariance_fom_and_checks.py) | Covariance forecasts: FoMs with fixed data-vector derivatives, paired noise tests, component replacements and checks against false FoM plateaus. |
 | [covariance_check.sh](covariance_check.sh) | The sourced stage that runs a project's covariance unit checks and collects their logs. |
 | [covariance_run.sh](covariance_run.sh) | The sourced stages that run a project's covariance forecast steps under MPI with resumable progress. |
-| [figures.py](figures.py) | The shared figures of the data-vector checks: redshift reconstructions, photo-z and accuracy comparisons, test points and shear responses. |
+| [figures.py](figures.py) | The shared figures of the data-vector checks: photo-z and accuracy comparisons, test points and shear responses. |
 | [plot_accuracy_and_points.py](plot_accuracy_and_points.py) | Saved accuracy results drawn over the sampled parameter planes, and the CFASTPT versus FAST-PT distances. |
 | [plot_style.py](plot_style.py) | The matplotlib defaults of the test figures. |
 | [baseline_yamls.py](baseline_yamls.py) | Checks baseline yamls against examples and likelihood defaults, including optional CAMB nonlinear solver tolerances. |

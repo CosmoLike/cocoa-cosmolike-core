@@ -373,9 +373,9 @@ of slope that require numerical refinement checks.
 **High redshift.** The installed expansion-factor range ends at $`z=3`$.
 The boundary-hold choice uses the cold response at that redshift for
 higher redshifts. The alternative multiplies its logarithm by
-$`1-g(t_z)`$, where $`t_z=(z-3)/1`$ between $`z=3`$ and $`z=4`$,
-and uses unity beyond $`z=4`$. The width of one in redshift is a chosen
-continuation setting. Conversion to total matter uses the CAMB spectra
+$`1-g(t_z)`$, where $`t_z=(z-3)/\Delta z`$ between $`z=3`$ and
+$`z=3+\Delta z`$, with $`\Delta z`$ set by `high_z_width`, and uses unity
+beyond that endpoint. Conversion to total matter uses the CAMB spectra
 and mass fractions at the actual requested redshift.
 
 **Collapsed triangles.** Response grids can include the flattened endpoint
@@ -527,7 +527,8 @@ changes, while rebuilding the response when feedback or cosmology changes.
 `response_settings.nz/nk/nu/nv` control the coarse response grids;
 `response_settings.boost` sets their dense-reader preparation factor. The
 `feedback_table_boost` stage of the likelihood's `threepcf_accuracy` preset
-can further refine that reader.
+further refines that reader. The resolved reader boost is stored in
+`pair.native["boost"]`.
 `background_nz` and `power_nk` control the spectra used in the neutrino
 conversion. Their log-k range can extend to 1000 h/Mpc while the actual
 CAMB transfer calculation ends at `kmax_boltzmann=5` in 1/Mpc. Continuation
