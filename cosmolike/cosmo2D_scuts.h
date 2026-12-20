@@ -43,6 +43,13 @@ typedef struct {
   double lnk_max; // ln k at the last node
   double dlnk;    // node step in ln k
 } scuts_lnk_grid;
+
+// Allocate the shared shear and CMB response grid with the exact k bounds.
+// The caller frees the returned nodes after integrating the response.
+double* scuts_response_nodes(
+    const int n,          // dense k sample count
+    scuts_lnk_grid* grid  // log coordinates of the same nodes
+  );
 #endif
 
 // Blend two k-rows of a cached (ln k, ln l) table at one fixed weight t:

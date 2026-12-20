@@ -592,40 +592,6 @@ double dlnC_ks_dlnk_tomo_limber(
 
 
 // ---------------------------------------------------------------------------
-// Use exactly the endpoints accepted by the response tables. Rebuilding
-// either edge with exp(log(kmin) + i*dx) can round outside the table and
-// turn the endpoint response into zero.
-// ---------------------------------------------------------------------------
-static double* response_nodes_ks(
-    const int bins,       // number of source bins
-    const int n,          // number of log-k nodes
-    scuts_lnk_grid* grid  // response grid to initialize
-  )
-{
-  const double lo = Ntable.dCX_dlnk_k[RANGE_MIN];
-  const double hi = Ntable.dCX_dlnk_k[RANGE_MAX];
-  if (bins <= 0 || bins != redshift.shear_nbin || n < 2 ||
-      !(lo > 0.0 && hi > lo) || !isfinite(hi)) {
-    log_fatal("invalid source count or k grid for the CMB shear response");
-    exit(1);
-  }
-  grid->lnk_min = log(lo);
-  grid->lnk_max = log(hi);
-  grid->dlnk = (grid->lnk_max - grid->lnk_min)/(n - 1.0);
-  if (!(grid->dlnk > 0.0)) {
-    log_fatal("degenerate log k grid for the CMB shear response");
-    exit(1);
-  }
-  double* k = (double*) malloc1d(n);
-  k[0] = lo;
-  k[n-1] = hi;
-  for (int i=1; i<n-1; i++) {
-    k[i] = exp(grid->lnk_min + i*grid->dlnk);
-  }
-  return k;
-}
-
-// ---------------------------------------------------------------------------
 // RF of C_ks over kmax, exact from the tabulated response.
 //
 // RF(kmax) is the fraction of the total absolute log response below kmax,
@@ -696,7 +662,11 @@ void RF_C_ks_tomo_limber_work(
     exit(1);
   }
   scuts_lnk_grid grid;
-  double* kv = response_nodes_ks(NSIZE, nlnk, &grid);
+  if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
+    log_fatal("invalid source count for the CMB shear response");
+    exit(1);
+  }
+  double* kv = scuts_response_nodes(nlnk, &grid);
   const double lnk0 = grid.lnk_min;
   const double lnk1 = grid.lnk_max;
   const double dx = grid.dlnk;
@@ -1304,7 +1274,11 @@ void RF_w_ks_tomo_limber_work(
     exit(1);
   }
   scuts_lnk_grid grid;
-  double* kv = response_nodes_ks(NSIZE, nlnk, &grid);
+  if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
+    log_fatal("invalid source count for the CMB shear response");
+    exit(1);
+  }
+  double* kv = scuts_response_nodes(nlnk, &grid);
   const double lnk0 = grid.lnk_min;
   const double lnk1 = grid.lnk_max;
   const double dx = grid.dlnk;

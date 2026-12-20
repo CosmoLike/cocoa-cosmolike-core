@@ -755,6 +755,40 @@ double dlnC_ss_dlnk_tomo_limber(
 }
 
 // ---------------------------------------------------------------------------
+// The C_l and xi response tables include both ends of the k interval.
+// Reconstructing an endpoint with exp(log(k)) can put it outside the
+// table after rounding, so the reader would silently return zero there.
+// Return the physical endpoints exactly and keep log spacing inside.
+// ---------------------------------------------------------------------------
+double* scuts_response_nodes(
+    const int n,          // dense k sample count
+    scuts_lnk_grid* grid  // log coordinates used to integrate the response
+  )
+{
+  const double lo = Ntable.dCX_dlnk_k[RANGE_MIN];
+  const double hi = Ntable.dCX_dlnk_k[RANGE_MAX];
+  if (n < 2 || !(lo > 0.0 && hi > lo) || !isfinite(hi)) {
+    log_fatal("invalid k grid for the shear response");
+    exit(1);
+  }
+  grid->lnk_min = log(lo);
+  grid->lnk_max = log(hi);
+  grid->dlnk = (grid->lnk_max - grid->lnk_min)/(n - 1.0);
+  if (!(grid->dlnk > 0.0)) {
+    log_fatal("degenerate log k grid for the shear response");
+    exit(1);
+  }
+
+  double* k = (double*) malloc1d(n);
+  k[0] = lo;
+  k[n-1] = hi;
+  for (int i=1; i<n-1; i++) {
+    k[i] = exp(grid->lnk_min + i*grid->dlnk);
+  }
+  return k;
+}
+
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // physical mode cut-off (RF = response function): FOURIER SPACE
 // Find kk such that RF(kk) = int_{-inf}^{ln kk} dlnk |dlnX/dlnk| = alpha.
@@ -904,15 +938,11 @@ void RF_C_ss_tomo_limber_work(
     }
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-  const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
-  const double dx = (log(Ntable.dCX_dlnk_k[RANGE_MAX]) - lnk0)
-                    / ((double) nlnk - 1.0);
-  const double lnk1 = lnk0 + (nlnk - 1)*dx;
-  double* kv = (double*) malloc1d(nlnk); // the grid's own k nodes
-
-  for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
-    kv[i_lnk] = exp(lnk0 + i_lnk*dx);
-  }
+  scuts_lnk_grid grid;
+  double* kv = scuts_response_nodes(nlnk, &grid);
+  const double lnk0 = grid.lnk_min;
+  const double lnk1 = grid.lnk_max;
+  const double dx = grid.dlnk;
 
   // build the cached dlnC table (and the statics it warms) single-threaded
   (void) dlnC_ss_dlnk_tomo_limber(1.0, lx[0], Z1(0), Z2(0), 1);
@@ -1665,15 +1695,11 @@ void RF_xi_tomo_limber_work(
     }
   }
   const int nlnk = Ntable.dCX_dlnk_nlnk[NODES_DENSE];
-  const double lnk0 = log(Ntable.dCX_dlnk_k[RANGE_MIN]);
-  const double dx = (log(Ntable.dCX_dlnk_k[RANGE_MAX]) - lnk0)
-                    / ((double) nlnk - 1.0);
-  const double lnk1 = lnk0 + (nlnk - 1)*dx;
-  double* kv = (double*) malloc1d(nlnk); // the grid's own k nodes
-
-  for (int i_lnk = 0; i_lnk < nlnk; i_lnk++) {
-    kv[i_lnk] = exp(lnk0 + i_lnk*dx);
-  }
+  scuts_lnk_grid grid;
+  double* kv = scuts_response_nodes(nlnk, &grid);
+  const double lnk0 = grid.lnk_min;
+  const double lnk1 = grid.lnk_max;
+  const double dx = grid.dlnk;
 
   // build the k-cached dlnxi table single-threaded before the parallel
   // region below reads it
