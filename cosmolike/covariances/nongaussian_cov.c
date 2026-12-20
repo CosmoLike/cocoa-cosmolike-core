@@ -586,6 +586,10 @@ void halo_moments_cov(
         const double kval = k[row][index];
         int node = begin;
         if (kval > 0.0) {
+          // scalar: for each mass j in [begin,end), form x=k R_200m/c,
+          // read u_m(c,x), divide by f_NFW(c), and store profile[j].
+          // Lane l owns mass node+l. Full groups have four masses;
+          // the following scalar tail handles end-node < 4.
           for (; end-node>=4; node+=4) {
             double x[4], lnx[4];
             int valid = 1;
@@ -598,13 +602,22 @@ void halo_moments_cov(
               for (int lane=0; lane<4; lane++) {
                 lnx[lane] = log(x[lane]);
               }
-              const v4d um = nfw_um4(&nfw_,
-                  simde_mm256_loadu_pd(concentration[row]+node),
-                  simde_mm256_loadu_pd(x), simde_mm256_loadu_pd(lnx),
-                  simde_mm256_loadu_pd(shape[0][row]+node));
+              // Load four concentrations, one for each mass lane.
+              const v4d vc = simde_mm256_loadu_pd(concentration[row]+node);
+              // Load the four dimensionless k r_s arguments.
+              const v4d vx = simde_mm256_loadu_pd(x);
+              // Load ln(k r_s) at those same masses.
+              const v4d vlnx = simde_mm256_loadu_pd(lnx);
+              // Load ln(1+c), shared with the table's logarithmic axis.
+              const v4d vln1c = simde_mm256_loadu_pd(shape[0][row]+node);
+              // nfw_um4 returns the unnormalized NFW transform per mass.
+              const v4d um = nfw_um4(&nfw_, vc, vx, vlnx, vln1c);
+              // Load f_NFW(c), the mass normalization of each lane.
               const v4d norm = simde_mm256_loadu_pd(shape[1][row]+node);
-              simde_mm256_storeu_pd(profile[row][index]+node,
-                                    simde_mm256_div_pd(um, norm));
+              // Divide each unnormalized transform by its own mass.
+              const v4d normalized = simde_mm256_div_pd(um, norm);
+              // Write the four normalized profiles in mass order.
+              simde_mm256_storeu_pd(profile[row][index]+node, normalized);
             }
             else {
               for (int lane=0; lane<4; lane++) {
@@ -803,6 +816,8 @@ void halo_moments_cov(
       // products and add their weighted contributions to all five moments.
       // Lanes remain separate pairs; dn denotes the weighted abundance
       // (dn/dlnM)*dlnM and V denotes M/rho_cb in the comments below.
+      // scalar: for each pair j, update its five mass sums at node in
+      // increasing mass order; lane 0 owns index and lane 1 owns next.
       for (int node=0; node<nmass; node++) {
         // --- PROFILES AT THIS MASS, WITH PAIRS KEPT IN SEPARATE LANES ---
 
@@ -876,6 +891,7 @@ void halo_moments_cov(
 
       // Store each moment's two pair results, discarding a duplicated
       // second lane when the total number of pairs is odd.
+      // scalar: moments[role][row][j] receives that pair's mass sum.
       for (int role=0; role<5; role++) {
         double result[2];
 
@@ -1052,6 +1068,7 @@ static double paired_f3_cov(
 // ---------------------------------------------------------------------------
 // Four neighboring (K,Q) pairs are independent SIMD lanes. The final
 // group repeats its last valid pair for safe reads; only real lanes write.
+// scalar: lane j receives row[ij], where ij is that lane's pair index.
 static inline v4d tree_pack4(
     const double* row, // [npair] one scalar per pair
     const int i0,      // first pair in this group
@@ -1060,9 +1077,11 @@ static inline v4d tree_pack4(
     const int i3       // fourth pair or final valid pair
   )
 {
+  // Put the four pair values in lanes 0 through 3, in pair order.
   return simde_mm256_set_pd(row[i3], row[i2], row[i1], row[i0]);
 }
 
+// scalar: lane j receives rows[ij][node] at one angular quadrature node.
 static inline v4d tree_pack_node4(
     const double* const* rows, // [npair][nangle] angular power/coefficients
     const int node,            // common angular quadrature node
@@ -1072,10 +1091,15 @@ static inline v4d tree_pack_node4(
     const int i3               // fourth pair or final valid pair
   )
 {
+  // Read one angular node from four pair rows into matching lanes.
   return simde_mm256_set_pd(rows[i3][node], rows[i2][node],
                              rows[i1][node], rows[i0][node]);
 }
 
+// scalar: for each pair p, accumulate P_s, P_s G and P_s G^2 over the
+// same angular nodes, then apply the Wick coefficients to that pair.
+// Lanes 0..3 represent pairs pair..pair+3; missing tail pairs repeat
+// the last valid input but never write an output.
 void tree_averages_pair_cov(
     const int npair,
     const int nangle,
@@ -1107,60 +1131,117 @@ void tree_averages_pair_cov(
   // Use the difference before squaring, since K and Q nearly cancel
   // for opposite momenta. Keep all pair-dependent terms outside the
   // angular loop. No terms are summed across different pairs.
+  // Subtract K from Q in each lane before forming the stable square.
   const v4d vdiff = simde_mm256_sub_pd(vq, vk);
+  // Square each pair's difference (Q-K).
   const v4d vdiff2 = simde_mm256_mul_pd(vdiff, vdiff);
-  const v4d vtwokq = simde_mm256_mul_pd(simde_mm256_set1_pd(2.0), simde_mm256_mul_pd(vk, vq));
-  const v4d vbase = simde_mm256_mul_pd(simde_mm256_set1_pd(-1.0/28.0), simde_mm256_add_pd(vpk, vpq));
+  // Multiply K and Q in each pair lane.
+  const v4d vkq = simde_mm256_mul_pd(vk, vq);
+  // Broadcast the coefficient two to all four pairs.
+  const v4d vtwo = simde_mm256_set1_pd(2.0);
+  // Form the 2KQ term of |K+Q| squared.
+  const v4d vtwokq = simde_mm256_mul_pd(vtwo, vkq);
+  // Add the two external powers for the regular F2 term.
+  const v4d vpower_sum = simde_mm256_add_pd(vpk, vpq);
+  // Broadcast its -1/28 coefficient.
+  const v4d vminus_one_28 = simde_mm256_set1_pd(-1.0/28.0);
+  // Scale that regular term independently for every pair.
+  const v4d vbase = simde_mm256_mul_pd(vminus_one_28, vpower_sum);
 
   // The slope multiplies mu. Form Q^2-K^2 as (Q-K)(Q+K) below.
+  // Form K*P_Q for each pair.
   const v4d vk_pq = simde_mm256_mul_pd(vk, vpq);
+  // Divide by that pair's Q.
   const v4d vk_pq_over_q = simde_mm256_div_pd(vk_pq, vq);
+  // Form Q*P_K for each pair.
   const v4d vq_pk = simde_mm256_mul_pd(vq, vpk);
+  // Divide by that pair's K.
   const v4d vq_pk_over_k = simde_mm256_div_pd(vq_pk, vk);
+  // Add the two ratios within each pair lane.
   const v4d vratio_sum = simde_mm256_add_pd(vk_pq_over_q, vq_pk_over_k);
-  const v4d vslope = simde_mm256_mul_pd(simde_mm256_set1_pd(0.5), vratio_sum);
+  // Broadcast the one-half factor of the power-weighted slope.
+  const v4d vhalf = simde_mm256_set1_pd(0.5);
+  // Scale each pair's ratio sum without mixing pairs.
+  const v4d vslope = simde_mm256_mul_pd(vhalf, vratio_sum);
+  // Subtract P_K from P_Q in each pair.
   const v4d vpower_diff = simde_mm256_sub_pd(vpq, vpk);
+  // Add K and Q before multiplying by Q-K.
   const v4d vsum_kq = simde_mm256_add_pd(vq, vk);
+  // Form Q^2-K^2 without subtracting two large squares.
   const v4d vsquare_diff = simde_mm256_mul_pd(vdiff, vsum_kq);
+  // Multiply that square difference by P_Q-P_K.
   const v4d vcorrection_product = simde_mm256_mul_pd(vsquare_diff, vpower_diff);
-  const v4d vcorrection = simde_mm256_mul_pd(simde_mm256_set1_pd(0.25), vcorrection_product);
+  // Broadcast the quarter factor of the difference-of-squares term.
+  const v4d vquarter = simde_mm256_set1_pd(0.25);
+  // Scale that correction separately for each pair.
+  const v4d vcorrection = simde_mm256_mul_pd(vquarter, vcorrection_product);
+  // Copy the two-sevenths F2 coefficient to all pair lanes.
   const v4d vtwo_sevenths = simde_mm256_set1_pd(2.0/7.0);
 
-  // Each angular weight contributes to P, P G, and P G^2.
+  // scalar: for each pair, visit angles in node order and add
+  // w*P_s, w*P_s*G and w*P_s*G^2 to its three independent sums.
+  // Lanes remain separate; there is no angular tail because nangle is
+  // scalar, while the outer pair group has the short tail described above.
+  // Start the P_s angular sum of each pair at zero.
   v4d vsum_p = simde_mm256_setzero_pd();
+  // Start its P_s*G sum at zero.
   v4d vsum_b = simde_mm256_setzero_pd();
+  // Start its P_s*G^2 sum at zero.
   v4d vsum_t = simde_mm256_setzero_pd();
   for (int node=0; node<nangle; node++) {
+    // Broadcast 1+cos(theta) for this common angular node.
     const v4d vc = simde_mm256_set1_pd(corner[node]);
+    // Broadcast cos(theta), the F2 angular factor.
     const v4d vmu = simde_mm256_set1_pd(corner[node]-1.0);
+    // Form |K+Q|^2 for each pair, keeping the difference form.
     const v4d vs2 = cosmo_fmadd4(vtwokq, vc, vdiff2);
+    // Form the Q projection used by the first F2 kernel.
     const v4d vproj_q = cosmo_fmadd4(vk, vc, vdiff);
+    // Multiply Q by the angular corner in each pair lane.
     const v4d vqc = simde_mm256_mul_pd(vq, vc);
+    // Subtract Q-K to obtain the K projection.
     const v4d vproj_k = simde_mm256_sub_pd(vqc, vdiff);
+    // Square the Q projection in each pair.
     const v4d vproj_q2 = simde_mm256_mul_pd(vproj_q, vproj_q);
+    // Weight that square by P_Q.
     const v4d vterm_q = simde_mm256_mul_pd(vpq, vproj_q2);
+    // Square the K projection in each pair.
     const v4d vproj_k2 = simde_mm256_mul_pd(vproj_k, vproj_k);
+    // Weight that square by P_K.
     const v4d vterm_k = simde_mm256_mul_pd(vpk, vproj_k2);
+    // Add the two projected power terms within each pair.
     const v4d vprojection_sum = simde_mm256_add_pd(vterm_q, vterm_k);
+    // Apply the 2/7 kernel factor and subtract the stable correction.
     const v4d vnumerator = cosmo_fmsub4(
         vtwo_sevenths, vprojection_sum, vcorrection);
     // Combine both F2 terms before dividing by |K+Q|^2.
     const v4d vregular = cosmo_fnmadd4(vmu, vslope, vbase);
+    // Divide by the internal momentum squared for each pair.
     const v4d vfraction = simde_mm256_div_pd(vnumerator, vs2);
+    // Assemble the regular and fractional F2 pieces into G.
     const v4d vg = simde_mm256_add_pd(vregular, vfraction);
     const v4d vps = tree_pack_node4(ps, node, i0, i1, i2, i3);
+    // Copy this node's angular weight to all pair lanes.
     const v4d vw = simde_mm256_set1_pd(weight[node]);
+    // Weight P_s for each pair independently.
     const v4d vweighted_p = simde_mm256_mul_pd(vw, vps);
+    // Square the combined kernel G in each pair.
     const v4d vg2 = simde_mm256_mul_pd(vg, vg);
+    // Append weighted P_s to each pair's first sum.
     vsum_p = simde_mm256_add_pd(vsum_p, vweighted_p);
+    // Append weighted P_s*G to each pair's bispectrum sum.
     vsum_b = cosmo_fmadd4(vweighted_p, vg, vsum_b);
+    // Append weighted P_s*G^2 to each pair's trispectrum sum.
     vsum_t = cosmo_fmadd4(vweighted_p, vg2, vsum_t);
   }
 
   // Apply the Wick factors only to the physically present lanes.
   double sums[3][4];
+  // Write the four P_s angular sums to scalar lane slots.
   simde_mm256_storeu_pd(sums[0], vsum_p);
+  // Write the four P_s*G sums to the matching slots.
   simde_mm256_storeu_pd(sums[1], vsum_b);
+  // Write the four P_s*G^2 sums to the matching slots.
   simde_mm256_storeu_pd(sums[2], vsum_t);
   for (int lane=0; lane<4; lane++) {
     if (lane < npair-pair) {
@@ -1177,6 +1258,10 @@ void tree_averages_pair_cov(
   }
 }
 
+// scalar: for each valid pair, sum w*P_s, w*P_s*G and w*P_s*G^2
+// over the angular nodes, then add the analytic F3 terms. Lane j owns
+// pair j of this at-most-four-pair group; missing lanes repeat valid
+// inputs but the final write stops at count.
 // For the uniform logarithmic grid, the two F2 coefficients depend
 // only on Q/K and the angle. Store A and A+B so the cancellation of the
 // common terms near opposite, equal momenta occurs before multiplication
@@ -1200,33 +1285,53 @@ void tree_averages_ratio_pair_cov(
   const int i3 = count-1;
   const v4d vpk = tree_pack4(pk[0], i0, i1, i2, i3);
   const v4d vpq = tree_pack4(pk[1], i0, i1, i2, i3);
+  // Subtract P_K from P_Q in each pair lane.
   const v4d difference = simde_mm256_sub_pd(vpq, vpk);
+  // Initialize each pair's three angular integrals independently.
   v4d integral_p = simde_mm256_setzero_pd();
+  // Start the P_s*G sum at zero.
   v4d integral_b = simde_mm256_setzero_pd();
+  // Start the P_s*G^2 sum at zero.
   v4d integral_t = simde_mm256_setzero_pd();
+  // scalar: at each angle, add w*P_s, w*P_s*G and w*P_s*G^2
+  // to the same pair's accumulators; the angle loop has no SIMD tail.
   for (int node=0; node<nangle; node++) {
     const v4d va = tree_pack_node4(coeff_a, node, i0, i1, i2, i3);
     const v4d vsum = tree_pack_node4(coeff_sum, node, i0, i1, i2, i3);
     // G = A*P_Q+B*P_K = A*(P_Q-P_K)+(A+B)*P_K.
-    const v4d vg = cosmo_fmadd4(va, difference, simde_mm256_mul_pd(vsum, vpk));
+    // Multiply the tabulated A+B coefficient by P_K in every lane.
+    const v4d vsum_pk = simde_mm256_mul_pd(vsum, vpk);
+    // Add A*(P_Q-P_K), the stable two-kernel combination G.
+    const v4d vg = cosmo_fmadd4(va, difference, vsum_pk);
     const v4d power = tree_pack_node4(ps, node, i0, i1, i2, i3);
-    const v4d weighted = simde_mm256_mul_pd(simde_mm256_set1_pd(weight[node]), power);
+    // Copy this angular quadrature weight to all four pair lanes.
+    const v4d vw = simde_mm256_set1_pd(weight[node]);
+    // Form P_s times the weight for each pair.
+    const v4d weighted = simde_mm256_mul_pd(vw, power);
+    // Square G for the pair's trispectrum integrand.
     const v4d vg2 = simde_mm256_mul_pd(vg, vg);
+    // Add weighted P_s to each pair's first integral.
     integral_p = simde_mm256_add_pd(integral_p, weighted);
+    // Add weighted P_s*G to the bispectrum integral.
     integral_b = cosmo_fmadd4(weighted, vg, integral_b);
+    // Add weighted P_s*G^2 to the trispectrum integral.
     integral_t = cosmo_fmadd4(weighted, vg2, integral_t);
   }
 
   // Apply the Wick factors only to the physically present lanes.
   double sums[3][4];
+  // Move the four pairwise P_s integrals to scalar lane slots.
   simde_mm256_storeu_pd(sums[0], integral_p);
+  // Store the matching P_s*G integrals.
   simde_mm256_storeu_pd(sums[1], integral_b);
+  // Store the matching P_s*G^2 integrals.
   simde_mm256_storeu_pd(sums[2], integral_t);
   for (int lane=0; lane<count; lane++) {
     const double p = pk[0][lane];
     const double q = pk[1][lane];
-    // Use the same ratio as the tabulated F2 coefficients. Computing Q/K
-    // anew from scaled physical k would break the large-r cancellation.
+    // Use exactly the ratio tabulated with F2. For Q/K >> 1, the negative
+    // r^2 part of 12*F3 cancels the positive r^2 part of 8*<P_s G^2>;
+    // recomputing Q/K at different rounding would spoil that cancellation.
     const double first = paired_f3_cov(1.0, ratio[lane]);
     const double second = paired_f3_cov(ratio[lane], 1.0);
     average[0][lane] = sums[0][lane];
@@ -1315,6 +1420,9 @@ void tree_averages_cov(
   const int groups = npair/4 + (npair%4 != 0);
   #pragma omp parallel for schedule(static)
   for (int group=0; group<groups; group++) {
+    // Evaluate four independent pairs through their complete angle sums.
+    // The helper repeats safe inputs for a short final group and stores
+    // only actual pairs.
     tree_averages_pair_cov(npair, nangle, k, pk, corner, weight, ps,
                            average, 4*group);
   }
@@ -1555,14 +1663,10 @@ void halo_response_cov(
 
     double result[2][2];
 
-    // storeu writes the halo powers: lane 0 to result[0][0], P_halo at
-    // point, and lane 1 to result[0][1], P_halo at next. It accepts this
-    // ordinary stack array without special vector alignment.
+    // The two stores keep the same point order: lane 0 belongs to point,
+    // lane 1 to next. Row 0 is P_halo; row 1 is its response D.
     simde_mm_storeu_pd(result[0], vhalo);
-
-    // storeu writes the responses D in the same point order:
-    // result[1][0] at point, result[1][1] at next. It requires two valid
-    // doubles, but no vector-aligned address.
+    // Store the two response values in the same lane order.
     simde_mm_storeu_pd(result[1], vresponse);
 
     // Row 0 of output receives P_halo and row 1 the response. Lane 1 is
@@ -1712,6 +1816,8 @@ void halo_trispectrum_cov(
     // P_lin describes the correlation linking two halo positions. I11 adds
     // a halo's bias-weighted density profile for one leg. Read both at K,
     // then both at Q, so the 1+3 terms can attach the correct isolated leg.
+    // scalar: for role K and Q, copy P_lin and I11 at this point; lane 0
+    // owns point and lane 1 owns next, with no cross-configuration sum.
     for (int role=0; role<2; role++) {
       // set_pd (lane 1 first): vp[role] = [pk[role][point],
       // pk[role][next]], P_lin at K (role 0) or Q (role 1).
@@ -1727,6 +1833,7 @@ void halo_trispectrum_cov(
     // supplied row order: I02, I12, I13(K,Q,Q), I13(K,K,Q), I04. The two
     // I13 rows differ because the halo can contain two Q legs or two K legs.
     // vm[0] (I02) is packed with the others, but no term below reads it.
+    // scalar: copy each of the five supplied halo moments at both points.
     for (int role=0; role<5; role++) {
       // set_pd: vm[role] = [moment(point), moment(next)].
       vm[role] = simde_mm_set_pd(moments[role][next], moments[role][point]);
@@ -1737,6 +1844,7 @@ void halo_trispectrum_cov(
     // correlations, already averaged over the relative angle of k and q.
     // This loop aligns each average with its own K,Q configuration; it
     // performs no new angular integral and never averages the SIMD lanes.
+    // scalar: copy AvgP, AvgB and AvgT at each point in role order.
     for (int role=0; role<3; role++) {
       // set_pd: vt[role] = [average(point), average(next)].
       vt[role] = simde_mm_set_pd(tree[role][next], tree[role][point]);
@@ -1841,6 +1949,8 @@ void halo_trispectrum_cov(
     // writes a halo term's two point values into the matching output row:
     // 1h, 2h(1+3), 2h(2+2), 3h or 4h. These lanes are never added together;
     // if the last point was duplicated for reading, write it only once.
+    // scalar: terms[role][point] receives its matching halo contribution;
+    // the final repeated lane is discarded when point+1 == npoint.
     for (int role=0; role<5; role++) {
       double result[2];
 

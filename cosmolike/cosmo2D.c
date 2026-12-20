@@ -481,14 +481,11 @@ int has_selection_galaxies(void) {
 //   t = r - ic                          (fractional offset within cell)
 //   out[q][l] = tab[q][ic] + t * (tab[q][ic+1] - tab[q][ic])
 //
-// SIMD path (AVX2):
-//   Processes 4 ells per iteration using 256-bit vector arithmetic.
-//   The table access uses i32gather_pd (AVX2 gather instruction) because
-//   the grid indices ic are data-dependent - different ells map to
-//   different table positions, so contiguous vector loads are not
-//   possible. GCC cannot auto-vectorize this pattern, which is why the
-//   loop uses explicit intrinsics. A scalar tail handles the remaining
-//   (lmax - lmin) % 4 multipoles.
+// SIMD means applying one operation to several values. SIMDe's v4d holds
+// four doubles (lanes 0..3), one multipole per lane here. Each multipole
+// may need a different table cell, so the four reads gather from their
+// own indices rather than one contiguous range. A scalar tail handles
+// the remaining (lmax - lmin) % 4 multipoles.
 //
 // The inner loop over q (number of tables) is unrolled by the compiler
 // when ntab is a compile-time constant at the call site:
@@ -550,7 +547,7 @@ void limber_fill_interp(
   // (lane j of every v4d below holds multipole l + j); the scalar loop
   // after it runs them on the last (lmax - lmin) % 4 multipoles.
   int l = lmin;
-  for (; l <= lmax - 4; l += 4) { // 4 multipoles per iteration (AVX2 width)
+  for (; l <= lmax - 4; l += 4) { // four multipoles per v4d step
     // load ln(l), ln(l+1), ln(l+2), ln(l+3) with one contiguous load
     v4d vlnell = simde_mm256_loadu_pd(ln_ell + l);
 
@@ -597,14 +594,7 @@ void limber_fill_interp(
       // in the scalar order: first the difference v1 - v0
       const v4d difference = simde_mm256_sub_pd(v1, v0);
 
-      // then t*(v1 - v0) + v0. This 256-bit fmadd is one fused rounding
-      // only on x86 built with FMA; elsewhere (arm64, x86 without FMA)
-      // SIMDe composes it from a multiply and an add intrinsic, two
-      // roundings the compiler does not contract.
-      //
-      // On arm64 the compiler does fuse the scalar tail's expression into
-      // one fma, so there the tail and the lanes can differ in the last
-      // bit.
+      // then t*(v1 - v0) + v0, independently for each multipole
       const v4d value = cosmo_fmadd4(vt, difference, v0);
 
       // write out[q][l..l+3] (storeu: no aligned address is required)
@@ -658,6 +648,7 @@ static const int GS_BIAS_SRC[] = {
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
+// scalar: each output is one sum of Pl[angle][l]*Cl[spectrum][l].
 // A 4-by-4 tile has 16 vector sums, the full YMM register budget on
 // x86-64. Separate two-spectrum passes keep only eight live here, so
 // HEDLEY_NEVER_INLINE prevents the compiler from merging them and
@@ -682,20 +673,38 @@ HEDLEY_NEVER_INLINE static void legendre_block_2x4(
   v4d sum10 = sums[1][0], sum11 = sums[1][1];
   v4d sum12 = sums[1][2], sum13 = sums[1][3];
 
+  // scalar: for each spectrum a and angular bin b,
+  //   sum[a][b] += Pl[b][l]*Cl[a][l] for l in [lb, le).
+  // Lane j receives l+j and advances by four; the caller finishes the
+  // final (lmax-lmin)%4 multipoles with a scalar tail.
   for (int l=lb; l<=le-4; l+=4) {
+    // Load spectrum zero at multipoles l..l+3.
     const v4d vcl0 = simde_mm256_loadu_pd(cl0 + l);
+    // Load spectrum one at the same multipoles.
     const v4d vcl1 = simde_mm256_loadu_pd(cl1 + l);
+    // Load the first angular kernel at those multipoles.
     const v4d vpl0 = simde_mm256_loadu_pd(pl0 + l);
+    // Load the second angular kernel at those multipoles.
     const v4d vpl1 = simde_mm256_loadu_pd(pl1 + l);
+    // Load the third angular kernel at those multipoles.
     const v4d vpl2 = simde_mm256_loadu_pd(pl2 + l);
+    // Load the fourth angular kernel at those multipoles.
     const v4d vpl3 = simde_mm256_loadu_pd(pl3 + l);
+    // Add spectrum 0 times angular kernel 0 to its four lanes.
     sum00 = cosmo_fmadd4(vpl0, vcl0, sum00);
+    // Add spectrum 0 times angular kernel 1 to its four lanes.
     sum01 = cosmo_fmadd4(vpl1, vcl0, sum01);
+    // Add spectrum 0 times angular kernel 2 to its four lanes.
     sum02 = cosmo_fmadd4(vpl2, vcl0, sum02);
+    // Add spectrum 0 times angular kernel 3 to its four lanes.
     sum03 = cosmo_fmadd4(vpl3, vcl0, sum03);
+    // Add spectrum 1 times angular kernel 0 to its four lanes.
     sum10 = cosmo_fmadd4(vpl0, vcl1, sum10);
+    // Add spectrum 1 times angular kernel 1 to its four lanes.
     sum11 = cosmo_fmadd4(vpl1, vcl1, sum11);
+    // Add spectrum 1 times angular kernel 2 to its four lanes.
     sum12 = cosmo_fmadd4(vpl2, vcl1, sum12);
+    // Add spectrum 1 times angular kernel 3 to its four lanes.
     sum13 = cosmo_fmadd4(vpl3, vcl1, sum13);
   }
   sums[0][0] = sum00;
@@ -764,8 +773,11 @@ void legendre_sums(
       const double* const cl[4] = {Cl[nz], Cl[nz1], Cl[nz2], Cl[nz3]};
       const double* const pl[4] = {Pl[i], Pl[i1], Pl[i2], Pl[i3]};
       v4d sums[4][4];
+      // scalar: every spectrum-angle sum starts at zero; lane j later
+      // accumulates multipoles lmin+j+4m before the scalar tail.
       for (int a=0; a<4; a++) {
         for (int b=0; b<4; b++) {
+          // Set all four partial sums for this output to zero.
           sums[a][b] = simde_mm256_setzero_pd();
         }
       }
@@ -779,6 +791,7 @@ void legendre_sums(
       for (int a=0; a<4; a++) {
         for (int b=0; b<4; b++) {
           if (nz + a < NSIZE && i + b < ntheta) {
+            // Combine the four lane sums in neighbouring pairs.
             double sum = cosmo_hsum4(sums[a][b]);
             for (int l=tail; l<lmax; l++) {
               sum += pl[b][l] * cl[a][l];
@@ -791,8 +804,8 @@ void legendre_sums(
   }
 }
 
-// Consume successive multipoles in groups of four. Only the final
-// reduction regroups products, so roundoff can differ from a serial sum.
+// scalar: xi-plus integrates Glp*(EE+BB); xi-minus integrates Glm*(EE-BB).
+// This helper keeps two pairs and two angles in separate vector sums.
 HEDLEY_NEVER_INLINE static void legendre_block_xipm_2x2(
     const int lb,                // first multipole in this block
     const int le,                // upper bound, excluded
@@ -818,27 +831,52 @@ HEDLEY_NEVER_INLINE static void legendre_block_xipm_2x2(
   v4d xim00 = minus[0][0], xim01 = minus[1][0];
   v4d xim10 = minus[0][1], xim11 = minus[1][1];
 
+  // scalar: for each pair a and angular bin b,
+  //   plus[b][a] += Glp[b][l]*(EE[a][l]+BB[a][l]);
+  //   minus[b][a] += Glm[b][l]*(EE[a][l]-BB[a][l]).
+  // Lane j owns l+j; the caller adds the remaining multipoles in its
+  // scalar tail after complete four-multipole groups.
   for (int l=lb; l<=le-4; l+=4) {
+    // Load pair-zero E power at multipoles l..l+3.
     const v4d vee0 = simde_mm256_loadu_pd(ee0 + l);
+    // Load pair-zero B power at those multipoles.
     const v4d vbb0 = simde_mm256_loadu_pd(bb0 + l);
+    // Form E+B for pair zero in every lane.
     const v4d vadd0 = simde_mm256_add_pd(vee0, vbb0);
+    // Form E-B for pair zero in every lane.
     const v4d vsub0 = simde_mm256_sub_pd(vee0, vbb0);
+    // Load pair-one E power at the four multipoles.
     const v4d vee1 = simde_mm256_loadu_pd(ee1 + l);
+    // Load pair-one B power at the four multipoles.
     const v4d vbb1 = simde_mm256_loadu_pd(bb1 + l);
+    // Form E+B for pair one in every lane.
     const v4d vadd1 = simde_mm256_add_pd(vee1, vbb1);
+    // Form E-B for pair one in every lane.
     const v4d vsub1 = simde_mm256_sub_pd(vee1, vbb1);
+    // Load the first xi-plus angular kernel.
     const v4d vgp0 = simde_mm256_loadu_pd(gp0 + l);
+    // Load the second xi-plus angular kernel.
     const v4d vgp1 = simde_mm256_loadu_pd(gp1 + l);
+    // Accumulate pair-zero xi-plus with the first angle.
     xip00 = cosmo_fmadd4(vgp0, vadd0, xip00);
+    // Accumulate pair-zero xi-plus with the second angle.
     xip01 = cosmo_fmadd4(vgp1, vadd0, xip01);
+    // Accumulate pair-one xi-plus with the first angle.
     xip10 = cosmo_fmadd4(vgp0, vadd1, xip10);
+    // Accumulate pair-one xi-plus with the second angle.
     xip11 = cosmo_fmadd4(vgp1, vadd1, xip11);
 
+    // Load the first xi-minus angular kernel.
     const v4d vgm0 = simde_mm256_loadu_pd(gm0 + l);
+    // Load the second xi-minus angular kernel.
     const v4d vgm1 = simde_mm256_loadu_pd(gm1 + l);
+    // Accumulate pair-zero xi-minus with the first angle.
     xim00 = cosmo_fmadd4(vgm0, vsub0, xim00);
+    // Accumulate pair-zero xi-minus with the second angle.
     xim01 = cosmo_fmadd4(vgm1, vsub0, xim01);
+    // Accumulate pair-one xi-minus with the first angle.
     xim10 = cosmo_fmadd4(vgm0, vsub1, xim10);
+    // Accumulate pair-one xi-minus with the second angle.
     xim11 = cosmo_fmadd4(vgm1, vsub1, xim11);
   }
 
@@ -904,9 +942,13 @@ void legendre_sums_xipm(
       // Angle-major accumulators make each two-angle slice contiguous.
       // The published output stays indexed by pair, then angle.
       v4d plus[4][2], minus[4][2];
+      // scalar: both xi sums start at zero for each pair and angle.
+      // Lane j later owns multipoles lmin+j+4m.
       for (int b=0; b<4; b++) {
         for (int a=0; a<2; a++) {
+          // Zero four xi-plus multipole streams.
           plus[b][a] = simde_mm256_setzero_pd();
+          // Zero four xi-minus multipole streams.
           minus[b][a] = simde_mm256_setzero_pd();
         }
       }
@@ -921,7 +963,9 @@ void legendre_sums_xipm(
       for (int a=0; a<2; a++) {
         for (int b=0; b<4; b++) {
           if (nz + a < NSIZE && i + b < ntheta) {
+            // Combine xi-plus lane sums before its scalar tail.
             double sp = cosmo_hsum4(plus[b][a]);
+            // Combine xi-minus lane sums before its scalar tail.
             double sm = cosmo_hsum4(minus[b][a]);
             for (int l=tail; l<lmax; l++) {
               sp += gp[b][l] * (ee[a][l] + bb[a][l]);
@@ -2079,17 +2123,19 @@ int get_shear_quadrature_nodes(void)
 // The shear rule: one Gauss-Legendre grid on [amin, amax], shared by
 // every shear pair.
 //
-// A shifted source distribution with a nonzero final sample has a jump
-// at its cutoff e. A step equal to one below e and zero above integrates
-// to e - amin. When at least two bins have nonzero final samples,
-// shear_cutoffs lists the distinct interior jumps. For each one, move
-// weight between the two nodes bracketing e. A successful transfer
-// integrates the step and preserves the total weight up to roundoff.
-// The nodes, the geometry at the nodes and n(z) do not change.
+// A photo-z shift can move the end of tabulated n(z) between quadrature
+// nodes. If the final sample is nonzero, n(z) then jumps to zero at that
+// edge. A plain Gauss-Legendre sum changes abruptly when the moving edge
+// crosses a node, making likelihood derivatives noisy. For a unit step
+// below edge e, the exact integral is e - amin. The nodes below e carry
+// cumulative weight, so transfer = (e - amin) - cumulative moves from
+// the node above e to the one below. This makes the step exact without
+// moving nodes or changing the total weight. shear_cutoffs supplies the
+// interior edges that need this correction.
 //
-// Retries. A cutoff needs a gap of its own between two nodes, and both
-// weights must stay positive after the transfer. Otherwise the rule
-// doubles its order and starts again, up to limit nodes.
+// The transfer needs one node gap per edge and both adjusted weights
+// must remain positive. If either condition fails, discard this partially
+// corrected rule and retry with twice as many nodes, up to 32768.
 //
 // At the limit the function keeps the finest estimate and logs a warning:
 //   - cutoffs that share a gap act as one cutoff at the midpoint of the
@@ -2112,8 +2158,8 @@ static cosmo_nodes shear_nodes(
   const int nedge = shear_cutoffs(amin, amax, edges);
   cosmo_nodes cn = create_cosmo_nodes(amin, amax, rule);
 
-  // Stop doubling at 32768 nodes if a cutoff remains unresolved.
-  // Keep a larger order explicitly requested by the caller.
+  // The cap bounds memory and runtime; keep a larger caller-supplied
+  // order rather than reducing it.
   const int limit = 32768;
   int unresolved = 0;
   while (nedge > 0) {
@@ -2157,7 +2203,8 @@ static cosmo_nodes shear_nodes(
           retry = 1;
           break;
         }
-        // Keep the positive weights when no admissible transfer exists.
+        // At the cap, changing either weight would make it nonpositive.
+        // Leave this edge uncorrected and report unresolved convergence.
         unresolved = 1;
         continue;
       }
@@ -2169,7 +2216,8 @@ static cosmo_nodes shear_nodes(
       break;
     }
 
-    // Discard every partial correction before trying the denser rule.
+    // Start the denser attempt from fresh Gauss-Legendre weights; carrying
+    // over transfers made on the old nodes would describe another rule.
     const int order = cn.npts > limit/2 ? limit : 2*cn.npts;
     free_cosmo_nodes(&cn);
     gsl_integration_glfixed_table* finer = malloc_gslint_glfixed(order);
@@ -2303,14 +2351,20 @@ cosmo_nodes create_cosmo_nodes_lens(
     split = 1;
   }
 #ifdef COSMO2D_LENS_SINGLE_RULE
-  split = 0; // the reference: one rule on every bin
+  // Diagnostic reference: use one rule on [amin, amax], as before the
+  // two-panel split, to compare the same integral at its old node layout.
+  split = 0;
 #endif
 
   if (0 == split) {
     return create_cosmo_nodes(amin, amax, w);
   }
 
-  // --- 2. TWO PANELS, ONE RULE EACH, CONCATENATED (N(Z) PANEL FIRST) ---
+  // --- 2. BUILD TWO SEPARATE GAUSS-LEGENDRE PANELS ---
+  // The first covers lens n(z) support [amin, a_nz] at the same nodes as
+  // the unmagnified bin. Adding foreground magnification therefore leaves
+  // density-kernel resolution unchanged. The second covers [a_nz, amax],
+  // where only the foreground magnification leg remains.
   const int nodes_per_panel = (int) w->n;
 
   const double panel_lower[2] = {amin, a_nz};  // n(z) panel, foreground
@@ -2681,9 +2735,8 @@ static void C_ss_tomo_limber_work(
   // Precompute: radial weights per (bin, quadrature point) and
   //             P(k,a) + TATT kernels per (ell, quadrature point)
   // -----------------------------------------------------------------------
-  // per-thread scratch of the batched P reads (Pdelta_at_a: one call per
-  // node, the z half of the table read once per node instead of once per
-  // multipole): KPN[2t] = the node's Limber wavenumbers, KPN[2t+1] = P
+  // limber_power_row reads each node's redshift bracket once for its
+  // multipoles. KPN[2t] holds wavenumbers and KPN[2t+1] holds P.
   double* logell = limber_log_ell(lx, nell);
   double** KPN = (double**) malloc2d(2*omp_get_max_threads(), nell);
   #pragma omp parallel for schedule(static)
@@ -4159,6 +4212,8 @@ int lens_batch_size(
     }
   }
   *npts_max = nodes;
+  // 1 GiB divided a factor at a time, so a product of large dimensions
+  // cannot overflow size_t before the budget is applied.
   const size_t count = (1ULL << 30)/sizeof(double)/planes/rows/nodes;
   if (count >= (size_t)nell) {
     return nell;
@@ -4464,10 +4519,9 @@ static void C_gs_tomo_limber_work(
     }
   }
 
-  // per-thread scratch of the batched P reads (Pdelta_at_a: one call per
-  // node, the z half of the table read once per node instead of once per
-  // multipole): KPN[3t] = the node's Limber wavenumbers, KPN[3t+1] =
-  // P_delta, KPN[3t+2] = P_lin(k, a_piv) of the linear term
+  // Batched power reads reuse each node's redshift bracket across its
+  // multipoles. KPN[3t] holds wavenumbers, KPN[3t+1] holds P_delta,
+  // and KPN[3t+2] holds the linear term P_lin(k, a_piv).
   double* logell = limber_log_ell(lx_all, nell_all);
   double** KPN = (double**) malloc2d(3*omp_get_max_threads(), width);
   // the one-loop bias and TATT inputs of the linear term's sum: zero, as
@@ -5978,9 +6032,8 @@ static void C_gg_tomo_limber_work(
     }
   }
 
-  // per-thread scratch of the batched P reads (Pdelta_at_a: one call per
-  // node, the z half of the table read once per node instead of once per
-  // multipole): KPN[2t] = the node's Limber wavenumbers, KPN[2t+1] = P
+  // Batched power reads reuse each node's redshift bracket across its
+  // multipoles. KPN[2t] holds wavenumbers and KPN[2t+1] holds P.
   double* logell = limber_log_ell(lx_all, nell_all);
   double** KPN = (double**) malloc2d(2*omp_get_max_threads(), width);
   #pragma omp parallel
@@ -7159,8 +7212,8 @@ const gsl_integration_glfixed_table* gg_pair_glrule(void)
 // ranges.
 //
 // But its density-density part lives only on the overlap of the two
-// n(z) supports - for two adjacent thin bins, a sliver of that union
-// (the FoG-smeared tails).
+// n(z) supports. For two adjacent thin bins, their overlap can occupy
+// only a narrow part of the union after photo-z reconstruction.
 //
 // One quadrature rule across the union would spend almost all its
 // nodes where one kernel vanishes, and leave the sliver unresolved.
@@ -7237,6 +7290,8 @@ cosmo_nodes create_cosmo_nodes_lens_pair(
   // amax_lens of a magnified bin is the source-sample edge in front of it
   const int both_magnified = (0 != gbmag(0.0, ni) && 0 != gbmag(0.0, nj));
   if (both_magnified) {
+    // Both magnified bins use the same source-sample near edge in
+    // amax_lens, independent of their separate lens n(z) bounds.
     const double a_front = amax_lens(ni);  // = amax_lens(nj) here
     // a source sample starting behind every support edge leaves no
     // foreground, and no panel is added

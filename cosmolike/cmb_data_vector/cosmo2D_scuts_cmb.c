@@ -26,10 +26,15 @@
 
 
 
+// SIMD applies one operation to several values at once. SIMDe's v4d
+// holds four doubles, one multipole per lane in this filtered sum.
 // One pass holds four spectra and two angles (eight vector sums).
-// The two filter-times-kernel rows and four spectrum rows each cover
-// at most 1024 multipoles, about 48 KiB together; the two-angle passes
-// reuse the four spectra without keeping all 16 sums live in registers.
+// Four C_l rows of 1024 doubles use 4*1024*8 = 32768 bytes, about one
+// Intel L1 data cache. Two filter-times-kernel vectors are reused against
+// those four spectra. Eight sums and these inputs fit the 16 YMM registers
+// on x86-64; a second pass handles the other two angles.
+// scalar: each angle-spectrum pair sums (Pl*filter)*Cl over multipoles.
+// This helper advances two angles against four spectra at once.
 HEDLEY_NEVER_INLINE static void legendre_block_filtered_4x2(
     const int lb,                // first multipole in this block
     const int le,                // upper bound, excluded
@@ -51,23 +56,43 @@ HEDLEY_NEVER_INLINE static void legendre_block_filtered_4x2(
   v4d sum20 = sums[0][2], sum21 = sums[1][2];
   v4d sum30 = sums[0][3], sum31 = sums[1][3];
 
+  // scalar: sum[b][a] += (Pl[b][l]*filter[l])*Cl[a][l].
+  // Lane j handles l+j; this loop takes groups of four, and the caller
+  // finishes (lmax-lmin)%4 remaining multipoles in scalar order.
   for (int l=lb; l<=le-4; l+=4) {
+    // Common multipole filter, one value in each lane.
     const v4d vf = simde_mm256_loadu_pd(cf + l);
+    // First angular kernel at these four multipoles.
     const v4d vpl0 = simde_mm256_loadu_pd(pl0 + l);
+    // Second angular kernel at these four multipoles.
     const v4d vpl1 = simde_mm256_loadu_pd(pl1 + l);
+    // Filter times the first angular kernel, lane by lane.
     const v4d vpf0 = simde_mm256_mul_pd(vpl0, vf);
+    // Filter times the second angular kernel, lane by lane.
     const v4d vpf1 = simde_mm256_mul_pd(vpl1, vf);
+    // Spectrum zero at multipoles l..l+3.
     const v4d vcl0 = simde_mm256_loadu_pd(cl0 + l);
+    // Spectrum one at multipoles l..l+3.
     const v4d vcl1 = simde_mm256_loadu_pd(cl1 + l);
+    // Spectrum two at multipoles l..l+3.
     const v4d vcl2 = simde_mm256_loadu_pd(cl2 + l);
+    // Spectrum three at multipoles l..l+3.
     const v4d vcl3 = simde_mm256_loadu_pd(cl3 + l);
+    // Add angle zero times spectrum zero to its four sums.
     sum00 = cosmo_fmadd4(vpf0, vcl0, sum00);
+    // Add angle one times spectrum zero to its four sums.
     sum01 = cosmo_fmadd4(vpf1, vcl0, sum01);
+    // Add angle zero times spectrum one to its four sums.
     sum10 = cosmo_fmadd4(vpf0, vcl1, sum10);
+    // Add angle one times spectrum one to its four sums.
     sum11 = cosmo_fmadd4(vpf1, vcl1, sum11);
+    // Add angle zero times spectrum two to its four sums.
     sum20 = cosmo_fmadd4(vpf0, vcl2, sum20);
+    // Add angle one times spectrum two to its four sums.
     sum21 = cosmo_fmadd4(vpf1, vcl2, sum21);
+    // Add angle zero times spectrum three to its four sums.
     sum30 = cosmo_fmadd4(vpf0, vcl3, sum30);
+    // Add angle one times spectrum three to its four sums.
     sum31 = cosmo_fmadd4(vpf1, vcl3, sum31);
   }
 
@@ -131,8 +156,11 @@ static void legendre_sums_filtered(
       const double* const pl[4] = {Pl[i], Pl[i1], Pl[i2], Pl[i3]};
       // Angle-major accumulators keep a two-angle pass contiguous.
       v4d sums[4][4];
+      // scalar: initialize each spectrum-angle sum to zero. Lane j
+      // later receives multipoles lmin+j+4m.
       for (int b=0; b<4; b++) {
         for (int a=0; a<4; a++) {
+          // Zero the four partial multipole sums for this output.
           sums[b][a] = simde_mm256_setzero_pd();
         }
       }
@@ -146,6 +174,7 @@ static void legendre_sums_filtered(
       for (int a=0; a<4; a++) {
         for (int b=0; b<4; b++) {
           if (nz + a < NSIZE && i + b < ntheta) {
+            // Combine four multipole streams before the scalar tail.
             double sum = simd_horizontal_sum(sums[b][a]);
             for (int l=tail; l<lmax; l++) {
               sum += (pl[b][l] * filter[l]) * cl[a][l];

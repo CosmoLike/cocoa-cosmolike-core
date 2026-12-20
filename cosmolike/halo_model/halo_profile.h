@@ -441,6 +441,8 @@ static inline double nfw_u(
 // Returns:
 //   frac, the fraction of the cell [i, i + 1], on each lane
 // ---------------------------------------------------------------------------
+// scalar: for (j=0; j<4; j++) index[j] = nfw_pos(prof,lnt[j],&frac[j]);
+// Each of these four arguments requests its own interpolation cell.
 static inline __attribute__((always_inline)) v4d nfw_pos4(
     const nfw_profile* prof, // the table descriptor
     const v4d vlnt,          // ln t on four lanes
@@ -520,6 +522,10 @@ static inline __attribute__((always_inline)) v4d nfw_pos4(
 // Returns:
 //   the interpolated table value on each lane
 // ---------------------------------------------------------------------------
+// scalar: for (j=0; j<4; j++) {
+//   i = index[j]; y[j] = frac[j]*(tab[i+1]-tab[i]) + tab[i];
+// }
+// Each lane reads the two endpoints of its own cell.
 static inline __attribute__((always_inline)) v4d nfw_read4(
     const double* restrict tab,  // table row on the ln t grid: f or G
     const int index[4],          // node index i of each lane
@@ -574,55 +580,140 @@ static inline __attribute__((always_inline)) v4d nfw_read4(
 // ---------------------------------------------------------------------------
 // Return one bit per lane using the reduced polynomial. The caller uses
 // the same mask to decide which full angles need the platform sine.
+// scalar: for (j=0; j<4; j++) { s[j]=sin(angle[j]); c[j]=cos(angle[j]); }
+// Each of the four mass nodes has its own angle and quadrant.
 static inline __attribute__((always_inline)) int nfw_sincos4(
     const v4d angle, // four half angles in radians
     v4d* sine,       // sin(angle) per mass
     v4d* cosine      // cos(angle) per mass
   )
 {
-  // Ordered comparisons also exclude NaN. Zero those lanes before the
-  // conversion to integer quadrants, including infinities and huge angles.
-  const v4d valid = simde_mm256_and_pd(
-      simde_mm256_cmp_pd(angle, simde_mm256_set1_pd(-1.e4), SIMDE_CMP_GE_OQ),
-      simde_mm256_cmp_pd(angle, simde_mm256_set1_pd(1.e4), SIMDE_CMP_LE_OQ));
+  // Ordered comparisons exclude NaNs. Keep |angle| <= 10000 so that
+  // the nearest multiple of pi/2 has |q| <= 6366.
+  // Lower limit of the reduction interval.
+  const v4d lo = simde_mm256_set1_pd(-1.e4);
+  // Upper limit of the reduction interval.
+  const v4d hi = simde_mm256_set1_pd(1.e4);
+  // Select arguments above the lower limit, endpoints included.
+  const v4d ge = simde_mm256_cmp_pd(angle, lo, SIMDE_CMP_GE_OQ);
+  // Select arguments below the upper limit, endpoints included.
+  const v4d le = simde_mm256_cmp_pd(angle, hi, SIMDE_CMP_LE_OQ);
+  // Both tests must pass in a lane.
+  const v4d valid = simde_mm256_and_pd(ge, le);
+  // Remember which lanes need libm after the reduction.
   const int valid_bits = simde_mm256_movemask_pd(valid);
+  // Keep out-of-range inputs out of integer conversions.
   const v4d work = simde_mm256_and_pd(angle, valid);
-  // q = round(angle * 2/pi). The cutoff keeps |q| <= 6366. Subtract
-  // q*pi/2 in two parts. FMA holds the full product until subtraction,
-  // avoiding the loss of the reduced angle near a quadrant boundary.
-  const v4d nearest = simde_mm256_round_pd(
-      simde_mm256_mul_pd(work, simde_mm256_set1_pd(
-          0.63661977236758134308)),
+
+  // Convert radians to quarter turns using 2/pi.
+  const v4d inv_quarter = simde_mm256_set1_pd(0.63661977236758134308);
+  // Each lane gives the number of quarter turns before rounding.
+  const v4d turns = simde_mm256_mul_pd(work,inv_quarter);
+  // The nearest integer leaves a residual of at most pi/4.
+  const v4d nearest = simde_mm256_round_pd(turns,
       SIMDE_MM_FROUND_TO_NEAREST_INT | SIMDE_MM_FROUND_NO_EXC);
-  v4d r = cosmo_fnmadd4(nearest,
-      simde_mm256_set1_pd(1.57079632679489655800), work);
-  r = cosmo_fnmadd4(nearest,
-      simde_mm256_set1_pd(6.12323399573676603587e-17), r);
-  // On |r| <= pi/4, use the alternating Taylor coefficients
-  // (-1)^j/(2j+1)! through r^19 and (-1)^j/(2j)! through r^20.
+  // High part of pi/2, rounded to binary64.
+  const v4d quarter_hi = simde_mm256_set1_pd(1.57079632679489655800);
+  // Low part omitted by that rounding.
+  const v4d quarter_lo = simde_mm256_set1_pd(6.12323399573676603587e-17);
+  // Near a quadrant boundary the two large terms cancel. FMA retains
+  // the full product until the subtraction, protecting the small residual.
+  const v4d residual = cosmo_fnmadd4(nearest, quarter_hi, work);
+  // Remove the low part of the same quarter turns.
+  const v4d r = cosmo_fnmadd4(nearest, quarter_lo, residual);
+  // Sine and cosine both advance by two powers at each polynomial step.
   const v4d z = simde_mm256_mul_pd(r, r);
+
+  // Sine series on [-pi/4,pi/4]. The sign alternates with each
+  // successive term, and the magnitude of coefficient j is 1/j!.
+  // Start the sine polynomial with its degree-19 coefficient.
   v4d sp = simde_mm256_set1_pd(-8.22063524662432949554e-18);
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(2.81145725434552059811e-15));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(-7.64716373181981640551e-13));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(1.60590438368216133409e-10));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(-2.50521083854417202239e-08));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(2.75573192239858925110e-06));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(-1.98412698412698412526e-04));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(8.33333333333333321769e-03));
-  sp = cosmo_fmadd4(sp, z, simde_mm256_set1_pd(-1.66666666666666657415e-01));
-  const v4d sr = cosmo_fmadd4(simde_mm256_mul_pd(r, z), sp, r);
+  // Broadcast the coefficient of r^17.
+  const v4d c17 = simde_mm256_set1_pd(2.81145725434552059811e-15);
+  // Include the degree-17 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c17);
+  // Broadcast the coefficient of r^15.
+  const v4d c15 = simde_mm256_set1_pd(-7.64716373181981640551e-13);
+  // Include the degree-15 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c15);
+  // Broadcast the coefficient of r^13.
+  const v4d c13 = simde_mm256_set1_pd(1.60590438368216133409e-10);
+  // Include the degree-13 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c13);
+  // Broadcast the coefficient of r^11.
+  const v4d c11 = simde_mm256_set1_pd(-2.50521083854417202239e-08);
+  // Include the degree-11 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c11);
+  // Broadcast the coefficient of r^9.
+  const v4d c9 = simde_mm256_set1_pd(2.75573192239858925110e-06);
+  // Include the degree-9 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c9);
+  // Broadcast the coefficient of r^7.
+  const v4d c7 = simde_mm256_set1_pd(-1.98412698412698412526e-04);
+  // Include the degree-7 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c7);
+  // Broadcast the coefficient of r^5.
+  const v4d c5 = simde_mm256_set1_pd(8.33333333333333321769e-03);
+  // Include the degree-5 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c5);
+  // Broadcast the coefficient of r^3.
+  const v4d c3 = simde_mm256_set1_pd(-1.66666666666666657415e-01);
+  // Include the degree-3 term in the sine polynomial.
+  sp = cosmo_fmadd4(sp, z, c3);
+  // Factor r^3 out of all terms after r.
+  const v4d cube = simde_mm256_mul_pd(r, z);
+  // Restore the leading linear term.
+  const v4d sr = cosmo_fmadd4(cube, sp, r);
+
+  // Cosine series on [-pi/4,pi/4]. The sign alternates with each
+  // successive term, and the magnitude of coefficient j is 1/j!.
+  // Start the cosine polynomial with its degree-20 coefficient.
   v4d cp = simde_mm256_set1_pd(4.11031762331216484407e-19);
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(-1.56192069685862252711e-16));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(4.77947733238738525345e-14));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(-1.14707455977297245073e-11));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(2.08767569878681001866e-09));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(-2.75573192239858882758e-07));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(2.48015873015873015658e-05));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(-1.38888888888888894189e-03));
-  cp = cosmo_fmadd4(cp, z, simde_mm256_set1_pd(4.16666666666666643537e-02));
-  const v4d cr = cosmo_fmadd4(simde_mm256_mul_pd(z, z), cp,
-      simde_mm256_sub_pd(simde_mm256_set1_pd(1.0),
-                         simde_mm256_mul_pd(simde_mm256_set1_pd(0.5), z)));
+  // Broadcast the coefficient of r^18.
+  const v4d c18 = simde_mm256_set1_pd(-1.56192069685862252711e-16);
+  // Include the degree-18 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c18);
+  // Broadcast the coefficient of r^16.
+  const v4d c16 = simde_mm256_set1_pd(4.77947733238738525345e-14);
+  // Include the degree-16 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c16);
+  // Broadcast the coefficient of r^14.
+  const v4d c14 = simde_mm256_set1_pd(-1.14707455977297245073e-11);
+  // Include the degree-14 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c14);
+  // Broadcast the coefficient of r^12.
+  const v4d c12 = simde_mm256_set1_pd(2.08767569878681001866e-09);
+  // Include the degree-12 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c12);
+  // Broadcast the coefficient of r^10.
+  const v4d c10 = simde_mm256_set1_pd(-2.75573192239858882758e-07);
+  // Include the degree-10 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c10);
+  // Broadcast the coefficient of r^8.
+  const v4d c8 = simde_mm256_set1_pd(2.48015873015873015658e-05);
+  // Include the degree-8 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c8);
+  // Broadcast the coefficient of r^6.
+  const v4d c6 = simde_mm256_set1_pd(-1.38888888888888894189e-03);
+  // Include the degree-6 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c6);
+  // Broadcast the coefficient of r^4.
+  const v4d c4 = simde_mm256_set1_pd(4.16666666666666643537e-02);
+  // Include the degree-4 term in the cosine polynomial.
+  cp = cosmo_fmadd4(cp, z, c4);
+  // First two terms of cos(r) are 1-r^2/2.
+  const v4d one = simde_mm256_set1_pd(1.0);
+  // Magnitude of the quadratic coefficient.
+  const v4d half = simde_mm256_set1_pd(0.5);
+  // Compute r^2/2 in each lane.
+  const v4d quadratic = simde_mm256_mul_pd(half,z);
+  // Subtract this from the constant.
+  const v4d leading = simde_mm256_sub_pd(one,quadratic);
+  // Factor r^4 out of the remaining terms.
+  const v4d fourth = simde_mm256_mul_pd(z,z);
+  // Add the higher powers to obtain cos(r).
+  const v4d cr = cosmo_fmadd4(fourth,cp,leading);
+
   // Odd quadrants exchange sine and cosine. Bit 1 of q gives the sign
   // of sine, and bit 1 of q+1 gives the sign of cosine. Move those bits
   // to the sign position of each double, including negative quadrants.
@@ -632,28 +723,56 @@ static inline __attribute__((always_inline)) int nfw_sincos4(
   // AVX2 converts to 32-bit integers first. Sign extension preserves
   // the two low bits for negative q. Bit 0 selects the swap, and bit 1
   // selects the sign to flip with XOR after shifting it into bit 63.
-  const simde__m256i q = simde_mm256_cvtepi32_epi64(
-      simde_mm256_cvtpd_epi32(nearest));
-  const simde__m256i next = simde_mm256_add_epi64(q, simde_mm256_set1_epi64x(1));
+  // Convert the four exact quadrant numbers to 32-bit integers.
+  const simde__m128i q32 = simde_mm256_cvtpd_epi32(nearest);
+  // Widen each index to the width of one double.
+  const simde__m256i q = simde_mm256_cvtepi32_epi64(q32);
+  // A one-quadrant shift gives the corresponding cosine signs.
+  const simde__m256i step = simde_mm256_set1_epi64x(1);
+  // Compute q+1 for each lane.
+  const simde__m256i next = simde_mm256_add_epi64(q,step);
+  // Bit 1 of a quadrant index selects the negative half cycle.
   const simde__m256i two = simde_mm256_set1_epi64x(2);
-  const v4d swap = simde_mm256_castsi256_pd(simde_mm256_slli_epi64(q, 63));
-  const v4d sign_s = simde_mm256_castsi256_pd(
-      simde_mm256_slli_epi64(simde_mm256_and_si256(q, two), 62));
-  const v4d sign_c = simde_mm256_castsi256_pd(
-      simde_mm256_slli_epi64(simde_mm256_and_si256(next, two), 62));
-  *sine = simde_mm256_xor_pd(simde_mm256_blendv_pd(sr, cr, swap), sign_s);
-  *cosine = simde_mm256_xor_pd(simde_mm256_blendv_pd(cr, sr, swap), sign_c);
+  // Move parity into bit 63, which blendv uses for its decision.
+  const simde__m256i parity = simde_mm256_slli_epi64(q,63);
+  // Read the parity bits as a floating-point selection mask.
+  const v4d swap = simde_mm256_castsi256_pd(parity);
+  // Extract the sign bits for the sine quadrants.
+  const simde__m256i negative_s = simde_mm256_and_si256(q,two);
+  // Extract them one quarter turn later for cosine.
+  const simde__m256i negative_c = simde_mm256_and_si256(next,two);
+  // Move bit 1 to the sign position of the sine.
+  const simde__m256i mask_s = simde_mm256_slli_epi64(negative_s,62);
+  // Do the same for the cosine.
+  const simde__m256i mask_c = simde_mm256_slli_epi64(negative_c,62);
+  // Reinterpret the sine mask without changing any bits.
+  const v4d sign_s = simde_mm256_castsi256_pd(mask_s);
+  // Reinterpret the cosine mask.
+  const v4d sign_c = simde_mm256_castsi256_pd(mask_c);
+  // Odd quadrants use cos(r) for the sine.
+  const v4d sin_part = simde_mm256_blendv_pd(sr,cr,swap);
+  // Odd quadrants use sin(r) for the cosine.
+  const v4d cos_part = simde_mm256_blendv_pd(cr,sr,swap);
+  // Apply the sign of sin(angle) according to the quadrant.
+  *sine = simde_mm256_xor_pd(sin_part,sign_s);
+  // Apply the sign of cos(angle).
+  *cosine = simde_mm256_xor_pd(cos_part,sign_c);
   if (15 != valid_bits) {
     double x[4], out_s[4], out_c[4];
+    // Recover the original radians, including exceptional lanes.
     simde_mm256_storeu_pd(x, angle);
+    // Save the reduced sines.
     simde_mm256_storeu_pd(out_s, *sine);
+    // Save the reduced cosines.
     simde_mm256_storeu_pd(out_c, *cosine);
     for (int lane=0; lane<4; lane++) {
       if (!(valid_bits & (1 << lane))) {
         cosmo_sincos(x[lane], &out_s[lane], &out_c[lane]);
       }
     }
+    // Restore the four sines including platform corrections.
     *sine = simde_mm256_loadu_pd(out_s);
+    // Restore the four cosines including platform corrections.
     *cosine = simde_mm256_loadu_pd(out_c);
   }
   return valid_bits;
@@ -678,6 +797,8 @@ static inline __attribute__((always_inline)) int nfw_sincos4(
 // Returns:
 //   sin(angle) on each lane
 // ---------------------------------------------------------------------------
+// scalar: for (j=0; j<4; j++) sine[j] = sin(angle[j]);
+// A complete group gives exactly four scalar calls.
 static inline __attribute__((always_inline)) v4d nfw_sin4(
     const v4d vangle   // the four angles
   )
@@ -701,6 +822,9 @@ static inline __attribute__((always_inline)) v4d nfw_sin4(
 // The two NFW sine terms satisfy sin(2x) = 2 sin(x) cos(x).
 // Use this identity in the reduced domain on native AVX2 with FMA.
 // Elsewhere evaluate the two rounded arguments directly in libm.
+// scalar: for (j=0; j<4; j++) {
+//   half_result[j] = sin(half_angle[j]); full_result[j] = sin(full[j]);
+// }
 static inline void nfw_sines4(
     v4d half_angle,    // c*x/2 in radians
     v4d full,          // c*x in radians
@@ -710,20 +834,28 @@ static inline void nfw_sines4(
 {
 #if defined(SIMDE_X86_AVX2_NATIVE) && defined(SIMDE_X86_FMA_NATIVE)
   v4d vsin_half, vcos_half;
+  // Evaluate both half-angle functions and flag any exceptional lanes.
   const int valid_bits = nfw_sincos4(half_angle, &vsin_half, &vcos_half);
   // One reduced angle supplies both sines on ordinary lanes. For extreme
   // lanes, use the original full-angle sin on the rounded c*x argument.
-  v4d vsin_full = simde_mm256_mul_pd(
-      simde_mm256_mul_pd(simde_mm256_set1_pd(2.0), vsin_half), vcos_half);
+  // Factor two in the double-angle formula.
+  const v4d two = simde_mm256_set1_pd(2.0);
+  // Double sin(c*x/2) before multiplying by cos(c*x/2).
+  const v4d twice = simde_mm256_mul_pd(two,vsin_half);
+  // Recover sin(c*x) in each mass lane.
+  v4d vsin_full = simde_mm256_mul_pd(twice,vcos_half);
   if (15 != valid_bits) {
     double full_angle[4], full_sine[4];
+    // Save the full-angle sines before replacing exceptional lanes.
     simde_mm256_storeu_pd(full_sine, vsin_full);
+    // Consult the original rounded full angle for each replacement.
     simde_mm256_storeu_pd(full_angle, full);
     for (int lane=0; lane<4; lane++) {
       if (!(valid_bits & (1 << lane))) {
         full_sine[lane] = sin(full_angle[lane]);
       }
     }
+    // Collect the corrected sines in mass order.
     vsin_full = simde_mm256_loadu_pd(full_sine);
   }
   *half_result = vsin_half;
@@ -776,6 +908,7 @@ static inline void nfw_sines4(
 // Returns:
 //   1 - k v poly on each lane, rounded as cosmo_fnmadd4 rounds it
 // ---------------------------------------------------------------------------
+// scalar: for (j=0; j<4; j++) next[j] = 1 - coeff_ratio*v[j]*poly[j];
 static inline __attribute__((always_inline)) v4d nfw_series_step4(
     const double coeff_ratio,   // coefficient ratio of this bracket
     const v4d vv,     // series variable v = 1/t^2 on four lanes
@@ -822,6 +955,9 @@ static inline __attribute__((always_inline)) v4d nfw_series_step4(
 // Returns:
 //   G(t) on each lane
 // ---------------------------------------------------------------------------
+// scalar: for (j=0; j<4; j++) {
+//   u = v[j]; G[j] = u*(1-6*u*(1-20*u*(1-42*u*(1-72*u)))) + lnt[j];
+// }
 static inline __attribute__((always_inline)) v4d nfw_G_asym4(
     const v4d vv,    // series variable v = 1/t^2 on four lanes
     const v4d vlnt   // ln t on four lanes
@@ -905,6 +1041,10 @@ static inline __attribute__((always_inline)) v4d nfw_G_asym4(
 // Returns:
 //   u m(c) of each node on its lane, dimensionless
 // ---------------------------------------------------------------------------
+// scalar: for (j=0; j<4; j++) {
+//   value[j] = nfw_um(prof,c[j],x[j],lnx[j],ln1c[j]);
+// }
+// The caller supplies complete mass groups and handles the final 0..3 nodes.
 static inline __attribute__((always_inline)) v4d nfw_um4(
     const nfw_profile* prof, // the table descriptor
     const v4d vc,            // concentration r_Delta/r_s on four lanes
@@ -1069,7 +1209,10 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
   const v4d vhalf_cx = simde_mm256_mul_pd(vhalf_c, vx);
 
   v4d vsin_half, vsin_full;
-  nfw_sines4(vhalf_cx, simde_mm256_mul_pd(vc, vx), &vsin_half, &vsin_full);
+  // Each mass has its own full angle c*x.
+  const v4d vfull_cx = simde_mm256_mul_pd(vc,vx);
+  // Return both sine factors needed in the truncated halo transform.
+  nfw_sines4(vhalf_cx, vfull_cx, &vsin_half, &vsin_full);
 
   // Gx - Gu
   const v4d vGx_minus_Gu = simde_mm256_sub_pd(vGx, vGu);

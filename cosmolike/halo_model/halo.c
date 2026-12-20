@@ -2330,6 +2330,8 @@ double p_gm(
           const double kj  = exp(lnk);
 
           double gm02 = 0.0;
+          // scalar: when concentrations agree, for q = 0..nnode-1 add
+          //   um(q)*(w1[q]*um(q) + w0[q]) to gm02.
           // Sum um*(w1*ug + w0), using ug=um for equal concentrations.
           // Evaluate four nodes q, q+1, q+2, q+3 per step
           // (one per lane; nfw_um4 = nfw_um on each lane,
@@ -2340,6 +2342,7 @@ double p_gm(
 
           // k and ln k of this column in all four lanes
           const v4d vk   = simde_mm256_set1_pd(kj);   // k
+          // Give the four mass nodes this Fourier wavenumber's logarithm.
           const v4d vlnk = simde_mm256_set1_pd(lnk);  // ln k
 
           // the four-lane partial sums of gm02, from zero
@@ -2376,6 +2379,7 @@ double p_gm(
 
               // the weights of nodes q..q+3
               const v4d vw1 = simde_mm256_loadu_pd(w1 + q);  // W1
+              // Read the central-galaxy weight for those same mass nodes.
               const v4d vw0 = simde_mm256_loadu_pd(w0 + q);  // W0
 
               // scalar: gm02 += um*(w1[q]*um + w0[q])
@@ -2388,6 +2392,10 @@ double p_gm(
             }
           }
           else {
+            // scalar: when concentrations differ, each node adds
+            //   um(q)*(w1[q]*ug(q) + w0[q]) to gm02.
+            // Lane l owns mass node q+l; the scalar tail below handles
+            // nnode modulo four after these vector groups.
             for (; q<=nnode-4; q+=4) {
               // the four arguments of nfw_um at nodes q..q+3, the halo
               // profile; scalar:
@@ -2444,6 +2452,7 @@ double p_gm(
 
               // the weights of nodes q..q+3
               const v4d vw1 = simde_mm256_loadu_pd(w1 + q);  // W1
+              // Read the central-galaxy weight beside the satellite weight.
               const v4d vw0 = simde_mm256_loadu_pd(w0 + q);  // W0
 
               // scalar: gm02 += um*(w1[q]*ug + w0[q])
@@ -2884,6 +2893,8 @@ double p_gg(
           const double kj  = exp(lnk);
 
           double g02 = 0.0;
+          // scalar: for q = 0..nnode-1, add
+          //   ug(q)*(w2[q]*ug(q) + w1[q]) to g02.
           // Sum ug*(w2*ug + w1), four nodes q, q+1, q+2, q+3 per step
           // (one per lane; nfw_um4 = nfw_um on each lane,
           // bitwise) into four-lane partial sums, added in a fixed lane
@@ -2892,6 +2903,7 @@ double p_gg(
 
           // k and ln k of this column in all four lanes
           const v4d vk   = simde_mm256_set1_pd(kj);   // k
+          // Give every mass node this Fourier wavenumber's logarithm.
           const v4d vlnk = simde_mm256_set1_pd(lnk);  // ln k
 
           // the four-lane partial sums of g02, from zero
@@ -2927,6 +2939,7 @@ double p_gg(
 
             // the weights of nodes q..q+3
             const v4d vw2 = simde_mm256_loadu_pd(w2 + q);  // W2
+            // Read the one-profile weight at the same four mass nodes.
             const v4d vw1 = simde_mm256_loadu_pd(w1 + q);  // W1
 
             // scalar: g02 += ug*(w2[q]*ug + w1[q])

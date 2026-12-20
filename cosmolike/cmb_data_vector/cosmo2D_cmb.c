@@ -239,6 +239,8 @@ double w_gk_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
 
@@ -517,6 +519,8 @@ double w_ks_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
 
@@ -772,9 +776,10 @@ double w_ks_tomo(
 // in the gg batch). HOD is not implemented here (log_fatal), unlike the
 // gg batch, which has an HOD branch.
 //
-// RSD is gated on the file-scope include_RSD_GK with the same reach mask
-// as the gg batch. With include_RSD_GK = 0 (fixed) the sum still reads
-// the W_RSD rows (0) and the mask rows (1).
+// RSD is gated on the file-scope include_RSD_GK. If enabled, a second
+// Limber radius beyond chi(limits.a_min) sets the node mask to zero,
+// as in gg. The fixed value here is zero: the sum reads shared constant
+// arrays for W_RSD = 0 and mask = 1, without allocating RSD KG rows.
 //
 // Memory layout (npts = npts_max, the largest node count over the lens
 // bins, as in the gg batch: each bin's sum runs over its own nodes):
@@ -892,6 +897,10 @@ static void C_gk_tomo_limber_work(
     // ---------------------------------------------------------------------
     // Precompute: lens weights, galaxy biases, CMB convergence kernel
     // ---------------------------------------------------------------------
+    // This fill and the power fill below write different arrays. Their
+    // nowait clauses let a worker start power reads while others finish
+    // lens weights. Neither result is consumed until the later RSD/FPT
+    // loop's implicit barrier completes, before the integration loop.
     #pragma omp for collapse(2) schedule(static) nowait
     for (int zl=0; zl<nbin; zl++) {
       for (int node=0; node<npts_max; node++) {
@@ -1118,6 +1127,8 @@ void C_gk_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
@@ -1363,6 +1374,8 @@ double C_gk_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
   static double** table = NULL;
@@ -1928,6 +1941,8 @@ void C_ks_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
@@ -2488,6 +2503,8 @@ double C_ks_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
   static double** table = NULL;
@@ -2781,6 +2798,8 @@ double C_kk_limber_nointerp(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
   static gsl_integration_glfixed_table* gl_table = NULL;
@@ -2861,6 +2880,8 @@ double C_kk_limber(const double l)
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // These impossible initial values force the first table build; later
+  // calls compare the stored boost and integration level to live settings.
   static double cached_boost = NAN;
   static int cached_hdi = INT_MIN;
   static double* table = NULL;

@@ -55,8 +55,9 @@
 // the validation blocks after it read. Once the interface has warmed the
 // maps serially, the call only compares keys.
 //
-// SIMD: the loops whose loads are not contiguous carry explicit SIMDe
-// code (AVX2 on x86-64, NEON on arm64, from one source): the spline onto
+// SIMD applies one arithmetic step to several values. SIMDe's v4d holds
+// four doubles in lanes 0..3 (AVX2 on x86-64, two NEON halves on arm64).
+// The loops whose loads are not contiguous use SIMDe: the spline onto
 // the dense l grid (limber_table_cluster_upsample), the P1h read at the
 // Limber nodes (pcm_1h_richness_fill of halo_cluster.c) and the table
 // read at every integer l (limber_fill_interp of cosmo2D.c). The first
@@ -335,6 +336,8 @@ static const gsl_integration_glfixed_table* limber_gl_table_cluster(
 // basics.h supplies v4d/v2d and the portable four-lane FMA helpers.
 
 // ---------------------------------------------------------------------------
+// scalar: for lane m=0..3, left[m]=row[index[m]] and
+// right[m]=row[index[m]+1].
 // limber_load_pairs4: the two neighbours row[j], row[j+1] of four lanes,
 // each lane with its own index j, regrouped into a v4d of left values
 // and a v4d of right values.
@@ -425,17 +428,23 @@ enum {
 };
 
 
+// scalar: lane j receives row[node+j] for j=0..3; callers process
+// complete four-node groups and finish any remainder in a scalar tail.
 // Read four successive radial nodes without requiring a 32-byte aligned
 // address. node starts a complete four-node group checked by the caller.
-static inline v4d cluster_row4(const double* row, const int node)
+static inline v4d cluster_row4(
+    const double* row, // contiguous radial values
+    const int node     // first of four valid node indices
+  )
 {
   // Lane j receives row[node+j], j = 0, 1, 2, 3.
   return simde_mm256_loadu_pd(row + node);
 }
 
 
-// Scalar: density[p] + ep*magnification[p]. Each bin has its own
-// kernel, while the angular prefactor ep is common to all four nodes.
+// scalar: leg[p+j] = density[p+j] + ep*magnification[p+j].
+// Lane j owns radial node p+j in a complete four-node group; the caller
+// uses the same expression in its tail when fewer than four remain.
 static inline v4d cluster_limber_leg4(
     const double* density,        // biased radial density
     const double* magnification,  // magnification window
@@ -443,16 +452,21 @@ static inline v4d cluster_limber_leg4(
     const int p                   // first of four consecutive nodes
   )
 {
-  // Multiply each magnification weight by the angular prefactor.
-  const v4d mag = simde_mm256_mul_pd(ep, cluster_row4(magnification, p));
-  // Add the corresponding density weight to form this tracer's leg.
-  return simde_mm256_add_pd(cluster_row4(density, p), mag);
+  // Read magnification at radial nodes p..p+3.
+  const v4d vmagnification = cluster_row4(magnification, p);
+  // Multiply each node's magnification by the common angular factor.
+  const v4d mag = simde_mm256_mul_pd(ep, vmagnification);
+  // Read density at those same radial nodes.
+  const v4d vdensity = cluster_row4(density, p);
+  // Form the density-plus-magnification leg independently per node.
+  const v4d leg = simde_mm256_add_pd(vdensity, mag);
+  return leg;
 }
 
 
-// Scalar: d[q] + v[q] + m*g[q]*iy2[q]. Each lane holds a different
-// reciprocal-grid sample of the same multipole. iy2 is 1/y_q^2,
-// prepared from the FFTLog reciprocal grid before the radial sum.
+// scalar: F[q+j] = d[q+j] + v[q+j] + (m*g[q+j])*iy2[q+j].
+// Lane j owns reciprocal-grid sample q+j; the caller handles any final
+// group shorter than four in scalar order. iy2 is 1/y_q^2 from FFTLog.
 static inline v4d cluster_radial_leg4(
     const double* d, // density transfer
     const double* v, // velocity transfer
@@ -462,14 +476,21 @@ static inline v4d cluster_radial_leg4(
     const int q      // first of four consecutive samples
   )
 {
-  // Combine the density and velocity at the same wave number.
-  const v4d local = simde_mm256_add_pd(cluster_row4(d, q), cluster_row4(v, q));
-  // Attach the angular factor to the magnification transfer.
-  const v4d mag = simde_mm256_mul_pd(m, cluster_row4(g, q));
+  // Read the density transfer at the four reciprocal-grid samples.
+  const v4d vd = cluster_row4(d, q);
+  // Read the velocity transfer at the same samples.
+  const v4d vv = cluster_row4(v, q);
+  // Combine density and velocity at each sample.
+  const v4d local = simde_mm256_add_pd(vd, vv);
+  // Read the magnification transfer at those samples.
+  const v4d vg = cluster_row4(g, q);
+  // Multiply its four values by the common angular factor.
+  const v4d mag = simde_mm256_mul_pd(m, vg);
   // Apply the inverse square from the reciprocal grid.
   const v4d lensing = simde_mm256_mul_pd(mag, iy2);
-  // Return the complete transfer for these four nodes.
-  return simde_mm256_add_pd(local, lensing);
+  // Add lensing to the local transfer at each sample.
+  const v4d total = simde_mm256_add_pd(local, lensing);
+  return total;
 }
 
 
@@ -821,23 +842,11 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
   // Evaluate the cubic polynomial above at four dense nodes i, i+1,
   // i+2, i+3 per step, one per lane of a v4d.
   //
-  // Why explicit SIMDe: every dense node reads its exact interval through
-  // an index (y[j], y[j+1], c[j], c[j+1] with j = qidx[i]), so the loads
-  // are not contiguous and the compiler leaves the loop scalar (the
-  // blocker of cosmo2D.c's limber_fill_interp). Here the two neighbours
-  // of a lane sit side by side, so one 16-byte load per lane fetches
-  // both and the four pairs are regrouped into a v4d of left values and a
-  // v4d of right values (limber_load_pairs4; halo.c's nfw_read4 idiom:
-  // a gather instruction is slow on several x86 cores and is lane-by-lane
-  // loads on NEON anyway).
-  //
-  // Bitwise the reference: the same operations in the same order on
-  // every node, with the multiply-adds fused where the compiler fuses the
-  // scalar expressions: the product (y[j+1] - y[j])*inv_h into the
-  // subtraction that forms b (cosmo_fmsub4) and the three t*(..) + ..
-  // of the Horner form (cosmo_fmadd4). c[j+1] + 2.0*c[j] is the same
-  // double fused or not (2 c[j] is exact), and the divisions stay
-  // divisions.
+  // Each dense node uses its own source interval j = qidx[i]. The two
+  // neighbours y[j], y[j+1] (and likewise c[j], c[j+1]) sit together;
+  // limber_load_pairs4 reads four such pairs and groups their left and
+  // right values into separate vectors. Each lane then evaluates the
+  // same cubic y[j] + t*(b[j] + t*(c[j] + t*d[j])) as the scalar reader.
   //
   // One row per task (the reference collapses rows and nodes): a row is
   // the unit the vector loop walks contiguously. Each dense node is
@@ -856,15 +865,21 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
     double* restrict dense      = T->tab[row];   // output: dense C_l
     const int nell              = T->nell;
 
-    // h, 1/h, 2, 3 and 3 h in all four lanes (set1 copies one scalar into
-    // every lane; 3.0*h is the reference's product, computed once)
+    // Broadcast the exact-grid spacing to all four dense nodes.
     const v4d vh     = simde_mm256_set1_pd(h);
+    // Its inverse converts the y difference into the spline slope.
     const v4d vinv_h = simde_mm256_set1_pd(inv_h);
-    // Broadcast the constants in the cubic spline coefficients.
+    // Multiply each left curvature c_j by two.
     const v4d vtwo   = simde_mm256_set1_pd(2.0);
+    // Divide the curvature correction by three in every lane.
     const v4d vthree = simde_mm256_set1_pd(3.0);
+    // Three grid steps form the denominator of d_j.
     const v4d v3h    = simde_mm256_set1_pd(3.0*h);
 
+    // scalar: for dense node i, j=qidx[i], t=qdel[i], compute
+    //   S_i=y_j+t*(b_j+t*(c_j+t*d_j)) with b_j,d_j above.
+    // Lane m owns node i+m; full groups end at nell-4 and the scalar
+    // loop below handles the final nell%4 nodes.
     int i = 0;
     for (; i <= nell - 4; i += 4) {
       v4d vy0;  // y[j]   of dense nodes i..i+3
@@ -872,8 +887,9 @@ static void limber_table_cluster_upsample(limber_table_cluster* T)
       v4d vc0;  // c[j]
       v4d vc1;  // c[j+1]
 
-      // the exact nodes that bracket each dense node: j = qidx[i + lane]
+      // Fetch y_j and y_{j+1} at each lane's own interval j=qidx[i+m].
       limber_load_pairs4(y, qidx + i, &vy0, &vy1);
+      // Fetch matching left and right spline curvature at those intervals.
       limber_load_pairs4(c, qidx + i, &vc0, &vc1);
 
       // dx = qdel[i..i+3] (loadu reads four consecutive doubles from
@@ -1192,9 +1208,11 @@ static int cluster_limber_batch_size(
     log_fatal("invalid dimensions for the cluster Limber spectrum batch");
     exit(1);
   }
-  // Each row has at most 63 bytes to align its data to 64 bytes, 128
-  // bytes of allocator offset, and one row pointer. The fixed terms
-  // cover the pointer levels; chained division avoids size_t overflow.
+  // Each row allows 63 bytes to reach a 64-byte boundary, 128 bytes
+  // for an allocator offset, and one pointer. The fixed 2*64 bytes
+  // cover top-level pointer slabs; one-halo rows need 3*64 more.
+  // Subtract fixed bytes first, then divide by bins and row size to
+  // bound the number of columns without multiplying large dimensions.
   const size_t padding = 63 + 128 + sizeof(double*);
   size_t row_bytes = (size_t)npts_max*sizeof(double) + padding;
   size_t fixed_bytes = 2*64 + (size_t)nbin_cluster*sizeof(double**);
@@ -1680,27 +1698,54 @@ static void C_cs_tomo_limber_work(
         // rule can include foreground nodes. Stage each four-node P1h row
         // through own[] so no vector read crosses that support boundary.
         const int support = cn_all[ni].nsupport;
+        // scalar: for p=0..npts-1, add
+        //   ((kappa[p]-alignment[p])*(density[p]+ep*magnification[p])
+        //      *pnl[p] + kappa[p]*kernel[p]*own[p])*weight[p],
+        // with own[p]=p1h[p] on support and zero in the foreground.
+        // Lane j owns radial node p+j; full groups end at npts-4 and
+        // the scalar loop below handles the final npts%4 nodes.
+        // Initialize the four independent partial radial sums.
         v4d sums = simde_mm256_setzero_pd();
+        // Give all four nodes the same multipole magnification factor.
         const v4d vmag_ell = simde_mm256_set1_pd(ep);
         int p = 0;
         for (; p <= npts-4; p += 4) {
+          // Form density plus magnification at nodes p..p+3.
           const v4d lens = cluster_limber_leg4(density, magnification, vmag_ell, p);
+          // Read the four source-convergence weights.
           const v4d convergence = cluster_row4(kappa, p);
-          const v4d sources = simde_mm256_sub_pd(convergence,
-                                                   cluster_row4(alignment, p));
+          // Read the matching intrinsic-alignment subtraction.
+          const v4d valignment = cluster_row4(alignment, p);
+          // Source lensing minus intrinsic alignment per radial node.
+          const v4d sources = simde_mm256_sub_pd(convergence, valignment);
+          // Multiply the source and cluster legs at each node.
           const v4d pair = simde_mm256_mul_pd(sources, lens);
-          const v4d two = simde_mm256_mul_pd(pair, cluster_row4(pnl, p));
-          const v4d local = simde_mm256_mul_pd(convergence,
-                                                 cluster_row4(kernel, p));
+          // Read nonlinear matter power for these four nodes.
+          const v4d vpnl = cluster_row4(pnl, p);
+          // Complete the two-halo contribution per node.
+          const v4d two = simde_mm256_mul_pd(pair, vpnl);
+          // Read the cluster one-halo projection kernel.
+          const v4d vkernel = cluster_row4(kernel, p);
+          // Multiply source convergence by that cluster kernel.
+          const v4d local = simde_mm256_mul_pd(convergence, vkernel);
           double own[4];
           for (int j=0; j<4; j++) {
             own[j] = p+j < support ? p1h[p+j] : 0.0;
           }
-          const v4d one = simde_mm256_mul_pd(local, cluster_row4(own, 0));
+          // Read the staged support-only P1h values, including zeros.
+          const v4d vown = cluster_row4(own, 0);
+          // Complete the one-halo contribution per radial node.
+          const v4d one = simde_mm256_mul_pd(local, vown);
+          // Add one- and two-halo pieces before the radial measure.
           const v4d total = simde_mm256_add_pd(two, one);
-          const v4d term = simde_mm256_mul_pd(total, cluster_row4(weight, p));
+          // Read four Gauss-Legendre weights with radial geometry.
+          const v4d vweight = cluster_row4(weight, p);
+          // Weight the total contribution at each radial node.
+          const v4d term = simde_mm256_mul_pd(total, vweight);
+          // Advance one partial sum per lane without mixing nodes.
           sums = simde_mm256_add_pd(sums, term);
         }
+        // Combine the four radial streams before the scalar tail.
         double sum = cosmo_hsum4(sums);
         for (; p < npts; p++) {
           // two-halo: [W_kappa - W_source A_1][b W_c + C_c ep W_mag,c] P_NL
@@ -2035,19 +2080,36 @@ static void C_cc_tomo_limber_work(
         const double* restrict magnification2 = cluster_magnification[ni][nl2];
         const double* restrict pnl            = p_matter[ni][i];
 
+        // scalar: sum += (density1[p]+ep*magnification1[p])
+        //   *(density2[p]+ep*magnification2[p])*pnl[p]*weight[p].
+        // Lane j owns node p+j, complete groups end at npts-4, and the
+        // scalar tail finishes the final npts%4 nodes.
+        // Initialize one radial partial sum per lane.
         v4d sums = simde_mm256_setzero_pd();
+        // Broadcast this multipole's magnification prefactor.
         const v4d vmag_ell = simde_mm256_set1_pd(ep);
         int p = 0;
         for (; p <= npts-4; p += 4) {
+          // First cluster leg, density plus magnification at p..p+3.
           const v4d left = cluster_limber_leg4(density1, magnification1,
                                                   vmag_ell, p);
+          // Second cluster leg at the same four radial nodes.
           const v4d right = cluster_limber_leg4(density2, magnification2,
                                                    vmag_ell, p);
+          // Multiply the two cluster legs independently per node.
           const v4d pair = simde_mm256_mul_pd(left, right);
-          const v4d total = simde_mm256_mul_pd(pair, cluster_row4(pnl, p));
-          const v4d term = simde_mm256_mul_pd(total, cluster_row4(weight, p));
+          // Read matter power at these four radial nodes.
+          const v4d vpnl = cluster_row4(pnl, p);
+          // Include matter power in each node's pair contribution.
+          const v4d total = simde_mm256_mul_pd(pair, vpnl);
+          // Read the four radial quadrature weights.
+          const v4d vweight = cluster_row4(weight, p);
+          // Apply the corresponding weight to each node.
+          const v4d term = simde_mm256_mul_pd(total, vweight);
+          // Advance the four independent radial sums.
           sums = simde_mm256_add_pd(sums, term);
         }
+        // Add neighbouring lane sums before the scalar tail.
         double sum = cosmo_hsum4(sums);
         for (; p < npts; p++) {
           const double cluster_leg1 = density1[p] + ep*magnification1[p];
@@ -2428,19 +2490,36 @@ static void C_cg_tomo_limber_work(
         const double* restrict gal_magnif    = galaxy_magnification[n];
         const double* restrict pnl           = p_matter[ni][i];
 
+        // scalar: sum += (density[p]+ep*magnification[p])
+        //   *(gal_density[p]+ep*gal_magnif[p])*pnl[p]*weight[p].
+        // Lane j owns node p+j; the vector loop takes complete groups
+        // through npts-4, and the scalar tail finishes npts%4 nodes.
+        // Begin the four independent radial sums at zero.
         v4d sums = simde_mm256_setzero_pd();
+        // Give each radial node the same multipole magnification factor.
         const v4d vmag_ell = simde_mm256_set1_pd(ep);
         int p = 0;
         for (; p <= npts-4; p += 4) {
+          // Cluster density plus magnification at four radial nodes.
           const v4d left = cluster_limber_leg4(density, magnification,
                                                   vmag_ell, p);
+          // Galaxy density plus magnification at those nodes.
           const v4d right = cluster_limber_leg4(gal_density, gal_magnif,
                                                    vmag_ell, p);
+          // Multiply the two tracer legs per node.
           const v4d pair = simde_mm256_mul_pd(left, right);
-          const v4d total = simde_mm256_mul_pd(pair, cluster_row4(pnl, p));
-          const v4d term = simde_mm256_mul_pd(total, cluster_row4(weight, p));
+          // Read matter power at nodes p..p+3.
+          const v4d vpnl = cluster_row4(pnl, p);
+          // Apply matter power to each tracer product.
+          const v4d total = simde_mm256_mul_pd(pair, vpnl);
+          // Read the four radial quadrature weights.
+          const v4d vweight = cluster_row4(weight, p);
+          // Weight each physical contribution at its own radial node.
+          const v4d term = simde_mm256_mul_pd(total, vweight);
+          // Advance the four independent radial sums.
           sums = simde_mm256_add_pd(sums, term);
         }
+        // Combine adjacent lane sums before the scalar tail.
         double sum = cosmo_hsum4(sums);
         for (; p < npts; p++) {
           const double cluster_leg = density[p] + ep*magnification[p];
@@ -3324,8 +3403,11 @@ static void C_cluster_nonlimber_core(
         const double* restrict g2  = Fy[r2][2][ell];
         const double* restrict pk  = PK[row_ni[row]][ell - ks];
         const double* restrict iy2 = IY2[ell - ks];
-        // Scalar: sum += F1*F2*pk[q]. The last group can be short.
-        // Start one partial sum for each position within a group.
+        // scalar: F1=d1[q]+v1[q]+(m1*g1[q])*iy2[q], and likewise F2;
+        // sum += (F1*F2)*pk[q] for q=0..nchi-1.
+        // Lane j owns reciprocal-grid sample q+j. Complete groups end
+        // at nchi-4; the scalar tail below finishes the last nchi%4.
+        // Start one partial sum for each lane.
         v4d sums = simde_mm256_setzero_pd();
         // Repeat the first tracer's angular coefficient for all four nodes.
         const v4d first = simde_mm256_set1_pd(m1);
@@ -3333,16 +3415,22 @@ static void C_cluster_nonlimber_core(
         const v4d second = simde_mm256_set1_pd(m2);
         int q = 0;
         for (; q <= nchi-4; q += 4) {
+          // Read four 1/y^2 values from the shared reciprocal grid.
           const v4d scale = cluster_row4(iy2, q);
+          // Assemble the first density, velocity and lensing transfer.
           const v4d F1 = cluster_radial_leg4(d1, v1, g1, first, scale, q);
+          // Assemble the second transfer at the same four samples.
           const v4d F2 = cluster_radial_leg4(d2, v2, g2, second, scale, q);
           // Correlate the two transfers at each wave number.
           const v4d pair = simde_mm256_mul_pd(F1, F2);
-          // Include the power spectrum on those four modes.
-          const v4d term = simde_mm256_mul_pd(pair, cluster_row4(pk, q));
+          // Read the four linear-power samples.
+          const v4d vpk = cluster_row4(pk, q);
+          // Include power at each reciprocal-grid sample.
+          const v4d term = simde_mm256_mul_pd(pair, vpk);
           // Accumulate the weighted modes in their respective lanes.
           sums = simde_mm256_add_pd(sums, term);
         }
+        // Combine the four streams before the scalar tail.
         double sum = cosmo_hsum4(sums);
         for (; q < nchi; q++) {
           const double F1 = d1[q] + v1[q] + m1*g1[q]*iy2[q];

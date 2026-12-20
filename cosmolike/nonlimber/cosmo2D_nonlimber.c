@@ -1412,14 +1412,23 @@ void cfftlog_ells_p2_lowrank(
       const double* restrict ob = outbcw[id] + N[j][0];
       const double* restrict xnu = x_pow_nu[j];
 
+      // scalar: Fy_ijk[q] = (ob[q]*prefactor)*xnu[q] for q=0..Nx-1.
+      // Lane m owns q+m; full groups end at Nx-4 and the loop below
+      // finishes the final Nx%4 nodes in the same multiplication order.
+      // Broadcast the transform normalization to all four nodes.
       v4d vpre = simde_mm256_set1_pd(prefactor); // [pf | pf | pf | pf]
 
       int q = 0;
       for (; q <= Nx - 4; q += 4) {
+        // Four neighbouring inverse-transform samples.
         v4d vob  = simde_mm256_loadu_pd(ob + q);  // ob[q..q+3]
+        // The matching four powers that undo the FFTLog bias.
         v4d vxnu = simde_mm256_loadu_pd(xnu + q); // xnu[q..q+3]
+        // Multiply each transform sample by the common normalization.
         v4d vtmp = simde_mm256_mul_pd(vob, vpre);
+        // Multiply each normalized sample by its own xnu value.
         v4d vres = simde_mm256_mul_pd(vtmp, vxnu);
+        // Write lanes 0..3 to radial nodes q..q+3.
         simde_mm256_storeu_pd(Fy_ijk + q, vres);
       }
       for (; q < Nx; q++) { // Scalar tail

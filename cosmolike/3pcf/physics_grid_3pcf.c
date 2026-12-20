@@ -1371,7 +1371,7 @@ static void prepare_multipole_grid(
             const double* values = 0 == component ? baseline : residual;
             int order = 0;
 
-            // Scalar form of the vector loop below, for one even
+            // scalar: for one even
             // degree L and its neighbor:
             //
             //   double sum_L = 0.0, sum_L1 = 0.0;
@@ -2622,7 +2622,7 @@ void physics_grid_query_evaluate_3pcf(
       const double* restrict tables = grid->multipoles;
       int second = 0;
 
-      // Scalar form of the vector loop below, for one pair index p
+      // scalar: for one pair index p
       // (one ordered (ell1,ell2) pair):
       //
       //   double sum = 0.0;

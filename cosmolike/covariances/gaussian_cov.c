@@ -328,6 +328,10 @@ void gaussian_project_cov(
     // collapse(2) merges the left-group and right-group loops into one list
     // of (left group, right group) tiles; schedule(static) hands each worker
     // a contiguous share of that list.
+    // scalar: for each valid left bin i and right bin j, start at zero
+    // for the first ell tile or resume C[i][j], then add the left weight
+    // times right kernel at each ell in increasing order. A SIMD lane
+    // owns one column; repeated edge columns are never stored.
     #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
     for (int left=0; left<nleft; left+=tile_rows) {
       // Pair this group of left bins with every group of right bins. The
@@ -357,17 +361,27 @@ void gaussian_project_cov(
         for (int row=0; row<tile_rows; row++) {
           const int index = left+row < nleft ? left+row : nleft-1;
           weighted_rows[row] = weighted_left[index];
-          vtotals[row] = 0 == ell_start ? simde_mm256_setzero_pd()
-              : simde_mm256_set_pd(covariance[index][right3],
-                    covariance[index][right2], covariance[index][right1],
-                    covariance[index][right]);
+          if (0 == ell_start) {
+            // Start all four independent column sums at zero.
+            vtotals[row] = simde_mm256_setzero_pd();
+          } else {
+            // Resume those columns in lane order after the prior ell tile.
+            vtotals[row] = simde_mm256_set_pd(
+                covariance[index][right3], covariance[index][right2],
+                covariance[index][right1], covariance[index][right]);
+          }
         }
+        // scalar: each valid (left row, right column) adds its own
+        // weighted_left*kernel_right term at this increasing ell node.
         for (int node=ell_start; node<ell_end; node++) {
+          // Load four right-bin kernels at this multipole into columns 0..3.
           const v4d vkernels = simde_mm256_set_pd(kernel3[node],
               kernel2[node], kernel1[node], kernel0[node]);
           for (int row=0; row<tile_rows; row++) {
+            // Copy this left-bin weight to its four right-column lanes.
             const v4d vweight = simde_mm256_set1_pd(
                 weighted_rows[row][node-ell_start]);
+            // Add this multipole to each column's separate running sum.
             vtotals[row] = cosmo_fmadd4(vweight, vkernels, vtotals[row]);
           }
         }
@@ -402,13 +416,16 @@ void gaussian_project_cov(
           weighted_rows[row] = weighted_left[index];
 
           if (0 == ell_start) {
+            // Start columns 0 and 1 of this row at zero.
             vtotals_low[row] = simde_mm_setzero_pd();
+            // Start columns 2 and 3 at zero as well.
             vtotals_high[row] = simde_mm_setzero_pd();
           } else {
             // set_pd(high, low): restore columns 1/0 and 3/2 to their
             // original lanes before continuing the ell sum in this tile.
             vtotals_low[row] = simde_mm_set_pd(
               covariance[index][right1], covariance[index][right]);
+            // Resume columns 2 and 3 in the matching high lanes.
             vtotals_high[row] = simde_mm_set_pd(
               covariance[index][right3], covariance[index][right2]);
           }
@@ -478,6 +495,7 @@ void gaussian_project_cov(
           double results[4]; // the four column totals of this left row
 
 #if defined(SIMDE_X86_AVX2_NATIVE)
+          // Copy the four right-column totals into output order.
           simde_mm256_storeu_pd(results, vtotals[row]);
 #else
           // storeu_pd writes lane 0 to results[0] and lane 1 to results[1]:
@@ -1789,28 +1807,53 @@ void realspace_operator_cov(
         // degree also computes an unused P_(n+1) beyond ell_max.
 
 #if defined(SIMDE_X86_AVX2_NATIVE)
+        // Broadcast the recurrence coefficient A_n to four angle nodes.
         const v4d va = simde_mm256_set1_pd(coefficient[probe][0][degree]);
+        // Broadcast the additive coefficient B_n.
         const v4d vb = simde_mm256_set1_pd(coefficient[probe][1][degree]);
+        // Broadcast the previous-degree coefficient C_n.
         const v4d vc = simde_mm256_set1_pd(coefficient[probe][2][degree]);
+        // Keep even- and odd-node integrals in separate two-lane sums.
         v2d vsum = simde_mm_setzero_pd();
 
-        // Advance four nodes at once. Add the low pair to the even/odd
+        // scalar: for each angle node j, append weight[j]*P_n[j] to its
+        // even/odd subtotal, then set previous[j]=P_n[j] and
+        // current[j]=(A_n*x_j+B_n)*P_n[j]-C_n*P_(n-1)[j]. A v4d lane
+        // owns one of four consecutive nodes; there is no tail because
+        // each permitted quadrature size is a multiple of four.
+        // Add the low pair to the even/odd
         // subtotals before the high pair to preserve the old sum order.
-        // All allowed quadrature sizes are multiples of four.
         for (int node=0; node<nnode[bin]; node+=4) {
+          // Load P_n at four consecutive angle nodes.
           const v4d vcurrent = simde_mm256_loadu_pd(current+node);
+          // Load P_(n-1) at those same nodes.
           const v4d vprevious = simde_mm256_loadu_pd(previous+node);
+          // Load cos(theta) for the four nodes.
           const v4d vx = simde_mm256_loadu_pd(cosine+node);
+          // Load their four quadrature weights.
           const v4d vweight = simde_mm256_loadu_pd(weight+node);
-          vsum = simde_mm_fmadd_pd(simde_mm256_castpd256_pd128(vweight),
-              simde_mm256_castpd256_pd128(vcurrent), vsum);
-          vsum = simde_mm_fmadd_pd(simde_mm256_extractf128_pd(vweight, 1),
-              simde_mm256_extractf128_pd(vcurrent, 1), vsum);
+          // Take the first two weights and polynomial values as one pair.
+          const v2d weight_low = simde_mm256_castpd256_pd128(vweight);
+          // Take the matching first two P_n values.
+          const v2d current_low = simde_mm256_castpd256_pd128(vcurrent);
+          // Add nodes 0 and 1 to their even/odd running sums.
+          vsum = simde_mm_fmadd_pd(weight_low, current_low, vsum);
+          // Extract nodes 2 and 3 as the second two-lane pair.
+          const v2d weight_high = simde_mm256_extractf128_pd(vweight, 1);
+          // Extract the matching high-half P_n values.
+          const v2d current_high = simde_mm256_extractf128_pd(vcurrent, 1);
+          // Add the high pair after the low pair, preserving node order.
+          vsum = simde_mm_fmadd_pd(weight_high, current_high, vsum);
+          // Form A_n*cos(theta)+B_n for each angle node.
           const v4d vlinear = cosmo_fmadd4(va, vx, vb);
+          // Form C_n*P_(n-1) in the same lanes.
           const v4d vbackward = simde_mm256_mul_pd(vc, vprevious);
+          // Advance the recurrence to P_(n+1) for all four nodes.
           const v4d vnext = cosmo_fmsub4(
               vlinear, vcurrent, vbackward);
+          // Old P_n becomes the previous-degree row for the next step.
           simde_mm256_storeu_pd(previous+node, vcurrent);
+          // New P_(n+1) becomes the current row.
           simde_mm256_storeu_pd(current+node, vnext);
         }
 #else
@@ -1832,19 +1875,17 @@ void realspace_operator_cov(
         // polynomials to P_(n+1) and save them for the next degree. Lane 0
         // owns node and lane 1 node+1. node advances by two up to the even
         // nnode[bin], so there is no remainder.
+        // scalar: sum weight[j]*P_n[j] into the bin subtotal, then advance
+        // P_(n-1),P_n to P_n,P_(n+1) at both angle nodes in order.
         for (int node=0; node<nnode[bin]; node+=2) {
-          // loadu: vcurrent = [P_n at node, at node+1], from current[node]
-          // and current[node+1]; both nodes exist in this bin.
+          // Each load takes the two consecutive angle nodes of this bin.
+          // current and previous hold P_n and P_(n-1) at those nodes.
           const v2d vcurrent = simde_mm_loadu_pd(current+node);
-
-          // loadu: vprevious = [P_(n-1) at node, at node+1].
+          // Load the matching P_(n-1) values into the same lane order.
           const v2d vprevious = simde_mm_loadu_pd(previous+node);
-
-          // loadu: vx = [x at node, at node+1], with x = cos(theta).
+          // The same lanes carry cos(theta) and the quadrature weights.
           const v2d vx = simde_mm_loadu_pd(cosine+node);
-
-          // loadu: vweight = [w h at node, at node+1], the area weight
-          // times the half-angle prefactor.
+          // Load the two matching quadrature weights.
           const v2d vweight = simde_mm_loadu_pd(weight+node);
 
           // fmadd: vsum = fma(weight, P_n, vsum) per lane, one rounding on
@@ -1963,6 +2004,8 @@ void bandpower_operator_cov(
   // rows are independent, so static scheduling hands whole rows to workers.
   // SIMD computes weights for two neighboring ell values; these are separate
   // operator entries, so they are stored separately rather than added here.
+  // scalar: for each ell in [first[band],last[band]], set its row entry
+  // to (2*ell+1)/N_band; the two lanes hold neighboring ell entries.
   #pragma omp parallel for schedule(static)
   for (int band=0; band<nband; band++) {
     double* restrict row = kernel[band]; // this band owns its writable row

@@ -592,7 +592,7 @@ struct growths growfac_all(const double a)
 // ---------------------------------------------------------------------------
 static inline int power_cell(
     double position, // fractional k-grid index
-    int nk           // number of k-grid cells
+    int nk           // number of k-grid nodes (nk-1 cells)
   )
 {
   if (!(position > 0.0)) {
@@ -842,9 +842,10 @@ double p_nonlin(
   return (1 == bary.is_Pk_bary) ? ans * PkRatio_baryons(k, a) : ans;
 }
 
-// Restore the units in four adjacent columns. exp4 handles the platform's
-// leaf choice; the scalar tail uses the same denominator and reads only
-// the remaining 1 to 3 columns.
+// SIMD applies one instruction to several data values. Here a SIMDe v4d
+// carries four neighboring ln P columns, one per lane; exp4 evaluates
+// them together and the division restores (c/H0)^3 power units. The
+// remaining 1 to 3 columns use scalar exp without reading past the row.
 static void power_exponential(
     double* values, // [n] ln P on entry, P in (c/H0)^3 on return
     const int n      // number of columns
@@ -852,11 +853,22 @@ static void power_exponential(
 {
   const double coverH0 = cosmology.coverH0;
   const double volume = coverH0*coverH0*coverH0;
+  // scalar: for each column i, values[i] = exp(values[i]) / volume.
+  // The input is ln P; volume=(c/H0)^3 restores the core's power units.
+  // Lane j owns column i+j, with no sum between lanes. The vector loop
+  // processes groups of four; the scalar tail handles the final n%4.
+  // Put the same volume in all four lanes for the final division.
   const v4d scale = simde_mm256_set1_pd(volume);
   int i = 0;
   for (; i<=n-4; i+=4) {
-    const v4d y = cosmolike_exp4(simde_mm256_loadu_pd(values+i));
-    simde_mm256_storeu_pd(values+i, simde_mm256_div_pd(y, scale));
+    // Load ln P for columns i through i+3, one column per lane.
+    const v4d logs = simde_mm256_loadu_pd(values+i);
+    // Exponentiate each lane independently.
+    const v4d y = cosmolike_exp4(logs);
+    // Divide each P by the shared (c/H0)^3 volume.
+    const v4d restored = simde_mm256_div_pd(y, scale);
+    // Write the four restored power values to their original columns.
+    simde_mm256_storeu_pd(values+i, restored);
   }
   for (; i<n; i++) {
     values[i] = exp(values[i])/volume;
@@ -909,6 +921,8 @@ static inline void p_lin_at_a_grid(
   for (int m=0; m<n; m++) {
     const double log10k = NULL != logell ?
         logell[m]-shift : log10(k[m] / cosmology.coverH0);
+    // Locate the uniform log-k cell, clamping its left index to
+    // [0,nk-2] so i and i+1 remain valid at either extrapolation edge.
     const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
                              cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
     const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
@@ -981,6 +995,8 @@ static inline void p_nonlin_at_a_grid(
   for (int m=0; m<n; m++) {
     const double log10k = NULL != logell ?
         logell[m]-shift : log10(k[m] / coverH0);
+    // Locate the uniform log-k cell, clamping its left index to
+    // [0,nk-2] so i and i+1 remain valid at either extrapolation edge.
     const int i = power_cell((log10k - cosmology.lnP_log10k_min) *
                              cosmology.lnP_log10k_inv_dx, cosmology.lnP_nk);
     const double xi  = cosmology.lnP[i  ][cosmology.lnP_nz];

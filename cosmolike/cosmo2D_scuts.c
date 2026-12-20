@@ -23,12 +23,15 @@
 #include "structs.h"
 #include "log.c/src/log.h"
 
-// Lanes of one SIMDe v4d vector: the four doubles limber_krow_blend
-// blends per vector iteration.
+// Number of doubles processed together by limber_krow_blend below.
+// SIMD means one instruction acts on several values at once. SIMDe's
+// v4d holds four neighbouring doubles (lanes 0..3): one AVX2 register
+// on x86-64 or two NEON registers on Apple silicon. Each pass blends
+// four neighbouring multipoles; a scalar tail handles any remainder.
 enum { SCUTS_SIMD_WIDTH = 4 };
 
-// The kmax the UV-fraction drivers pass for the full spectra: any
-// kmax <= 0 leaves the k window gg_kwin off.
+// A negative kmax asks the full-spectrum drivers to leave the optional
+// upper-k window off; it is not a physical negative wavenumber cut.
 static const double SCUTS_NO_WINDOW_KMAX = -1.0;
 
 // ---------------------------------------------------------------------------
@@ -153,14 +156,6 @@ static struct {
 // that bracket k. The nointerp fills below call this once per (plane,
 // pair) row instead of one scalar table lookup per entry.
 //
-// Why explicit SIMDe instead of an omp simd pragma: under the strict
-// IEEE flags of the default build (-frounding-math -ftrapping-math),
-// clang leaves this loop scalar even with restrict pointers and an omp
-// simd pragma (its loop-vectorize remark reports the loop as not
-// vectorized). The SIMDe intrinsics compile to vector instructions in
-// every build (AVX2 on x86, NEON on Apple Silicon), as in
-// limber_fill_interp (cosmo2D.c).
-//
 // Why this is simpler than limber_fill_interp: there, every output
 // multipole lands at a different grid position, so each vector lane
 // needs its own index and the loads must be gathers. Here the
@@ -168,11 +163,6 @@ static struct {
 // bracket is fixed - so the body is two contiguous 4-wide loads, one
 // subtraction and one multiply-add per lane, no gathers, plus a
 // scalar tail for the last nell % 4 entries.
-//
-// Rounding: cosmo_fmadd4 fuses t*(r1-r0) + r0 on x86 FMA and on
-// arm64 NEON by applying two two-lane hardware FMAs. The scalar tail
-// uses the same operation order; small platform differences remain
-// possible when a compiler does not contract its expression.
 //
 // Parameters:
 //   ntab   - number of planes blended together (1 or 2)
@@ -230,7 +220,7 @@ void limber_krow_blend(
       // delta = b[i] - a[i] on each lane
       const v4d delta = simde_mm256_sub_pd(v1, v0);
 
-      // blended = t*delta + a[i] on each lane, fused where supported
+      // blended = t*delta + a[i] on each lane
       const v4d blended = cosmo_fmadd4(vt, delta, v0);
 
       // write the four lanes to o[i..i+3] (no aligned address required)
@@ -753,8 +743,8 @@ double dlnC_ss_dlnk_tomo_limber(
 // The C_l and xi response tables include both ends of the k interval.
 // Reconstructing an endpoint with exp(log(k)) can put it outside the
 // table after rounding, so the reader would silently return zero there.
-// Return the physical endpoints exactly and keep uniform ln k spacing
-// inside. The reader's out-of-range checks use NaN-safe comparisons.
+// Return the physical endpoints exactly; interior nodes use equal
+// steps in ln k.
 // ---------------------------------------------------------------------------
 double* scuts_response_nodes(
     const int n,          // dense k sample count
@@ -763,6 +753,8 @@ double* scuts_response_nodes(
 {
   const double lo = Ntable.dCX_dlnk_k[RANGE_MIN];
   const double hi = Ntable.dCX_dlnk_k[RANGE_MAX];
+  // Negating the positive-range test also rejects NaN: ordered
+  // comparisons with NaN are false, so the grid never logs such a value.
   if (n < 2 || !(lo > 0.0 && hi > lo) || !isfinite(hi)) {
     log_fatal("invalid k grid for the shear response");
     exit(1);

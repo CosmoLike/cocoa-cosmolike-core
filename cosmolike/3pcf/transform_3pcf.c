@@ -753,7 +753,7 @@ void fftlog_forward_3pcf(
     real[index] = 0.0;
   }
 
-  // Scalar meaning of one iteration, for row first and the column
+  // scalar: for one row first and each column second,
   // pair second and second+1:
   //   real[first+padding][second+padding] =
   //       input[first][second]*bias[first]*bias[n+second];
@@ -771,18 +771,19 @@ void fftlog_forward_3pcf(
           (size_t)(first+work->padding)*work->padded+second+work->padding;
       // Load f at columns second and second+1 of this row; loadu needs
       // two valid doubles but no vector-aligned address.
-      const v2d values =
-          simde_mm_loadu_pd(input+(size_t)first*work->n+second);
+      const v2d values = simde_mm_loadu_pd(
+          input+(size_t)first*work->n+second);
       // Multiply both cells by the shared row factor.
       const v2d first_product = simde_mm_mul_pd(values, first_bias);
       // Load the two column factors ell2^(1/2-nu2).
-      const v2d second_bias =
-          simde_mm_loadu_pd(work->bias+work->n+second);
+      const v2d second_bias = simde_mm_loadu_pd(
+          work->bias+work->n+second);
       // Finish and store: mul
       // multiplies the row-weighted pair by the column factors, and
       // storeu writes lane 0 at target and lane 1 at target+1 inside
       // the padded FFT buffer.
       const v2d weighted = simde_mm_mul_pd(first_product, second_bias);
+      // Place both weighted inputs in adjacent cells of the padded FFT row.
       simde_mm_storeu_pd(real+target, weighted);
     }
   }
@@ -861,6 +862,10 @@ const double* fftlog_inverse_3pcf(
   // The block forms the two products separately, adds their lanes to
   // get (a+ib)(p+iq) = (ap-bq) + i(bp+aq), then multiplies the
   // imaginary lane by -1 to conjugate.
+  // scalar: for each Fourier cell (first, second), multiply its complex
+  // coefficient by the two axis kernels, conjugate the product, and store
+  // its real and imaginary parts. Lane 0 holds real and lane 1 imaginary;
+  // each cell uses both lanes, so this loop has no scalar tail.
   for (int first=0; first<work->padded; first++) {
     const double complex row_kernel =
         work->kernel[(size_t)order1*work->padded+first];
@@ -878,8 +883,8 @@ const double* fftlog_inverse_3pcf(
       const v2d real_factor = simde_mm_set1_pd(creal(factor));
       // set_pd lists lanes high first: lane 1 (the imaginary slot)
       // receives +Im k and lane 0 (the real slot) receives -Im k.
-      const v2d imag_factor =
-          simde_mm_set_pd(cimag(factor), -cimag(factor));
+      const v2d imag_factor = simde_mm_set_pd(
+          cimag(factor), -cimag(factor));
       // Multiply c by Re k in both lanes: [Re c*Re k, Im c*Re k].
       const v2d first_product = simde_mm_mul_pd(coefficient, real_factor);
       // Multiply the swapped lanes by the signed Im k, giving
@@ -891,6 +896,7 @@ const double* fftlog_inverse_3pcf(
       // -1 in lane 1 and +1 in lane 0, and mul then flips the sign of
       // the imaginary lane only.
       const v2d conjugation = simde_mm_set_pd(-1.0, 1.0);
+      // Change only the imaginary sign of this complex product.
       const v2d conjugated = simde_mm_mul_pd(product, conjugation);
       // Store [Re, Im] of the finished inverse coefficient.
       simde_mm_storeu_pd((double*)(scratch+index), conjugated);
@@ -914,7 +920,7 @@ const double* fftlog_inverse_3pcf(
     // cells, through the offsets fftlog_select_3pcf stored, instead of
     // finishing a full n*n grid after every inverse.
     //
-    // Scalar meaning per kept cell:
+    // scalar: for each kept cell,
     //   output[cell] = normalization*real[selected_offsets[cell]]
     //       *selected_first[cell]*selected_second[cell];
     // Each SIMD lane carries one kept cell. The offsets jump around
@@ -935,12 +941,14 @@ const double* fftlog_inverse_3pcf(
       const v2d normalized = simde_mm_mul_pd(factor, values);
       // Multiply in the first-axis factors theta1^(1/2-nu1); the
       // loadu reads the contiguous pair at cell and cell+1.
-      const v2d first_factor =
-          simde_mm_loadu_pd(work->selected_first+cell);
+      const v2d first_factor = simde_mm_loadu_pd(
+          work->selected_first+cell);
+      // Apply the first radial tilt to each kept cell.
       const v2d first = simde_mm_mul_pd(normalized, first_factor);
       // Multiply in the second-axis factors theta2^(1/2-nu2), loaded alike.
-      const v2d second_factor =
-          simde_mm_loadu_pd(work->selected_second+cell);
+      const v2d second_factor = simde_mm_loadu_pd(
+          work->selected_second+cell);
+      // Apply the second radial tilt after the first.
       const v2d second = simde_mm_mul_pd(first, second_factor);
       // Store the finished pair into the worker's compact output.
       simde_mm_storeu_pd(output+cell, second);
@@ -958,7 +966,7 @@ const double* fftlog_inverse_3pcf(
   // Full-grid output: normalize every cell of the physical n*n block
   // and restore the theta^(1/2-nu) powers on both axes, reading from
   // the padded inverse grid and writing the compact worker output.
-  // Scalar meaning: output[first,second] =
+  // scalar: output[first,second] =
   //   normalization*real[source]*output[first]*output[n+second].
   // The lanes hold two adjacent second-axis cells; n is even, so the
   // pairs cover each row exactly with no remainder.
@@ -974,17 +982,19 @@ const double* fftlog_inverse_3pcf(
       // two adjacent inverse-FFT values at source and source+1, and
       // mul scales both by the normalization.
       const v2d values = simde_mm_loadu_pd(real+source);
+      // Normalize the two adjacent inverse-FFT values.
       const v2d normalized = simde_mm_mul_pd(factor, values);
       // Multiply both cells by the shared row factor.
       const v2d first_product = simde_mm_mul_pd(normalized, first_factor);
       // Load the two column factors theta2^(1/2-nu2).
-      const v2d second_factor =
-          simde_mm_loadu_pd(work->output+work->n+second);
+      const v2d second_factor = simde_mm_loadu_pd(
+          work->output+work->n+second);
       // Finish and store: mul applies the column
       // factors, and storeu writes the pair into the compact [n,n]
       // output at (first, second) and (first, second+1).
-      const v2d weighted =
-          simde_mm_mul_pd(first_product, second_factor);
+      const v2d weighted = simde_mm_mul_pd(
+          first_product, second_factor);
+      // Store the two restored radial cells in their row order.
       simde_mm_storeu_pd(output+(size_t)first*work->n+second,
           weighted);
     }
@@ -1818,7 +1828,7 @@ static void transform_mode_input_3pcf(
   const int nell = plan->nell;
   const size_t nratio = 2*(size_t)nell-1;
 
-  // Scalar meaning for one Fourier cell (first, second):
+  // scalar: for one Fourier cell (first, second),
   //
   //   sum = 0;
   //   for (degree = 0; degree <= lmax; degree++) {
@@ -1849,6 +1859,7 @@ static void transform_mode_input_3pcf(
       // Two accumulator pairs, all lanes starting at zero: sum0
       // holds cells (second, second+1), sum1 (second+2, second+3).
       v2d sum0 = simde_mm_setzero_pd();
+      // The second pair starts an independent Legendre sum at zero.
       v2d sum1 = simde_mm_setzero_pd();
       for (int degree=0; degree<=plan->lmax; degree++) {
         const size_t offset =
@@ -1860,6 +1871,7 @@ static void transform_mode_input_3pcf(
           // of these cells: coupling0 holds (ratio, ratio+1) and
           // coupling1 holds (ratio+2, ratio+3).
           coupling0 = simde_mm_loadu_pd(plan->coupling+offset+ratio);
+          // Read the next two ratio cells into the second accumulator pair.
           coupling1 = simde_mm_loadu_pd(plan->coupling+offset+ratio+2);
         } else {
           // G_L,-M(psi) = G_L,M(pi/2-psi), and pi/2-psi sits at the
@@ -1871,6 +1883,7 @@ static void transform_mode_input_3pcf(
           // below them...
           coupling0 = simde_mm_loadu_pd(
               plan->coupling+offset+nratio-2-ratio);
+          // Read the mirrored entries for cells second+2 and second+3.
           coupling1 = simde_mm_loadu_pd(
               plan->coupling+offset+nratio-4-ratio);
           // ...and the shuffles (immediate 1: element 1 to lane 0,
@@ -1879,6 +1892,7 @@ static void transform_mode_input_3pcf(
           // second+1, then second+2 and second+3. b_L itself is not
           // mirrored: only the coupling depends on the sign of M.
           coupling0 = simde_mm_shuffle_pd(coupling0, coupling0, 1);
+          // Restore ascending cell order within the second mirrored pair.
           coupling1 = simde_mm_shuffle_pd(coupling1, coupling1, 1);
         }
         // One pointer to b_L at (degree, first, second).
@@ -1889,47 +1903,62 @@ static void transform_mode_input_3pcf(
         // Multiplication and addition round separately here (no
         // fused step), matching the scalar example.
         const v2d multipole0 = simde_mm_loadu_pd(values);
+        // Multiply the first two bispectra by their angular couplings.
         const v2d product0 = simde_mm_mul_pd(coupling0, multipole0);
+        // Add this Legendre degree to the first two cell sums.
         sum0 = simde_mm_add_pd(sum0, product0);
         // The same walkthrough for the second pair: loadu reads b_L
         // at (second+2, second+3), mul applies coupling1, and add
         // folds into sum1.
         const v2d multipole1 = simde_mm_loadu_pd(values+2);
+        // Multiply the next two bispectra by their angular couplings.
         const v2d product1 = simde_mm_mul_pd(coupling1, multipole1);
+        // Add this degree to the second pair's independent sums.
         sum1 = simde_mm_add_pd(sum1, product1);
       }
       // Broadcast the shared first-leg weight ell1^2 of this row.
       const v2d first_factor = simde_mm_set1_pd(plan->ell2[first]);
       // Multiply both lane pairs by it.
       const v2d first0 = simde_mm_mul_pd(sum0, first_factor);
+      // Give the second pair the same first-leg plane measure.
       const v2d first1 = simde_mm_mul_pd(sum1, first_factor);
       // Loadu reads the second-leg weights ell2^2 at
       // (second, second+1); mul completes sum*ell1^2*ell2^2; storeu
       // writes the finished pair into the FFT input at cell and
       // cell+1 (two valid doubles, no aligned address needed).
-      const v2d second_factor0 =
-          simde_mm_loadu_pd(plan->ell2+second);
+      const v2d second_factor0 = simde_mm_loadu_pd(
+          plan->ell2+second);
+      // Apply the second-leg measure to the first cell pair.
       const v2d weighted0 = simde_mm_mul_pd(first0, second_factor0);
+      // Write that pair to adjacent cells in the FFT input.
       simde_mm_storeu_pd(input+cell, weighted0);
       // The same three steps for lanes (second+2, second+3), stored
       // at cell+2 and cell+3.
-      const v2d second_factor1 =
-          simde_mm_loadu_pd(plan->ell2+second+2);
+      const v2d second_factor1 = simde_mm_loadu_pd(
+          plan->ell2+second+2);
+      // Apply the second-leg measure to the next cell pair.
       const v2d weighted1 = simde_mm_mul_pd(first1, second_factor1);
+      // Write the next two cells without mixing the pair sums.
       simde_mm_storeu_pd(input+cell+2, weighted1);
     }
     // nell is even, so after the four-wide loop either zero or two
     // cells remain in this row: this two-wide loop runs at most
     // once and repeats the same arithmetic on a single lane pair.
+    // scalar: for the remaining cells second and second+1, sum each
+    // coupling[degree]*multipole[degree] in increasing degree order,
+    // then multiply by ell2[first]*ell2[second]. Lanes 0/1 hold those
+    // cells, and even nell leaves no one-cell tail.
     for (; second<nell; second+=2) {
       const size_t cell = (size_t)first*nell+second;
       const size_t ratio = second-first+nell-1;
+      // Both residual cell sums start at zero before their L loop.
       v2d sum = simde_mm_setzero_pd();
       for (int degree=0; degree<=plan->lmax; degree++) {
         const size_t offset =
             ((size_t)abs(mode)*(plan->lmax+1)+degree)*nratio;
         v2d coupling;
         if (mode >= 0) {
+          // Read the two direct ratio couplings for this degree.
           coupling = simde_mm_loadu_pd(plan->coupling+offset+ratio);
         } else {
           // The same mirrored read as in the four-wide loop:
@@ -1940,6 +1969,7 @@ static void transform_mode_input_3pcf(
           // b_L is not mirrored.
           coupling = simde_mm_loadu_pd(
               plan->coupling+offset+nratio-2-ratio);
+          // Reverse that descending mirrored pair into ascending cell order.
           coupling = simde_mm_shuffle_pd(coupling, coupling, 1);
         }
         // Load b_L at cells (second, second+1) for this degree.
@@ -1949,18 +1979,21 @@ static void transform_mode_input_3pcf(
         // folds the pair into the running L sums (separate
         // roundings, fixed order).
         const v2d product = simde_mm_mul_pd(coupling, values);
+        // Add this degree's two products to their separate cell sums.
         sum = simde_mm_add_pd(sum, product);
       }
       // Set1 broadcasts ell1^2 of this row to both
       // lanes; mul scales both lane sums by it.
       const v2d first_factor = simde_mm_set1_pd(plan->ell2[first]);
+      // Apply the common first-leg plane measure to both cells.
       const v2d weighted_first = simde_mm_mul_pd(sum, first_factor);
       // Loadu reads ell2^2 at (second, second+1); mul
       // completes the integrand weight.
-      const v2d second_factor =
-          simde_mm_loadu_pd(plan->ell2+second);
-      const v2d weighted_second =
-          simde_mm_mul_pd(weighted_first, second_factor);
+      const v2d second_factor = simde_mm_loadu_pd(
+          plan->ell2+second);
+      // Apply the second-leg plane measure to both remaining cells.
+      const v2d weighted_second = simde_mm_mul_pd(
+          weighted_first, second_factor);
       // Store the finished pair into the FFT input grid.
       simde_mm_storeu_pd(input+cell, weighted_second);
     }

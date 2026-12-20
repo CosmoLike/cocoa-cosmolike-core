@@ -117,18 +117,9 @@ int detect_uniform_segments(
 // SIMD FUNCTIONS
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
-  #if defined(__aarch64__) || defined(_M_ARM64)
-    #ifndef SIMDE_ARM_NEON_A64V8_NATIVE
-      #warning "SIMDe: NEON is being EMULATED -- something is wrong"
-    #endif
-  #else
-    #ifndef SIMDE_X86_AVX2_NATIVE
-      #warning "SIMDe: AVX2 is being EMULATED (no -mavx2 flag?)"
-    #endif
-    #ifndef SIMDE_X86_FMA_NATIVE
-      #warning "SIMDe: FMA is being EMULATED (no -mfma flag?)"
-    #endif
-  #endif
+// simd4.h uses native instructions when available. On older x86
+// processors, SIMDe can implement the same four lanes with two SSE2
+// registers. This is a supported target for these kernels.
 
 // -----------------------------------------------------------------------------
 // What is SIMD, and what is its basic building block?
@@ -208,9 +199,11 @@ double simd_array_sum(
     // needed; q <= n - 8 keeps this step's eight reads inside a), and
     // add_pd adds lane by lane: sum_A[l] += a[q + l], l = 0..3
     const v4d loaded_A = simde_mm256_loadu_pd(a + q);
+    // Add the first four input elements to their four running lane sums.
     accum_A = simde_mm256_add_pd(accum_A, loaded_A);
     // loadu reads a[q+4..q+7]; add_pd: sum_B[l] += a[q + 4 + l]
     const v4d loaded_B = simde_mm256_loadu_pd(a + q + 4);
+    // Add the next four elements to the independent second accumulator.
     accum_B = simde_mm256_add_pd(accum_B, loaded_B);
   }
   double result = simd_horizontal_sum(accum_A) + simd_horizontal_sum(accum_B);
@@ -1691,8 +1684,12 @@ void spline2d_upsample_uniform(
     // set1 copies one scalar into all four lanes: inv_dx2 = 3/dxc^2, the
     // constant 2.0 and this row's multiplier m = m_q
     const v4d vinv = simde_mm256_set1_pd(inv_dx2);
+    // Give all four column splines the coefficient 2 in their difference.
     const v4d vtwo = simde_mm256_set1_pd(2.0);
+    // Give those columns the same row multiplier m_q.
     const v4d vm = simde_mm256_set1_pd(m);
+    // scalar: for lane l=0..3, compute the rhs and c1[j+l] above;
+    // the following scalar loop handles nyf modulo four columns.
     for (; j <= nyf - 4; j += 4) {
       // s = (t0[j] - 2.0*t1[j]) + t2[j] for columns j..j+3 (lanes 0..3),
       // the second difference at coarse x node q. loadu reads
@@ -1700,19 +1697,28 @@ void spline2d_upsample_uniform(
       // (t2) without needing 32-byte alignment; mul forms 2.0*t1 (exact),
       // sub gives t0 - 2.0*t1, and add includes t2
       const v4d vt0 = simde_mm256_loadu_pd(t0 + j);
+      // Read the center row at columns j through j+3.
       const v4d vt1 = simde_mm256_loadu_pd(t1 + j);
+      // Read the row after the center at those columns.
       const v4d vt2 = simde_mm256_loadu_pd(t2 + j);
+      // Form twice the center-row value in each column.
       const v4d vtwot1 = simde_mm256_mul_pd(vtwo, vt1);
+      // Subtract that value from the preceding-row value.
       const v4d vdelta = simde_mm256_sub_pd(vt0, vtwot1);
+      // Add the following row to complete each second difference.
       const v4d s = simde_mm256_add_pd(vdelta, vt2);
       // c1[j..j+3] = (inv_dx2*s - c0[j..j+3])*m: mul forms the tail's rhs,
       // loadu reads cx[q-1][j..j+3] (c0), and sub and the second mul
       // finish the step, the same three operations as the tail's two
       // statements; storeu writes the four lanes to cx[q][j..j+3]
       const v4d vrhs = simde_mm256_mul_pd(vinv, s);
+      // Read the previous spline-curvature row for these columns.
       const v4d vc0 = simde_mm256_loadu_pd(c0 + j);
+      // Subtract the previous curvature from the right-hand side.
       const v4d vdiff = simde_mm256_sub_pd(vrhs, vc0);
+      // Apply m_q to obtain the next curvature row.
       const v4d vc1 = simde_mm256_mul_pd(vdiff, vm);
+      // Write those four curvature values to row q.
       simde_mm256_storeu_pd(c1 + j, vc1);
     }
     for (; j<nyf; j++) {
@@ -1734,14 +1740,19 @@ void spline2d_upsample_uniform(
     int j = 0;
     // set1: this row's multiplier m = m_q in all four lanes
     const v4d vm = simde_mm256_set1_pd(m);
+    // scalar: c1[j+l] -= m*c2[j+l] for each lane l; leftover columns
+    // use the scalar loop after this four-column block.
     for (; j <= nyf - 4; j += 4) {
       // c1[j..j+3] = -(m*c2[j..j+3]) + c1[j..j+3], rounded as the tail
       // (see above): loadu reads cx[q+1][j..j+3] (c2) and cx[q][j..j+3]
       // (c1), fnmadd forms -(a*b) + c lane by lane, and storeu writes the
       // result back to cx[q][j..j+3] (the loads complete before the store)
       const v4d vc2 = simde_mm256_loadu_pd(c2 + j);
+      // Read the current row before replacing its four values.
       const v4d vc1 = simde_mm256_loadu_pd(c1 + j);
+      // Subtract m_q times the following row from this row.
       const v4d updated = cosmo_fnmadd4(vm, vc2, vc1);
+      // Save the back-substituted curvature values.
       simde_mm256_storeu_pd(c1 + j, updated);
     }
     for (; j<nyf; j++) {
@@ -1767,16 +1778,24 @@ void spline2d_upsample_uniform(
     // set1 copies one scalar into all four lanes: dxc, 2.0, 3.0 and the
     // tail's product 3.0*dxc (computed once, the same double)
     const v4d vdx = simde_mm256_set1_pd(dxc);
+    // Put the coefficient 2 in every column lane.
     const v4d vtwo = simde_mm256_set1_pd(2.0);
+    // Put the divisor 3 in every column lane.
     const v4d vthree = simde_mm256_set1_pd(3.0);
+    // Share the combined divisor 3*dxc across the derivative lanes.
     const v4d v3dx = simde_mm256_set1_pd(3.0*dxc);
+    // scalar: compute bq[j+l] and dq[j+l] from the endpoint values;
+    // the last nyf modulo four columns follow in the scalar tail.
     for (; j <= nyf - 4; j += 4) {
       // loadu reads four consecutive columns into lanes 0..3, no 32-byte
       // alignment needed: a0 = tmp[q][j..j+3], a1 = tmp[q+1][j..j+3],
       // k0 = cx[q][j..j+3], k1 = cx[q+1][j..j+3]
       const v4d a0 = simde_mm256_loadu_pd(t0 + j);
+      // Read the samples at the next x node for these columns.
       const v4d a1 = simde_mm256_loadu_pd(t1 + j);
+      // Read the curvature at the left x node.
       const v4d k0 = simde_mm256_loadu_pd(c0 + j);
+      // Read the curvature at the right x node.
       const v4d k1 = simde_mm256_loadu_pd(c1 + j);
       // bq[j..j+3] = (a1 - a0)/dxc - (dxc*(k1 + 2.0*k0))/3.0, the tail's
       // order (C reads dxc*(..)/3.0 as (dxc*(..))/3.0): sub and div form
@@ -1785,17 +1804,26 @@ void spline2d_upsample_uniform(
       // the curvature term; the outer sub combines the two, and storeu
       // writes bx[q][j..j+3]
       const v4d value_difference = simde_mm256_sub_pd(a1, a0);
+      // Divide each endpoint difference by the x spacing.
       const v4d slope = simde_mm256_div_pd(value_difference, vdx);
+      // Form twice the left-end curvature for each column.
       const v4d double_k0 = simde_mm256_mul_pd(vtwo, k0);
+      // Add the right-end curvature to that doubled value.
       const v4d curvature_sum = simde_mm256_add_pd(k1, double_k0);
+      // Scale the curvature sum by the x spacing.
       const v4d scaled_curvature = simde_mm256_mul_pd(vdx, curvature_sum);
+      // Divide by three to obtain the curvature correction.
       const v4d curvature = simde_mm256_div_pd(scaled_curvature, vthree);
+      // Remove that correction from the endpoint slope.
       const v4d b_value = simde_mm256_sub_pd(slope, curvature);
+      // Save the linear spline coefficient at four columns.
       simde_mm256_storeu_pd(bq + j, b_value);
       // dq[j..j+3] = (k1 - k0)/(3.0*dxc): sub, then div by v3dx; storeu
       // writes dx3[q][j..j+3]
       const v4d curvature_difference = simde_mm256_sub_pd(k1, k0);
+      // Divide the curvature change by 3*dxc.
       const v4d d_value = simde_mm256_div_pd(curvature_difference, v3dx);
+      // Save the cubic spline coefficient at four columns.
       simde_mm256_storeu_pd(dq + j, d_value);
     }
     for (; j<nyf; j++) {
@@ -1827,19 +1855,26 @@ void spline2d_upsample_uniform(
     // helper fuses each stage where the hardware permits it.
     // set1: the offset del in all four lanes
     const v4d vdel = simde_mm256_set1_pd(del);
+    // scalar: evaluate out[j+l] by the cubic Horner expression above;
+    // the scalar tail evaluates any remaining columns.
     for (; j <= nyf - 4; j += 4) {
       // h = del*dq[j..j+3] + c0[j..j+3]: loadu reads dx3[q][j..j+3] and
       // cx[q][j..j+3], and fmadd computes a*b + c lane by lane
       const v4d vdq = simde_mm256_loadu_pd(dq + j);
+      // Read the cubic's curvature term at these columns.
       const v4d vc0 = simde_mm256_loadu_pd(c0 + j);
+      // Evaluate the innermost Horner stage, del*dq + c0.
       const v4d h = cosmo_fmadd4(vdel, vdq, vc0);
       // g = del*h + bq[j..j+3]: loadu reads bx[q][j..j+3], then fmadd
       const v4d vbq = simde_mm256_loadu_pd(bq + j);
+      // Include the linear coefficient in the second Horner stage.
       const v4d g = cosmo_fmadd4(vdel, h, vbq);
       // out[j..j+3] = del*g + t0[j..j+3]: loadu reads tmp[q][j..j+3],
       // fmadd completes the Horner form, and storeu writes zf[i][j..j+3]
       const v4d vt0 = simde_mm256_loadu_pd(t0 + j);
+      // Add the spline's left-end sample to the final Horner stage.
       const v4d result = cosmo_fmadd4(vdel, g, vt0);
+      // Store the four interpolated fine-grid values.
       simde_mm256_storeu_pd(out + j, result);
     }
     for (; j<nyf; j++) {

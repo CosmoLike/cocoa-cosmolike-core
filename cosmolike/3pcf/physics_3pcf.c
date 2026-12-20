@@ -3336,8 +3336,8 @@ void physics_projected_batch_3pcf(
       &geometry, node, component, puv_extension, intrinsic, NULL);
 
     // Each source triplet projects the same three-dimensional matter
-    // and intrinsic bispectra through its own radial kernels. For one
-    // triplet, the scalar calculation at this LOS node is
+    // and intrinsic bispectra through its own radial kernels.
+    // scalar: for one triplet at this LOS node,
     //
     //   out[triplet] += projections[triplet]->weights[node]*baseline;
     //   out[triplet] += projections[triplet]->weights[index]
@@ -3470,7 +3470,7 @@ static int residual_puv_3pcf(
         + c->velocity*velocity[j]);
     }
 
-    // Scalar: out[i] += w[term*n+i]*value[term]. Four neighboring
+    // scalar: out[i] += w[term*n+i]*value[term]. Four neighboring
     // triplets share the vertex but have distinct radial weights.
     const double* w = batch->residual + (size_t)node*3*n;
     int i = 0;
@@ -3573,7 +3573,7 @@ static void evaluate_batch_power_3pcf(
 
     // Each ordered source triplet has its own radial kernel, while
     // all triplets share the bispectrum evaluated at this LOS node.
-    // For one triplet the scalar calculation is
+    // scalar: for one triplet,
     //
     //   out[triplet] += weights[triplet]*baseline;
     //   out[triplet] += weights[(term + 1)*nprojection + triplet]
@@ -4008,6 +4008,10 @@ static v2d nla_power_pair(
   const double* fractions // cell fractions, or log k for a scalar read [2]
 )
 {
+  // scalar: for each lane's prepared log-k cell, interpolate log P in
+  // both redshift rows, then between rows, and exponentiate; a negative
+  // index instead calls the scalar endpoint reader. Lanes 0/1 represent
+  // separate ell values and this helper always has exactly two inputs.
   if (indices[0] < 0 || indices[1] < 0) {
     double values[2];
     for (int lane=0; lane<2; lane++) {
@@ -4046,12 +4050,13 @@ static v2d nla_power_pair(
   const int index1 = indices[1];
   const double* lower = row->lower->y;
   const double* upper = row->upper->y;
-  // Each lane reads one wave number. At that wave number, interpolate
+  // scalar: for each of the two wave numbers, interpolate
   // log P first across log k in each redshift row, then across redshift:
   //   first = lower[index] + fraction*(lower[index + 1] - lower[index]);
   //   second = upper[index] + fraction*(upper[index + 1] - upper[index]);
   //   power = exp(first + row->fraction*(second - first));
   // Lane 0 uses index0 and lane 1 uses index1; neither lane is reduced.
+  // This helper always has exactly two inputs, so it needs no tail loop.
   // Load the two prepared interpolation fractions contiguously.
   const v2d fraction = simde_mm_loadu_pd(fractions);
   // Place each lane's lower-row left endpoint in its own position.
@@ -4244,6 +4249,8 @@ void physics_nla_power_batch_3pcf(
         const size_t cell = (size_t)node*capacity + index;
         const physics_power_row* row = model->los_power + (size_t)2*count
           + node;
+        // Read linear NLA power at the two prepared interpolation cells;
+        // the helper returns one value per neighboring ell lane.
         v2d power = nla_power_pair(row, indices + cell,
           fractions + cell);
         if (0.0 != parameters->feedback_amplitude) {
@@ -4277,6 +4284,8 @@ void physics_nla_power_batch_3pcf(
 
     if (0 != length%2) {
       const int index = length - 1;
+      // scalar: integrate the one remaining ell through all radial nodes
+      // in order. Both SIMD lanes duplicate it; only lane 0 is kept.
       // Duplicate the final coordinate into both lanes. Reusing the
       // prepared reader preserves its interpolation arithmetic as well
       // as its radial sum; a separate scalar spline read would differ.
@@ -4287,6 +4296,8 @@ void physics_nla_power_batch_3pcf(
         const double pair_fractions[2] = {fractions[cell], fractions[cell]};
         const physics_power_row* row = model->los_power + (size_t)2*count
           + node;
+        // Read the same final ell power twice so the tail follows the
+        // two-lane interpolation and rounding path.
         v2d power = nla_power_pair(row, pair_indices,
           pair_fractions);
         if (0.0 != parameters->feedback_amplitude) {
@@ -4309,6 +4320,7 @@ void physics_nla_power_batch_3pcf(
       // Store both lanes and keep lane 0; lane 1 repeated the same
       // multipole and its duplicate result is discarded.
       double result[2];
+      // Copy both duplicate radial sums out of the register.
       simde_mm_storeu_pd(result, sum);
       out[start + index] = result[0];
     }

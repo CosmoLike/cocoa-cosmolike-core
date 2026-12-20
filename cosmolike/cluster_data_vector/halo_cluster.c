@@ -126,8 +126,9 @@
 // changed: that first read must run outside any parallel region, which is
 // what cluster_warmup is for.
 //
-// SIMD: the P1h sums evaluate the NFW kernel on four mass nodes per SIMDe
-// vector, and the batch read pcm_1h_richness_fill takes four (k, a)
+// SIMD applies one arithmetic operation to several values at once.
+// SIMDe's v4d holds four doubles, one mass node per lane in the NFW
+// P1h sums. The batch read pcm_1h_richness_fill takes four (k, a)
 // points per vector (AVX2 on x86-64, NEON on arm64, from one source).
 // The batched P1h table read preserves each scalar interpolation's order.
 // NFW profile trig can differ by roundoff across vector and scalar tails;
@@ -1458,6 +1459,11 @@ static void cluster_p1h_table(void)
           sum[nl] = 0.0;
         }
 
+        // scalar: for active mass node j, compute
+        //   um=nfw_um(c[j], k*r_s[j], ln k+ln r_s[j], ln(1+c[j]));
+        //   sum[nl] += weight[j][nl]*um for each richness bin nl.
+        // Lane m owns j+m; complete groups end at n_active-4 and the
+        // scalar tail handles the remaining n_active%4 mass nodes.
         // Each lane evaluates one active mass. The richness sums retain
         // scalar node order; those additions cost little beside the
         // profile's trigonometric kernel. On x86 FMA the two sines share
@@ -1489,12 +1495,14 @@ static void cluster_p1h_table(void)
           // ln(1 + c) of nodes j..j+3
           const v4d vln1c = simde_mm256_loadu_pd(ln1c + j);
 
-          // um = u m(c) at nodes j..j+3
+          // Evaluate the normalized Fourier NFW profile u*m(c) for
+          // four concentrations and scaled radii k*r_s.
           const v4d vum = nfw_um4(&cluster_nfw_, vconc, vkrs, vlnkrs, vln1c);
 
           // the four kernel values to a plain double[4] (storeu writes
           // the four lanes to memory)
           double um[4];
+          // Lay out the four profile values in mass-node order.
           simde_mm256_storeu_pd(um, vum);
 
           // scalar: sum[nl] += w[nl]*um, node by node in the reference
@@ -1651,6 +1659,8 @@ double pcm_1h_richness(
 
 
 // ---------------------------------------------------------------------------
+// scalar: for lane m, left[m]=left_node[m][0] and
+// right[m]=left_node[m][1].
 // cluster_load_pairs4: two neighbouring table values per lane, regrouped.
 //
 // A spline read needs the two nodes that bracket its point: (y_j, y_{j+1})
@@ -1701,6 +1711,8 @@ static inline __attribute__((always_inline)) void cluster_load_pairs4(
 
 
 // ---------------------------------------------------------------------------
+// scalar: at each lane's own interval j and offset t, evaluate
+// y_j + t*(b_j + t*(c_j + t*d_j)) with b_j and d_j below.
 // cluster_spline_horner4: spline_horner on four lanes, the house
 // natural-spline read
 //
@@ -1710,13 +1722,9 @@ static inline __attribute__((always_inline)) void cluster_load_pairs4(
 // with lane l holding one read: its own interval (the caller loaded y_j,
 // y_{j+1}, c_j, c_{j+1} of that interval into lane l) and its own offset t.
 //
-// Why it is bitwise spline_horner: the same operations in the same order,
-// the divisions kept as divisions (a vector division rounds as the scalar
-// one does), and the three multiply-adds of the Horner form fused
-// (cosmo_fmadd4), as the compiler fuses the scalar expression. In b,
-// c_{j+1} + 2 c_j is the same double fused or not (2 c_j is exact), and
-// neither difference of b has a product as a direct operand, so nothing
-// else can fuse.
+// The four lanes follow the scalar spline_horner operations in the same
+// order. Each uses its own adjacent nodes and interval width; the lanes
+// are never summed together.
 // ---------------------------------------------------------------------------
 static inline __attribute__((always_inline)) v4d cluster_spline_horner4(
     const v4d vy0,   // y_j of each lane
@@ -1730,9 +1738,11 @@ static inline __attribute__((always_inline)) v4d cluster_spline_horner4(
   // h, 2, 3 and 3 h in all four lanes (set1 copies one scalar into every
   // lane; 3.0*h is the scalar path's product, computed once)
   const v4d vh     = simde_mm256_set1_pd(h);
-  // Broadcast the constants in the cubic spline coefficients.
+  // Multiply the left curvature by two in each lane.
   const v4d vtwo   = simde_mm256_set1_pd(2.0);
+  // Divide each curvature correction by three.
   const v4d vthree = simde_mm256_set1_pd(3.0);
+  // Three grid steps form the denominator of d_j.
   const v4d v3h    = simde_mm256_set1_pd(3.0*h);
 
   // scalar: b = (y[j+1] - y[j])/h - h*(curv[j+1] + 2.0*curv[j])/3.0
@@ -1859,6 +1869,9 @@ void pcm_1h_richness_fill(
   // n_k - 2, the index of the last ln k interval
   const v4d vlast_k = simde_mm256_set1_pd((double) (p1h_.n_k - 2));
 
+  // scalar: out[nl][q] = pcm_1h_richness(k[q], a[q], nl).
+  // Lane m owns point q+m; full groups end at n-4 and the scalar tail
+  // evaluates the remaining n%4 points with the ordinary reader.
   int q = 0;
   for (; q<=n-4; q+=4) {
     // --- 1. ln k OF EACH POINT, AND THE GROUP TEST (scalar) ---
@@ -1950,6 +1963,7 @@ void pcm_1h_richness_fill(
     double node_k[4];
     // Store scale-factor and wavenumber indices in lane order.
     simde_mm256_storeu_pd(node_a, vnode_a);
+    // Store the matching ln-k interval indices in the same lane order.
     simde_mm256_storeu_pd(node_k, vnode_k);
 
     int index_a[4];  // a node i of each lane
@@ -1984,13 +1998,19 @@ void pcm_1h_richness_fill(
 
       // scalar: ln_p_lo = cluster_p1h_row(nl, i, lnk, 0), the spline on
       // the lower a row
+      // Gather each lane's adjacent logarithmic-power samples.
       cluster_load_pairs4(y_lo, &vy0, &vy1);
+      // Gather the matching spline curvatures for those samples.
       cluster_load_pairs4(c_lo, &vc0, &vc1);
+      // Evaluate the lower scale-factor row's cubic in each lane.
       const v4d vln_p_lo = cluster_spline_horner4(vy0, vy1, vc0, vc1, vt, h);
 
       // scalar: ln_p_hi = cluster_p1h_row(nl, i + 1, lnk, 0), the upper a row
+      // Gather adjacent power samples on the upper scale-factor row.
       cluster_load_pairs4(y_hi, &vy0, &vy1);
+      // Gather their matching upper-row curvatures.
       cluster_load_pairs4(c_hi, &vc0, &vc1);
+      // Evaluate the upper row's cubic at the same ln-k positions.
       const v4d vln_p_hi = cluster_spline_horner4(vy0, vy1, vc0, vc1, vt, h);
 
       // scalar: exp(ln_p_lo + t_a*(ln_p_hi - ln_p_lo)), linear in a
@@ -2004,6 +2024,7 @@ void pcm_1h_richness_fill(
       // the four ln P1h to a plain double[4], then the libm exp of the
       // scalar path on each
       double ln_p[4];
+      // Expose each interpolated ln P1h value to the scalar exp below.
       simde_mm256_storeu_pd(ln_p, vln_p);
 
       double* restrict out_nl = out[nl];

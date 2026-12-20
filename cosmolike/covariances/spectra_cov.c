@@ -284,6 +284,9 @@ static inline int eval_logk_slice_row_cov(
   // nodes, which retain scalar exp and never read past the input.
   const v4d scale = simde_mm256_set1_pd(
       cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
+  // scalar: for each m, locate the log-k cell, interpolate ln P, then
+  // power[m] = exp(ln P)/(c/H0)^3. Lane j owns column m+j; groups of
+  // four use exp4 and the final 1..3 use scalar exp below.
   for (int m=0; m<ncol; ) {
     double values[4];
     const int count = ncol-m >= 4 ? 4 : 1;
@@ -309,8 +312,14 @@ static inline int eval_logk_slice_row_cov(
       values[lane] = out_lnP;
     }
     if (4 == count) {
+      // Load four interpolated ln P values, one per angular sample.
       const v4d logs = simde_mm256_loadu_pd(values);
-      simde_mm256_storeu_pd(power+m, simde_mm256_div_pd(cosmolike_exp4(logs), scale));
+      // Exponentiate those four logarithms independently.
+      const v4d exponentials = cosmolike_exp4(logs);
+      // Divide each power by (c/H0)^3 to restore core units.
+      const v4d converted = simde_mm256_div_pd(exponentials, scale);
+      // Store the four converted angular powers.
+      simde_mm256_storeu_pd(power+m, converted);
       m += 4;
       continue;
     }
@@ -344,6 +353,9 @@ static inline int eval_logk_slope_row_cov(
   // nodes, which retain scalar exp and never read past the input.
   const v4d scale = simde_mm256_set1_pd(
       inverse_volume);
+  // scalar: for each m, use its precomputed cell slope to form ln P,
+  // then power[m] = exp(ln P)*inverse_volume. Lane j owns column m+j;
+  // the final 1..3 columns use the scalar tail below.
   for (int m=0; m<ncol; ) {
     double values[4];
     const int count = ncol-m >= 4 ? 4 : 1;
@@ -362,8 +374,14 @@ static inline int eval_logk_slope_row_cov(
       values[lane] = out_lnP;
     }
     if (4 == count) {
+      // Load four interpolated ln P values, one per angular sample.
       const v4d logs = simde_mm256_loadu_pd(values);
-      simde_mm256_storeu_pd(power+m, simde_mm256_mul_pd(cosmolike_exp4(logs), scale));
+      // Exponentiate those four logarithms independently.
+      const v4d exponentials = cosmolike_exp4(logs);
+      // Multiply by the inverse volume to restore core units.
+      const v4d converted = simde_mm256_mul_pd(exponentials, scale);
+      // Store the four converted angular powers.
+      simde_mm256_storeu_pd(power+m, converted);
       m += 4;
       continue;
     }
@@ -543,9 +561,13 @@ void tree_averages_scaled_logk_cov(
     for (int row=0; row<count; row++) {
       if (NULL != ratio_rows) {
         const double shift_row = total_shift+ratio_rows->log10k[pair+row];
+        // Use the precomputed log-k slope and inverse volume for one
+        // relative-momentum angular-power row.
         invalid |= !eval_logk_slope_row_cov(slice, slope, inverse_volume,
                       shift_row, log10s[pair+row], nangle, power_rows[row]);
       } else {
+        // Read the absolute log momenta with the original cell
+        // interpolation before converting them to physical power.
         invalid |= !eval_logk_slice_row_cov(slice, total_shift,
                       log10s[pair+row], nangle, power_rows[row]);
       }
@@ -562,10 +584,14 @@ void tree_averages_scaled_logk_cov(
                                average[2]+pair};
     // The shifted views make the first local pair index zero.
     if (NULL != ratio_rows && NULL != ratio_rows->ratio) {
+      // Use the ratio and F2 rows shared by pairs with the same
+      // separation on the uniform logarithmic grid.
       tree_averages_ratio_pair_cov(count, nangle, pk_rows, weight,
           ps_rows, ratio_rows->ratio+pair, ratio_rows->coeff_a+pair,
           ratio_rows->coeff_sum+pair, average_rows);
     } else {
+      // Average the supplied K,Q pair's internal power over all angles;
+      // the helper writes only valid lanes of a short final group.
       tree_averages_pair_cov(count, nangle, k_rows, pk_rows, corner, weight,
                             ps_rows, average_rows, 0);
     }
@@ -780,17 +806,11 @@ static double** lensing_efficiency_cov(
                                          density);
 
       if (node > 0) {
-        // scalar: previous_A+current_A and previous_B+current_B.
-        // vendpoints = vprevious + vcurrent lane by lane (add): the
-        // trapezoid's endpoint sum in each integral, not an addition of A
-        // to B.
+        // Add the two endpoint values separately for A and B; the lanes
+        // do not add the two physical integrals to each other.
         const v2d vendpoints = simde_mm_add_pd(vprevious, vcurrent);
 
-        // scalar: A = fma(da/2, previous_A+current_A, A), and likewise B.
-        // fmadd computes vhalf_step*vendpoints + vintegral in each lane,
-        // appending one trapezoid area to each cumulative integral, with
-        // one rounding per lane where the processor has a fused
-        // instruction.
+        // Append da*(previous+current)/2 to each cumulative integral.
         vintegral = simde_mm_fmadd_pd(vhalf_step, vendpoints, vintegral);
       }
 
@@ -1614,6 +1634,10 @@ void limber_spectra_cov(
   // W_A(node)*W_B(node)*[dchi P/f_K^2](node,ell). Each lane holds one
   // such sum; four lanes change neither the radial nodes nor their order.
   // Duplicate the last valid pair in unused lanes of the final group.
+  // scalar: for each ell and pair p, add
+  // W_A[p,node]*W_B[p,node]*dchi*P/f_K^2 in radial-node order.
+  // Lane j owns pair 4*group+j; an incomplete final group repeats safe
+  // window pointers but writes only its real pair count.
   const int ngroup = npair/4 + (npair%4 != 0);
   #pragma omp parallel for collapse(2) schedule(static)
   for (int index=0; index<nell; index++) {
@@ -1627,16 +1651,24 @@ void limber_spectra_cov(
         left[lane] = window[index][pairs[0][pair]];
         right[lane] = window[index][pairs[1][pair]];
       }
+      // Start four independent field-pair radial sums at zero.
       v4d total = simde_mm256_setzero_pd();
       for (int node=0; node<nnode; node++) {
+        // Load the first field window of each pair into its own lane.
         const v4d a = simde_mm256_set_pd(left[3][node], left[2][node],
                                          left[1][node], left[0][node]);
+        // Load the matching second field windows in the same pair order.
         const v4d b = simde_mm256_set_pd(right[3][node], right[2][node],
                                          right[1][node], right[0][node]);
+        // Share this shell's dchi*P/f_K^2 weight across the four pairs.
         const v4d measure = simde_mm256_set1_pd(power[0][node][index]);
-        total = cosmo_fmadd4(simde_mm256_mul_pd(a,b), measure, total);
+        // Multiply the two windows of each field pair in its own lane.
+        const v4d window_product = simde_mm256_mul_pd(a, b);
+        // Add this radial node's weighted power to each pair's sum.
+        total = cosmo_fmadd4(window_product, measure, total);
       }
       double result[4];
+      // Copy the four independent radial sums into their pair slots.
       simde_mm256_storeu_pd(result, total);
       for (int lane=0; lane<count; lane++) {
         spectra[first+lane][index] = result[lane];
@@ -2009,43 +2041,59 @@ void oneloop_bias_spectra_cov(
           // and 1; the address needs no vector alignment. These six loads
           // give the operator windows of bin j and then of bin i.
           const v2d vu1j = simde_mm_loadu_pd(u1_j+node);
+          // Read bin j's quadratic-bias window at both radial nodes.
           const v2d vu2j = simde_mm_loadu_pd(u2_j+node);
+          // Read bin j's tidal-bias window at both nodes.
           const v2d vu3j = simde_mm_loadu_pd(u3_j+node);
+          // Read bin i's linear-bias window at both nodes.
           const v2d vu1i = simde_mm_loadu_pd(u1_i+node);
+          // Read bin i's quadratic-bias window at both nodes.
           const v2d vu2i = simde_mm_loadu_pd(u2_i+node);
+          // Read bin i's tidal-bias window at both nodes.
           const v2d vu3i = simde_mm_loadu_pd(u3_i+node);
 
           // loadu again: the five entries of Q at the same two nodes.
           const v2d vq12 = simde_mm_loadu_pd(q12+node);
+          // Read the quadratic-quadratic power entry at both nodes.
           const v2d vq22 = simde_mm_loadu_pd(q22+node);
+          // Read the linear-tidal power entry at both nodes.
           const v2d vq13 = simde_mm_loadu_pd(q13+node);
+          // Read the quadratic-tidal power entry at both nodes.
           const v2d vq23 = simde_mm_loadu_pd(q23+node);
+          // Read the tidal-tidal power entry at both nodes.
           const v2d vq33 = simde_mm_loadu_pd(q33+node);
 
           // scalar: v1 = fma(q12, u2_j, q13*u3_j). mul gives q13*u3_j in
           // each lane, rounded once; fmadd then adds q12*u2_j with one
           // rounding where the processor has a fused instruction.
           v2d vv1 = simde_mm_mul_pd(vq13, vu3j);
+          // Add the linear-quadratic contribution to v1 per node.
           vv1 = simde_mm_fmadd_pd(vq12, vu2j, vv1);
 
           // scalar: v2 = fma(q12, u1_j, fma(q22, u2_j, q23*u3_j)). mul
           // starts from q23*u3_j; the first fmadd adds q22*u2_j and the
           // second q12*u1_j, lane by lane.
           v2d vv2 = simde_mm_mul_pd(vq23, vu3j);
+          // Add the quadratic-quadratic contribution to v2.
           vv2 = simde_mm_fmadd_pd(vq22, vu2j, vv2);
+          // Add the linear-quadratic contribution to v2.
           vv2 = simde_mm_fmadd_pd(vq12, vu1j, vv2);
 
           // scalar: v3 = fma(q13, u1_j, fma(q23, u2_j, q33*u3_j)), in the
           // same three steps as v2.
           v2d vv3 = simde_mm_mul_pd(vq33, vu3j);
+          // Add the quadratic-tidal contribution to v3.
           vv3 = simde_mm_fmadd_pd(vq23, vu2j, vv3);
+          // Add the linear-tidal contribution to v3.
           vv3 = simde_mm_fmadd_pd(vq13, vu1j, vv3);
 
           // scalar: total = fma(u1_i, v1, total), then the same for u2_i v2
           // and u3_i v3. Each fmadd adds one operator's contribution to
           // the lane's own partial sum; lanes never mix.
           vtotal = simde_mm_fmadd_pd(vu1i, vv1, vtotal);
+          // Add bin i's quadratic window times the corresponding v2.
           vtotal = simde_mm_fmadd_pd(vu2i, vv2, vtotal);
+          // Add bin i's tidal window times the corresponding v3.
           vtotal = simde_mm_fmadd_pd(vu3i, vv3, vtotal);
         }
 
@@ -2077,15 +2125,20 @@ void oneloop_bias_spectra_cov(
           // the two bias windows of the lens, the two entries of Q that
           // couple delta^2 and s^2 to the matter, and the source window.
           const v2d vu2i = simde_mm_loadu_pd(u2_i+node);
+          // Read the lens tidal-bias window at both radial nodes.
           const v2d vu3i = simde_mm_loadu_pd(u3_i+node);
+          // Read the linear-quadratic power at both nodes.
           const v2d vq12 = simde_mm_loadu_pd(q12+node);
+          // Read the linear-tidal power at both nodes.
           const v2d vq13 = simde_mm_loadu_pd(q13+node);
+          // Read the source window at both nodes.
           const v2d vsource = simde_mm_loadu_pd(window_j+node);
 
           // scalar: m = fma(q12, u2_i, q13*u3_i), the lens one-loop
           // matter cross power with its weight w. mul rounds q13*u3_i
           // once per lane; fmadd adds q12*u2_i.
           v2d vmatter = simde_mm_mul_pd(vq13, vu3i);
+          // Add the linear-quadratic lens contribution to each node.
           vmatter = simde_mm_fmadd_pd(vq12, vu2i, vmatter);
 
           // scalar: total = fma(m, window_j, total): fmadd adds this
@@ -3124,15 +3177,15 @@ void apply_svd_gg_cov(
           // nchi = intervals + 1 is odd: intervals is a power of two.
           // extra = intervals/4, so nk = nchi + 2*extra is also odd.
           // Every iteration consumes two samples; nk-1 remains unpaired.
+          // scalar: add left[k]*right[k] for k=0..nk-2 to the Gram
+          // product; lane 0 holds even k and lane 1 holds odd k.
           for (int wave_pair_index=0;
                wave_pair_index<nk-1; wave_pair_index+=2) {
             // Load the two adjacent k values for the first lens.
             // loadu needs no alignment, but both array entries must exist.
-            const v2d left_pair =
-                simde_mm_loadu_pd(left+wave_pair_index);
+            const v2d left_pair = simde_mm_loadu_pd(left+wave_pair_index);
             // Load the same two k values for the second lens.
-            const v2d right_pair =
-                simde_mm_loadu_pd(right+wave_pair_index);
+            const v2d right_pair = simde_mm_loadu_pd(right+wave_pair_index);
             // Multiply the two fields and accumulate in the same lane.
             // A native fused multiply-add rounds the sum only once.
             pair = simde_mm_fmadd_pd(left_pair, right_pair, pair);

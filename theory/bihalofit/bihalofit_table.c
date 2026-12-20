@@ -61,6 +61,9 @@ static inline double effective(
       * (power*c[BH_GROWTH2]) + 1.0/(tilt*(1.0+pow(c[BH_P]*q,-3.0)));
 }
 
+// scalar: for (int j=0; j<4; j++) p2[j] = effective(q[j], power[j], c);
+// Each lane holds the long side of one triangle. The caller takes care
+// of any final group smaller than four and the special isosceles point.
 static inline v4d long_power4(
     v4d q,              // four long sides times R_nl
     const double* power, // P_lin(l,0) for four consecutive v nodes
@@ -69,36 +72,94 @@ static inline v4d long_power4(
   )
 {
   double wave[4], values[4];
+  // Keep the rounded arguments for the platform power and log calls.
   simde_mm256_storeu_pd(wave,q);
   if (squeezed) {
     for (int i=0; i<4; i++) values[i] = effective(wave[i],power[i],c);
+    // The same powers as the middle leg prevent cancellation errors.
     return simde_mm256_loadu_pd(values);
   }
   // Form log(l R_nl) after the product. Adding two separately rounded
   // logarithms can move the fitted powers at high wavenumber.
   for (int i=0; i<4; i++) values[i] = log(wave[i]);
+  // Natural logs of the four scaled long sides.
   const v4d logq = simde_mm256_loadu_pd(values);
-  const v4d qmu = cosmolike_exp4(simde_mm256_mul_pd(logq,
-      simde_mm256_set1_pd(c[BH_MU])));
-  const v4d qnu = cosmolike_exp4(simde_mm256_mul_pd(logq,
-      simde_mm256_set1_pd(c[BH_NU])));
+  // First exponent of the additive power.
+  const v4d mu = simde_mm256_set1_pd(c[BH_MU]);
+  // Second exponent of the additive power.
+  const v4d nu = simde_mm256_set1_pd(c[BH_NU]);
+  // Turn the first power into an exponential argument.
+  const v4d mu_log = simde_mm256_mul_pd(logq, mu);
+  // Use the same four logarithms for the second power.
+  const v4d nu_log = simde_mm256_mul_pd(logq, nu);
+  // q^mu in each triangle.
+  const v4d qmu = cosmolike_exp4(mu_log);
+  // q^nu in each triangle.
+  const v4d qnu = cosmolike_exp4(nu_log);
+
+  // Unit numerator for the reciprocal factors.
   const v4d unit = simde_mm256_set1_pd(1.0);
-  const v4d pq = simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_P]),q);
-  const v4d cube = simde_mm256_mul_pd(simde_mm256_mul_pd(pq,pq),pq);
-  const v4d tilt = simde_mm256_add_pd(
-      simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_M]),qmu),
-      simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_N]),qnu));
-  const v4d additive = simde_mm256_div_pd(unit,simde_mm256_mul_pd(tilt,
-      simde_mm256_add_pd(unit,simde_mm256_div_pd(unit,cube))));
-  const v4d num = simde_mm256_add_pd(unit,simde_mm256_mul_pd(
-      simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_F]),q),q));
-  const v4d den = simde_mm256_add_pd(simde_mm256_add_pd(unit,
-      simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_G]),q)),
-      simde_mm256_mul_pd(simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_H]),q),q));
-  const v4d linear = simde_mm256_mul_pd(simde_mm256_loadu_pd(power),
-      simde_mm256_set1_pd(c[BH_GROWTH2]));
-  return simde_mm256_add_pd(simde_mm256_mul_pd(
-      simde_mm256_div_pd(num,den),linear),additive);
+  // Low-q suppression scale for this redshift.
+  const v4d p = simde_mm256_set1_pd(c[BH_P]);
+  // Scale each long side by p.
+  const v4d pq = simde_mm256_mul_pd(p, q);
+  // Square p*q before forming its cube.
+  const v4d square = simde_mm256_mul_pd(pq, pq);
+  // Cubic factor (p*q)^3.
+  const v4d cube = simde_mm256_mul_pd(square, pq);
+  // Only the well-separated triangles use this reciprocal.
+  const v4d inverse = simde_mm256_div_pd(unit, cube);
+  // Add one for the small-q denominator.
+  const v4d suppression = simde_mm256_add_pd(unit, inverse);
+  // Weight of q^mu.
+  const v4d m = simde_mm256_set1_pd(c[BH_M]);
+  // Weight of q^nu.
+  const v4d n = simde_mm256_set1_pd(c[BH_N]);
+  // First power law in the denominator.
+  const v4d first = simde_mm256_mul_pd(m, qmu);
+  // Second power law in the denominator.
+  const v4d second = simde_mm256_mul_pd(n, qnu);
+  // Sum the two power laws for each long side.
+  const v4d tilt = simde_mm256_add_pd(first, second);
+  // Apply the low-q suppression.
+  const v4d denominator = simde_mm256_mul_pd(tilt, suppression);
+  // Additive correction to the linear power.
+  const v4d additive = simde_mm256_div_pd(unit, denominator);
+
+  // Coefficient of the numerator's quadratic term.
+  const v4d f = simde_mm256_set1_pd(c[BH_F]);
+  // Linear coefficient in the denominator.
+  const v4d g = simde_mm256_set1_pd(c[BH_G]);
+  // Quadratic coefficient in the denominator.
+  const v4d h = simde_mm256_set1_pd(c[BH_H]);
+  // First factor of q in the numerator.
+  const v4d fq = simde_mm256_mul_pd(f, q);
+  // Complete f*q^2 in scalar order.
+  const v4d fq2 = simde_mm256_mul_pd(fq, q);
+  // Numerator of the linear-power multiplier.
+  const v4d num = simde_mm256_add_pd(unit, fq2);
+  // Linear dependence on the long side.
+  const v4d gq = simde_mm256_mul_pd(g, q);
+  // Constant and linear terms of the denominator.
+  const v4d base = simde_mm256_add_pd(unit, gq);
+  // First factor of q in the quadratic term.
+  const v4d hq = simde_mm256_mul_pd(h, q);
+  // Complete h*q^2.
+  const v4d hq2 = simde_mm256_mul_pd(hq, q);
+  // Full denominator, 1 + g*q + h*q^2.
+  const v4d den = simde_mm256_add_pd(base, hq2);
+  // Scale-dependent multiplier of the linear power.
+  const v4d ratio = simde_mm256_div_pd(num, den);
+  // D(z)^2 for the common redshift.
+  const v4d growth = simde_mm256_set1_pd(c[BH_GROWTH2]);
+  // The four present-day linear powers P(l,0).
+  const v4d today = simde_mm256_loadu_pd(power);
+  // Evolve them to the requested redshift.
+  const v4d linear = simde_mm256_mul_pd(today, growth);
+  // Apply the rational multiplier.
+  const v4d scaled = simde_mm256_mul_pd(ratio, linear);
+  // The two parts give the fitted effective long-side power.
+  return simde_mm256_add_pd(scaled, additive);
 }
 
 // Shared by every v in one (z,k,u) row. q0 and q1 are the scaled short
@@ -107,6 +168,12 @@ typedef struct {
   double q0, q1, logq1, p0, p1, inv01, damping;
 } fixed_legs;
 
+// scalar: for (int j=0; j<4; j++) {
+//   one[j] = 1;
+//   for (q in {q0,q1,q2[j]})
+//     one[j] /= (A[j]*q^alpha[j]+b*q^beta[j])*(1+1/(c*q));
+// }
+// Each lane j uses the shape parameters of its own long side q2[j].
 static inline v4d one_halo4(
     const fixed_legs* f, // short and middle legs
     v4d q2,              // scaled long sides
@@ -118,25 +185,75 @@ static inline v4d one_halo4(
   // q0 = q1*u and q2 = q1*(1+u*v). The factors involving only u,v,z
   // are already in planes 3..6. Two exponentials therefore serve all
   // three legs. Each sum is A*q^alpha + b*q^beta for its own leg.
+  // Common ln(k R_nl) for the middle leg.
   const v4d logq1 = simde_mm256_set1_pd(f->logq1);
-  const v4d qa = cosmolike_exp4(simde_mm256_mul_pd(
-      simde_mm256_loadu_pd(a+stride),logq1));
-  const v4d qb = cosmolike_exp4(simde_mm256_mul_pd(
-      simde_mm256_loadu_pd(a+2*stride),logq1));
-  const v4d sum0 = cosmo_fmadd4(simde_mm256_loadu_pd(a+3*stride),qa,
-      simde_mm256_mul_pd(simde_mm256_loadu_pd(a+4*stride),qb));
-  const v4d sum1 = cosmo_fmadd4(simde_mm256_loadu_pd(a),qa,
-      simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_B]),qb));
-  const v4d sum2 = cosmo_fmadd4(simde_mm256_loadu_pd(a+5*stride),qa,
-      simde_mm256_mul_pd(simde_mm256_loadu_pd(a+6*stride),qb));
+  // First fitted exponent for each shape.
+  const v4d alpha = simde_mm256_loadu_pd(a+stride);
+  // Second fitted exponent for each shape.
+  const v4d beta = simde_mm256_loadu_pd(a+2*stride);
+  // Argument for the first middle-side power.
+  const v4d xa = simde_mm256_mul_pd(alpha, logq1);
+  // Argument for the second middle-side power.
+  const v4d xb = simde_mm256_mul_pd(beta, logq1);
+  // Form q1^alpha once for all three legs.
+  const v4d qa = cosmolike_exp4(xa);
+  // Form q1^beta once for all three legs.
+  const v4d qb = cosmolike_exp4(xb);
+
+  // Short-side amplitudes A*u^alpha.
+  const v4d a0 = simde_mm256_loadu_pd(a+3*stride);
+  // Short-side amplitudes b*u^beta.
+  const v4d b0 = simde_mm256_loadu_pd(a+4*stride);
+  // Restore the short side in the beta term.
+  const v4d second0 = simde_mm256_mul_pd(b0, qb);
+  // Add the alpha term for the short side.
+  const v4d sum0 = cosmo_fmadd4(a0, qa, second0);
+  // The fitted amplitude A on the middle leg.
+  const v4d a1 = simde_mm256_loadu_pd(a);
+  // The beta amplitude is common to these four shapes.
+  const v4d b1 = simde_mm256_set1_pd(c[BH_B]);
+  // Middle-side beta term.
+  const v4d second1 = simde_mm256_mul_pd(b1, qb);
+  // Complete the middle-side sum.
+  const v4d sum1 = cosmo_fmadd4(a1, qa, second1);
+  // Long-side amplitudes A*(1+u*v)^alpha.
+  const v4d a2 = simde_mm256_loadu_pd(a+5*stride);
+  // Long-side amplitudes b*(1+u*v)^beta.
+  const v4d b2 = simde_mm256_loadu_pd(a+6*stride);
+  // Restore the long side in the beta term.
+  const v4d second2 = simde_mm256_mul_pd(b2, qb);
+  // Complete the long-side sum.
+  const v4d sum2 = cosmo_fmadd4(a2, qa, second2);
+
+  // Constant part of each low-q correction.
   const v4d unit = simde_mm256_set1_pd(1.0);
-  const v4d cq = simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_C]),q2);
-  const v4d h2 = simde_mm256_mul_pd(sum2,
-      simde_mm256_add_pd(unit,simde_mm256_div_pd(unit,cq)));
-  return simde_mm256_div_pd(simde_mm256_set1_pd(f->inv01),
-      simde_mm256_mul_pd(simde_mm256_mul_pd(sum0,sum1),h2));
+  // The fitted suppression coefficient c.
+  const v4d scale = simde_mm256_set1_pd(c[BH_C]);
+  // Scale the four long sides.
+  const v4d cq = simde_mm256_mul_pd(scale, q2);
+  // Low-q contribution 1/(c*q2).
+  const v4d inv_cq = simde_mm256_div_pd(unit, cq);
+  // Include the large-q limit of one.
+  const v4d correction = simde_mm256_add_pd(unit, inv_cq);
+  // Full denominator for the long side.
+  const v4d h2 = simde_mm256_mul_pd(sum2, correction);
+  // Inverse corrections for the two fixed sides.
+  const v4d inv01 = simde_mm256_set1_pd(f->inv01);
+  // Product of the short and middle power-law sums.
+  const v4d fixed = simde_mm256_mul_pd(sum0, sum1);
+  // Include the long leg of each triangle.
+  const v4d den = simde_mm256_mul_pd(fixed, h2);
+  // The inverse product gives B_1h.
+  return simde_mm256_div_pd(inv01, den);
 }
 
+// scalar: for (int j=0; j<4; j++) {
+//   delta = gap[j]*sum[j]*(p1-p2[j])/4;
+//   B = 2*(p0*(r1[j]*p1 + r2[j]*p2[j] + delta) + F2[j]*p1*p2[j]);
+//   B += 2*d*(q2[j]*p0*p1 + q0*p1*p2[j] + q1*p2[j]*p0);
+//   three[j] = B*damping / (1+e*q2[j]);
+// }
+// r1, r2 are the regular weights. Each lane keeps its own v and F2.
 static inline v4d three_halo4(
     const fixed_legs* f, // scaled short and middle sides and their powers
     v4d q2,              // scaled long sides
@@ -146,36 +263,93 @@ static inline v4d three_halo4(
     size_t stride        // nu*nv entries per row
   )
 {
+  // Common effective power on the middle side.
   const v4d p1 = simde_mm256_set1_pd(f->p1);
-  const v4d delta = simde_mm256_mul_pd(
-      simde_mm256_mul_pd(simde_mm256_set1_pd(0.25),
-                         simde_mm256_loadu_pd(w+GAP*stride)),
-      simde_mm256_mul_pd(simde_mm256_loadu_pd(w+SUM*stride),
-                         simde_mm256_sub_pd(p1,p2)));
-  const v4d regular = simde_mm256_add_pd(
-      simde_mm256_mul_pd(simde_mm256_loadu_pd(w+REGULAR1*stride),p1),
-      simde_mm256_mul_pd(simde_mm256_loadu_pd(w+REGULAR2*stride),p2));
-  const v4d gravity = simde_mm256_mul_pd(simde_mm256_mul_pd(
-      simde_mm256_loadu_pd(w+GRAVITY*stride),p1),p2);
-  v4d three = simde_mm256_mul_pd(simde_mm256_set1_pd(2.0),
-      simde_mm256_add_pd(simde_mm256_mul_pd(simde_mm256_set1_pd(f->p0),
-          simde_mm256_add_pd(regular,delta)),gravity));
+  // Prefactor of the difference term.
+  const v4d quarter = simde_mm256_set1_pd(0.25);
+  // (l-k)/s from the stored triangle.
+  const v4d gap = simde_mm256_loadu_pd(w+GAP*stride);
+  // Keep the 1/4 factor on the smaller operand.
+  const v4d small_gap = simde_mm256_mul_pd(quarter, gap);
+  // (l+k)/s can be very large in squeezed triangles.
+  const v4d sum = simde_mm256_loadu_pd(w+SUM*stride);
+  // Cancel equal powers before multiplying by that ratio.
+  const v4d diff = simde_mm256_sub_pd(p1, p2);
+  // Weight the small difference once.
+  const v4d weighted = simde_mm256_mul_pd(sum, diff);
+  // Combined singular part of the first two F2 kernels.
+  const v4d delta = simde_mm256_mul_pd(small_gap, weighted);
 
-  // Each cyclic correction is 2*d*q_i*P_j*P_k. Finally apply damping
-  // 1/(1+e*q_i) on all three legs, the first two already in f->damping.
+  // Regular weight of P(k).
+  const v4d r1 = simde_mm256_loadu_pd(w+REGULAR1*stride);
+  // Regular weight of P(l).
+  const v4d r2 = simde_mm256_loadu_pd(w+REGULAR2*stride);
+  // Middle-leg contribution.
+  const v4d term1 = simde_mm256_mul_pd(r1, p1);
+  // Long-leg contribution.
+  const v4d term2 = simde_mm256_mul_pd(r2, p2);
+  // Sum the two regular terms.
+  const v4d regular = simde_mm256_add_pd(term1, term2);
+  // Third F2 kernel, including nearly opposite modes.
+  const v4d kernel = simde_mm256_loadu_pd(w+GRAVITY*stride);
+  // Multiply by the first member of that pair.
+  const v4d middle = simde_mm256_mul_pd(kernel, p1);
+  // Complete F2*P(k)*P(l).
+  const v4d gravity = simde_mm256_mul_pd(middle, p2);
+  // Both permutations of each pair contribute.
+  const v4d two = simde_mm256_set1_pd(2.0);
+  // Effective power shared by the four short legs.
+  const v4d p0 = simde_mm256_set1_pd(f->p0);
+  // Restore the difference term.
+  const v4d paired = simde_mm256_add_pd(regular, delta);
+  // Include P(s) in the first two contributions.
+  const v4d short_term = simde_mm256_mul_pd(p0, paired);
+  // Include the third pair.
+  const v4d all_pairs = simde_mm256_add_pd(short_term, gravity);
+  // Undamped gravity part of B_3h.
+  v4d three = simde_mm256_mul_pd(two, all_pairs);
+
+  // Each cyclic correction is 2*d*q_i*P_j*P_k.
   const double d = 2.0*c[BH_D];
-  three = simde_mm256_add_pd(three,simde_mm256_mul_pd(simde_mm256_mul_pd(
-      simde_mm256_mul_pd(simde_mm256_set1_pd(d),q2),
-      simde_mm256_set1_pd(f->p0)),p1));
-  three = simde_mm256_add_pd(three,simde_mm256_mul_pd(
-      simde_mm256_set1_pd(d*f->q0*f->p1),p2));
-  three = simde_mm256_add_pd(three,simde_mm256_mul_pd(
-      simde_mm256_mul_pd(simde_mm256_set1_pd(d*f->q1),p2),
-      simde_mm256_set1_pd(f->p0)));
-  const v4d den = simde_mm256_add_pd(simde_mm256_set1_pd(1.0),
-      simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_E]),q2));
-  return simde_mm256_mul_pd(three,simde_mm256_div_pd(
-      simde_mm256_set1_pd(f->damping),den));
+  // Common amplitude of the cyclic corrections.
+  const v4d twice_d = simde_mm256_set1_pd(d);
+  // Start with the scaled long side.
+  const v4d long_term = simde_mm256_mul_pd(twice_d, q2);
+  // Include the short-side power.
+  const v4d long_short = simde_mm256_mul_pd(long_term, p0);
+  // Complete 2*d*q2*p0*p1.
+  const v4d cycle2 = simde_mm256_mul_pd(long_short, p1);
+  // First cyclic correction.
+  three = simde_mm256_add_pd(three, cycle2);
+  // All fixed factors in the short-side correction.
+  const v4d short_fixed = simde_mm256_set1_pd(d*f->q0*f->p1);
+  // Complete 2*d*q0*p1*p2.
+  const v4d cycle0 = simde_mm256_mul_pd(short_fixed, p2);
+  // Second cyclic correction.
+  three = simde_mm256_add_pd(three, cycle0);
+  // Start the last correction on the middle leg.
+  const v4d mid_fixed = simde_mm256_set1_pd(d*f->q1);
+  // Include the long-side power.
+  const v4d mid_long = simde_mm256_mul_pd(mid_fixed, p2);
+  // Complete 2*d*q1*p2*p0.
+  const v4d cycle1 = simde_mm256_mul_pd(mid_long, p0);
+  // Third cyclic correction.
+  three = simde_mm256_add_pd(three, cycle1);
+
+  // Constant term in the damping denominator.
+  const v4d unit = simde_mm256_set1_pd(1.0);
+  // Damping coefficient at this redshift.
+  const v4d e = simde_mm256_set1_pd(c[BH_E]);
+  // Long-side damping variable.
+  const v4d eq2 = simde_mm256_mul_pd(e, q2);
+  // Include the low-q limit of one.
+  const v4d den = simde_mm256_add_pd(unit, eq2);
+  // First two legs already contribute their inverse factors.
+  const v4d fixed = simde_mm256_set1_pd(f->damping);
+  // Complete the damping over all three legs.
+  const v4d damping = simde_mm256_div_pd(fixed, den);
+  // Apply it to the full three-halo contribution.
+  return simde_mm256_mul_pd(three, damping);
 }
 
 // The scalar expression also covers direct callers supplying only the three
@@ -292,6 +466,9 @@ int bihalofit_fill_baseline_table(
           f.damping = 1.0/(1.0+c[BH_E]*f.q0)/(1.0+c[BH_E]*f.q1);
           const int squeezed = small[is] < 0.01*k;
 
+          // scalar: for (iv=0; iv<nv; ++iv) out[iv] = log(B_1h + B_3h);
+          // Lane j is the shape at iv+j. Process a full group only when
+          // nv-iv >= 4. Finish shorter tails with the original scalar fit.
           for (int iv=0; iv<nv; ) {
             const size_t j = (size_t)iu*nv+iv;
             const double* wave = large+start+j;
@@ -303,21 +480,38 @@ int bihalofit_fill_baseline_table(
             const int same = iv == 0 && *wave == k &&
                              *power == middle[(size_t)nk+ik];
             if (planes == 7 && !same && nv-iv >= 4) {
-              const v4d q2 = simde_mm256_mul_pd(simde_mm256_loadu_pd(wave),
-                  simde_mm256_set1_pd(c[BH_RADIUS]));
+              // Read four adjacent long sides in h/Mpc.
+              const v4d length = simde_mm256_loadu_pd(wave);
+              // The nonlinear radius is common to this redshift.
+              const v4d radius = simde_mm256_set1_pd(c[BH_RADIUS]);
+              // Convert the long sides to dimensionless q2.
+              const v4d q2 = simde_mm256_mul_pd(length,radius);
+              // All three legs now use the two common middle-side powers.
               const v4d one = one_halo4(&f,q2,c,a,stride);
-              // An overflowing denominator can make a finite zero. In that
-              // case use the original sequence of divisions for this point.
-              const v4d normal = simde_mm256_and_pd(
-                  simde_mm256_cmp_pd(one,simde_mm256_set1_pd(DBL_MIN),
-                                     SIMDE_CMP_GE_OQ),
-                  simde_mm256_cmp_pd(one,simde_mm256_set1_pd(DBL_MAX),
-                                     SIMDE_CMP_LE_OQ));
-              if (15 == simde_mm256_movemask_pd(normal)) {
+              // At the limits of double precision, fall back to the
+              // original sequence of divisions for this triangle.
+              // Smallest positive normal double.
+              const v4d minimum = simde_mm256_set1_pd(DBL_MIN);
+              // Largest finite double.
+              const v4d maximum = simde_mm256_set1_pd(DBL_MAX);
+              // Exclude an underflowed one-halo contribution.
+              const v4d above = simde_mm256_cmp_pd(one,minimum,SIMDE_CMP_GE_OQ);
+              // Exclude overflow and nonfinite values.
+              const v4d below = simde_mm256_cmp_pd(one,maximum,SIMDE_CMP_LE_OQ);
+              // Both range tests must hold on each lane.
+              const v4d normal = simde_mm256_and_pd(above,below);
+              // All four sign bits are set only for a valid group.
+              const int mask = simde_mm256_movemask_pd(normal);
+              if (15 == mask) {
+                // Use matching scalar powers when k and l nearly coincide.
                 const v4d p2 = long_power4(q2,power,c,squeezed);
+                // Combine the three F2 kernels and the damped corrections.
                 const v4d three = three_halo4(&f,q2,p2,c,w,shapes);
+                // The physical bispectrum is the sum before taking logs.
+                const v4d values = simde_mm256_add_pd(one,three);
                 double total[4];
-                simde_mm256_storeu_pd(total,simde_mm256_add_pd(one,three));
+                // Check each total and take the platform log in lane order.
+                simde_mm256_storeu_pd(total,values);
                 for (int lane=0; lane<4; lane++) {
                   if (!(total[lane] > 0.0 && isfinite(total[lane]))) {
                     invalid = 1;

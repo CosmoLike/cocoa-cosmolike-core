@@ -190,8 +190,10 @@ void filtered_pair_3pcf(
       // restrict tells the compiler that writes through correlation do
       // not change the input rows. Read-only rows may coincide, as happens
       // for i=j. Accesses in this loop use these qualified row pointers.
-      // Each lane accumulates K_ij at its own r in increasing ell order:
-      // scalar_sum += dell_weight*ell/(2*pi)*U_i*U_j*P_ij*J0(ell*r).
+      // scalar: for each radius r and increasing ell, add
+      //   dell_weight*ell/(2*pi)*U_i*U_j*P_ij*J0(ell*r) to K_ij(r).
+      // SIMD lanes own neighboring radii; an odd final radius uses the
+      // same scalar expression after the pair loop.
       for (int radial=0; radial<nradial; radial++) {
         correlation[radial] = 0.0;
       }
@@ -309,7 +311,7 @@ void connected_gram_3pcf(
     int j = i;
 
     // The loop bound keeps both columns j and j+1 inside the matrix.
-    // Scalar equivalent for each column c:
+    // scalar: for each column c,
     // covariance[i,c] += weights[node]*response_i[node]*response_c[node].
     for (; j + 1 < nrow; j += 2) {
       const double* restrict response_j = responses + (size_t)j*nnode;
@@ -502,9 +504,10 @@ void gaussian_aperture_covariance_3pcf(
       double sum = 0.0;
       int ir = 0;
 
-      // The two lanes form the full Wick integrand at adjacent radial
-      // nodes. Scalar equivalent: density = sum of six K*K*K terms plus
-      // nine K*K(0)*K(0) terms; sum += radial_weight*density.
+      // scalar: at each radial node, density is the six K*K*K terms plus
+      // nine K*K(0)*K(0) terms; sum += radial_weight*density. Lanes 0/1
+      // visit adjacent nodes, then an odd last node runs the same scalar
+      // calculation below.
       for (; ir + 1 < nradial; ir += 2) {
         // Start both radial-node integrands at zero.
         v2d density = simde_mm_setzero_pd();
@@ -2486,7 +2489,7 @@ static inline double covariance_profile_response_3pcf(
   double sum = 0.0;
   int sample = 0;
 
-  // For each offset = start + sample, interpolate the endpoint shears:
+  // scalar: for each offset = start + sample, interpolate the endpoint shears:
   //   minus = values[mc] + f_minus*(values[mc+1] - values[mc]);
   //   plus  = values[pc] + f_plus*(values[pc+1] - values[pc]);
   //   sum  += endpoint_weight[offset]*minus*plus.
@@ -2506,8 +2509,8 @@ static inline double covariance_profile_response_3pcf(
     const v2d minus_low = simde_mm_set_pd(plan->values[m1], plan->values[m0]);
     // Gather the shear at the upper edge of each minus cell, in the
     // same set_pd lane order: lane 1 from m1 + 1, lane 0 from m0 + 1.
-    const v2d minus_high =
-        simde_mm_set_pd(plan->values[m1 + 1], plan->values[m0 + 1]);
+    const v2d minus_high = simde_mm_set_pd(
+        plan->values[m1 + 1], plan->values[m0 + 1]);
     // Load the two prepared fractional positions inside those cells.
     const v2d minus_fraction = simde_mm_loadu_pd(plan->minus_fraction +
       sample_offset);
@@ -2522,8 +2525,8 @@ static inline double covariance_profile_response_3pcf(
     const v2d plus_low = simde_mm_set_pd(plan->values[p1], plan->values[p0]);
     // Gather the upper edge of each plus cell: lane 1 from p1 + 1,
     // lane 0 from p0 + 1.
-    const v2d plus_high =
-        simde_mm_set_pd(plan->values[p1 + 1], plan->values[p0 + 1]);
+    const v2d plus_high = simde_mm_set_pd(
+        plan->values[p1 + 1], plan->values[p0 + 1]);
     // Load the prepared plus-endpoint fractional positions.
     const v2d plus_fraction = simde_mm_loadu_pd(plan->plus_fraction +
       sample_offset);

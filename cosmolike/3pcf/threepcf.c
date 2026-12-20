@@ -2778,6 +2778,11 @@ void aperture_apply_3pcf(
       const double* restrict real_row = gamma_real + sample*row_size;
       const double* restrict imag_row = gamma_imag + sample*row_size;
 
+      // scalar: for each filter f, sum over row in increasing order:
+      //   out[sample,f] += wr[f,row]*gamma_real[sample,row]
+      //                    - wi[f,row]*gamma_imag[sample,row].
+      // Lanes 0/1 own neighboring filters; an odd last filter reuses lane 0
+      // and discards lane 1, so no separate scalar loop is needed.
       // Initialize both independent aperture sums to zero.
       v2d vSum = simde_mm_setzero_pd();
 
@@ -2786,11 +2791,11 @@ void aperture_apply_3pcf(
       // caller passed. Both lanes keep this same order.
       for (size_t row=0; row<row_size; row++) {
         // Lane 0 receives the first aperture; lane 1 receives the second.
-        const v2d vWeightReal =
-          simde_mm_set_pd(second_wr[row], first_wr[row]);
+        const v2d vWeightReal = simde_mm_set_pd(
+          second_wr[row], first_wr[row]);
         // Use the same lane order for the imaginary weight coefficients.
-        const v2d vWeightImag =
-          simde_mm_set_pd(second_wi[row], first_wi[row]);
+        const v2d vWeightImag = simde_mm_set_pd(
+          second_wi[row], first_wi[row]);
         // Broadcast one real correlation value to both aperture lanes.
         const v2d vGammaReal = simde_mm_set1_pd(real_row[row]);
         // Broadcast its imaginary part to those same two lanes.
@@ -2801,8 +2806,8 @@ void aperture_apply_3pcf(
         // Multiply wi*gi separately for each aperture output.
         const v2d vImagProduct = simde_mm_mul_pd(vWeightImag, vGammaImag);
         // The real part of w*gamma is wr*gr-wi*gi, without conjugation.
-        const v2d vContribution =
-          simde_mm_sub_pd(vRealProduct, vImagProduct);
+        const v2d vContribution = simde_mm_sub_pd(
+          vRealProduct, vImagProduct);
         // Add this triangle/component to each output's existing sum.
         vSum = simde_mm_add_pd(vSum, vContribution);
       }
@@ -2993,7 +2998,7 @@ void xi_kernel_plan_evaluate_3pcf(
   const double* kernels = plan->kernels;
 
   // Contract each row's spectra with its kernel; one worker owns a row.
-  // The scalar calculation, for every ell node l, is
+  // scalar: the calculation for every ell node l is
   //
   //   sum += kernel[l]*(ce[l] + sign*cb[l]);
   //
