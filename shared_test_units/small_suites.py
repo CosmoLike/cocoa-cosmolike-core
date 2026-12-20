@@ -688,6 +688,174 @@ def _read_covariance(
     return covariance
 
 
+
+def check_logp_buffers(
+    project,  # installed likelihood package name
+    space,  # real, fourier, or fourier_cross
+    tmp_path,  # temporary directory for the synthetic measurements
+):
+    """Run the scoring check in a fresh native process for this survey.
+
+    The project's other tests can already have imported their interface
+    or initialized a measurement. The synthetic measurement belongs
+    to its own process, which also honors COCOA_TEST_INTERFACE_DIR.
+    """
+    from .common import require_cocoa_environment
+
+    require_cocoa_environment()
+    env = os.environ.copy()
+    core_dir = str(Path(__file__).resolve().parents[1])
+    interface_dir = env.get(
+        "COCOA_TEST_INTERFACE_DIR",
+        str(Path(env["ROOTDIR"]) / "projects" / project / "interface"),
+    )
+    # Put the selected interface and shared tests first even when pytest
+    # already loaded a different build in its own process.
+    env["PYTHONPATH"] = os.pathsep.join((
+        interface_dir,
+        core_dir,
+        env.get("PYTHONPATH", ""),
+    ))
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from shared_test_units.small_suites import _check_logp_buffers\n"
+        "_check_logp_buffers(sys.argv[1], sys.argv[2], Path(sys.argv[3]))\n"
+    )
+    run_worker(
+        args=[sys.executable, "-c", code, project, space, str(tmp_path)],
+        env=env,
+        check=True,
+    )
+
+
+def _check_logp_buffers(
+    project,  # installed likelihood package name
+    space,  # real, fourier, or fourier_cross
+    tmp_path,  # temporary directory for the synthetic measurements
+):
+    """Score the same masked vector with every supported array layout.
+
+    Only the native scoring state is needed: one source bin, four
+    angular or multipole bins, one lens bin (two for the cross-spectrum
+    layout), a diagonal covariance of 4, and a mask. No cosmology,
+    emulator, frozen input or theory prediction is required. The
+    residual in row i is 2*(i+1), so log L is exactly -1/2 times the
+    sum of (i+1)^2 over the retained rows.
+
+    The likelihood must accept strided, read-only and misaligned arrays,
+    as well as the native predictor's usual float64 array or list,
+    without changing the input or computed likelihood.
+    """
+    from .common import require_cocoa_environment
+
+    require_cocoa_environment()
+    module = import_module(f"cobaya.likelihoods.{project}._cosmolike_prototype_base")
+    ci = module.ci
+    requested = os.environ.get("COCOA_TEST_INTERFACE_DIR")
+    if requested is not None:
+        assert Path(ci.__file__).parent.resolve() == Path(requested).resolve(), (
+            f"Expected interface in {requested}, got {ci.__file__}"
+        )
+    print(f"{project}: {ci.__file__}", flush=True)
+
+    ci.initial_setup()
+    try:
+        ci.init_probes(possible_probes="3x2pt")
+        ci.init_source_sample_size(Ntomo=1)
+        if "fourier_cross" == space:
+            ci.init_lens_sample_size(Ntomo=2)
+        else:
+            ci.init_lens_sample_size(Ntomo=1)
+        ci.init_ntomo_powerspectra()
+
+        # Real space has xi+ and xi-, then gs and gg; Fourier space
+        # has one shear spectrum. The cross layout adds one gg cross
+        # spectrum to ss, two gs and two gg auto spectra.
+        if "real" == space:
+            ci.init_binning(
+                ntheta_bins=4,
+                theta_min_arcmin=2.0,
+                theta_max_arcmin=30.0,
+            )
+            count = 16
+            init_data = ci.init_data_real
+        elif "fourier" == space:
+            # Roman Fourier calls the first argument ncl_bins and
+            # Roman KL calls it nells; both accept the same positional value.
+            ci.init_binning(4, lmin=20, lmax=400, lmax_shear=4000)
+            count = 12
+            init_data = ci.init_data_fourier
+        else:
+            ci.init_binning_fourier_ells(
+                ells=np.array([40.0, 80.0, 120.0, 160.0]),
+                lmax_shear=4000,
+            )
+            ci.init_gg_cross_pairs(pairs=np.array([0, 1], dtype=np.int32))
+            count = 24
+            init_data = ci.init_data_fourier_gg_cross
+
+        index = np.arange(count)
+        mask = index % 3 != 0
+        data = 2 * index
+        variance = np.full(count, 4.0)
+        cov_file = str(tmp_path / "cov")
+        mask_file = str(tmp_path / "mask")
+        data_file = str(tmp_path / "data")
+        np.savetxt(cov_file, np.column_stack((index, index, variance)))
+        np.savetxt(mask_file, np.column_stack((index, mask)))
+        np.savetxt(data_file, np.column_stack((index, data)))
+        init_data(
+            COV=cov_file,
+            MASK=mask_file,
+            DATA=data_file,
+        )
+        np.testing.assert_array_equal(np.asarray(ci.get_mask(), dtype=bool), mask)
+
+        theory = np.array(data + 2 * (index + 1), dtype=np.float64)
+        expected = -0.5 * np.sum((index[mask] + 1)**2)
+        storage = np.zeros(2 * count)
+        storage[::2] = theory
+        strided = storage[::2]
+        readonly = theory.copy()
+        readonly.setflags(write=False)
+        readonly_strided = strided.view()
+        readonly_strided.setflags(write=False)
+        reversed_storage = theory[::-1].copy()
+        reversed_view = reversed_storage[::-1]
+        # Starting a float64 array one byte into a byte array guarantees
+        # misalignment. It still contains the same finite theory values.
+        unaligned = np.ndarray(
+            shape=(count,),
+            dtype=np.float64,
+            buffer=np.zeros(8 * count + 1, dtype=np.uint8),
+            offset=1,
+        )
+        unaligned[:] = theory
+
+        score = module._cosmolike_prototype_base.compute_logp
+        # compute_logp consumes only the vector and initialized native state,
+        # so it can be called without constructing a Cobaya model.
+        for label, vector in (
+            ("owned", theory.copy()),
+            ("contiguous view", theory.view()),
+            ("strided", strided),
+            ("readonly", readonly),
+            ("readonly strided", readonly_strided),
+            ("negative stride", reversed_view),
+            ("unaligned", unaligned),
+            ("list", theory.tolist()),
+            ("float32", theory.astype(np.float32)),
+        ):
+            before = np.array(vector, copy=True)
+            result = score(None, datavector=vector)
+            assert result == expected, (project, label, result, expected)
+            np.testing.assert_array_equal(vector, before, err_msg=label)
+        np.testing.assert_array_equal(storage[1::2], np.zeros(count))
+    finally:
+        ci.initial_setup()
+
+
 def check_mask_data_and_quadratic_form(
     likelihood, ci, covariance_adjuster=None, check_sampler_inputs=False
 ):
