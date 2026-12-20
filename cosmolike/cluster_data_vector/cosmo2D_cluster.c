@@ -1473,14 +1473,26 @@ static void C_cs_tomo_limber_work(
 
   double*** p_nonlinear =
     (double***) malloc3d(nbin_cluster, nell, npts_max);
-  double**** p_one_halo =
-    (double****) malloc4d(nbin_cluster, nbin_richness, nell, npts_max);
+  // The satellite term exists only on the cluster support. Each
+  // richness row is filled up to nsupport and the foreground reads
+  // a literal zero, so a second panel of zeros need not be stored.
+  int nsupport_max = 0;
+  for (int ni = 0; ni < nbin_cluster; ni++) {
+    if (cn_all[ni].nsupport > nsupport_max) {
+      nsupport_max = cn_all[ni].nsupport;
+    }
+  }
+  if (nsupport_max < 1 || nsupport_max > npts_max) {
+    log_fatal("invalid cluster one-halo support length");
+    exit(1);
+  }
+  double**** p_one_halo = (double****) malloc4d(
+    nbin_cluster, nbin_richness, nell, nsupport_max);
 
   zero2d(limber_weight, nbin_cluster, npts_max);
   zero4d(cluster_leg, ncluster_leg, nbin_cluster, nbin_richness, npts_max);
   zero4d(source_leg, nsource_leg, nbin_cluster, nbin_source, npts_max);
   zero3d(p_nonlinear, nbin_cluster, nell, npts_max);
-  zero4d(p_one_halo, nbin_cluster, nbin_richness, nell, npts_max);
 
   // --- 4. NODE QUANTITIES: cluster leg, source leg ---
   cluster_leg_at_nodes(cn_all, nbin_cluster, npts_max, limber_weight,
@@ -1596,8 +1608,10 @@ static void C_cs_tomo_limber_work(
         const double source_leg  = kappa[p] - alignment[p];
         const double two_halo    = source_leg*cluster_leg*pnl[p];
 
-        // one-halo: W_kappa W_c P1h
-        const double one_halo = kappa[p]*kernel[p]*p1h[p];
+        // one-halo: W_kappa W_c P1h. The foreground has a +0 P1h
+        // slot in the full table; keep the same multiplication there.
+        const double own = p < cn_all[ni].nsupport ? p1h[p] : 0.0;
+        const double one_halo = kappa[p]*kernel[p]*own;
 
         sum += (two_halo + one_halo)*weight[p];
       }
@@ -3125,7 +3139,7 @@ static void C_cluster_nonlimber_core(
                     nrad,
                     SIZE2);
 
-    // y is the same for every row (p2 writes it for all of them)
+    // All radial rows read the same reciprocal grid, filled once by p2.
     #pragma omp parallel for collapse(2) schedule(static)
     for (int ell = ks; ell < ke; ell++) {
       for (int q = 0; q < nchi; q++) {
