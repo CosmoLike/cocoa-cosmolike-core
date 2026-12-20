@@ -2757,9 +2757,12 @@ double g_tomo(
   }
   
   // one row per source bin: cache[4] holds the bin count of the tables
-  if (NULL == table ||
-      fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.shear_nbin)  { 
+  // The global integration level determines the fine-grid length.
+  // Both shapes matter when the level changes without a new stamp.
+  const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
+      cache[4] != (uint64_t) redshift.shear_nbin ||
+      cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
+  if (rebuild) {
     if (NULL != table) {
       free(table);
     }
@@ -2776,11 +2779,10 @@ double g_tomo(
 
     Qint = (double**) malloc2d(redshift.shear_nbin, Na);
   }
-  if (fdiff2(cache[0], Ntable.random) ||
+  if (rebuild ||
       fdiff2(cache[1], cosmology.random) ||
       fdiff2(cache[2], nuisance.random_photoz_shear) ||
-      fdiff2(cache[3], redshift.random_shear) ||
-      cache[4] != (uint64_t) redshift.shear_nbin) 
+      fdiff2(cache[3], redshift.random_shear))
   {
     (void) nz_source_photoz(0.0, 0); // init static variables
     const double da = (amax - amin) / ((double) Na - 1.0); // fine
@@ -2836,6 +2838,8 @@ double g_tomo(
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
+    cache[5] = (uint64_t) Ntable.N_a;
+    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -2953,9 +2957,12 @@ double g2_tomo(
   }
 
   // one row per source bin: cache[4] holds the bin count of the tables
-  if (NULL == table ||
-      fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.shear_nbin) {
+  // The global integration level determines the fine-grid length.
+  // Both shapes matter when the level changes without a new stamp.
+  const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
+      cache[4] != (uint64_t) redshift.shear_nbin ||
+      cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
+  if (rebuild) {
     if (NULL != table) {
       free(table);
     }
@@ -2977,11 +2984,10 @@ double g2_tomo(
     Rint  = (double**) malloc2d(redshift.shear_nbin, Na);
   }
 
-  if (fdiff2(cache[0], Ntable.random) ||
+  if (rebuild ||
       fdiff2(cache[1], cosmology.random) ||
       fdiff2(cache[2], nuisance.random_photoz_shear) ||
-      fdiff2(cache[3], redshift.random_shear) ||
-      cache[4] != (uint64_t) redshift.shear_nbin)
+      fdiff2(cache[3], redshift.random_shear))
   {
     const double da = (amax - amin) / ((double) Na - 1.0); // fine
 
@@ -3036,6 +3042,8 @@ double g2_tomo(
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
+    cache[5] = (uint64_t) Ntable.N_a;
+    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -3150,9 +3158,12 @@ double g_lens(
   }
 
   // one row per lens bin: cache[4] holds the bin count of the tables
-  if (NULL == table ||
-      fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.clustering_nbin) {
+  // The global integration level determines the fine-grid length.
+  // Both shapes matter when the level changes without a new stamp.
+  const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
+      cache[4] != (uint64_t) redshift.clustering_nbin ||
+      cache[5] != (uint64_t) Ntable.N_a || cache[6] != (uint64_t) Na;
+  if (rebuild) {
     if (NULL != table) {
       free(table);
     }
@@ -3169,11 +3180,10 @@ double g_lens(
     Qint  = (double**) malloc2d(redshift.clustering_nbin, Na);
   }
 
-  if (fdiff2(cache[0], Ntable.random) ||
+  if (rebuild ||
       fdiff2(cache[1], cosmology.random) ||
       fdiff2(cache[2], nuisance.random_photoz_clustering) ||
-      fdiff2(cache[3], redshift.random_clustering) ||
-      cache[4] != (uint64_t) redshift.clustering_nbin)
+      fdiff2(cache[3], redshift.random_clustering))
   {
     (void) nz_lens_photoz(0.0, 0);
     const double da = (amax - amin) / ((double) Na - 1.0);
@@ -3227,6 +3237,8 @@ double g_lens(
     cache[2] = nuisance.random_photoz_clustering;
     cache[3] = redshift.random_clustering;
     cache[4] = (uint64_t) redshift.clustering_nbin;
+    cache[5] = (uint64_t) Ntable.N_a;
+    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {

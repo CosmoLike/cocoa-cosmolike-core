@@ -198,7 +198,8 @@ double w_pixel(
 // - recomputes when cosmology, clustering photo-z, clustering redshift
 //   distribution, Ntable, galaxy bias, the source n(z) (with
 //   magnification it sets the lens range), the CMB configuration
-//   (cmb.random), or the lens-bin count redshift.clustering_nbin change
+//   (cmb.random), the gk quadrature factor or level, or the number of
+//   lens bins changes
 // - a new bin count or Ntable also reallocates the tables
 // - the filter cmbf is refilled on every recompute
 //
@@ -238,6 +239,8 @@ double w_gk_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
 
   if (1 != limber) {
     log_fatal("w_gk_tomo requires limber = 1");
@@ -383,6 +386,8 @@ double w_gk_tomo(
   }
 
   if (fdiff2(cache[0], cosmology.random) ||
+      cached_boost != cmb.integration_accuracy_gk ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[1], nuisance.random_photoz_clustering) ||
       fdiff2(cache[2], redshift.random_clustering) ||
       fdiff2(cache[3], Ntable.random) ||
@@ -427,6 +432,8 @@ double w_gk_tomo(
     }
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
+    cached_boost = cmb.integration_accuracy_gk;
+    cached_hdi = Ntable.high_def_integration;
     cache[1] = nuisance.random_photoz_clustering;
     cache[2] = redshift.random_clustering;
     cache[3] = Ntable.random;
@@ -478,7 +485,7 @@ double w_gk_tomo(
 // Cache invalidation:
 // - recomputes when cosmology, shear photo-z, IA, shear redshift
 //   distribution, Ntable, the CMB configuration (cmb.random), or the
-//   source-bin count redshift.shear_nbin change
+//   ks quadrature factor or level, or the number of source bins changes
 // - a new bin count or Ntable also reallocates the tables
 // - the filter cmbf is refilled on every recompute
 //
@@ -510,6 +517,8 @@ double w_ks_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
 
   if (1 != limber) {
     log_fatal("w_ks_tomo requires limber = 1");
@@ -660,6 +669,8 @@ double w_ks_tomo(
   }
 
   if (fdiff2(cache[0], cosmology.random) ||
+      cached_boost != cmb.integration_accuracy_ks ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
@@ -700,6 +711,8 @@ double w_ks_tomo(
     }
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
+    cached_boost = cmb.integration_accuracy_ks;
+    cached_hdi = Ntable.high_def_integration;
     cache[1] = nuisance.random_photoz_shear;
     cache[2] = nuisance.random_ia;
     cache[3] = redshift.random_shear;
@@ -1301,7 +1314,8 @@ static struct {
 //   nuisance.random_photoz_clustering, redshift.random_clustering,
 //   Ntable.random, nuisance.random_galaxy_bias, redshift.random_shear
 //   (with magnification the source n(z) sets the lens range) or
-//   redshift.clustering_nbin change
+//   redshift.clustering_nbin change. The CMB configuration, gk factor
+//   and integration level also determine the values.
 //
 // Parameters:
 //   l  - multipole moment (continuous; outside the grid the lookup warns
@@ -1335,6 +1349,8 @@ double C_gk_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static double** table = NULL;
   static int nell;
   static double lim[3];
@@ -1455,6 +1471,9 @@ double C_gk_tomo_limber(
   }
 
   if (fdiff2(cache[0], cosmology.random) ||
+      cached_boost != cmb.integration_accuracy_gk ||
+      cached_hdi != Ntable.high_def_integration ||
+      fdiff2(cache[7], cmb.random) ||
       fdiff2(cache[1], nuisance.random_photoz_clustering) ||
       fdiff2(cache[2], redshift.random_clustering) ||
       fdiff2(cache[3], Ntable.random) ||
@@ -1541,6 +1560,9 @@ double C_gk_tomo_limber(
       C_gk_tomo_limber_nointerp_ells(lx, nell, redshift.clustering_nbin, table);
     }
     cache[0] = cosmology.random;
+    cached_boost = cmb.integration_accuracy_gk;
+    cached_hdi = Ntable.high_def_integration;
+    cache[7] = cmb.random;
     cache[1] = nuisance.random_photoz_clustering;
     cache[2] = redshift.random_clustering;
     cache[3] = Ntable.random;
@@ -2418,7 +2440,8 @@ static struct {
 //   changes
 // - the values refill when any of these change: cosmology.random,
 //   nuisance.random_photoz_shear, nuisance.random_ia,
-//   redshift.random_shear, Ntable.random, redshift.shear_nbin
+//   redshift.random_shear, Ntable.random, redshift.shear_nbin,
+//   cmb.random, the ks quadrature factor or the integration level.
 //
 // Stored values carry no CMB beam or pixel window; w_ks_tomo multiplies
 // its own copy by the beam_cmb/w_pixel filter.
@@ -2451,6 +2474,8 @@ double C_ks_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static double** table = NULL;
   static int nell;
   static double lim[3];
@@ -2545,6 +2570,9 @@ double C_ks_tomo_limber(
   }
 
   if (fdiff2(cache[0], cosmology.random) ||
+      cached_boost != cmb.integration_accuracy_ks ||
+      cached_hdi != Ntable.high_def_integration ||
+      fdiff2(cache[6], cmb.random) ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
@@ -2592,6 +2620,9 @@ double C_ks_tomo_limber(
     }
 
     cache[0] = cosmology.random;
+    cached_boost = cmb.integration_accuracy_ks;
+    cached_hdi = Ntable.high_def_integration;
+    cache[6] = cmb.random;
     cache[1] = nuisance.random_photoz_shear;
     cache[2] = nuisance.random_ia;
     cache[3] = redshift.random_shear;
@@ -2794,7 +2825,8 @@ double C_kk_limber_nointerp(
 // Cache invalidation:
 // the table allocation and grid limits rebuild when
 // the table is NULL or Ntable.random changes; the values refill after
-// every rebuild and when cosmology.random or Ntable.random change.
+// every rebuild and when cosmology.random, Ntable.random, cmb.random,
+// the kk quadrature factor or the integration level changes.
 //
 // Parameters:
 //   l - multipole moment (continuous; outside the grid the lookup warns
@@ -2815,6 +2847,8 @@ double C_kk_limber(const double l)
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static double* table = NULL;
   static double lim[3];
 
@@ -2832,6 +2866,9 @@ double C_kk_limber(const double l)
     table = (double*) malloc1d(Ntable.N_ell[NODES_DENSE]);
   }
   if (rebuilt || fdiff2(cache[0], cosmology.random) ||
+      cached_boost != cmb.integration_accuracy_kk ||
+      cached_hdi != Ntable.high_def_integration ||
+      fdiff2(cache[2], cmb.random) ||
       fdiff2(cache[1], Ntable.random)) {
     (void) C_kk_limber_nointerp(exp(lim[0]), 1); // init static vars
     #pragma omp parallel for schedule(static)
@@ -2840,6 +2877,9 @@ double C_kk_limber(const double l)
       table[i] = C_kk_limber_nointerp(lx, 0);
     }
     cache[0] = cosmology.random;
+    cached_boost = cmb.integration_accuracy_kk;
+    cached_hdi = Ntable.high_def_integration;
+    cache[2] = cmb.random;
     cache[1] = Ntable.random;
   }
 
