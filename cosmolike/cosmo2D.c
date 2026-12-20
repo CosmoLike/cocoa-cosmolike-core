@@ -6,6 +6,7 @@
 #include <math.h>
 #include <omp.h>
 #include <stdint.h>
+#include <string.h>
 #include <stdlib.h>
 
 #include "bias.h"
@@ -969,6 +970,7 @@ double xi_pm_tomo(
   static double*** Cl = NULL;
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int cached_hm[4] = {-1, -1, -1, -1};
 
   if (0 == Ntable.Ntheta) {
     log_fatal("Ntable.Ntheta not initialized");
@@ -1208,7 +1210,8 @@ double xi_pm_tomo(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) NSIZE ||
       fdiff2(cache[6], (uint64_t) include_halo_IA) ||
-      fdiff2(cache[7], nuisance.random_ia_halo))
+      fdiff2(cache[7], nuisance.random_ia_halo) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -1249,6 +1252,7 @@ double xi_pm_tomo(
     cache[5] = (uint64_t) NSIZE;
     cache[6] = (uint64_t) include_halo_IA;
     cache[7] = nuisance.random_ia_halo;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   // validate the requested bins, then read the cached sum
@@ -1344,6 +1348,7 @@ double w_gammat_tomo(
   static double** Cl = NULL;
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static int cache_limber = -1; // limber flag the cached w_vec was built with
   static double cache_tol = -1.0; // early-exit tolerance the cached w_vec
                                   // was built with (-1 = none yet; a valid
@@ -1506,7 +1511,8 @@ double w_gammat_tomo(
       fdiff2(cache[9], tomo.random_ggl) ||
       fdiff2(cache[10], (uint64_t) include_HOD_GX) ||
       fdiff2(cache[11], (uint64_t) include_halo_IA) ||
-      fdiff2(cache[12], nuisance.random_ia_halo))
+      fdiff2(cache[12], nuisance.random_ia_halo) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -1561,6 +1567,7 @@ double w_gammat_tomo(
     cache[10] = (uint64_t) include_HOD_GX;
     cache[11] = (uint64_t) include_halo_IA;
     cache[12] = nuisance.random_ia_halo;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
     cache_limber = limber;
     cache_tol = nonlimber_tolerance_gs();
   }
@@ -1659,6 +1666,7 @@ double w_gg_tomo(
   static double** Pl = NULL;
   static double* w_vec = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static double** Cl = NULL;
   static double* lnell = NULL;
   static int cache_limber = -1; // limber flag the cached w_vec was built with
@@ -1834,7 +1842,8 @@ double w_gg_tomo(
       // back must rebuild w_vec both times (init_nonlimber_tolerance)
       cache_tol != nonlimber_tolerance_gg() ||
       cache[6] != (uint64_t) NSIZE ||
-      fdiff2(cache[7], (uint64_t) include_HOD_GX))
+      fdiff2(cache[7], (uint64_t) include_HOD_GX) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     const int lmin = 1;
     for (int i=0; i<NSIZE; i++) {
@@ -1905,6 +1914,7 @@ double w_gg_tomo(
     cache[5] = redshift.random_shear;
     cache[6] = (uint64_t) NSIZE;
     cache[7] = (uint64_t) include_HOD_GX;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
     cache_limber = limber;
     cache_ggdd = ggdd;
     cache_tol = nonlimber_tolerance_gg();
@@ -3528,6 +3538,7 @@ double C_ss_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static double*** table = NULL;
   static cosmo2d_log_grid grid;
   static int nell;
@@ -3678,7 +3689,8 @@ double C_ss_tomo_limber(
       fdiff2(cache[4], Ntable.random) ||
       fdiff2(cache[5], (uint64_t) include_halo_IA) ||
       fdiff2(cache[6], nuisance.random_ia_halo) ||
-      cache[7] != (uint64_t) tomo.shear_Npowerspectra)
+      cache[7] != (uint64_t) tomo.shear_Npowerspectra ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
 
@@ -3779,6 +3791,7 @@ double C_ss_tomo_limber(
     cache[5] = (uint64_t) include_halo_IA;
     cache[6] = nuisance.random_ia_halo;
     cache[7] = (uint64_t) tomo.shear_Npowerspectra;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1 ||
@@ -5043,6 +5056,7 @@ double C_gs_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static double** table = NULL;
   static int nell;
   static cosmo2d_log_grid grid;
@@ -5224,7 +5238,8 @@ double C_gs_tomo_limber(
       cache[11] != (uint64_t) tomo.ggl_Npowerspectra ||
       // the (lens, source) pair behind each table row: a new pair
       // list of the same length moves every row
-      fdiff2(cache[12], tomo.random_ggl))
+      fdiff2(cache[12], tomo.random_ggl) ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // per-lens-bin nodes, split with magnification (create_cosmo_nodes_lens)
     cosmo_nodes cn_all[redshift.clustering_nbin];
@@ -5293,6 +5308,7 @@ double C_gs_tomo_limber(
     cache[10] = nuisance.random_ia_halo;
     cache[11] = (uint64_t) tomo.ggl_Npowerspectra;
     cache[12] = tomo.random_ggl;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   if (ni < 0 || ni > redshift.clustering_nbin - 1 ||
@@ -6533,6 +6549,7 @@ double C_gg_tomo_limber(
   )
 { // cross redshift bin not supported
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  static int cached_hm[4] = {-1, -1, -1, -1};
   static double** table = NULL;
   static int nell;
   static int NSIZE;
@@ -6575,7 +6592,8 @@ double C_gg_tomo_limber(
       // (redshift_spline.c) ends the lens range at the source z_min,
       // so a new source n(z) alone moves these integrals
       fdiff2(cache[6], redshift.random_shear) ||
-      cache[7] != (uint64_t) redshift.clustering_nbin)
+      cache[7] != (uint64_t) redshift.clustering_nbin ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     double* lx = (double*) malloc1d(nell);
     for (int i=0; i<nell; i++) {
@@ -6591,6 +6609,7 @@ double C_gg_tomo_limber(
     cache[5] = (uint64_t) include_HOD_GX;
     cache[6] = redshift.random_shear;
     cache[7] = (uint64_t) redshift.clustering_nbin;
+    memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
   if (ni < 0 || ni > redshift.clustering_nbin - 1 ||
