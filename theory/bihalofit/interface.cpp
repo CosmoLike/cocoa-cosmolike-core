@@ -17,13 +17,16 @@ static void bind_table(py::module_& module)
   // Input arrays are borrowed. Keep the GIL while the kernel's OpenMP
   // workers read them so a Python thread cannot mutate them in the call.
   module.def("bihalofit_fill_baseline_table", [](
-      const input_array& middle, const input_array& small,
-      const input_array& large, const input_array& shape,
-      const input_array& coefficients) {
+      const input_array& middle, // [2,nk] middle side and P_lin(k,0)
+      const input_array& small,  // [2,nk,nu] short side and its power
+      const input_array& large,  // [2,nk,nu,nv] long side and its power
+      const input_array& shape,  // [3 or 7,nz,nu,nv] triangle fit
+      const input_array& coefficients // [nz,BH_NCOEFF] fit at each z
+    ) {
     if (middle.ndim() != 2 || middle.shape(0) != 2 ||
         small.ndim() != 3 || small.shape(0) != 2 ||
         large.ndim() != 4 || large.shape(0) != 2 ||
-        shape.ndim() != 4 || shape.shape(0) != 3 ||
+        shape.ndim() != 4 || (shape.shape(0) != 3 && shape.shape(0) != 7) ||
         coefficients.ndim() != 2 || coefficients.shape(1) != BH_NCOEFF) {
       throw py::value_error("BiHalofit input ranks or fixed axes disagree");
     }
@@ -37,7 +40,8 @@ static void bind_table(py::module_& module)
       throw py::value_error("BiHalofit input dimensions disagree");
     }
     // C takes int dimensions; check every flat offset and Python byte size
-    // before asking NumPy to allocate the output.
+    // before asking NumPy to allocate the output. Checking count <= limit/axis
+    // before multiplication avoids overflowing while performing the check.
     const auto checked_count = [](std::initializer_list<py::ssize_t> axes) {
       size_t count = 1;
       for (const py::ssize_t axis : axes) {
@@ -55,7 +59,7 @@ static void bind_table(py::module_& module)
     checked_count({2, nk});
     checked_count({2, nk, nu});
     checked_count({2, nk, nu, nv});
-    checked_count({3, nz, nu, nv});
+    checked_count({shape.shape(0), nz, nu, nv});
     checked_count({nz, BH_NCOEFF});
     const auto aligned = [](const input_array& values, const char* name) {
       if (reinterpret_cast<std::uintptr_t>(values.data()) % alignof(double)) {
@@ -72,7 +76,8 @@ static void bind_table(py::module_& module)
         static_cast<int>(nz), static_cast<int>(nk),
         static_cast<int>(nu), static_cast<int>(nv),
         middle.data(), small.data(), large.data(), shape.data(),
-        coefficients.data(), output.mutable_data());
+        static_cast<int>(shape.shape(0)), coefficients.data(),
+        output.mutable_data());
     if (status != 0) {
       throw py::value_error("BiHalofit table kernel rejected invalid or nonfinite inputs");
     }
@@ -92,10 +97,13 @@ static void bind_table(py::module_& module)
 static int initialize_table(PyObject* object)
 {
   try {
+    // Python owns this module. Borrow a temporary reference for binding
+    // and let Python keep its original reference when the function returns.
     auto module = py::reinterpret_borrow<py::module_>(object);
     bind_table(module);
     return 0;
   } catch (py::error_already_set& error) {
+    // Return the original Python exception and traceback to the importer.
     error.restore();
   } catch (const std::exception& error) {
     PyErr_SetString(PyExc_ImportError, error.what());
@@ -107,6 +115,8 @@ static int initialize_table(PyObject* object)
 
 PyMODINIT_FUNC PyInit__native()
 {
+  // The slot table tells Python to call initialize_table after it has
+  // created the module for this import name. The null entry ends the list.
   static PyModuleDef_Slot slots[] = {
     {Py_mod_exec, reinterpret_cast<void*>(initialize_table)},
     {0, nullptr}

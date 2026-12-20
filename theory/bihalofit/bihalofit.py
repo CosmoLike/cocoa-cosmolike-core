@@ -69,9 +69,11 @@ class bihalofit(Theory):
     variance_nodes = 1000
     slope_nodes = 2000
     radius_rtol = 1.0e-5
-    # MCMC does not need a second pass over the 231 MiB table to hash it.
+    # A float64 value at every (z,k,u,v) costs 49*193*97*33*8 bytes.
+    # MCMC can skip a second pass over those 231 MiB for the output hash.
     # Set true for an exported, fully hashed native-input record.
     native_input_hash = False
+    # False requests the Python equations for independent comparison.
     use_native_table = True
     kmax_boltzmann = 5.0
     variance_source = "local"

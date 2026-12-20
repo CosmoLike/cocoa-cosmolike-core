@@ -1321,6 +1321,7 @@ class BiHalofitProducer:
             raise ValueError("use_native_table must be a boolean.")
         self.use_native_table = bool(use_native_table)
         self._latest_cache = None
+        self._geometry = None
 
     def _python_table(self, model):
         """Reference calculation for arbitrary triangles, in bounded blocks."""
@@ -1364,35 +1365,53 @@ class BiHalofitProducer:
                 output[start:stop] = np.log(values)
         return logarithm
 
-    def _native_table(self, model, fill):
-        """Reuse the ordered triangle sides across redshifts on the native path."""
-        k = np.exp(self.logk)
-        u = np.exp(self.logu)
-        short = k[:, None] * u
-        long = k[:, None, None] + self.v * short[:, :, None]
+    def _triangle_grid(self):
+        """Reuse the side lengths and logs while the three shape axes match."""
+        # The axes are small, public arrays. Save their values so even an
+        # in-place notebook edit rebuilds every dependent side and ratio.
+        key = tuple((x.shape, x.dtype.str, x.tobytes())
+                    for x in (self.logk, self.logu, self.v))
+        previous = self._geometry
+        if previous is not None and previous[0] == key:
+            return previous[1]
 
+        k = np.exp(self.logk)
+        u = np.exp(self.logu)[:, None]
+        short = k[:, None] * u[:, 0]
+        long = k[:, None, None] + self.v * short[:, :, None]
         if np.any(short <= 0) or not np.isfinite(long).all():
             raise ValueError("BiHalofit triangle sides must be finite and positive.")
 
-        def leg(wave):
-            # The reference factors the power into P(k,0) times D(z)^2.
-            # Interpolate it once for each distinct leg and keep both
-            # planes contiguous for the lifetime of the OpenMP call.
-            logp = model._linear.read(np.log(wave), endpoint_power=True)
+        # Divide s/l and (s - (l-k))/l by the middle side k. This gives
+        # r1 = u/(1+uv), r2 = u(1-v)/(1+uv), independent of all 193 k rows.
+        scale = 1.0 + u*self.v
+        r1 = u/scale
+        r2 = u*(1.0-self.v)/scale
+        sides = tuple((wave, np.log(wave)) for wave in (k, short, long))
+        grid = (sides, u, scale, r1, r2, r2*r2)
+        self._geometry = (key, grid)
+        return grid
+
+    def _native_table(self, model, fill):
+        """Prepare the current cosmology's powers and one-halo coefficients."""
+        sides, u, scale, r1, r2, r2_squared = self._triangle_grid()
+
+        def leg(side):
+            # Plane 0 is the wavenumber in h/Mpc. Plane 1 is P_lin(k,0)
+            # in (Mpc/h)^3. Only the geometry survives a cosmology change.
+            wave, logwave = side
+            logp = model._linear.read(logwave, endpoint_power=True)
             return np.stack((wave, np.exp(logp)))
 
-        # The ratios depend on shape alone, independent of the middle side.
-        scale = 1.0 + u[:, None]*self.v
-        r1 = u[:, None]/scale
-        r2 = u[:, None]*(1.0-self.v)/scale
-        shape = np.empty((3, self.z.size, u.size, self.v.size))
+        shape = np.empty((7, self.z.size, self.logu.size, self.v.size))
+        # The columns follow the BH_* enumeration in bihalofit_table.h.
         coeff = np.empty((self.z.size, 14))
         growth = model._growth.read(coordinates=self.z)
         for row, redshift in enumerate(self.z):
             c = model._coefficients(redshift=redshift)
             shape[0, row] = 10.0**(c["loga"] - 0.310*r1**c["gamma"])
             shape[1, row] = np.minimum(
-                10.0**(c["logalpha"] + c["alpha_shape"]*r2**2),
+                10.0**(c["logalpha"] + c["alpha_shape"]*r2_squared),
                 1.0 - 2.0*model.ns/3.0,
             )
             shape[2, row] = 10.0**(c["logbeta"] + 0.007*r2)
@@ -1401,8 +1420,21 @@ class BiHalofitProducer:
                 c["f"], c["g"], c["h"], c["m"], c["n"], c["mu"],
                 c["nu"], c["p"], c["e"], c["d"],
             )
+        # Pull u and (1+uv) out of q^alpha and q^beta on the two outer
+        # legs. Each shape factor now serves every middle wavenumber.
+        amp, alpha, beta = shape[:3]
+        b = coeff[:, 2, None, None]
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            shape[3] = amp * u**alpha
+            shape[4] = b * u**beta
+            shape[5] = amp * scale**alpha
+            shape[6] = b * scale**beta
+        # Extreme user grids may exhaust the exponent range when a power
+        # is factored. Supply the original three planes in that case.
+        if not (np.isfinite(shape[3:]).all() and np.all(shape[3:] > 0.0)):
+            shape = shape[:3]
         return fill(
-            middle=leg(k), small=leg(short), large=leg(long),
+            middle=leg(sides[0]), small=leg(sides[1]), large=leg(sides[2]),
             shape=shape, coefficients=coeff,
         )
 
@@ -1514,7 +1546,8 @@ class BiHalofitProducer:
         # hash request must rebuild from its inputs, not hash a mutated result.
         # Both Cobaya and standalone users load the extension from this
         # package. Only an absent build selects the Python reference.
-        # A broken library or one of its dependencies must remain visible.
+        # exc.name names the missing module. If it names a dependency
+        # inside the extension, re-raise so the build error remains visible.
         fill = None
         if self.use_native_table:
             try:

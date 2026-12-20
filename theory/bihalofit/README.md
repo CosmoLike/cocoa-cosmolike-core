@@ -323,9 +323,19 @@ python -c 'from cobaya.theories.bihalofit import _native; print(_native.__file__
 
 No DES 3PCF extension is needed to build or import the table builder.
 OpenMP distributes middle sides among workers within each MPI rank.
-Native AVX2 builds also evaluate four shapes at a time. Very squeezed
-triangles retain scalar effective powers on both long legs because their
-small difference enters a term multiplied by the long-to-short side ratio.
+The native builder processes four triangle shapes at a time on both
+Apple silicon and x86. For each shape and redshift it prepares the short-
+and long-side factors of the one-halo term once. The middle leg then
+supplies two powers shared by all three legs. The ratios depend only on
+the shape, so a change in cosmology reuses the side lengths and logarithms
+while rebuilding the power spectrum and fit. Changing an axis rebuilds
+the corresponding geometry.
+
+The two long legs of a squeezed triangle must use consistent powers.
+When the short side is less than one percent of the middle side, the
+difference of these powers can amplify a last-bit error by more than
+a factor of 100. Both long legs use the same scalar powers there.
+The output retains the full redshift and triangle grids.
 
 In a Cobaya YAML, `use_native_table: true` selects the compiled builder
 when available. An absent extension falls back to the Python calculation.
