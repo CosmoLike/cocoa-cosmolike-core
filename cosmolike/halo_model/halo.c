@@ -963,13 +963,10 @@ nfw_profile nfw_ = {0};
 
 void nfw_table(void)
 {
-  // Rebuilt when Ntable.random moves or when the built node count
-  // differs from the requested Ntable.halo_nfw_n: the table's
-  // correctness must not hang on the key alone being bumped elsewhere.
+  // Ntable.random changes when the NFW grid is reset.
   // The build is not thread-safe (halo_profile.h); the first call is
   // halo_warmup's, single-threaded.
-  if (NULL == nfw_.tab || fdiff2(nfw_.cache, Ntable.random)
-      || nfw_.n_nodes != Ntable.halo_nfw_n) {
+  if (NULL == nfw_.tab || fdiff2(nfw_.cache, Ntable.random)) {
     nfw_profile_prepare(&nfw_, Ntable.halo_nfw_n, Ntable.random);
   }
 }
@@ -1998,7 +1995,7 @@ void ln_k_spline_upsample(
 //   malloc3d):
 //     - Ntable.random
 //     - redshift.random_clustering (the bin count of the clustering n(z))
-//     - the OpenMP max thread count (one scratch block per thread)
+//     - an OpenMP max thread count exceeding scratch capacity
 //
 //   refill:
 //     - cosmology.random, Ntable.random
@@ -2006,7 +2003,7 @@ void ln_k_spline_upsample(
 //       that widens amax_lens)
 //     - redshift.random_clustering, nuisance.random_photoz_clustering
 //     - redshift.random_shear (the source n(z) edge amax_lens widens to)
-//     - the OpenMP max thread count (it sizes the thread-private scratch)
+//     - any rebuild of the allocation block
 //
 //   The per-bin a ranges (amin_lens, amax_lens: they move with the lens
 //   photo-z shift and stretch) are set at every refill.
@@ -2060,6 +2057,7 @@ double p_gm(
   static int       k_step  = 0;    // dense ln k nodes per coarse one
   static double*   k_mult  = NULL; // [n_coarse] Thomas multipliers
   static int       n_coarse = 0;   // coarse ln k nodes, pads included
+  static int       nthreads_cap = 0; // allocated scratch rows
   const int        K_PAD   = Ntable.halo_spline_pad; // pads per end
 
   // --- 1. REBUILD: SIZES, ALLOCATIONS, GL RULE, TABLE AXES ---
@@ -2067,14 +2065,19 @@ double p_gm(
   // first call, or the Ntable or clustering-n(z) tag differs from the
   // allocation's; every allocation is one block from malloc1d/malloc2d/
   // malloc3d, so one free each (header, Cache invalidation)
-  if (NULL == table ||
+  // Only the serial warm-up needs scratch for a new team size.
+  const int threads = halo_worker_count();
+#ifdef _OPENMP
+  const int grow_scratch = threads > nthreads_cap && !omp_in_parallel();
+#else
+  const int grow_scratch = threads > nthreads_cap;
+#endif
+  const int rebuild = NULL == table ||
       fdiff2(cache[1], Ntable.random) ||
       fdiff2(cache[3], redshift.random_clustering) ||
-      // one scratch block per thread: a new thread count
-      // (set_omp_threads) reallocates, then refills below
-      cache[6] != (uint64_t) halo_worker_count() ||
-      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
-  {
+      grow_scratch ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm);
+  if (rebuild) {
     if (NULL != table) {
       free(table);
       free(lim);
@@ -2124,9 +2127,10 @@ double p_gm(
     lim     = (double**) malloc2d(nbin+1, 3);
     gl      = (double**) malloc2d(2, nnode);
     bin_tab = (double***) malloc3d(nbin, 5, nnode);
-    // one scratch block per thread; cache[6] keys this rebuild's thread count
-    a_tab   = (double***) malloc3d(halo_worker_count(), 10, nnode);
-    k_tab   = (double***) malloc3d(halo_worker_count(), 3,
+    // One scratch block per thread, reusable by smaller teams.
+    nthreads_cap = threads;
+    a_tab   = (double***) malloc3d(nthreads_cap, 10, nnode);
+    k_tab   = (double***) malloc3d(nthreads_cap, 3,
                                    Ntable.N_k_nlin + n_coarse);
     k_mult   = (double*) malloc1d(n_coarse);
     ln_k_spline_multipliers(n_coarse, k_mult);
@@ -2150,14 +2154,14 @@ double p_gm(
   // --- 2. REFILL: THE HOD-WEIGHTED ln P TABLE ---
 
   // Refill on every tag or fit change. A new halo model can require
-  // fresh values even if all seven setup tags still match.
-  if (fdiff2(cache[0], cosmology.random) ||
+  // fresh values even if all six setup tags still match.
+  if (rebuild ||
+      fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], Ntable.random)    ||
       fdiff2(cache[2], nuisance.random_galaxy_bias) ||
       fdiff2(cache[3], redshift.random_clustering)  ||
       fdiff2(cache[4], nuisance.random_photoz_clustering) ||
       fdiff2(cache[5], redshift.random_shear) ||
-      cache[6] != (uint64_t) halo_worker_count() ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // a grid of bin l over its lens range, node i at lim[l][0] + i
@@ -2516,7 +2520,6 @@ double p_gm(
     cache[3] = redshift.random_clustering;
     cache[4] = nuisance.random_photoz_clustering;
     cache[5] = redshift.random_shear;
-    cache[6] = (uint64_t) halo_worker_count();
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
@@ -2635,6 +2638,7 @@ double p_gg(
   static int       k_step   = 0;    // dense ln k nodes per coarse one
   static double*   k_mult   = NULL; // [n_coarse] Thomas multipliers
   static int       n_coarse = 0;    // coarse ln k nodes, pads included
+  static int       nthreads_cap = 0; // allocated scratch rows
   const int        K_PAD    = Ntable.halo_spline_pad; // pads per end
 
   // --- 1. REBUILD: SIZES, ALLOCATIONS, MAPPED GL RULE, TABLE AXES ---
@@ -2642,14 +2646,19 @@ double p_gg(
   // first call, or the Ntable or clustering-n(z) tag differs from the
   // allocation's; every allocation is one block from malloc1d/malloc2d/
   // malloc3d, so one free each (header, Cache invalidation)
-  if (NULL == table ||
+  // Only the serial warm-up needs scratch for a new team size.
+  const int threads = halo_worker_count();
+#ifdef _OPENMP
+  const int grow_scratch = threads > nthreads_cap && !omp_in_parallel();
+#else
+  const int grow_scratch = threads > nthreads_cap;
+#endif
+  const int rebuild = NULL == table ||
       fdiff2(cache[1], Ntable.random) ||
       fdiff2(cache[3], redshift.random_clustering) ||
-      // one scratch block per thread: a new thread count
-      // (set_omp_threads) reallocates, then refills below
-      cache[6] != (uint64_t) halo_worker_count() ||
-      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
-  {
+      grow_scratch ||
+      0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm);
+  if (rebuild) {
     if (NULL != table) {
       free(table);
       free(lim);
@@ -2699,9 +2708,10 @@ double p_gg(
     lim      = (double**) malloc2d(nbin+1, 3);
     mass_tab = (double**) malloc2d(4, nnode);
     occ_tab  = (double***) malloc3d(nbin, 2, nnode);
-    // one scratch block per thread; cache[6] keys this rebuild's thread count
-    a_tab    = (double***) malloc3d(halo_worker_count(), 6, nnode);
-    k_tab    = (double***) malloc3d(halo_worker_count(), 3,
+    // One scratch block per thread, reusable by smaller teams.
+    nthreads_cap = threads;
+    a_tab    = (double***) malloc3d(nthreads_cap, 6, nnode);
+    k_tab    = (double***) malloc3d(nthreads_cap, 3,
                                     Ntable.N_k_nlin + n_coarse);
     k_mult   = (double*) malloc1d(n_coarse);
     ln_k_spline_multipliers(n_coarse, k_mult);
@@ -2731,14 +2741,14 @@ double p_gg(
   // --- 2. REFILL: THE HOD-WEIGHTED ln P TABLE ---
 
   // Refill on every tag or fit change. A new halo model can require
-  // fresh values even if all seven setup tags still match.
-  if (fdiff2(cache[0], cosmology.random) ||
+  // fresh values even if all six setup tags still match.
+  if (rebuild ||
+      fdiff2(cache[0], cosmology.random) ||
       fdiff2(cache[1], Ntable.random)    ||
       fdiff2(cache[2], nuisance.random_galaxy_bias) ||
       fdiff2(cache[3], redshift.random_clustering)  ||
       fdiff2(cache[4], nuisance.random_photoz_clustering) ||
       fdiff2(cache[5], redshift.random_shear) ||
-      cache[6] != (uint64_t) halo_worker_count() ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // a grid of bin l over its lens range, node i at lim[l][0] + i
@@ -2997,7 +3007,6 @@ double p_gg(
     cache[3] = redshift.random_clustering;
     cache[4] = nuisance.random_photoz_clustering;
     cache[5] = redshift.random_shear;
-    cache[6] = (uint64_t) halo_worker_count();
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 

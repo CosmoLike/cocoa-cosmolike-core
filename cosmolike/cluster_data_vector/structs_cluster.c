@@ -36,12 +36,12 @@ clusterparams cluster =
 // brackets every halo that can reach lambda_obs >= 20.
 void reset_cluster_struct(void)
 {
-  cluster.random_model = 0;
-  cluster.random_zdist = 0;
-  cluster.random_mor = 0;
-  cluster.random_selection = 0;
-  cluster.random_pairs = 0;
-  cluster.random_area = 0;
+  cluster.random_model = cosmolike_next_tag();
+  cluster.random_zdist = cosmolike_next_tag();
+  cluster.random_mor = cosmolike_next_tag();
+  cluster.random_selection = cosmolike_next_tag();
+  cluster.random_pairs = cosmolike_next_tag();
+  cluster.random_area = cosmolike_next_tag();
 
   cluster.integration_accuracy_cg = 1.0;
   cluster.integration_accuracy_cc = 1.0;

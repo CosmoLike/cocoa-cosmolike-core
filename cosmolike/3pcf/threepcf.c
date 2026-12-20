@@ -12,6 +12,7 @@
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/halo_model/halo.h"
 #include "cosmolike/baryons.h"
+#include "cosmolike/pt_cfastpt.h"
 #include "log.c/src/log.h"
 #include <complex.h>
 #include <gsl/gsl_sf_bessel.h>
@@ -222,23 +223,6 @@ double threepcf_core_variance_snapshot(
 // Local helpers.
 // ---------------------------------------------------------------------------
 
-// Process-unique cache keys and nonces. A nonce is a fresh unique
-// number drawn whenever an input changes, so a cache that still holds
-// the previous number can tell, by one comparison, that its input
-// moved.
-//
-// The full core draws its keys from the C++ RandomNumber singleton in
-// basics_interface.hpp. This C file cannot reach it, so a monotonic
-// counter stands in. Uniqueness is the only property the cache guards
-// need: a key must never repeat a value a consumer may still hold. The
-// counter therefore never resets, not even in reset_threepcf_core_bridge.
-static uint64_t bridge_draw(void)
-{
-  static uint64_t counter = 0;
-  counter++;
-  return counter;
-}
-
 // Read the same grid sizes a new setup would use, without invalidating
 // any tables belonging to a likelihood in this process.
 threepcf_variance_sampling threepcf_core_default_variance_sampling(void)
@@ -319,7 +303,7 @@ void threepcf_core_set_variance_sampling(
   Ntable.sigma_gauss_nr = sampling->gaussian_radius_nodes;
   Ntable.sigma_gauss_na = sampling->gaussian_scale_factor_nodes;
   Ntable.sigma_gauss_ninv = sampling->gaussian_inverse_nodes;
-  Ntable.random = bridge_draw();
+  Ntable.random = cosmolike_next_tag();
 }
 
 // Exact element-wise difference test for the supplied tier.
@@ -529,7 +513,7 @@ void threepcf_bridge_set_scalars(
     supplied.wa = wa;
     supplied.have_scalars = 1;
     supplied.baseline.stale = 1;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
 }
 
@@ -552,7 +536,7 @@ void threepcf_bridge_set_los(
       bridge_differs(&supplied.los_zmin, &zmin, 1)) {
     supplied.los_zmin = zmin;
     supplied.nlos = n;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
 }
 
@@ -571,7 +555,7 @@ void threepcf_bridge_set_resolution(
     supplied.kernel_nz = kernel_nz;
     supplied.source_readers = source_readers;
     supplied.table_boost = table_boost;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
 }
 
@@ -594,7 +578,7 @@ void threepcf_bridge_set_sources(
       supplied.sources = NULL;
       supplied.nbin = 0;
       supplied.nsource = 0;
-      supplied.nonce = bridge_draw();
+      supplied.nonce = cosmolike_next_tag();
     }
     return;
   }
@@ -630,7 +614,7 @@ void threepcf_bridge_set_sources(
     supplied.sources = replacement_sources;
     supplied.nbin = nbin;
     supplied.nsource = nsource;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
 }
 
@@ -646,7 +630,7 @@ void threepcf_bridge_set_pixel_window(
       free(supplied.window);
       supplied.window = NULL;
       supplied.nwindow = 0;
-      supplied.nonce = bridge_draw();
+      supplied.nonce = cosmolike_next_tag();
     }
     return;
   }
@@ -665,7 +649,7 @@ void threepcf_bridge_set_pixel_window(
     free(supplied.window);
     supplied.window = replacement;
     supplied.nwindow = n;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
 }
 
@@ -702,7 +686,7 @@ void threepcf_bridge_set_feedback(
       free(supplied.feedback.log_power);
       free(supplied.feedback.log_bispectrum);
       memset(&supplied.feedback, 0, sizeof(supplied.feedback));
-      supplied.nonce = bridge_draw();
+      supplied.nonce = cosmolike_next_tag();
     }
     return;
   }
@@ -784,7 +768,7 @@ void threepcf_bridge_set_feedback(
     supplied.feedback.nv = nv;
     supplied.feedback.boost = boost;
     supplied.feedback.clamp = clamp;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
   // Amplitude belongs to the query's IA dictionary, not to either
   // prepared response table. Changing it reuses the immutable model.
@@ -810,7 +794,7 @@ void threepcf_bridge_set_baseline_bispectrum(
   if (NULL == baseline) {
     if (0 != supplied.baseline.input.nz) {
       baseline_clear_bridge();
-      supplied.nonce = bridge_draw();
+      supplied.nonce = cosmolike_next_tag();
     }
     return;
   }
@@ -885,7 +869,7 @@ void threepcf_bridge_set_baseline_bispectrum(
     supplied.baseline.omega_m_z = matter_fraction;
     supplied.baseline.nz = nz;
     supplied.baseline.sigma8 = sigma8;
-    supplied.nonce = bridge_draw();
+    supplied.nonce = cosmolike_next_tag();
   }
   // Certification runs even on an exact resend: the stored table now
   // belongs to the current power/background state, and the
@@ -1513,9 +1497,9 @@ void reset_threepcf_core_bridge(void)
 // ===========================================================================
 // Each installer mirrors the matching C++ physics setter: the same
 // units, the same validation, the same fdiff change detection on the
-// stored values and the same cache-key bump on change (bridge_draw
-// stands in for the RandomNumber singleton). A likelihood that fills
-// the structs through the C++ interface does not call them.
+// stored values and the same cache-key refresh on change (using
+// cosmolike_next_tag). A likelihood that fills the structs through the
+// C++ interface does not call them.
 //
 // Deliberate differences, each tied to machinery the bridge never reads:
 //   - set_distances calls no set_chi_bucket_index (cosmo3D.c): the
@@ -1572,7 +1556,7 @@ void threepcf_core_set_cosmological_parameters(
     cosmology.h0 = hubble/100.0;
     cosmology.MGSigma = 0.0;
     cosmology.MGmu = 0.0;
-    cosmology.random = bridge_draw();
+    cosmology.random = cosmolike_next_tag();
   }
 }
 
@@ -1622,7 +1606,7 @@ void threepcf_core_set_distances(
       cosmology.chi[0][i] = z[i];
       cosmology.chi[1][i] = chi[i];
     }
-    cosmology.random = bridge_draw();
+    cosmology.random = cosmolike_next_tag();
   }
 }
 
@@ -1676,7 +1660,7 @@ void threepcf_core_set_growth(
       // which no bridge path calls, and the bridge reads rows 0-1
       cosmology.G[2][i] = 0.0;
     }
-    cosmology.random = bridge_draw();
+    cosmology.random = cosmolike_next_tag();
   }
 }
 
@@ -1810,7 +1794,7 @@ static void bridge_install_power(
     cosmology.lnP_nk = nk;
     cosmology.lnP_nz = nz;
   }
-  cosmology.random = bridge_draw();
+  cosmology.random = cosmolike_next_tag();
 }
 
 // Store the linear spectrum on its native k and redshift grid.
@@ -1972,7 +1956,7 @@ void threepcf_core_set_source_sample(
   }
   // no nz_source_photoz warm-up: the bridge never reads the spline
   // caches of redshift_spline.c
-  redshift.random_shear = bridge_draw();
+  redshift.random_shear = cosmolike_next_tag();
 }
 
 // set_nuisance_shear_photoz equivalent: per-bin source photo-z
@@ -2006,7 +1990,7 @@ void threepcf_core_set_nuisance_shear_photoz(
     }
   }
   if (1 == cache_update) {
-    nuisance.random_photoz_shear = bridge_draw();
+    nuisance.random_photoz_shear = cosmolike_next_tag();
   }
 }
 
@@ -2022,7 +2006,7 @@ void threepcf_core_init_ia(
   // model registry changes, as init_IA_fastpt does
   if (nuisance.IA_MODEL != ia_model ||
       nuisance.IA != ia_redshift_evolution) {
-    nuisance.random_ia = bridge_draw();
+    nuisance.random_ia = cosmolike_next_tag();
     // The meaning of the ia[][] rows depends on the redshift mode
     // (structs.h): under IA_REDSHIFT_BINNING, ia[1][2] is the A_2
     // amplitude of bin 2, while under IA_REDSHIFT_EVOLUTION it is the
@@ -2154,7 +2138,7 @@ void threepcf_core_set_nuisance_ia(
     }
   }
   if (1 == cache_update) {
-    nuisance.random_ia = bridge_draw();
+    nuisance.random_ia = cosmolike_next_tag();
   }
 }
 
@@ -2183,25 +2167,19 @@ void threepcf_core_set_nuisance_ia_ct(
     cache_update = 1;
   }
   if (1 == cache_update) {
-    nuisance.random_ia = bridge_draw();
+    nuisance.random_ia = cosmolike_next_tag();
   }
 }
 
 // initial_setup equivalent for the standalone module.
 void threepcf_core_initial_setup(void)
 {
-  // Reset the shared 3D state as well as the copied bridge inputs. The
-  // variance plans, baryon scenario and Pdelta dispatch live outside the
-  // structs; resetting only those structs would leave their state behind.
-  reset_redshift_struct();
-  reset_nuisance_struct();
-  reset_cosmology_struct();
-  reset_tomo_struct();
-  reset_Ntable_struct();
+  // Reset the shared structs and the state owned by the 3D physics,
+  // FAST-PT and bridge modules.
+  reset_core_structs();
   reset_variance_tables();
   reset_bary_struct();
-  reset_pdelta_dispatch();
-  reset_like_struct();
+  reset_FPT_from_python();
   reset_threepcf_core_bridge();
 }
 

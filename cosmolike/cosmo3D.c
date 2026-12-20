@@ -1032,20 +1032,19 @@ void p_nonlin_at_a(
 
 // ---------------------------------------------------------------------------
 // The dispatch of Pdelta, shared with Pdelta_at_a so the two can never
-// disagree. pdelta_type is the run-mode latch: -1 selects p_nonlin, 3
-// selects p_lin.
+// disagree. pdeltaparams.dispatch_type is the run-mode latch: -1 selects
+// p_nonlin, 3 selects p_lin.
 //
-// The only write of the static is pdelta_type = 3 below. It happens in
-// the first call of Pdelta or Pdelta_at_a that finds pdeltaparams.runmode
-// equal to "linear". While the run mode is anything else, no call writes
-// it: each call compares the string again and returns -1.
+// The first call of Pdelta or Pdelta_at_a that finds pdeltaparams.runmode
+// equal to "linear" sets the latch to 3. While the run mode is anything else,
+// no call writes it: each call compares the string again and returns -1.
 //
-// The latch returns to -1 only through reset_pdelta_dispatch, which
-// init_cosmo_runmode (cosmo3D_interface.cpp) calls on a mode change.
-// initial_setup (generic_interface.cpp) also resets it on every setup.
+// The latch returns to -1 through reset_pdeltaparams_struct or
+// reset_pdelta_dispatch, which init_cosmo_runmode (cosmo3D_interface.cpp)
+// calls on a mode change.
 //
 // That first "linear" call could run inside an OpenMP loop, where
-// several threads writing the static would race. Every threaded consumer
+// several threads writing the latch would race. Every threaded consumer
 // therefore calls Pdelta once serially before its parallel region; the
 // workers then only read the latch. The warm-up calls are in:
 //   - cosmo2D.c and nonlimber/cosmo2D_nonlimber_svd.c;
@@ -1053,44 +1052,43 @@ void p_nonlin_at_a(
 //     cmb_data_vector/cosmo2D_cmb.c;
 //   - covariances/spectra_cov.c, and halo_warmup in halo_model/halo.c.
 // ---------------------------------------------------------------------------
-static int pdelta_type = -1;
 
 // ---------------------------------------------------------------------------
 // Reset the run-mode latch to -1: the next Pdelta reads pdeltaparams.runmode.
 //
-// Thread safety: writes the static pdelta_type; call it serially, outside
+// Thread safety: writes the latch; call it serially, outside
 // OpenMP regions (init_cosmo_runmode and initial_setup do).
 // ---------------------------------------------------------------------------
 void reset_pdelta_dispatch(void)
 {
-  pdelta_type = -1;
+  pdeltaparams.dispatch_type = -1;
 }
 
 // ---------------------------------------------------------------------------
 // Dispatch code of Pdelta and Pdelta_at_a: 3 selects p_lin, else p_nonlin.
 //
 // Side effects: the first call that finds the run mode "linear" writes
-// pdelta_type = 3. That first call must be serial (see the warm-up note
-// above); later calls only read the static.
+// pdeltaparams.dispatch_type = 3. That first call must be serial (see
+// the warm-up note above); later calls only read the latch.
 //
 // Returns:
-//   pdelta_type, 3 or -1
+//   pdeltaparams.dispatch_type, 3 or -1
 // ---------------------------------------------------------------------------
 static inline int pdelta_dispatch(void)
 {
-  if (-1 == pdelta_type)
+  if (-1 == pdeltaparams.dispatch_type)
   {
     if (0 == strcmp(pdeltaparams.runmode,"linear"))
     {
-      pdelta_type = 3;
+      pdeltaparams.dispatch_type = 3;
     }
   }
-  return pdelta_type;
+  return pdeltaparams.dispatch_type;
 }
 
 // ---------------------------------------------------------------------------
 // Matter power spectrum dispatch: p_lin when pdeltaparams.runmode is
-// "linear", p_nonlin otherwise. The linear choice is latched in a static
+// "linear", p_nonlin otherwise. The linear choice is latched in pdeltaparams
 // (pdelta_dispatch, shared with Pdelta_at_a) the first time the run mode
 // reads "linear" and reused until the run mode changes
 // (reset_pdelta_dispatch).
@@ -1403,14 +1401,7 @@ static struct sigma_fields_cache {
   uint64_t cosmology_tag; // cosmology generation represented by the tables
   uint64_t ntable_tag;    // numerical-settings generation used for the grids
 
-  int nfft;              // transform length, including appended zeros
-  int ninput;            // k nodes containing the continued power spectrum
-  int nradial;           // radius nodes of the spline, with end margins
-  int nthreads;          // number of threads with allocated work buffers
-  int base_mass_nodes;
-  double mass_min;
-  double mass_max;
-  double sigma_min;
+  int nthreads_cap;      // number of threads with allocated work buffers
   int nmass;             // mass nodes in each output row
   int na;                // scale-factor nodes in each output table
   int nk;                // k nodes in the supplied power-spectrum table
@@ -1444,6 +1435,25 @@ static struct sigma_fields_cache {
   fftw_plan plan_forward; // cached instructions for the real-to-complex FFT
   fftw_plan plan_inverse; // cached instructions for the complex-to-real FFT
 } sigma_fields_ = {0};
+
+// Destroy plans before releasing the arrays. Each allocator owns one
+// block, including its row pointers.
+static void free_sigma_fields_workspace(void)
+{
+  if (NULL != sigma_fields_.plan_forward) {
+    fftw_destroy_plan(sigma_fields_.plan_forward);
+  }
+  if (NULL != sigma_fields_.plan_inverse) {
+    fftw_destroy_plan(sigma_fields_.plan_inverse);
+  }
+  free(sigma_fields_.table);
+  free(sigma_fields_.fft_real);
+  free(sigma_fields_.spline_work);
+  free(sigma_fields_.fft_complex);
+  free(sigma_fields_.kernel);
+  free(sigma_fields_.mellin);
+  sigma_fields_ = (struct sigma_fields_cache){0};
+}
 
 
 // ---------------------------------------------------------------------------
@@ -1839,7 +1849,7 @@ static inline void sigma2_restore_tails(
 //   workers.
 //
 // Cache invalidation:
-//   geometry/workspace: Ntable.random, k grid, mass/a limits, threads
+//   geometry/workspace: Ntable.random, k grid, thread capacity
 //   table values:      cosmology.random, or any geometry rebuild
 //   Mellin factors:    only a geometry rebuild; shared by both fields
 //
@@ -1858,18 +1868,12 @@ static inline void sigma2_restore_tails(
 static void sigma2_fields_build(void)
 {
   // Parallel consumers read the table warmed by the serial caller.
-  // A nested OpenMP team can have a different prospective team size.
+  // Scratch buffers are used only during the serially initiated refill.
   if (NULL != sigma_fields_.table
       && !fdiff2(sigma_fields_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_fields_.ntable_tag, Ntable.random)
-      && sigma_fields_.amin == limits.a_min
-      && sigma_fields_.na == Ntable.N_a
-      && sigma_fields_.base_mass_nodes == Ntable.N_M[NODES_DENSE]
-      && sigma_fields_.mass_min == limits.halo_m[RANGE_MIN]
-      && sigma_fields_.mass_max == limits.halo_m[RANGE_MAX]
-      && sigma_fields_.sigma_min == limits.halo_sigma_min
       && (omp_in_parallel() ||
-          sigma_fields_.nthreads == omp_get_max_threads())) {
+          omp_get_max_threads() <= sigma_fields_.nthreads_cap)) {
     return;
   }
   if (omp_in_parallel()) {
@@ -1975,27 +1979,8 @@ static void sigma2_fields_build(void)
       || sigma_fields_.nk != nk
       || sigma_fields_.lnk0 != lnk0
       || sigma_fields_.dlnk != dlnk
-      || sigma_fields_.nthreads != threads
-      || sigma_fields_.base_mass_nodes != Ntable.N_M[NODES_DENSE]
-      || sigma_fields_.mass_min != limits.halo_m[RANGE_MIN]
-      || sigma_fields_.mass_max != limits.halo_m[RANGE_MAX]
-      || sigma_fields_.sigma_min != limits.halo_sigma_min
-      || sigma_fields_.nmass != nmass || sigma_fields_.na != na
-      || sigma_fields_.lnm0 != lnm0
-      || sigma_fields_.lnm1 != lnm1
-      || sigma_fields_.amin != limits.a_min) {
-    // Each multidimensional allocator returns one owned block. Free it
-    // once, including its row pointers; never free the individual rows.
-    if (NULL != sigma_fields_.table) {
-      fftw_destroy_plan(sigma_fields_.plan_forward);
-      fftw_destroy_plan(sigma_fields_.plan_inverse);
-      free(sigma_fields_.table);
-      free(sigma_fields_.fft_real);
-      free(sigma_fields_.spline_work);
-      free(sigma_fields_.fft_complex);
-      free(sigma_fields_.kernel);
-      free(sigma_fields_.mellin);
-    }
+      || threads > sigma_fields_.nthreads_cap) {
+    free_sigma_fields_workspace();
 
     sigma_fields_.table = (double****) malloc4d(2, 2, na, nmass);
     sigma_fields_.fft_real = (double***) malloc3d(threads, 3, nfft);
@@ -2017,14 +2002,7 @@ static void sigma2_fields_build(void)
         sigma_fields_.fft_complex[1], sigma_fields_.fft_real[0][1],
         FFTW_ESTIMATE);
 
-    sigma_fields_.nfft = nfft;
-    sigma_fields_.ninput = ninput;
-    sigma_fields_.nradial = nradial;
-    sigma_fields_.nthreads = threads;
-    sigma_fields_.base_mass_nodes = Ntable.N_M[NODES_DENSE];
-    sigma_fields_.mass_min = limits.halo_m[RANGE_MIN];
-    sigma_fields_.mass_max = limits.halo_m[RANGE_MAX];
-    sigma_fields_.sigma_min = limits.halo_sigma_min;
+    sigma_fields_.nthreads_cap = threads;
     sigma_fields_.nmass = nmass;
     sigma_fields_.na = na;
     sigma_fields_.nk = nk;
@@ -2676,10 +2654,7 @@ static struct sigma_gauss_cache {
   uint64_t cosmology_tag; // cosmology generation represented by the tables
   uint64_t ntable_tag;    // numerical-settings generation used for the grids
 
-  int nfft;               // transform length, including appended zeros
-  int ninput;             // k nodes containing the continued power spectrum
-  int nradial;            // FFT radius nodes for the spline, with end margins
-  int nthreads;           // number of threads with allocated work buffers
+  int nthreads_cap;       // number of threads with allocated work buffers
   int nr;                 // radius nodes in each output row
   int na;                 // scale-factor rows in each output table
   int ninv;               // nodes of each row's inverse table
@@ -2722,6 +2697,26 @@ static struct sigma_gauss_cache {
   fftw_plan plan_inverse; // cached instructions for the complex-to-real FFT
 } sigma_gauss_ = {0};
 
+// Destroy plans before releasing the arrays. Each allocator owns one
+// block, including its row pointers.
+static void free_sigma_gauss_workspace(void)
+{
+  if (NULL != sigma_gauss_.plan_forward) {
+    fftw_destroy_plan(sigma_gauss_.plan_forward);
+  }
+  if (NULL != sigma_gauss_.plan_inverse) {
+    fftw_destroy_plan(sigma_gauss_.plan_inverse);
+  }
+  free(sigma_gauss_.table);
+  free(sigma_gauss_.inverse);
+  free(sigma_gauss_.inverse_y);
+  free(sigma_gauss_.fft_real);
+  free(sigma_gauss_.spline_work);
+  free(sigma_gauss_.fft_complex);
+  free(sigma_gauss_.kernel);
+  sigma_gauss_ = (struct sigma_gauss_cache){0};
+}
+
 // ---------------------------------------------------------------------------
 // Clear both variance workspaces (sigma_fields_ and sigma_gauss_) at
 // initial_setup (generic_interface.cpp) and threepcf_core_initial_setup
@@ -2749,35 +2744,8 @@ void reset_variance_tables(void)
       "reset_variance_tables must run outside OpenMP regions");
     exit(1);
   }
-  if (NULL != sigma_fields_.plan_forward) {
-    fftw_destroy_plan(sigma_fields_.plan_forward);
-  }
-  if (NULL != sigma_fields_.plan_inverse) {
-    fftw_destroy_plan(sigma_fields_.plan_inverse);
-  }
-  free(sigma_fields_.table);
-  free(sigma_fields_.fft_real);
-  free(sigma_fields_.spline_work);
-  free(sigma_fields_.fft_complex);
-  free(sigma_fields_.kernel);
-  free(sigma_fields_.mellin);
-  sigma_fields_ = (struct sigma_fields_cache){0};
-
-  // the Gaussian-window workspace, in the same order
-  if (NULL != sigma_gauss_.plan_forward) {
-    fftw_destroy_plan(sigma_gauss_.plan_forward);
-  }
-  if (NULL != sigma_gauss_.plan_inverse) {
-    fftw_destroy_plan(sigma_gauss_.plan_inverse);
-  }
-  free(sigma_gauss_.table);
-  free(sigma_gauss_.inverse);
-  free(sigma_gauss_.inverse_y);
-  free(sigma_gauss_.fft_real);
-  free(sigma_gauss_.spline_work);
-  free(sigma_gauss_.fft_complex);
-  free(sigma_gauss_.kernel);
-  sigma_gauss_ = (struct sigma_gauss_cache){0};
+  free_sigma_fields_workspace();
+  free_sigma_gauss_workspace();
 }
 
 
@@ -2800,32 +2768,25 @@ void reset_variance_tables(void)
 // Only the total-matter spectrum is transformed: one field, na rows.
 //
 // Cache invalidation:
-//   geometry/workspace: Ntable.random, the three sigma_gauss_* node
-//                       counts, k grid, a range, threads (each size
-//                       the allocations use is compared directly)
+//   geometry/workspace: Ntable.random, k grid, thread capacity
 //   table values:      cosmology.random, or any geometry rebuild
 //   kernels:           only a geometry rebuild (cosmology-free here)
 // initial_setup also calls reset_variance_tables, which releases both
 // variance caches. Within one setup these tags and sizes control reuse.
 //
 // Call once outside any consumer's OpenMP loop to build the lazy
-// cache (the serial warm-up discipline of the top-hat build; the
-// thread test in the fast path assumes a single-valued
-// OMP_NUM_THREADS, as explained there).
+// cache. Parallel readers only read the completed table; scratch
+// capacity is checked when entering from serial code.
 // ---------------------------------------------------------------------------
 static void sigma2_gauss_build(void)
 {
   // Parallel consumers read the table warmed by the serial caller.
-  // A nested OpenMP team can have a different prospective team size.
+  // Scratch buffers are used only during the serially initiated refill.
   if (NULL != sigma_gauss_.table
       && !fdiff2(sigma_gauss_.cosmology_tag, cosmology.random)
       && !fdiff2(sigma_gauss_.ntable_tag, Ntable.random)
-      && sigma_gauss_.amin == limits.a_min
-      && sigma_gauss_.na == Ntable.sigma_gauss_na
-      && sigma_gauss_.nr == Ntable.sigma_gauss_nr
-      && sigma_gauss_.ninv == Ntable.sigma_gauss_ninv
       && (omp_in_parallel() ||
-          sigma_gauss_.nthreads == omp_get_max_threads())) {
+          omp_get_max_threads() <= sigma_gauss_.nthreads_cap)) {
     return;
   }
   if (omp_in_parallel()) {
@@ -2922,24 +2883,8 @@ static void sigma2_gauss_build(void)
       || sigma_gauss_.nk != nk
       || sigma_gauss_.lnk0 != lnk0
       || sigma_gauss_.dlnk != dlnk
-      || sigma_gauss_.nthreads != threads
-      || sigma_gauss_.nr != nr
-      || sigma_gauss_.na != na
-      || sigma_gauss_.ninv != ninv
-      || sigma_gauss_.amin != limits.a_min) {
-    // Each multidimensional allocator returns one owned block. Free it
-    // once, including its row pointers; never free the individual rows.
-    if (NULL != sigma_gauss_.table) {
-      fftw_destroy_plan(sigma_gauss_.plan_forward);
-      fftw_destroy_plan(sigma_gauss_.plan_inverse);
-      free(sigma_gauss_.table);
-      free(sigma_gauss_.inverse);
-      free(sigma_gauss_.inverse_y);
-      free(sigma_gauss_.fft_real);
-      free(sigma_gauss_.spline_work);
-      free(sigma_gauss_.fft_complex);
-      free(sigma_gauss_.kernel);
-    }
+      || threads > sigma_gauss_.nthreads_cap) {
+    free_sigma_gauss_workspace();
 
     sigma_gauss_.table = (double***) malloc3d(2, na, nr);
     sigma_gauss_.inverse = (double**) malloc2d(na, ninv);
@@ -2960,10 +2905,7 @@ static void sigma2_gauss_build(void)
         sigma_gauss_.fft_complex[1], sigma_gauss_.fft_real[0][1],
         FFTW_ESTIMATE);
 
-    sigma_gauss_.nfft = nfft;
-    sigma_gauss_.ninput = ninput;
-    sigma_gauss_.nradial = nradial;
-    sigma_gauss_.nthreads = threads;
+    sigma_gauss_.nthreads_cap = threads;
     sigma_gauss_.nr = nr;
     sigma_gauss_.na = na;
     sigma_gauss_.ninv = ninv;

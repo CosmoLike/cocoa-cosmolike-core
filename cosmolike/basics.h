@@ -539,8 +539,8 @@ void* calloc1d_generic(
 // ---------------------------------------------------------------------------
 // Cache-key comparison: 0 when the stored nonce a equals the current one b
 // (a cache hit: reuse the table), 1 when they differ (a miss: rebuild).
-// The nonces are uint64_t draws (RandomNumber, basics_interface.hpp), so
-// the comparison is exact.
+// The nonces are uint64_t values (cosmolike_next_tag in structs.c or
+// RandomNumber in basics_interface.hpp), so the comparison is exact.
 // ---------------------------------------------------------------------------
 static inline int fdiff2(const uint64_t a, const uint64_t b)
 {

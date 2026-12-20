@@ -8,7 +8,7 @@
 //   and w_xk multipole range, no pixel window, no kk bands and a Hartlap
 //   factor of 1.
 // - reset_cmb_struct also frees the window, band matrix and offset
-//   arrays and sets the cache key cmb.random to 0.
+//   arrays and refreshes the cache key cmb.random.
 // - The C++ front end (cmb_data_vector/generic_interface_cmb.cpp) fills
 //   the struct; reset_cmb there calls reset_cmb_struct.
 CMBparams cmb =
@@ -31,7 +31,7 @@ CMBparams cmb =
 
 void reset_cmb_struct(void)
 {
-  cmb.random = 0;
+  cmb.random = cosmolike_next_tag();
   cmb.probe[CMB_PROBE_GK] = 0;
   cmb.probe[CMB_PROBE_KS] = 0;
   cmb.probe[CMB_PROBE_KK] = 0;

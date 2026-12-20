@@ -39,15 +39,13 @@ barypara bary =
 // loads another scenario.
 //
 // Unloading a scenario changes P(k), so it also changes cosmology.random,
-// the key of every table built from P(k). C has no access to the nonce
-// generator (RandomNumber, basics_interface.hpp); one step gives a key
-// that differs from the current one, so every table built from the old
-// P(k) rebuilds.
+// the key of every table built from P(k), so every table built from the
+// old P(k) rebuilds.
 // ---------------------------------------------------------------------------
 void reset_bary_struct(void)
 {
   if (1 == bary.is_Pk_bary) {
-    cosmology.random += 1;
+    cosmology.random = cosmolike_next_tag();
   }
   bary.is_Pk_bary = 0;
   bary.T = NULL;
@@ -9907,7 +9905,7 @@ void init_baryons(const char* sim)
   }
 
   bary.is_Pk_bary = 1;
-  ++cosmology.random;
+  cosmology.random = cosmolike_next_tag();
 }
 
 // ---------------------------------------------------------------------------
@@ -10246,5 +10244,5 @@ void init_baryons_from_hdf5_file(
       exit(1);
   }
   bary.is_Pk_bary = 1;
-  ++cosmology.random;
+  cosmology.random = cosmolike_next_tag();
 }

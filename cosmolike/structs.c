@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include "basics.h"
 #include "structs.h"
 #include "cosmolike/halo_model/halo.h"
@@ -25,7 +26,8 @@ sur survey;
 
 pdeltapara pdeltaparams =
 {
-  .runmode = "Halofit"
+  .runmode = "Halofit",
+  .dispatch_type = -1
 };
 
 
@@ -44,6 +46,21 @@ lim limits =
 
 Ntab Ntable;
 uint64_t ntable_reset_epoch = 1;
+
+// Issue a fresh C-side cache key, including across separate model setups.
+// Atomic generation also supports concurrent callers; the structs themselves
+// must still be changed serially. Existing C++ RandomNumber draws cover all
+// nonzero uint64_t values, so there is still a negligible chance of a
+// collision with a C++ draw.
+uint64_t cosmolike_next_tag(void)
+{
+  static uint64_t counter = UINT64_C(0x434f534d00000000);
+  const uint64_t tag = __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED);
+  if (0 == tag) {
+    abort(); // the counter must never wrap to an uninitialized cache key
+  }
+  return tag;
+}
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -106,7 +123,8 @@ void reset_cosmology_struct(void)
   // their tables. The two unit conversions belong to the whole process.
   cosmology = (cosmopara) {
     .coverH0 = cosmology.coverH0,
-    .rho_crit = cosmology.rho_crit
+    .rho_crit = cosmology.rho_crit,
+    .random = cosmolike_next_tag()
   };
 }
 
@@ -120,13 +138,13 @@ void reset_tomo_struct(void)
     tomo.ggl_exclude = NULL;
   }
   tomo.N_ggl_exclude = 0;
-  tomo.random_ggl = 0;
+  tomo.random_ggl = cosmolike_next_tag();
 }
 
 void reset_redshift_struct(void)
 {
-  redshift.random_shear = 0;
-  redshift.random_clustering = 0;
+  redshift.random_shear = cosmolike_next_tag();
+  redshift.random_clustering = cosmolike_next_tag();
 
   redshift.shear_nbin = 0;
   redshift.shear_photoz = 0;
@@ -179,17 +197,18 @@ void reset_survey_struct(void)
 void reset_pdeltaparams_struct(void)
 {
   snprintf(pdeltaparams.runmode, sizeof pdeltaparams.runmode, "%s", "Halofit");
+  pdeltaparams.dispatch_type = -1;
 }
 
 void reset_nuisance_struct(void)
 {
-  // cache keys back to 0; the setters draw nonzero keys (RandomNumber)
-  nuisance.random_ia = 0;
-  nuisance.random_ia_halo = 0;
-  nuisance.random_photoz_shear = 0;
-  nuisance.random_photoz_clustering = 0;
-  nuisance.random_galaxy_bias = 0;
-  nuisance.random_gas = 0;
+  // Each nuisance domain invalidates its caches with a new key.
+  nuisance.random_ia = cosmolike_next_tag();
+  nuisance.random_ia_halo = cosmolike_next_tag();
+  nuisance.random_photoz_shear = cosmolike_next_tag();
+  nuisance.random_photoz_clustering = cosmolike_next_tag();
+  nuisance.random_galaxy_bias = cosmolike_next_tag();
+  nuisance.random_gas = cosmolike_next_tag();
 
   // every nuisance parameter to 0, except the photo-z stretches
   // photoz[sample][PHOTOZ_STRETCH][bin], which start at 1 (no stretch)
@@ -244,7 +263,7 @@ void set_default_variance_grids(Ntab* grid)
 // ---------------------------------------------------------------------------
 // Starts a new setup of the table sizes: every Ntable field back to its
 // default (sizes, refinements, accuracy boosts, non-Limber and photo-z
-// options), with the table cache key Ntable.random = 0.
+// options), with a fresh table cache key Ntable.random.
 //
 // Callers: initial_setup (generic_interface.cpp) and its standalone
 // counterpart threepcf_core_initial_setup (3pcf/threepcf.c), at the
@@ -267,7 +286,7 @@ void reset_Ntable_struct(void)
   // factors and physical counts need not be.
   ++ntable_reset_epoch; // a new setup (header)
   Ntable.LMAX     = 100000;
-  Ntable.random   = 0;
+  Ntable.random   = cosmolike_next_tag();
   Ntable.NL_Nell_block = 0;
   // the angular range in rad; init_binning_real_space sets it
   Ntable.vt[RANGE_MIN] = 0.0;
@@ -403,10 +422,9 @@ const int* get_gg_cross_bins_j(void)
 
 void reset_gg_kwin_struct(void)
 {
-  const uint64_t nonce = gg_kwin.nonce + 1;
   free(gg_kwin.Kpair);
   gg_kwin = (gg_kwinpara){0};
-  gg_kwin.nonce = nonce;
+  gg_kwin.nonce = cosmolike_next_tag();
 }
 
 void reset_gg_cross_pairs(void)
@@ -426,4 +444,36 @@ void reset_cosmo2D_switches(void)
   lowrank_DD_GG_nrank = 5;
   lowrank_DD_GG_lmax = 150;
   use_nonlinear_kaiser_GG = 0;
+}
+
+// Keep these defaults in sync with the process-start initializer above.
+void reset_limits_struct(void)
+{
+  limits = (lim) {
+    .a_min = 1.0/(1.0 + 40.0),
+    .k_cH0 = {2.e-2, 3.e+6},
+    .LMIN_tab = 20,
+    .LMAX_NOLIMBER = 150,
+    .halo_m = {1.0e+4, 1.0e+17},
+    .halo_sigma_min = 1.0e-40,
+    .halo_uks_c = {0.05, 100.0}
+  };
+  // Tables that depend on limits share the Ntable cache key.
+  Ntable.random = cosmolike_next_tag();
+}
+
+void reset_core_structs(void)
+{
+  reset_redshift_struct();
+  reset_nuisance_struct();
+  reset_cosmology_struct();
+  reset_tomo_struct();
+  reset_limits_struct();
+  reset_Ntable_struct();
+  reset_like_struct();
+  reset_survey_struct();
+  reset_pdeltaparams_struct();
+  reset_gg_cross_pairs();
+  reset_gg_kwin_struct();
+  reset_cosmo2D_switches();
 }

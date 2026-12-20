@@ -7139,7 +7139,7 @@ void set_gg_kwindow(
   gg_kwin.keep_ir = keep_ir;
   gg_kwin.per_bin = 0;
   gg_kwin.active = 1;
-  gg_kwin.nonce++;
+  gg_kwin.nonce = cosmolike_next_tag();
 }
 
 // ---------------------------------------------------------------------------
@@ -7160,7 +7160,7 @@ void unset_gg_kwindow(void)
   gg_kwin.npairs = 0;
   gg_kwin.per_bin = 0;
   gg_kwin.active = 0;
-  gg_kwin.nonce++;
+  gg_kwin.nonce = cosmolike_next_tag();
 }
 
 // ---------------------------------------------------------------------------

@@ -1075,7 +1075,7 @@ void*** malloc3d_complex(
 // Return precomputed Legendre polynomial values and derivatives at the
 // angular bin edges for a given angular bin and multipole.
 //
-// On first call (or when Ntable.Ntheta or Ntable.random changes), this
+// On first call (or when Ntable.random changes), this
 // function allocates and caches Legendre polynomials P_l(x) and their
 // derivatives dP_l(x)/dx evaluated at the cosines of the log-spaced
 // angular bin edges [theta_min, theta_max] for all bins and multipoles
@@ -1095,9 +1095,7 @@ bin_avg set_bin_average(
 {
   static double*** P  = NULL;
   static double** xminmax = NULL;
-  static int ntheta = 0;
   static uint64_t cache [MAX_SIZE_ARRAYS];
-  static int lmax = -1;
 
   if (i_theta < 0 || i_theta >= Ntable.Ntheta || j_L < 0 ||
       j_L > Ntable.LMAX) {
@@ -1110,8 +1108,7 @@ bin_avg set_bin_average(
     log_fatal("set_bin_average: expected finite increasing positive angles");
     exit(EXIT_FAILURE);
   }
-  if (NULL == P || (ntheta != Ntable.Ntheta) || (lmax != Ntable.LMAX) ||
-      fdiff2(cache[0], Ntable.random))
+  if (NULL == P || fdiff2(cache[0], Ntable.random))
   {
     if (NULL != P) {
       free(P);
@@ -1172,9 +1169,7 @@ bin_avg set_bin_average(
       exit(EXIT_FAILURE);
     }
 
-    // the cache keys of the table just built
-    ntheta = Ntable.Ntheta;
-    lmax = Ntable.LMAX;
+    // the cache key of the table just built
     cache[0] = Ntable.random;
   }
 

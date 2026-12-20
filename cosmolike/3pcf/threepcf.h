@@ -313,10 +313,9 @@ void reset_threepcf_core_bridge(void);
 // the structs through the C++ interface does not call them.
 //
 // They keep the originals' units, fdiff change detection and cache-key
-// bumps (a process-unique counter stands in for the C++ RandomNumber
-// singleton). The .c file lists the deliberate differences: no chi
-// bucket index, no growth-rate row, no n(z) spline warm-up. The bridge
-// never reads any of them.
+// bumps (using cosmolike_next_tag for C-side updates). The .c file
+// lists the deliberate differences: no chi bucket index, no growth-rate
+// row, no n(z) spline warm-up. The bridge never reads any of them.
 // ---------------------------------------------------------------------------
 
 // set_cosmological_parameters equivalent: Omega_m (massive neutrinos
@@ -424,11 +423,11 @@ void threepcf_core_set_nuisance_ia_ct(
 );
 
 // initial_setup equivalent for the three-point module. It runs the
-// reset_*_struct family of structs.c, clears the shared variance tables,
-// the baryon struct and the Pdelta dispatch, and then calls
-// reset_threepcf_core_bridge. It leaves alone the C++ singletons the
-// full core's initial_setup also clears (measurement, baryon principal
-// components, point masses, CMB products) and the FAST-PT origin flags.
+// reset_core_structs function of structs.c, clears the shared variance
+// tables, the baryon struct and the Python FAST-PT origin flags, and
+// then calls reset_threepcf_core_bridge. The C++ singletons cleared by
+// the full core's initial_setup (measurement, baryon principal
+// components, point masses, CMB products) belong to the C++ interface.
 void threepcf_core_initial_setup(void);
 
 // Aperture weights on a finite side-angle-side (SAS) triangle grid. The

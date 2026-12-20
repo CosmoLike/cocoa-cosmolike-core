@@ -678,6 +678,7 @@ typedef struct
 typedef struct
 {
   char runmode[CHAR_MAX_SIZE];
+  int dispatch_type; // -1 = nonlinear default, 3 = linear (Pdelta latch)
 } pdeltapara;
 
 
@@ -788,6 +789,12 @@ extern FPT FPTkaiser;
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
 
+// Fresh nonzero C-side cache key. Zero is reserved for unset cache keys.
+uint64_t cosmolike_next_tag(void);
+
+// These resets write globals and must run outside parallel regions.
+void reset_core_structs(void);
+void reset_limits_struct(void);
 void reset_like_struct(void);
 void reset_survey_struct(void);
 void reset_pdeltaparams_struct(void);

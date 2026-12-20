@@ -92,7 +92,7 @@ static const double KE[31] =
 // One of them must run before the IA_NLA_LF model is evaluated: f_red_LF
 // and A_LF stop while LF_coefficients is unset.
 //
-// Side effects: overwrites the file-scope LF_coefficients and increments
+// Side effects: overwrites the file-scope LF_coefficients and refreshes
 // the IA cache key nuisance.random_ia, so tables keyed on it rebuild.
 // ---------------------------------------------------------------------------
 void set_LF_GAMA(void)
@@ -102,7 +102,7 @@ void set_LF_GAMA(void)
     LF_coefficients[0][i] = LF_coefficients_GAMA[0][i];
     LF_coefficients[1][i] = LF_coefficients_GAMA[1][i];
   }
-  ++nuisance.random_ia;
+  nuisance.random_ia = cosmolike_next_tag();
 }
 
 void set_LF_DEEP2(void)
@@ -112,7 +112,7 @@ void set_LF_DEEP2(void)
     LF_coefficients[0][i] = LF_coefficients_DEEP2[0][i];
     LF_coefficients[1][i] = LF_coefficients_DEEP2[1][i];
   }
-  ++nuisance.random_ia;
+  nuisance.random_ia = cosmolike_next_tag();
 }
 
 // ---------------------------------------------------------------------------

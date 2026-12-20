@@ -20,7 +20,8 @@ typedef struct
   // cache key of the CMB settings: init_cmb_cross_correlation and
   // init_cmb_auto_bandpower store a new value, and the real-space tables
   // that apply the beam and pixel filter (w_gk, w_ks and the w_ks
-  // scale-cut responses) refill when it changes; 0 after reset_cmb_struct
+  // scale-cut responses) refill when it changes; reset_cmb_struct
+  // assigns a new key
   uint64_t random;
 
   // 1 = probe on, 0 = off, indexed by CMB_PROBE_GK, CMB_PROBE_KS and

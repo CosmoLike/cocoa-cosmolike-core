@@ -1105,11 +1105,6 @@ static double** C_cl_tomo_lowrank_core(
                         // caller may pass (validated below)
 
   if (NULL == x ||
-      NULL == y ||
-      NULL == y_rows ||
-      NULL == y_pool ||
-      NULL == Fy ||
-      NULL == fx ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) nrank ||

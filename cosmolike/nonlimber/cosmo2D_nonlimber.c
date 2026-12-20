@@ -1457,7 +1457,7 @@ void cfftlog_ells_p2_lowrank(
 // the stash consumed once. The keys (nonces, sizes, flags) plus the
 // fresh flag reject the mismatches they record - a changed cosmology,
 // table set, pair count, band count, window setting, Kaiser flag,
-// galaxy bias, lens photo-z, lens n(z), RSD switch or low-rank setting
+// galaxy bias, lens photo-z, lens n(z) or low-rank setting
 // (switch, cap, rank) - and any such call order is fatal. They do not
 // compare the band-center values themselves or every model input, so
 // matching those stays part of the obligation, not something the keys
@@ -1466,13 +1466,13 @@ void cfftlog_ells_p2_lowrank(
 // The keys, in field order, all taken at fill time:
 //   [0]  cosmology.random            [7]  nuisance.random_photoz_clustering
 //   [1]  Ntable.random               [8]  redshift.random_clustering
-//   [2]  npairs                      [9]  include_RSD_GG
-//   [3]  nell                        [10] use_lowrank_DD_GG
-//   [4]  gg_kwin.nonce (window)      [11] lowrank_DD_GG_lmax
-//   [5]  use_nonlinear_kaiser_GG     [12] lowrank_DD_GG_nrank
+//   [2]  npairs                      [9]  use_lowrank_DD_GG
+//   [3]  nell                        [10] lowrank_DD_GG_lmax
+//   [4]  gg_kwin.nonce (window)      [11] lowrank_DD_GG_nrank
+//   [5]  use_nonlinear_kaiser_GG
 //   [6]  nuisance.random_galaxy_bias
 static double** ggx_stash = NULL;   // [npairs][nell] corrections
-static uint64_t ggx_stash_key[13];   // the keys above
+static uint64_t ggx_stash_key[12];   // the keys above
 static int ggx_stash_fresh = 0;     // 1 = filled and not yet consumed
 
 // Fill the stash from one core run's pair corrections Clx[n][l], given
@@ -1522,10 +1522,9 @@ void ggx_stash_store(
   ggx_stash_key[6] = nuisance.random_galaxy_bias;
   ggx_stash_key[7] = nuisance.random_photoz_clustering;
   ggx_stash_key[8] = redshift.random_clustering;
-  ggx_stash_key[9] = (uint64_t) include_RSD_GG;
-  ggx_stash_key[10] = (uint64_t) use_lowrank_DD_GG;
-  ggx_stash_key[11] = (uint64_t) lowrank_DD_GG_lmax;
-  ggx_stash_key[12] = (uint64_t) lowrank_DD_GG_nrank;
+  ggx_stash_key[9] = (uint64_t) use_lowrank_DD_GG;
+  ggx_stash_key[10] = (uint64_t) lowrank_DD_GG_lmax;
+  ggx_stash_key[11] = (uint64_t) lowrank_DD_GG_nrank;
   ggx_stash_fresh = 1;
 }
 
@@ -1583,10 +1582,9 @@ void C_gg_cross_tomo_ells(
         fdiff2(ggx_stash_key[6], nuisance.random_galaxy_bias) ||
         fdiff2(ggx_stash_key[7], nuisance.random_photoz_clustering) ||
         fdiff2(ggx_stash_key[8], redshift.random_clustering) ||
-        ggx_stash_key[9] != (uint64_t) include_RSD_GG ||
-        ggx_stash_key[10] != (uint64_t) use_lowrank_DD_GG ||
-        ggx_stash_key[11] != (uint64_t) lowrank_DD_GG_lmax ||
-        ggx_stash_key[12] != (uint64_t) lowrank_DD_GG_nrank) {
+        ggx_stash_key[9] != (uint64_t) use_lowrank_DD_GG ||
+        ggx_stash_key[10] != (uint64_t) lowrank_DD_GG_lmax ||
+        ggx_stash_key[11] != (uint64_t) lowrank_DD_GG_nrank) {
       log_fatal("C_gg_cross_tomo_ells: no fresh cross corrections for "
                 "this evaluation - the auto gg block must be computed "
                 "first, in the same evaluation (the data-vector "

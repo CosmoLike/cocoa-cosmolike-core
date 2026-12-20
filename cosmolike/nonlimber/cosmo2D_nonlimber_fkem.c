@@ -128,7 +128,7 @@ static void halo_IA_unsupported(const char* where)
 //
 // Cache invalidation: the static work arrays of C_cl_tomo_core (x, fx,
 // the shared y_rows, the one-block Fy_pool, CLnl, CLlin, lx) and cfg
-// rebuild when a buffer is missing or when Ntable.random, the cap,
+// rebuild together on first use or when Ntable.random, the cap,
 // the lens bin count (nbins), the number of radial kernel rows (SIZE1)
 // or the number of distance samples per row (nchi) changes.
 // Kernels and transforms are recomputed at every call (the caller
@@ -206,12 +206,6 @@ static double** C_cl_tomo_core(
   // the pools below have one row per lens bin (nbins) or per radial row
   // (SIZE1): the sizes their allocations use, compared directly
   if (NULL == x ||
-      NULL == y ||
-      NULL == y_rows ||
-      NULL == y_pool ||
-      NULL == Fy ||
-      NULL == Fy_pool ||
-      NULL == fx ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) SIZE1 ||
@@ -1031,12 +1025,6 @@ static double** C_gs_tomo_core(
     exit(1);
   }
   if (NULL == x ||
-      NULL == y ||
-      NULL == y_rows ||
-      NULL == y_pool ||
-      NULL == Fy ||
-      NULL == Fy_pool ||
-      NULL == fx ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) SIZE1 ||
       cache[2] != (uint64_t) NSIZE ||
@@ -1767,8 +1755,6 @@ static double** C_cl_tomo_fkem_pairs_core(
     exit(1);
   }
   if (NULL == x ||
-      NULL == y_rows ||
-      NULL == y_pool ||
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) LNL ||
