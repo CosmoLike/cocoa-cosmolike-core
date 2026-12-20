@@ -55,6 +55,21 @@ void halo_moments_cov(
 // 4: I04(K,K,Q,Q). Their units are L^3,L^3,L^6,L^6,L^9, L=c/H0.
 // I11 is dimensionless. Only I11 receives the unresolved-low-mass term.
 
+// Per-pair angular average using prevalidated, dimensionless ratio kernels.
+// coeff_a = F2(k+q,-q); coeff_sum = F2(k+q,-q)+F2(k+q,-k).
+// ratio uses the same canonical Q/K as both kernels.
+void tree_averages_ratio_pair_cov(
+    const int count,
+    const int nangle,
+    const double* const* pk,
+    const double* weight,
+    const double* const* ps,
+    const double* ratio,
+    const double* const* coeff_a,
+    const double* const* coeff_sum,
+    double* const* average
+  );
+
 // Both public paths check this geometry before sharing the SIMD kernel.
 void validate_tree_rule_cov(
     const int npair,             // external wavenumber pairs
@@ -65,7 +80,7 @@ void validate_tree_rule_cov(
     const char* caller           // function reporting an invalid rule
   );
 
-// Prevalidated two-pair kernel; an odd final pair uses lane 0 only.
+// Prevalidated angular kernel. The final group stores valid pairs only.
 // k and pk have [2][npair] entries, ps has [npair][nangle], and
 // average receives [3][npair] AvgP/AvgB/AvgT in length^3,^6,^9.
 void tree_averages_pair_cov(

@@ -376,6 +376,40 @@ def project_connected(
     )
 
 
+def _tree_ratio_geometry(coarse_ell, corner):
+    """Return dimensionless log momenta and F2 kernels for each separation.
+
+    Arguments:
+      coarse_ell = multipoles uniform in ln(ell+1/2).
+      corner = the shared positive 1+cos(theta) angular nodes.
+
+    Returns:
+      log10s[d,n] = log10(|K+Q|/K) and the tuple (r, A, A+B), where
+      r[d] = Q/K for mode separation d, A = F2(k+q,-q) and B = F2(k+q,-k).
+      Every shell uses these same ratios in both F2 and the paired F3 term.
+    """
+    _, step = log_multipole_grid(samples=coarse_ell)
+    ratio = np.exp(step*np.arange(len(coarse_ell)))
+    r = ratio[:, None]
+    diff = r-1.0
+    mu = corner-1.0
+    # Express the projections and s^2 in units of the smaller mode.
+    s2 = diff**2+2.0*r*corner
+    projection_q = diff+corner
+    projection_k = r*corner-diff
+    square_diff = diff*(r+1.0)
+    # The combined kernel has no difference-of-squares correction in A+B.
+    # Tabulating the sum directly lets C evaluate A*(P_Q-P_K)+(A+B)*P_K:
+    # the cancellation near opposite, nearly equal momenta is analytic.
+    coeff_a = (-1.0/28.0-0.5*mu/r
+               + ((2.0/7.0)*projection_q**2-0.25*square_diff)/s2)
+    coeff_sum = (-1.0/14.0-0.5*mu*(r+1.0/r)
+                 + (2.0/7.0)*(projection_q**2+projection_k**2)/s2)
+    np.sqrt(s2, out=s2)
+    np.log10(s2, out=s2)
+    return s2, (ratio, coeff_a, coeff_sum)
+
+
 def _matter_covariance_tables(
     interface,  # initialized project exposing covariance halo components
     settings,  # resolved halo integration controls and mnu
@@ -450,21 +484,24 @@ def _matter_covariance_tables(
     # |K+Q|^2 = (K-Q)^2+2KQ(1+cos theta) keeps precision when K and Q are
     # nearly opposite; corner holds 1+cos theta from angular_rule.
     modes = coarse_ell+0.5
-    # Reuse the pair-by-angle buffer for each operation. Expanding
-    # both sides of the sum would keep several full copies alive.
-    log_magnitude = 2*modes[first, None]*modes[second, None]*corner
-    log_magnitude += (modes[first, None]-modes[second, None])**2
-    np.sqrt(log_magnitude, out=log_magnitude)
-    # Every shell reads P_lin at k = magnitude/f_K, so log10(k) is this
-    # shared table plus the per-shell scalar -log10(f_K). Taking the
-    # logarithms once here lets the shell loop call the shifted-log
-    # reader, which skips one log10 per (pair, angle) sample - the head
-    # of each sample's table lookup.
-    #
-    # The sum log10(magnitude)-log10(f_K) differs from log10(magnitude/f_K)
-    # in the last bits; the reader's documentation (spectra_cov.h) records
-    # this rounding difference.
-    np.log10(log_magnitude, out=log_magnitude)
+    # The common grid is uniform in ln(ell+1/2). The internal
+    # wavenumber divided by K therefore depends on j-i and angle only.
+    # The full-grid reader remains available to notebook interfaces.
+    ratio_reader = getattr(interface, "covariance_tree_averages_ratio", None)
+    tree_options = {}
+    if ratio_reader is None:
+        tree_average = interface.covariance_tree_averages_logk
+        left, right = modes[first], modes[second]
+        log_magnitude = 2*left[:, None]*right[:, None]*corner
+        log_magnitude += (left[:, None]-right[:, None])**2
+        np.sqrt(log_magnitude, out=log_magnitude)
+        np.log10(log_magnitude, out=log_magnitude)
+    else:
+        tree_average = ratio_reader
+        log_magnitude, ratio_geometry = _tree_ratio_geometry(
+            coarse_ell=coarse_ell, corner=corner,
+        )
+        tree_options["ratio_geometry"] = ratio_geometry
     # covariance_project(left, right, weight) returns left*diag(weight)*right^T;
     # unit weights reduce it to the plain contraction left*right^T.
     unit_weight = np.ones(len(coarse_ell))
@@ -549,19 +586,16 @@ def _matter_covariance_tables(
             )
             # pk is [2,npair]: P(K) and P(Q) for every upper-triangle pair.
             pk = np.array([linear[first], linear[second]])
-            # Each worker evaluates P(|K+Q|) for two pairs at a time,
-            # The shared log_magnitude table has shape [npair,nangle],
-            # while C tiles only P(|K+Q|) for two pairs at a time.
-            # Its values and the three averages are bit-for-bit those of
-            # covariance_power_logk followed by covariance_tree_averages.
-            angular = interface.covariance_tree_averages_logk(
+            # Ratio rows recover the scale from the first physical k.
+            angular = tree_average(
                 k=np.array([k[first], k[second]]),
                 pk=pk,
                 corner=corner,
                 weight=angle_weight,
                 a=a,
                 log10s=log_magnitude,
-                shift=-np.log10(distance),
+                shift=-np.log10(distance) if ratio_reader is None else 0.0,
+                **tree_options,
             )
             terms = interface.covariance_halo_trispectrum(
                 pk=pk,

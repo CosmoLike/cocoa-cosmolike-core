@@ -26,6 +26,61 @@
 
 
 
+#if COSMOLIKE_NATIVE_AVX2
+// Consume successive multipoles in groups of four. Only the final
+// reduction regroups products, so roundoff can differ from a serial sum.
+HEDLEY_NEVER_INLINE static void legendre_block_filtered_4x2(
+    const int lb,                // first multipole in this block
+    const int le,                // upper bound, excluded
+    const double* const cl[4],   // four C_l rows
+    const double* const pl[2],   // two Legendre kernel rows
+    const double* restrict cf,   // filter values [lmax]
+    v4d sums[2][4]               // persistent sums [angle][spectrum]
+  )
+{
+  const double* restrict cl0 = cl[0];
+  const double* restrict cl1 = cl[1];
+  const double* restrict cl2 = cl[2];
+  const double* restrict cl3 = cl[3];
+  const double* restrict pl0 = pl[0];
+  const double* restrict pl1 = pl[1];
+
+  v4d sum00 = sums[0][0], sum01 = sums[1][0];
+  v4d sum10 = sums[0][1], sum11 = sums[1][1];
+  v4d sum20 = sums[0][2], sum21 = sums[1][2];
+  v4d sum30 = sums[0][3], sum31 = sums[1][3];
+
+  for (int l=lb; l<=le-4; l+=4) {
+    const v4d vf = simde_mm256_loadu_pd(cf + l);
+    const v4d vpl0 = simde_mm256_loadu_pd(pl0 + l);
+    const v4d vpl1 = simde_mm256_loadu_pd(pl1 + l);
+    const v4d vpf0 = simde_mm256_mul_pd(vpl0, vf);
+    const v4d vpf1 = simde_mm256_mul_pd(vpl1, vf);
+    const v4d vcl0 = simde_mm256_loadu_pd(cl0 + l);
+    const v4d vcl1 = simde_mm256_loadu_pd(cl1 + l);
+    const v4d vcl2 = simde_mm256_loadu_pd(cl2 + l);
+    const v4d vcl3 = simde_mm256_loadu_pd(cl3 + l);
+    sum00 = simde_mm256_fmadd_pd(vpf0, vcl0, sum00);
+    sum01 = simde_mm256_fmadd_pd(vpf1, vcl0, sum01);
+    sum10 = simde_mm256_fmadd_pd(vpf0, vcl1, sum10);
+    sum11 = simde_mm256_fmadd_pd(vpf1, vcl1, sum11);
+    sum20 = simde_mm256_fmadd_pd(vpf0, vcl2, sum20);
+    sum21 = simde_mm256_fmadd_pd(vpf1, vcl2, sum21);
+    sum30 = simde_mm256_fmadd_pd(vpf0, vcl3, sum30);
+    sum31 = simde_mm256_fmadd_pd(vpf1, vcl3, sum31);
+  }
+
+  sums[0][0] = sum00;
+  sums[1][0] = sum01;
+  sums[0][1] = sum10;
+  sums[1][1] = sum11;
+  sums[0][2] = sum20;
+  sums[1][2] = sum21;
+  sums[0][3] = sum30;
+  sums[1][3] = sum31;
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Legendre sums with a multipole filter, for every spectrum nz and theta bin i:
 //
@@ -58,6 +113,50 @@ static void legendre_sums_filtered(
     double* w_vec          // result indexed by spectrum then angle
   )
 {
+#if COSMOLIKE_NATIVE_AVX2
+  const int block_size = 1024;
+  const int tail = lmax - (lmax - lmin) % 4;
+
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int nz=0; nz<NSIZE; nz+=4) {
+    for (int i=0; i<ntheta; i+=4) {
+      const int nz1 = (nz + 1 < NSIZE) ? nz + 1 : NSIZE - 1;
+      const int nz2 = (nz + 2 < NSIZE) ? nz + 2 : NSIZE - 1;
+      const int nz3 = (nz + 3 < NSIZE) ? nz + 3 : NSIZE - 1;
+      const int i1  = (i + 1 < ntheta) ? i + 1 : ntheta - 1;
+      const int i2  = (i + 2 < ntheta) ? i + 2 : ntheta - 1;
+      const int i3  = (i + 3 < ntheta) ? i + 3 : ntheta - 1;
+
+      const double* const cl[4] = {Cl[nz], Cl[nz1], Cl[nz2], Cl[nz3]};
+      const double* const pl[4] = {Pl[i], Pl[i1], Pl[i2], Pl[i3]};
+      // Angle-major accumulators keep a two-angle pass contiguous.
+      v4d sums[4][4];
+      for (int b=0; b<4; b++) {
+        for (int a=0; a<4; a++) {
+          sums[b][a] = simde_mm256_setzero_pd();
+        }
+      }
+      for (int lb=lmin; lb<lmax;) {
+        const int le = (lmax - lb < block_size) ? lmax : lb + block_size;
+        legendre_block_filtered_4x2(lb, le, cl, pl, filter, sums);
+        legendre_block_filtered_4x2(lb, le, cl, pl + 2, filter, sums + 2);
+        lb = le;
+      }
+
+      for (int a=0; a<4; a++) {
+        for (int b=0; b<4; b++) {
+          if (nz + a < NSIZE && i + b < ntheta) {
+            double sum = simd_horizontal_sum(sums[b][a]);
+            for (int l=tail; l<lmax; l++) {
+              sum += (pl[b][l] * filter[l]) * cl[a][l];
+            }
+            w_vec[(nz + a)*ntheta + (i + b)] = sum;
+          }
+        }
+      }
+    }
+  }
+#else
   // nz and i are the first spectrum and the first theta bin of the group,
   // which covers spectra nz .. nz+3 and theta bins i .. i+3
   #pragma omp parallel for collapse(2) schedule(static)
@@ -147,6 +246,7 @@ static void legendre_sums_filtered(
       }
     }
   }
+#endif
 }
 
 // Shared state between dC_ks_dlnk_tomo_limber (which builds the dC table)

@@ -112,6 +112,32 @@ void tree_averages_logk_cov(
     double* const* average           // three output averages
   );
 
+
+// Read-only pair views for the compressed log grid. The optional ratio
+// and coefficients share one run-constant row per index separation j-i.
+struct tree_ratio_rows_cov {
+  const double* log10k;          // [npair], log10(K), hoisted by mode
+  const double* ratio;           // [npair], canonical Q/K
+  const double* const* coeff_a;  // [npair][nangle], F2(k+q,-q)
+  const double* const* coeff_sum;// [npair][nangle], sum of the two F2 kernels
+};
+
+// As above, with an option for log10(|K+Q| / K). Pairs can share
+// read-only log rows. The physical input k and pk tables are unchanged.
+void tree_averages_scaled_logk_cov(
+    const int npair, // number of external (K,Q) pairs
+    const int nangle, // angular samples per pair
+    const double* const* k, // [2][npair], inverse length
+    const double* const* pk, // [2][npair], linear power
+    const double* corner, // [nangle], stable 1+cos(theta)
+    const double* weight, // [nangle], normalized dtheta/pi
+    const double a, // shell scale factor
+    const double* const* log10s, // [npair][nangle], log10 |K+Q|
+    const double shift, // shared log10 wavenumber offset
+    const struct tree_ratio_rows_cov* ratio_rows, // NULL for absolute logs
+    double* const* average // [3][npair], AvgP/B/T
+  );
+
 // Evaluate every field pair on one common radial rule. This is a Limber
 // spectrum builder, not a non-Limber approximation at small multipoles.
 // Output rows use i-major triangular order: (0,0),(0,1),...,(1,1),...

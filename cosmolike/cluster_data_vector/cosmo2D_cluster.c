@@ -61,11 +61,10 @@
 // Limber nodes (pcm_1h_richness_fill of halo_cluster.c) and the table
 // read at every integer l (limber_fill_interp of cosmo2D.c). The first
 // two perform the scalar operations in the scalar order on every
-// element, so they match the scalar reference bitwise. Both optimized
-// and debug builds use these vector paths. The Limber and Legendre sums
-// read contiguous rows: they stay
-// `omp simd` reductions over local restrict pointers, the cosmo2D.c
-// rule.
+// element, so they match the scalar reference bitwise. The AVX2 Limber
+// and cluster radial sums accumulate consecutive nodes in four lanes.
+// They use the original quadrature, with a different addition order.
+// Other targets keep the OpenMP reductions.
 // ============================================================================
 
 // <complex.h> before every header that includes <fftw3.h> (basics.h,
@@ -452,6 +451,67 @@ enum {
   CN_CLUSTER_NPARAMS    // number of columns
 };
 
+
+#if COSMOLIKE_NATIVE_AVX2
+// The four lanes hold successive radial nodes of one spectrum.
+// Read one row without requiring a 32-byte aligned starting address.
+// The caller has already checked that all four elements are present.
+static inline v4d cluster_row4(const double* row, const int node)
+{
+  // Lane j receives row[node+j], j = 0, 1, 2, 3.
+  return simde_mm256_loadu_pd(row + node);
+}
+
+
+// Scalar: density[p] + ep*magnification[p]. Each bin has its own
+// kernel, while the angular prefactor ep is common to all four nodes.
+static inline v4d cluster_limber_leg4(
+    const double* density,        // biased radial density
+    const double* magnification,  // magnification window
+    const v4d ep,                 // angular prefactor, repeated
+    const int p                   // first of four consecutive nodes
+  )
+{
+  // Multiply each magnification weight by the angular prefactor.
+  const v4d mag = simde_mm256_mul_pd(ep, cluster_row4(magnification, p));
+  // Add the corresponding density weight to form this tracer's leg.
+  return simde_mm256_add_pd(cluster_row4(density, p), mag);
+}
+
+
+// Scalar: d[q] + v[q] + m*g[q]*iy2[q]. Each lane holds a different
+// reciprocal-distance sample of the same multipole.
+static inline v4d cluster_radial_leg4(
+    const double* d, // density transfer
+    const double* v, // velocity transfer
+    const double* g, // magnification transfer
+    const v4d m,     // angular magnification prefactor
+    const v4d iy2,   // reciprocal grid factor
+    const int q      // first of four consecutive samples
+  )
+{
+  // Combine the density and velocity at the same wave number.
+  const v4d local = simde_mm256_add_pd(cluster_row4(d, q), cluster_row4(v, q));
+  // Attach the angular factor to the magnification transfer.
+  const v4d mag = simde_mm256_mul_pd(m, cluster_row4(g, q));
+  // Apply the inverse square from the reciprocal grid.
+  const v4d lensing = simde_mm256_mul_pd(mag, iy2);
+  // Return the complete transfer for these four nodes.
+  return simde_mm256_add_pd(local, lensing);
+}
+
+
+// Add the two neighboring pairs before combining the halves.
+// This changes the order of addition relative to a scalar left fold.
+// No reduction crosses threads, so the order is independent of team size.
+static inline double cluster_sum4(const v4d sum)
+{
+  double lane[4];
+  // Write all four partial sums to the unaligned local array.
+  simde_mm256_storeu_pd(lane, sum);
+  return (lane[0] + lane[1]) + (lane[2] + lane[3]);
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Fill the nodes of one Gauss-Legendre panel [amin, amax] into cn, starting
@@ -1213,6 +1273,7 @@ static void nonlinear_power_at_nodes(
   #ifdef _OPENMP
   nthreads = omp_get_max_threads();
   #endif
+  double* logell = limber_log_ell(lx, nell);
   double** KPN = (double**) malloc2d(2*nthreads, nell);
   #pragma omp parallel
   {
@@ -1234,13 +1295,15 @@ static void nonlinear_power_at_nodes(
         for (int i = 0; i < nell; i++) {
           kn[i] = (lx[i] + 0.5)/fK;
         }
-        Pdelta_at_a(a, kn, nell, pn);
+        limber_power_row(a, kn, nell, pn,
+                         logell, fK, 0);
         for (int i = 0; i < nell; i++) {
           p_nonlinear[ni][i][p] = pn[i];
         }
       }
     }
   }
+  free(logell);
   free(KPN);
 }
 
@@ -1650,9 +1713,38 @@ static void C_cs_tomo_limber_work(
         const double* restrict pnl           = p_nonlinear[ni][i];
         const double* restrict p1h           = p_one_halo[ni][nl][i];
 
+#if COSMOLIKE_NATIVE_AVX2
+        // Four independent radial partial sums; the scalar tail keeps its
+        // original node order. The P1h row only covers the support panel.
+        const int support = cn_all[ni].nsupport;
+        v4d sums = simde_mm256_setzero_pd();
+        const v4d spin = simde_mm256_set1_pd(ep);
+        int p = 0;
+        for (; p <= npts-4; p += 4) {
+          const v4d lens = cluster_limber_leg4(density, magnification, spin, p);
+          const v4d convergence = cluster_row4(kappa, p);
+          const v4d sources = simde_mm256_sub_pd(convergence,
+                                                   cluster_row4(alignment, p));
+          const v4d pair = simde_mm256_mul_pd(sources, lens);
+          const v4d two = simde_mm256_mul_pd(pair, cluster_row4(pnl, p));
+          const v4d local = simde_mm256_mul_pd(convergence,
+                                                 cluster_row4(kernel, p));
+          double own[4];
+          for (int j=0; j<4; j++) {
+            own[j] = p+j < support ? p1h[p+j] : 0.0;
+          }
+          const v4d one = simde_mm256_mul_pd(local, cluster_row4(own, 0));
+          const v4d total = simde_mm256_add_pd(two, one);
+          const v4d term = simde_mm256_mul_pd(total, cluster_row4(weight, p));
+          sums = simde_mm256_add_pd(sums, term);
+        }
+        double sum = cluster_sum4(sums);
+        for (; p < npts; p++) {
+#else
         double sum = 0.0;
         #pragma omp simd reduction(+:sum)
         for (int p = 0; p < npts; p++) {
+#endif
           // two-halo: [W_kappa - W_source A_1][b W_c + C_c ep W_mag,c] P_NL
           const double cluster_leg = density[p] + ep*magnification[p];
           const double source_leg  = kappa[p] - alignment[p];
@@ -1985,9 +2077,27 @@ static void C_cc_tomo_limber_work(
         const double* restrict magnification2 = cluster_magnification[ni][nl2];
         const double* restrict pnl            = p_matter[ni][i];
 
+#if COSMOLIKE_NATIVE_AVX2
+        v4d sums = simde_mm256_setzero_pd();
+        const v4d spin = simde_mm256_set1_pd(ep);
+        int p = 0;
+        for (; p <= npts-4; p += 4) {
+          const v4d left = cluster_limber_leg4(density1, magnification1,
+                                                  spin, p);
+          const v4d right = cluster_limber_leg4(density2, magnification2,
+                                                   spin, p);
+          const v4d pair = simde_mm256_mul_pd(left, right);
+          const v4d total = simde_mm256_mul_pd(pair, cluster_row4(pnl, p));
+          const v4d term = simde_mm256_mul_pd(total, cluster_row4(weight, p));
+          sums = simde_mm256_add_pd(sums, term);
+        }
+        double sum = cluster_sum4(sums);
+        for (; p < npts; p++) {
+#else
         double sum = 0.0;
         #pragma omp simd reduction(+:sum)
         for (int p = 0; p < npts; p++) {
+#endif
           const double cluster_leg1 = density1[p] + ep*magnification1[p];
           const double cluster_leg2 = density2[p] + ep*magnification2[p];
 
@@ -2366,9 +2476,27 @@ static void C_cg_tomo_limber_work(
         const double* restrict gal_magnif    = galaxy_magnification[n];
         const double* restrict pnl           = p_matter[ni][i];
 
+#if COSMOLIKE_NATIVE_AVX2
+        v4d sums = simde_mm256_setzero_pd();
+        const v4d spin = simde_mm256_set1_pd(ep);
+        int p = 0;
+        for (; p <= npts-4; p += 4) {
+          const v4d left = cluster_limber_leg4(density, magnification,
+                                                  spin, p);
+          const v4d right = cluster_limber_leg4(gal_density, gal_magnif,
+                                                   spin, p);
+          const v4d pair = simde_mm256_mul_pd(left, right);
+          const v4d total = simde_mm256_mul_pd(pair, cluster_row4(pnl, p));
+          const v4d term = simde_mm256_mul_pd(total, cluster_row4(weight, p));
+          sums = simde_mm256_add_pd(sums, term);
+        }
+        double sum = cluster_sum4(sums);
+        for (; p < npts; p++) {
+#else
         double sum = 0.0;
         #pragma omp simd reduction(+:sum)
         for (int p = 0; p < npts; p++) {
+#endif
           const double cluster_leg = density[p] + ep*magnification[p];
           const double galaxy_leg  = gal_density[p] + ep*gal_magnif[p];
 
@@ -3250,9 +3378,33 @@ static void C_cluster_nonlimber_core(
         const double* restrict g2  = Fy[r2][2][ell];
         const double* restrict pk  = PK[row_ni[row]][ell - ks];
         const double* restrict iy2 = IY2[ell - ks];
+#if COSMOLIKE_NATIVE_AVX2
+        // Scalar: sum += F1*F2*pk[q]. The last group can be short.
+        // Start one partial sum for each position within a group.
+        v4d sums = simde_mm256_setzero_pd();
+        // Repeat the first tracer's angular coefficient for all four nodes.
+        const v4d first = simde_mm256_set1_pd(m1);
+        // Repeat the second tracer's coefficient at the same multipole.
+        const v4d second = simde_mm256_set1_pd(m2);
+        int q = 0;
+        for (; q <= nchi-4; q += 4) {
+          const v4d scale = cluster_row4(iy2, q);
+          const v4d F1 = cluster_radial_leg4(d1, v1, g1, first, scale, q);
+          const v4d F2 = cluster_radial_leg4(d2, v2, g2, second, scale, q);
+          // Correlate the two transfers at each wave number.
+          const v4d pair = simde_mm256_mul_pd(F1, F2);
+          // Include the power spectrum on those four modes.
+          const v4d term = simde_mm256_mul_pd(pair, cluster_row4(pk, q));
+          // Accumulate the weighted modes in their respective lanes.
+          sums = simde_mm256_add_pd(sums, term);
+        }
+        double sum = cluster_sum4(sums);
+        for (; q < nchi; q++) {
+#else
         double sum = 0.0;
         #pragma omp simd reduction(+:sum)
         for (int q = 0; q < nchi; q++) {
+#endif
           const double F1 = d1[q] + v1[q] + m1*g1[q]*iy2[q];
           const double F2 = d2[q] + v2[q] + m2*g2[q]*iy2[q];
           sum += F1*F2*pk[q];

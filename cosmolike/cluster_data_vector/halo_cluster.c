@@ -1458,20 +1458,10 @@ static void cluster_p1h_table(void)
           sum[nl] = 0.0;
         }
 
-        // Evaluate the kernel in sum_q W_nl*um on
-        // four active nodes j, j+1, j+2, j+3 per step (one per lane of a
-        // v4d; nfw_um4 = nfw_um on each lane, bitwise).
-        // Only the kernel is vectorized: its four values go back to a
-        // plain double[4] and enter the sums one node at a time, in the
-        // order j, j+1, j+2, j+3 of the reference loop, so every sum[nl]
-        // adds the same terms in the same order and the table is bitwise
-        // the reference's. (halo.c's spectra keep one partial sum per
-        // lane instead, which changes the last digits of the sums; here
-        // the sums are nl_bins multiply-adds per node next to a kernel
-        // with two sines, so keeping the scalar order costs nothing.)
-
-        // k and ln k of this column in all four lanes (set1 copies one
-        // scalar into every lane)
+        // Each lane evaluates one active mass. The values enter the
+        // richness sums in node order. On AVX2 with FMA the two sines
+        // use a shared half angle, so the profile can differ by roundoff
+        // from the scalar tail even when the sum order is unchanged.
         const v4d vk   = simde_mm256_set1_pd(k);    // k
         const v4d vlnk = simde_mm256_set1_pd(lnk);  // ln k
 

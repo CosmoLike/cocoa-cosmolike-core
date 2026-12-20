@@ -9,6 +9,9 @@
 #include "cosmolike/basics.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/halo_model/halo.h"
+#if COSMOLIKE_NATIVE_AVX2
+#include "cosmolike/halo_model/halo_shared.h"
+#endif
 #include "cosmolike/structs.h"
 #include "log.c/src/log.h"
 #include "simde/x86/sse2.h"
@@ -543,6 +546,26 @@ void halo_moments_cov(
 
   // --- 3. SHARED PROFILES, INCLUDING THE M_min COMPLETION PROFILE ---
 
+#if COSMOLIKE_NATIVE_AVX2
+  // The halo radius is comoving and independent of k. Concentration
+  // varies with the shell. Store its normalization for every mass once.
+  const double rho_delta = Delta * cosmology.rho_crit * cosmology.Omega_m;
+  double* radius = (double*) malloc1d(nmass+1);
+  for (int node=0; node<=nmass; node++) {
+    const double m = node < nmass ? mass[0][node] : mass_min;
+    radius[node] = pow(3./(4.0*M_PI)*(m/rho_delta), 1./3.);
+  }
+  double*** shape = (double***) malloc3d(2, na, nmass+1);
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int row=0; row<na; row++) {
+    for (int node=0; node<=nmass; node++) {
+      const double c = concentration[row][node];
+      const double ln1c = log1p(c);
+      shape[0][row][node] = ln1c;
+      shape[1][row][node] = ln1c - c/(1.0+c);
+    }
+  }
+#endif
   double*** profile = (double***) malloc3d(na, nk, nmass+1);
 
   // At a fixed (a,k), every halo mass has an independent NFW profile.
@@ -573,6 +596,49 @@ void halo_moments_cov(
         const int begin = (int) (((int64_t) nmass+1)*chunk/nchunk); // first owned mass slot
         const int end = (int) (((int64_t) nmass+1)*(chunk+1)/nchunk); // first unowned mass slot
 
+#if COSMOLIKE_NATIVE_AVX2
+        // At k=0 all profiles equal one exactly. For positive k, a four
+        // mass block shares a table read through nfw_um4. The radius,
+        // log and normalization of each lane use u_nfw_c's scalar order.
+        const double kval = k[row][index];
+        int node = begin;
+        if (kval > 0.0) {
+          for (; node+3<end; node+=4) {
+            double x[4], lnx[4];
+            int valid = 1;
+            for (int lane=0; lane<4; lane++) {
+              const int j = node+lane;
+              x[lane] = kval * radius[j] / concentration[row][j];
+              if (!(isfinite(x[lane]) && x[lane] > 0.0)) valid = 0;
+            }
+            if (valid) {
+              for (int lane=0; lane<4; lane++) {
+                lnx[lane] = log(x[lane]);
+              }
+              const v4d um = nfw_um4(&nfw_,
+                  simde_mm256_loadu_pd(concentration[row]+node),
+                  simde_mm256_loadu_pd(x), simde_mm256_loadu_pd(lnx),
+                  simde_mm256_loadu_pd(shape[0][row]+node));
+              const v4d norm = simde_mm256_loadu_pd(shape[1][row]+node);
+              simde_mm256_storeu_pd(profile[row][index]+node,
+                                    simde_mm256_div_pd(um, norm));
+            }
+            else {
+              for (int lane=0; lane<4; lane++) {
+                const int mass_index = node+lane;
+                const double m = mass_index < nmass ? mass[0][mass_index] : mass_min;
+                profile[row][index][mass_index] = u_nfw_c(
+                    concentration[row][mass_index], kval, m, a[row]);
+              }
+            }
+          }
+        }
+        for (; node<end; node++) {
+          const double m = node < nmass ? mass[0][node] : mass_min;
+          profile[row][index][node] = kval > 0.0
+              ? u_nfw_c(concentration[row][node], kval, m, a[row]) : 1.0;
+        }
+#else
         // Evaluate each mass in the owned interval. The final physical
         // slot belongs to the minimum-mass completion profile; it is
         // included in the partition just like every resolved halo mass.
@@ -588,6 +654,7 @@ void halo_moments_cov(
 
           profile[row][index][node] = value;
         }
+#endif
       }
     }
   }
@@ -860,6 +927,10 @@ void halo_moments_cov(
   }
 
   // The caller keeps only i11 and moments; all construction tables end here.
+#if COSMOLIKE_NATIVE_AVX2
+  free(shape);
+  free(radius);
+#endif
   free(profile);
   free(completion);
   free(concentration);
@@ -998,7 +1069,7 @@ static double paired_f3_cov(
 // than these reduced formulas.
 //
 // Inputs and units:
-//   pair - first pair index of this two-lane SIMD group
+//   pair - first pair index of this two- or four-lane SIMD group
 //   k[2][npair] - positive K,Q, both in the same inverse-length unit
 //   pk[2][npair] - finite, nonnegative P_K,P_Q, in length^3
 //   corner[nangle] - stable 1+cos(theta), positive and at most 2
@@ -1015,333 +1086,200 @@ static double paired_f3_cov(
 // Each SIMD lane sums one pair in increasing angular-node order. Callers
 // assign groups to workers; input and output rows must not overlap.
 // ---------------------------------------------------------------------------
+// The same per-pair arithmetic serves the baseline two-lane path and the
+// native AVX2 path. The lane count selects how pairs are packed.
+// Keep the aliases local to this kernel and its direct caller.
+#if COSMOLIKE_NATIVE_AVX2
+#define TREE_WIDTH 4
+#define TREE_PACK(row) simde_mm256_set_pd((row)[i3], (row)[i2], \
+                                           (row)[i1], (row)[i0])
+#define TREE_PACK_PS(rows, n) simde_mm256_set_pd((rows)[i3][n], \
+    (rows)[i2][n], (rows)[i1][n], (rows)[i0][n])
+typedef v4d tree_vec;
+#define TREE_SET1 simde_mm256_set1_pd
+#define TREE_SETZERO simde_mm256_setzero_pd
+#define TREE_ADD simde_mm256_add_pd
+#define TREE_SUB simde_mm256_sub_pd
+#define TREE_MUL simde_mm256_mul_pd
+#define TREE_DIV simde_mm256_div_pd
+#define TREE_FMADD simde_mm256_fmadd_pd
+#define TREE_FMSUB simde_mm256_fmsub_pd
+#define TREE_FNMADD simde_mm256_fnmadd_pd
+#define TREE_STOREU simde_mm256_storeu_pd
+#else
+#define TREE_WIDTH 2
+#define TREE_PACK(row) simde_mm_set_pd((row)[i1], (row)[i0])
+#define TREE_PACK_PS(rows, n) simde_mm_set_pd((rows)[i1][n], (rows)[i0][n])
+typedef v2d tree_vec;
+#define TREE_SET1 simde_mm_set1_pd
+#define TREE_SETZERO simde_mm_setzero_pd
+#define TREE_ADD simde_mm_add_pd
+#define TREE_SUB simde_mm_sub_pd
+#define TREE_MUL simde_mm_mul_pd
+#define TREE_DIV simde_mm_div_pd
+#define TREE_FMADD simde_mm_fmadd_pd
+#define TREE_FMSUB simde_mm_fmsub_pd
+#define TREE_FNMADD simde_mm_fnmadd_pd
+#define TREE_STOREU simde_mm_storeu_pd
+#endif
+
 void tree_averages_pair_cov(
-    const int npair,             // number of available pairs
-    const int nangle,            // shared angular nodes
-    const double* const* k,      // [2][npair], positive K and Q
-    const double* const* pk,     // [2][npair], linear power in length^3
-    const double* corner,        // 1 + cos(theta)
-    const double* weight,        // normalized angular rule
-    const double* const* ps,     // [npair][nangle], internal linear power
-    double* const* average,      // [3][npair], AvgP/AvgB/AvgT
-    const int pair               // first pair of this SIMD group
+    const int npair,
+    const int nangle,
+    const double* const* k,
+    const double* const* pk,
+    const double* corner,
+    const double* weight,
+    const double* const* ps,
+    double* const* average,
+    const int pair
   )
 {
-  // --- 1. PACK TWO INDEPENDENT WAVENUMBER PAIRS ---
+  // A lane owns one complete (K,Q) pair. Duplicate a valid pair into
+  // short tail lanes so every SIMD read is in bounds; only real lanes write.
+  const int i0 = pair;
+  const int i1 = pair+1 < npair ? pair+1 : npair-1;
+#if COSMOLIKE_NATIVE_AVX2
+  const int i2 = npair-pair > 2 ? pair+2 : npair-1;
+  const int i3 = npair-pair > 3 ? pair+3 : npair-1;
+#endif
+  const tree_vec vk = TREE_PACK(k[0]);
+  const tree_vec vq = TREE_PACK(k[1]);
+  const tree_vec vpk = TREE_PACK(pk[0]);
+  const tree_vec vpq = TREE_PACK(pk[1]);
 
-  // scalar: K = k[0][j], Q = k[1][j], PK = pk[0][j] and PQ = pk[1][j],
-  // for j = pair in lane 0 and j = next in lane 1.
+  // For c = 1+cos(theta), |K+Q|^2 = (Q-K)^2 + 2*K*Q*c.
+  // Use the difference before squaring, since K and Q nearly cancel
+  // for opposite momenta. Keep all pair-dependent terms outside the
+  // angular loop. No terms are summed across different pairs.
+  const tree_vec vdiff = TREE_SUB(vq, vk);
+  const tree_vec vdiff2 = TREE_MUL(vdiff, vdiff);
+  const tree_vec vtwokq = TREE_MUL(TREE_SET1(2.0), TREE_MUL(vk, vq));
+  const tree_vec vbase = TREE_MUL(TREE_SET1(-1.0/28.0), TREE_ADD(vpk, vpq));
 
-  // An odd final pair is duplicated for safe reads. Only the genuine
-  // pair's result is written in the output loop below.
-  const int next = pair+1 < npair ? pair+1 : pair;
+  // The slope multiplies mu. Form Q^2-K^2 as (Q-K)(Q+K) below.
+  const tree_vec vk_pq = TREE_MUL(vk, vpq);
+  const tree_vec vk_pq_over_q = TREE_DIV(vk_pq, vq);
+  const tree_vec vq_pk = TREE_MUL(vq, vpk);
+  const tree_vec vq_pk_over_k = TREE_DIV(vq_pk, vk);
+  const tree_vec vratio_sum = TREE_ADD(vk_pq_over_q, vq_pk_over_k);
+  const tree_vec vslope = TREE_MUL(TREE_SET1(0.5), vratio_sum);
+  const tree_vec vpower_diff = TREE_SUB(vpq, vpk);
+  const tree_vec vsum_kq = TREE_ADD(vq, vk);
+  const tree_vec vsquare_diff = TREE_MUL(vdiff, vsum_kq);
+  const tree_vec vcorrection_product = TREE_MUL(vsquare_diff, vpower_diff);
+  const tree_vec vcorrection = TREE_MUL(TREE_SET1(0.25), vcorrection_product);
+  const tree_vec vtwo_sevenths = TREE_SET1(2.0/7.0);
 
-  // set_pd (lane 1 first): vk = [K of pair, K of next]. A lane is a
-  // whole pair, not one of K and Q.
-  const v2d vk = simde_mm_set_pd(k[0][next], k[0][pair]);
-
-  // set_pd: vq = [Q of pair, Q of next], matched to vk.
-  const v2d vq = simde_mm_set_pd(k[1][next], k[1][pair]);
-
-  // set_pd: vpk = [P_K of pair, P_K of next], in length^3.
-  const v2d vpk = simde_mm_set_pd(pk[0][next], pk[0][pair]);
-
-  // set_pd: vpq = [P_Q of pair, P_Q of next].
-  const v2d vpq = simde_mm_set_pd(pk[1][next], pk[1][pair]);
-
-  // Rows of P_s = P_lin(|k+q|) over the angular nodes, one per pair.
-  // restrict promises the compiler that nothing writes to these rows
-  // while they are read. Both may point to the same row at an odd
-  // endpoint; that is allowed because both only read.
-  const double* restrict power0 = ps[pair];
-  const double* restrict power1 = ps[next];
-
-  // --- 2. PRECOMPUTE THE ANGLE-INDEPENDENT PARTS OF G ---
-
-  // scalar: for each pair j=pair (lane 0), next (lane 1), where
-  // K=k[0][j], Q=k[1][j], PK=pk[0][j] and PQ=pk[1][j]:
-  //   diff = Q-K;
-  //   diff2 = diff*diff;
-  //   twoKQ = 2*(K*Q);
-  //   base = (-1.0/28.0)*(PK+PQ);
-  //   slope = 0.5*((K*PQ)/Q+(Q*PK)/K);
-  //   correction = 0.25*((diff*(Q+K))*(PQ-PK));
-  // These pieces of the combined perturbation kernel are independent
-  // of angle. Computing them once avoids repeating work at every
-  // quadrature node. Each SIMD lane holds all pieces for one pair.
-
-  // vhalf = [0.5, 0.5]: set1 copies 1/2 into both lanes, for the
-  // coefficient of cos(theta) in G.
-  const v2d vhalf = simde_mm_set1_pd(0.5);
-
-  // vtwo_sevenths = [2/7, 2/7], for G's squared-projection numerator.
-  // 2.0/7.0 is one rounded double, the same at every angle.
-  const v2d vtwo_sevenths = simde_mm_set1_pd(2.0/7.0);
-
-  // scalar: diff = Q-K; diff2 = diff*diff; twoKQ = 2*(K*Q)
-
-  // diff = Q-K in each pair. Subtracting the magnitudes themselves is
-  // exact when they are within a factor of two, so this remains
-  // accurate near equal K,Q.
-  const v2d vdiff = simde_mm_sub_pd(vq, vk);
-
-  // diff2 = (Q-K)^2 for the stable |k+q|^2 expression below.
-  const v2d vdiff2 = simde_mm_mul_pd(vdiff, vdiff);
-
-  // vtwo = [2, 2]: set1 copies 2 to both lanes for the 2*K*Q term in
-  // |k+q|^2.
-  const v2d vtwo = simde_mm_set1_pd(2.0);
-
-  // K*Q, formed separately within each pair, not across lanes.
-  const v2d vkq = simde_mm_mul_pd(vk, vq);
-
-  // twoKQ = 2*(K*Q), the coefficient of c = 1+cos(theta) in |k+q|^2.
-  const v2d vtwokq = simde_mm_mul_pd(vtwo, vkq);
-
-  // scalar: base = (-1.0/28.0)*(PK+PQ)
-
-  // vminus_one_28 = [-1/28, -1/28]: set1 copies the constant
-  // multiplying P_K+P_Q into both lanes.
-  const v2d vminus_one_28 = simde_mm_set1_pd(-1.0/28.0);
-
-  // P_K+P_Q within each pair, for G's constant contribution.
-  const v2d vpower_sum = simde_mm_add_pd(vpk, vpq);
-
-  // base = -(P_K+P_Q)/28, formed separately in the two lanes.
-  const v2d vbase = simde_mm_mul_pd(vminus_one_28, vpower_sum);
-
-  // scalar: slope = 0.5*((K*PQ)/Q+(Q*PK)/K)
-  // The coefficient of -mu is (K*P_Q/Q + Q*P_K/K)/2. Keep its
-  // multiplication and division order explicit to preserve rounding.
-
-  // K*P_Q within each pair, the numerator of the first ratio.
-  const v2d vk_pq = simde_mm_mul_pd(vk, vpq);
-
-  // (K*P_Q)/Q: that numerator divided by its own Q in each lane.
-  const v2d vk_pq_over_q = simde_mm_div_pd(vk_pq, vq);
-
-  // Q*P_K within each pair, the numerator of the second ratio.
-  const v2d vq_pk = simde_mm_mul_pd(vq, vpk);
-
-  // (Q*P_K)/K: divided by the matching K in each lane.
-  const v2d vq_pk_over_k = simde_mm_div_pd(vq_pk, vk);
-
-  // K*P_Q/Q + Q*P_K/K for each pair; no sum between independent lanes.
-  const v2d vratio_sum = simde_mm_add_pd(vk_pq_over_q, vq_pk_over_k);
-
-  // slope = 0.5*ratio_sum, G's -mu coefficient in each lane.
-  const v2d vslope = simde_mm_mul_pd(vhalf, vratio_sum);
-
-  // scalar: correction = 0.25*((diff*(Q+K))*(PQ-PK))
-  // The remaining correction is (Q^2-K^2)*(P_Q-P_K)/4.
-
-  // P_Q-P_K: the two external powers subtracted within each pair.
-  const v2d vpower_diff = simde_mm_sub_pd(vpq, vpk);
-
-  // Q+K in each lane, for the difference-of-squares identity.
-  const v2d vsum_kq = simde_mm_add_pd(vq, vk);
-
-  // (Q-K)*(Q+K) = Q^2-K^2 avoids subtracting nearly equal squared magnitudes.
-  const v2d vsquare_diff = simde_mm_mul_pd(vdiff, vsum_kq);
-
-  // vquarter = [1/4, 1/4]: set1 copies the common factor to both pair lanes.
-  const v2d vquarter = simde_mm_set1_pd(0.25);
-
-  // (Q^2-K^2)*(P_Q-P_K): squared-magnitude difference times power difference.
-  const v2d vcorrection_product = simde_mm_mul_pd(vsquare_diff, vpower_diff);
-
-  // correction = 0.25*product, separately in each lane.
-  const v2d vcorrection = simde_mm_mul_pd(vquarter, vcorrection_product);
-
-  // --- 3. INTEGRATE P_s, P_s*G AND P_s*G^2 OVER ANGLE ---
-
-  // scalar: integrand and updates for one pair j at angle node n,
-  // starting from sumP = sumB = sumT = 0:
-  //   c = corner[n];
-  //   mu = c-1;
-  //   s2 = fma(twoKQ, c, diff2);
-  //   projectionQ = fma(K, c, diff);
-  //   projectionK = Q*c-diff;
-  //   numerator = (2.0/7.0)*(PQ*(projectionQ*projectionQ)
-  //                          +PK*(projectionK*projectionK))-correction;
-  //   G = fma(-mu, slope, base)+numerator/s2;
-  //   weightedP = weight[n]*ps[j][n];
-  //   sumP += weightedP;
-  //   sumB = fma(weightedP, G, sumB);
-  //   sumT = fma(weightedP, G*G, sumT);
-  // The numerator line is one fused fma(2.0/7.0, ..., -correction) on
-  // x86 with FMA; on arm64 the product is rounded before the subtraction
-  // (fmsub in the file's SIMD note). These updates integrate 1, G and G^2
-  // weighted by P_s. SIMD follows the same angular order for two pairs;
-  // no term multiplies values from different pairs.
-
-  // vsum_p = [0, 0]: both pairs' P_s integrals start at zero (setzero
-  // sets every lane to 0.0).
-  v2d vsum_p = simde_mm_setzero_pd();
-
-  // vsum_b = [0, 0]: both pairs' P_s*G integrals start at zero.
-  v2d vsum_b = simde_mm_setzero_pd();
-
-  // vsum_t = [0, 0]: both pairs' P_s*G^2 integrals start at zero.
-  v2d vsum_t = simde_mm_setzero_pd();
-
-  // Nearly opposite vectors with K close to Q give a very small internal
-  // magnitude s. Compute s^2 from (K-Q)^2+2*K*Q*(1+cos(theta)) to avoid
-  // subtracting large, nearly equal squared magnitudes. The combined G
-  // below likewise cancels its large terms algebraically before division.
-  //
-  // At each angle, its quadrature weight turns P_s, P_s*G and P_s*G^2
-  // into contributions to the three averages. One iteration is one angle
-  // theta_n, shared by the two pairs; SIMD updates both pairs, each in its
-  // own lane, visiting the angles in the same fixed order.
+  // Each angular weight contributes to P, P G, and P G^2.
+  tree_vec vsum_p = TREE_SETZERO();
+  tree_vec vsum_b = TREE_SETZERO();
+  tree_vec vsum_t = TREE_SETZERO();
   for (int node=0; node<nangle; node++) {
-    // vc = [c, c] with c = corner[node] = 1+cos(theta): both pairs use
-    // this same angle, so set1 copies c to both lanes.
-    const v2d vc = simde_mm_set1_pd(corner[node]);
-
-    // vmu = [mu, mu] with mu = cos(theta) = c-1, computed in scalar code
-    // and copied to both lanes for G's regular term.
-    const v2d vmu = simde_mm_set1_pd(corner[node]-1.0);
-
-    // scalar: s2 = fma(twoKQ, c, diff2)
-    // s^2 = 2*K*Q*c+(Q-K)^2, separately for each pair. fmadd computes
-    // vtwokq*vc + vdiff2, product and addition fused into one
-    // native-FMA rounding.
-    const v2d vs2 = simde_mm_fmadd_pd(vtwokq, vc, vdiff2);
-
-    // Numerator of the final fraction in G: two squared projections
-    // weighted by power, followed by the finite power-difference term.
-
-    // scalar: projectionQ = fma(K, c, diff)
-    // Q+K*mu = K*c+(Q-K) per lane. fmadd computes vk*vc + vdiff and
-    // retains one rounding on native FMA hardware, even when this
-    // projection is very small.
-    const v2d vproj_q = simde_mm_fmadd_pd(vk, vc, vdiff);
-
-    // scalar: projectionK = Q*c-diff
-    // Q*c in each pair. Keep its rounding separate from subtraction.
-    const v2d vqc = simde_mm_mul_pd(vq, vc);
-
-    // K+Q*mu = Q*c-(Q-K), independently in each lane.
-    const v2d vproj_k = simde_mm_sub_pd(vqc, vdiff);
-
-    // scalar: PQ*(projectionQ*projectionQ)+PK*(projectionK*projectionK)
-
-    // (Q+K*mu)^2, separately for each pair.
-    const v2d vproj_q2 = simde_mm_mul_pd(vproj_q, vproj_q);
-
-    // P_Q*(Q+K*mu)^2: that squared projection weighted by the pair's own P_Q.
-    const v2d vterm_q = simde_mm_mul_pd(vpq, vproj_q2);
-
-    // (K+Q*mu)^2, separately for each pair.
-    const v2d vproj_k2 = simde_mm_mul_pd(vproj_k, vproj_k);
-
-    // P_K*(K+Q*mu)^2: weighted by the matching P_K.
-    const v2d vterm_k = simde_mm_mul_pd(vpk, vproj_k2);
-
-    // projection_sum: the two power-weighted squares added within each pair.
-    const v2d vprojection_sum = simde_mm_add_pd(vterm_q, vterm_k);
-
-    // scalar: numerator = (2.0/7.0)*projection_sum-correction
-    // fmsub: vtwo_sevenths*vprojection_sum - vcorrection per lane; one
-    // rounding on x86 with FMA, while on arm64 the product is rounded
-    // before the subtraction (file SIMD note).
-    const v2d vnumerator = simde_mm_fmsub_pd(vtwo_sevenths,
-                                           vprojection_sum, vcorrection);
-
-    // scalar: G = fma(-mu, slope, base)+numerator/s2
-
-    // regular = base-mu*slope. fnmadd negates the product vmu*vslope
-    // before adding its third argument, vbase, fused into one native-FMA
-    // rounding per lane.
-    const v2d vregular = simde_mm_fnmadd_pd(vmu, vslope, vbase);
-
-    // numerator/s^2: each numerator divided by the matching internal
-    // magnitude squared, which is positive because every c > 0.
-    const v2d vfraction = simde_mm_div_pd(vnumerator, vs2);
-
-    // G = regular + fraction, completed separately for each pair.
-    const v2d vg = simde_mm_add_pd(vregular, vfraction);
-
-    // scalar: weightedP = weight[n]*ps[j][n]
-
-    // One read of P_s serves all three averages. set_pd (lane 1 first):
-    // vps = [power0[node], power1[node]] = [P_s(pair), P_s(next)]; |k+q|
-    // differs between the pairs, so the lanes read different rows.
-    const v2d vps = simde_mm_set_pd(power1[node], power0[node]);
-
-    // vw = [weight[node], weight[node]]: set1 copies this node's
-    // dtheta/pi weight to both pair lanes.
-    const v2d vw = simde_mm_set1_pd(weight[node]);
-
-    // weightedP = weight*P_s: common angle weight times each pair's own P_s.
-    const v2d vweighted_p = simde_mm_mul_pd(vw, vps);
-
-    // G^2 within each lane, for the connected four-point term.
-    const v2d vg2 = simde_mm_mul_pd(vg, vg);
-
-    // scalar: sumP += weightedP; sumB = fma(weightedP, G, sumB);
-    //         sumT = fma(weightedP, G*G, sumT)
-
-    // sumP += weightedP: the weighted P_s added to its own pair's AvgP
-    // sum, lane by lane.
-    vsum_p = simde_mm_add_pd(vsum_p, vweighted_p);
-
-    // sumB = fma(weightedP, G, sumB): weighted P_s times G added to each
-    // pair's bispectrum integral. fmadd computes vweighted_p*vg + vsum_b
-    // with one native-FMA rounding in each lane.
-    vsum_b = simde_mm_fmadd_pd(vweighted_p, vg, vsum_b);
-
-    // sumT = fma(weightedP, G*G, sumT): weighted P_s times G^2 added to
-    // each pair's trispectrum integral, again one fused native-FMA
-    // rounding per lane without mixing pairs.
-    vsum_t = simde_mm_fmadd_pd(vweighted_p, vg2, vsum_t);
+    const tree_vec vc = TREE_SET1(corner[node]);
+    const tree_vec vmu = TREE_SET1(corner[node]-1.0);
+    const tree_vec vs2 = TREE_FMADD(vtwokq, vc, vdiff2);
+    const tree_vec vproj_q = TREE_FMADD(vk, vc, vdiff);
+    const tree_vec vqc = TREE_MUL(vq, vc);
+    const tree_vec vproj_k = TREE_SUB(vqc, vdiff);
+    const tree_vec vproj_q2 = TREE_MUL(vproj_q, vproj_q);
+    const tree_vec vterm_q = TREE_MUL(vpq, vproj_q2);
+    const tree_vec vproj_k2 = TREE_MUL(vproj_k, vproj_k);
+    const tree_vec vterm_k = TREE_MUL(vpk, vproj_k2);
+    const tree_vec vprojection_sum = TREE_ADD(vterm_q, vterm_k);
+    const tree_vec vnumerator = TREE_FMSUB(
+        vtwo_sevenths, vprojection_sum, vcorrection);
+    // Combine both F2 terms before dividing by |K+Q|^2.
+    const tree_vec vregular = TREE_FNMADD(vmu, vslope, vbase);
+    const tree_vec vfraction = TREE_DIV(vnumerator, vs2);
+    const tree_vec vg = TREE_ADD(vregular, vfraction);
+    const tree_vec vps = TREE_PACK_PS(ps, node);
+    const tree_vec vw = TREE_SET1(weight[node]);
+    const tree_vec vweighted_p = TREE_MUL(vw, vps);
+    const tree_vec vg2 = TREE_MUL(vg, vg);
+    vsum_p = TREE_ADD(vsum_p, vweighted_p);
+    vsum_b = TREE_FMADD(vweighted_p, vg, vsum_b);
+    vsum_t = TREE_FMADD(vweighted_p, vg2, vsum_t);
   }
 
-  // --- 4. COMPLETE THE ANALYTIC PARTS AND WRITE VALID PAIRS ---
-
-  // scalar: sums[r][lane] = the angular integral r (P_s, P_s*G or
-  // P_s*G^2) of pair+lane, then the AvgP/AvgB/AvgT formulas.
-  // Add the angle-independent F2 and F3 contributions after integration.
-  // A duplicated final lane supplies an odd pair count without padding.
-  double sums[3][2];
-
-  // sums[0][0..1] = AvgP subtotals for pair/next: storeu writes lane 0
-  // to sums[0][0] and lane 1 to sums[0][1]. storeu does not require
-  // special vector alignment for this ordinary stack array.
-  simde_mm_storeu_pd(sums[0], vsum_p);
-
-  // sums[1][0..1] = the two P_s*G integrals, in the same lane order.
-  // storeu needs two valid doubles, but no vector-aligned address.
-  simde_mm_storeu_pd(sums[1], vsum_b);
-
-  // sums[2][0..1] = the two P_s*G^2 integrals. storeu likewise accepts
-  // the ordinary array address without extra alignment.
-  simde_mm_storeu_pd(sums[2], vsum_t);
-
-  // For each valid pair lane, add the angle-independent F2/F3 pieces
-  // and write all three averages. An odd final pair leaves a duplicate
-  // lane whose result is deliberately not written.
-  for (int lane=0; lane<2; lane++) {
-    const int index = pair+lane;
-    if (index < npair) {
-      // p and q here are P_K and P_Q, not the wavenumber magnitudes.
-      // first = <F3(k,-k,q)> = F3bar(K,Q) and second = <F3(q,-q,k)> =
-      // F3bar(Q,K): the paired magnitude is paired_f3_cov's first
-      // argument.
+  // Apply the Wick factors only to the physically present lanes.
+  double sums[3][TREE_WIDTH];
+  TREE_STOREU(sums[0], vsum_p);
+  TREE_STOREU(sums[1], vsum_b);
+  TREE_STOREU(sums[2], vsum_t);
+  for (int lane=0; lane<TREE_WIDTH; lane++) {
+    if (lane < npair-pair) {
+      const int index = pair+lane;
       const double p = pk[0][index];
       const double q = pk[1][index];
       const double first = paired_f3_cov(k[0][index], k[1][index]);
       const double second = paired_f3_cov(k[1][index], k[0][index]);
-
-      // Restore the angle-independent terms and their Wick multiplicities
-      // from the scalar AvgP/AvgB/AvgT equations in the function header:
-      // (12/7) p q = 2 <F2(k,q)> P_K P_Q, and 12 per paired F3 term.
       average[0][index] = sums[0][lane];
       average[1][index] = (12.0/7.0)*p*q+2.0*sums[1][lane];
       average[2][index] = 12.0*first*p*p*q+12.0*second*q*q*p
                           +8.0*sums[2][lane];
     }
+  }
+}
+
+// For the uniform logarithmic grid, the two F2 coefficients depend
+// only on Q/K and the angle. Store A and A+B so the cancellation of the
+// common terms near opposite, equal momenta occurs before multiplication
+// by power, as in the general pair kernel.
+void tree_averages_ratio_pair_cov(
+    const int count,             // valid lanes in the current group
+    const int nangle,            // shared angular nodes
+    const double* const* pk,     // [2][count], P_K and P_Q
+    const double* weight,        // normalized dtheta/pi
+    const double* const* ps,     // [count][nangle], internal power
+    const double* ratio,         // [count], canonical Q/K
+    const double* const* coeff_a,   // [count][nangle], A
+    const double* const* coeff_sum, // [count][nangle], A+B
+    double* const* average       // [3][count], AvgP/B/T
+  )
+{
+  // Unused lanes read the final valid pair. The write below stops at count.
+  const int i0 = 0;
+  const int i1 = count > 1 ? 1 : 0;
+#if COSMOLIKE_NATIVE_AVX2
+  const int i2 = count > 2 ? 2 : i1;
+  const int i3 = count-1;
+#endif
+  const tree_vec vpk = TREE_PACK(pk[0]);
+  const tree_vec vpq = TREE_PACK(pk[1]);
+  const tree_vec difference = TREE_SUB(vpq, vpk);
+  tree_vec integral_p = TREE_SETZERO();
+  tree_vec integral_b = TREE_SETZERO();
+  tree_vec integral_t = TREE_SETZERO();
+  for (int node=0; node<nangle; node++) {
+    const tree_vec va = TREE_PACK_PS(coeff_a, node);
+    const tree_vec vsum = TREE_PACK_PS(coeff_sum, node);
+    // G = A*P_Q+B*P_K = A*(P_Q-P_K)+(A+B)*P_K.
+    const tree_vec vg = TREE_FMADD(va, difference, TREE_MUL(vsum, vpk));
+    const tree_vec power = TREE_PACK_PS(ps, node);
+    const tree_vec weighted = TREE_MUL(TREE_SET1(weight[node]), power);
+    const tree_vec vg2 = TREE_MUL(vg, vg);
+    integral_p = TREE_ADD(integral_p, weighted);
+    integral_b = TREE_FMADD(weighted, vg, integral_b);
+    integral_t = TREE_FMADD(weighted, vg2, integral_t);
+  }
+
+  // Apply the Wick factors only to the physically present lanes.
+  double sums[3][TREE_WIDTH];
+  TREE_STOREU(sums[0], integral_p);
+  TREE_STOREU(sums[1], integral_b);
+  TREE_STOREU(sums[2], integral_t);
+  for (int lane=0; lane<count; lane++) {
+    const double p = pk[0][lane];
+    const double q = pk[1][lane];
+    // Use the same ratio as the tabulated F2 coefficients. Computing Q/K
+    // anew from scaled physical k would break the large-r cancellation.
+    const double first = paired_f3_cov(1.0, ratio[lane]);
+    const double second = paired_f3_cov(ratio[lane], 1.0);
+    average[0][lane] = sums[0][lane];
+    average[1][lane] = (12.0/7.0)*p*q+2.0*sums[1][lane];
+    average[2][lane] = 12.0*first*p*p*q+12.0*second*q*q*p
+                        +8.0*sums[2][lane];
   }
 }
 
@@ -1419,18 +1357,29 @@ void tree_averages_cov(
   // P_s, P_s*G and P_s*G^2, so accumulate those three integrals together.
   // The remaining F2/F3 contributions are analytic and are added afterward.
   //
-  // Each worker treats two (K,Q) pairs. SIMD shares the angle samples but
-  // keeps one pair's complete integrals in each lane; adding lanes would
-  // mix two different choices of the external wavenumbers. One iteration
-  // handles pairs pair and pair+1; the static schedule gives each thread a
-  // contiguous block of such pairs.
+  // One group owns TREE_WIDTH independent pairs. Each lane keeps its
+  // angular sum in node order; groups write disjoint output entries.
   #pragma omp parallel for schedule(static)
-  for (int group=0; group<npair/2+npair%2; group++) {
+  for (int group=0; group<npair/TREE_WIDTH+(npair%TREE_WIDTH != 0); group++) {
     tree_averages_pair_cov(npair, nangle, k, pk, corner, weight, ps,
-                           average, 2*group);
+                           average, TREE_WIDTH*group);
   }
 }
 
+
+#undef TREE_WIDTH
+#undef TREE_PACK
+#undef TREE_PACK_PS
+#undef TREE_SET1
+#undef TREE_SETZERO
+#undef TREE_ADD
+#undef TREE_SUB
+#undef TREE_MUL
+#undef TREE_DIV
+#undef TREE_FMADD
+#undef TREE_FMSUB
+#undef TREE_FNMADD
+#undef TREE_STOREU
 
 // SIMD in halo_response_cov and halo_trispectrum_cov below (conventions in
 // the SIMD note at the top of this file): every operation acts separately

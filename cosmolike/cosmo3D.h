@@ -124,6 +124,13 @@ void Pdelta_at_a(
     const int n,     // number of wavenumbers
     double* out      // power values [n]
   );
+// A common log multipole grid for repeated fixed-distance reads. The
+// caller frees it with the other scratch arrays after the last row.
+double* limber_log_ell(const double* ell, const int n);
+void limber_power_row(const double a, const double* k, const int n,
+                      double* out, const double* logell, const double fk,
+                      const int linear);
+
 
 // modified-gravity Sigma(a); this implementation is GR only and returns 0
 double MG_Sigma(double a);

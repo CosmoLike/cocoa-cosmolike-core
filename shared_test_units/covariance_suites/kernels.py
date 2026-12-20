@@ -367,6 +367,68 @@ def build_halo(
                         expected.view(np.uint64), actual.view(np.uint64)
                     )
 
+        def ratio_tree_case(self):
+            """Return an odd upper triangle and odd angular rule on a log grid."""
+            from cosmolike_notebook_utils.covariance.survey import _tree_ratio_geometry
+
+            modes = 3000.0*np.exp(0.2*np.arange(5))
+            first, second = np.triu_indices(5)  # 15 pairs, including K=Q
+            k = np.ascontiguousarray([modes[first], modes[second]])
+            corner = np.array([1.e-6, 0.05, 0.25, 0.75, 1.25, 1.75, 2.0])
+            weight = np.full(corner.size, 1.0/corner.size)
+            relative, geometry = _tree_ratio_geometry(modes-0.5, corner)
+            magnitude = np.sqrt((k[0]-k[1])[:, None]**2
+                                +2.0*(k[0]*k[1])[:, None]*corner)
+            log10s = np.log10(magnitude)
+            inputs = dict(
+                k=k,
+                pk=self.ci.covariance.covariance_power(a=0.7, k=k, linear=True),
+                corner=corner,
+                weight=weight,
+            )
+            return inputs, log10s, relative, geometry
+
+        def test_ratio_tree_geometry_and_absolute_reader(self):
+            """The equal, nearly opposite limit and general log reader agree."""
+            inputs, log10s, relative, geometry = self.ratio_tree_case()
+            corner = inputs["corner"]
+            np.testing.assert_allclose(relative[0, 0],
+                                       0.5*np.log10(2.0*corner[0]), rtol=1.e-14)
+            np.testing.assert_allclose(geometry[2][0, 0],
+                                       13.0/14.0-5.0*corner[0]/7.0, rtol=1.e-14)
+            np.testing.assert_allclose(
+                relative, np.log10(np.sqrt(
+                    (geometry[0][:, None]-1.0)**2
+                    +2.0*geometry[0][:, None]*corner,
+                )), rtol=1.e-12, atol=1.e-12,
+            )
+            api = self.ci.covariance
+            ps = api.covariance_power_logk(a=0.7, log10k=log10s, shift=0.0)
+            expected = api.covariance_tree_averages(**inputs, ps=ps)
+            actual = api.covariance_tree_averages_logk(
+                **inputs, a=0.7, log10s=log10s, shift=0.0,
+            )
+            np.testing.assert_array_equal(expected.view(np.uint64),
+                                          actual.view(np.uint64))
+
+        def test_ratio_tree_binding_matches_absolute_reader(self):
+            """Relative rows and cached F2 geometry preserve all odd-pair tails."""
+            api = self.ci.covariance
+            ratio_reader = getattr(api, "covariance_tree_averages_ratio", None)
+            if ratio_reader is None:
+                self.skipTest("this production binding has no ratio reader")
+            inputs, log10s, relative, geometry = self.ratio_tree_case()
+            expected = api.covariance_tree_averages_logk(
+                **inputs, a=0.7, log10s=log10s, shift=0.0,
+            )
+            for cached in (None, geometry):
+                actual = ratio_reader(
+                    **inputs, a=0.7, log10s=relative, shift=0.0,
+                    ratio_geometry=cached,
+                )
+                np.testing.assert_allclose(actual, expected,
+                                           rtol=1.e-10, atol=1.e-12)
+
         def test_native_log_power_rejects_invalid_scale(self):
             """Direct C callers must stop before looking up an invalid shell."""
             power_rows = self.inputs.core.linear_power_logk_rows_cov

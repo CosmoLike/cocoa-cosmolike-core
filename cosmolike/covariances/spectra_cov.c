@@ -6,6 +6,9 @@
 #include "spectra_cov.h"
 #include "nongaussian_cov.h"
 #include "cosmolike/basics.h"
+#if COSMOLIKE_NATIVE_AVX2
+#include "cosmolike/exp4.h"
+#endif
 #include "cosmolike/bias.h"
 #include "cosmolike/cosmo3D.h"
 #include "cosmolike/IA.h"
@@ -279,29 +282,100 @@ static inline int eval_logk_slice_row_cov(
     double* power              // output in (c/H0)^3
   )
 {
-  for (int m=0; m<ncol; m++) {
-    // The cell index is clamped while it is still a double: it gives
-    // p_lin_at_a's index, and a sample far outside the table cannot
-    // overflow the conversion to int.
-    const double lg = log10k[m] + total_shift;
-    if (!isfinite(lg)) {
-      return 0;
+  // One angular sample per lane. The last group can have 1 to 3
+  // nodes, which retain scalar exp and never read past the input.
+#if COSMOLIKE_NATIVE_AVX2
+  const v4d scale = simde_mm256_set1_pd(
+      cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
+#endif
+  for (int m=0; m<ncol; ) {
+    double values[4];
+    const int count = COSMOLIKE_NATIVE_AVX2 && ncol-m >= 4 ? 4 : 1;
+    for (int lane=0; lane<count; lane++) {
+      // The cell index is clamped while it is still a double: it gives
+      // p_lin_at_a's index, and a sample far outside the table cannot
+      // overflow the conversion to int.
+      const double lg = log10k[m+lane] + total_shift;
+      if (!isfinite(lg)) {
+        return 0;
+      }
+      const double index = (lg - cosmology.lnPL_log10k_min)
+                           * cosmology.lnPL_log10k_inv_dx;
+      const int i = index <= 0.0 ? 0
+                  : index >= cosmology.lnPL_nk - 2 ? cosmology.lnPL_nk - 2
+                  : (int) index;
+      // node[0], node[2]: the bracketing axis values; node[1], node[3]:
+      // their z-interpolated lnP. The 1D form of the bilinear read.
+      const double* node = slice + 2*i;
+      const double dx = (lg - node[0]) / (node[2] - node[0]);
+      const double out_lnP = (1.0-dx) * node[1]
+                           +      dx  * node[3];
+      values[lane] = out_lnP;
     }
-    const double index = (lg - cosmology.lnPL_log10k_min)
-                         * cosmology.lnPL_log10k_inv_dx;
-    const int i = index <= 0.0 ? 0
-                : index >= cosmology.lnPL_nk - 2 ? cosmology.lnPL_nk - 2
-                : (int) index;
-    // node[0], node[2]: the bracketing axis values; node[1], node[3]:
-    // their z-interpolated lnP. The 1D form of the bilinear read.
-    const double* node = slice + 2*i;
-    const double dx = (lg - node[0]) / (node[2] - node[0]);
-    const double out_lnP = (1.0-dx) * node[1]
-                         +      dx  * node[3];
-    power[m] = exp(out_lnP)
-                    / (cosmology.coverH0
-                       * cosmology.coverH0
-                       * cosmology.coverH0);
+#if COSMOLIKE_NATIVE_AVX2
+    if (4 == count) {
+      const v4d logs = simde_mm256_loadu_pd(values);
+      simde_mm256_storeu_pd(power+m, simde_mm256_div_pd(cosmolike_exp4(logs), scale));
+      m += 4;
+      continue;
+    }
+#endif
+    power[m] = exp(values[0])
+                        / (cosmology.coverH0
+                           * cosmology.coverH0
+                           * cosmology.coverH0);
+    ++m;
+  }
+  return 1;
+}
+
+// The ratio path also precomputes each cell's slope in the z slice.
+// Multiplication by the inverse volume and the slope replaces two divisions
+// per sample. Like the shifted z slice itself this regroups floating-point
+// arithmetic; the unrestricted absolute-log reader keeps its arithmetic.
+static inline int eval_logk_slope_row_cov(
+    const double* slice,
+    const double* slope,
+    const double inverse_volume,
+    const double total_shift,
+    const double* log10k,
+    const int ncol,
+    double* power
+  )
+{
+  // One angular sample per lane. The last group can have 1 to 3
+  // nodes, which retain scalar exp and never read past the input.
+#if COSMOLIKE_NATIVE_AVX2
+  const v4d scale = simde_mm256_set1_pd(
+      inverse_volume);
+#endif
+  for (int m=0; m<ncol; ) {
+    double values[4];
+    const int count = COSMOLIKE_NATIVE_AVX2 && ncol-m >= 4 ? 4 : 1;
+    for (int lane=0; lane<count; lane++) {
+      const double lg = log10k[m+lane] + total_shift;
+      if (!isfinite(lg)) {
+        return 0;
+      }
+      const double index = (lg-cosmology.lnPL_log10k_min)
+                           * cosmology.lnPL_log10k_inv_dx;
+      const int i = index <= 0.0 ? 0
+                  : index >= cosmology.lnPL_nk-2 ? cosmology.lnPL_nk-2
+                  : (int) index;
+      const double* node = slice+2*i;
+      const double out_lnP = node[1]+(lg-node[0])*slope[i];
+      values[lane] = out_lnP;
+    }
+#if COSMOLIKE_NATIVE_AVX2
+    if (4 == count) {
+      const v4d logs = simde_mm256_loadu_pd(values);
+      simde_mm256_storeu_pd(power+m, simde_mm256_mul_pd(cosmolike_exp4(logs), scale));
+      m += 4;
+      continue;
+    }
+#endif
+    power[m] = exp(values[0])*inverse_volume;
+    ++m;
   }
   return 1;
 }
@@ -329,9 +403,8 @@ static inline int eval_logk_slice_row_cov(
 //
 // so the caller takes log10(magnitude) once for the whole run and this
 // reader adds one scalar per call. Removing the per-sample log10 roughly
-// halves the read on the production |K+Q| grid. The exp that restores P
-// from the stored lnP stays: its latency hides under the next sample's
-// table loads, so removing it buys about one percent.
+// halves the read on the production |K+Q| grid. Restoring P from ln P can still dominate on
+// x86, where four adjacent samples share the exponential calculation.
 //
 // The z half of the bilinear read is also a call constant: one bracket j
 // and one weight dy serve every sample. Collapsing it once per call gives
@@ -412,12 +485,105 @@ void linear_power_logk_rows_cov(
 
 // ---------------------------------------------------------------------------
 // Power lookup and tree averages for one radial shell. The same z slice
-// serves every pair. Each worker owns two angle rows, fills them with the
-// linear-power reader's arithmetic, then runs the shared two-pair SIMD body.
+// serves every pair. Each worker owns its output rows. For absolute logs,
+// the slice reader and shared SIMD kernel preserve the separate
+// power-reader and tree-calculation arithmetic bitwise. For ratio logs the
+// shell's slope table and optional pretabulated F2 coefficients remove
+// per-angle divisions while preserving the geometry and integration order.
 // Validation matches tree_averages_cov and runs once before the team.
-// The same slice builder and row reader as linear_power_logk_rows_cov
-// preserve each pair's arithmetic and independent SIMD lane, bitwise.
 // ---------------------------------------------------------------------------
+void tree_averages_scaled_logk_cov(
+    const int npair, // number of external (K,Q) pairs
+    const int nangle, // angular samples per pair
+    const double* const* k, // [2][npair], inverse length
+    const double* const* pk, // [2][npair], linear power
+    const double* corner, // [nangle], stable 1+cos(theta)
+    const double* weight, // [nangle], normalized dtheta/pi
+    const double a, // shell scale factor
+    const double* const* log10s, // [npair][nangle], log10 |K+Q|
+    const double shift, // shared log10 wavenumber offset
+    const struct tree_ratio_rows_cov* ratio_rows, // NULL for absolute logs
+    double* const* average // [3][npair], AvgP/B/T
+  )
+{
+  const char* caller = NULL != ratio_rows ? "tree_averages_ratio_cov"
+                                          : "tree_averages_logk_cov";
+  validate_tree_rule_cov(npair, nangle, k, corner, weight, caller);
+  int threads = 1;
+#ifdef _OPENMP
+  threads = omp_get_max_threads();
+#endif
+  const int width = COSMOLIKE_NATIVE_AVX2 ? 4 : 2;
+  if (threads > INT_MAX/width) {
+    log_fatal("%s: too many worker rows", caller);
+    exit(1);
+  }
+  double total_shift;
+  double* slice = build_logk_slice_cov(a, shift, &total_shift, caller);
+
+  double* slope = NULL;
+  double inverse_volume = 0.0;
+  if (NULL != ratio_rows) {
+    slope = (double*) malloc1d(cosmology.lnPL_nk-1);
+    for (int i=0; i<cosmology.lnPL_nk-1; i++) {
+      const double* node = slice+2*i;
+      slope[i] = (node[3]-node[1])/(node[2]-node[0]);
+    }
+    inverse_volume = 1.0/(cosmology.coverH0*cosmology.coverH0*cosmology.coverH0);
+  }
+
+  // Both kernels use the same group width and short final group.
+  double** ps = (double**) malloc2d(width*threads, nangle);
+  int invalid = 0;
+  const int groups = npair/width + (npair%width != 0);
+  #pragma omp parallel for schedule(static) reduction(|:invalid)
+  for (int group=0; group<groups; group++) {
+    const int pair = width*group;
+    const int count = npair-pair < width ? npair-pair : width;
+    int worker = 0;
+#ifdef _OPENMP
+    worker = omp_get_thread_num();
+#endif
+    double** power_rows = ps+width*worker;
+    for (int row=0; row<count; row++) {
+      if (NULL != ratio_rows) {
+        const double shift_row = total_shift+ratio_rows->log10k[pair+row];
+        invalid |= !eval_logk_slope_row_cov(slice, slope, inverse_volume,
+                      shift_row, log10s[pair+row], nangle, power_rows[row]);
+      } else {
+        invalid |= !eval_logk_slice_row_cov(slice, total_shift,
+                      log10s[pair+row], nangle, power_rows[row]);
+      }
+    }
+    if (invalid) {
+      continue;
+    }
+    // Views start at this pair, so the shared kernel sees a local
+    // group and writes back at the original pair indices.
+    const double* k_rows[2] = {k[0]+pair, k[1]+pair};
+    const double* pk_rows[2] = {pk[0]+pair, pk[1]+pair};
+    const double* const* ps_rows = (const double* const*) power_rows;
+    double* average_rows[3] = {average[0]+pair, average[1]+pair,
+                               average[2]+pair};
+    // The shifted views make the first local pair index zero.
+    if (NULL != ratio_rows && NULL != ratio_rows->ratio) {
+      tree_averages_ratio_pair_cov(count, nangle, pk_rows, weight,
+          ps_rows, ratio_rows->ratio+pair, ratio_rows->coeff_a+pair,
+          ratio_rows->coeff_sum+pair, average_rows);
+    } else {
+      tree_averages_pair_cov(count, nangle, k_rows, pk_rows, corner, weight,
+                            ps_rows, average_rows, 0);
+    }
+  }
+  free(ps);
+  free(slope);
+  free(slice);
+  if (invalid) {
+    log_fatal("%s: nonfinite shifted log wavenumber", caller);
+    exit(1);
+  }
+}
+
 void tree_averages_logk_cov(
     const int npair, // number of external (K,Q) pairs
     const int nangle, // angular samples per pair
@@ -431,57 +597,8 @@ void tree_averages_logk_cov(
     double* const* average // [3][npair], AvgP/B/T
   )
 {
-  validate_tree_rule_cov(npair, nangle, k, corner, weight, __func__);
-  int threads = 1;
-#ifdef _OPENMP
-  threads = omp_get_max_threads();
-#endif
-  if (threads > INT_MAX/2) {
-    log_fatal("tree_averages_logk_cov: too many worker rows");
-    exit(1);
-  }
-  double total_shift;
-  double* slice = build_logk_slice_cov(a, shift, &total_shift, __func__);
-
-  // One worker owns two angle rows. On the odd tail the second lane
-  // reads the first row again and never stores an extra result.
-  double** ps = (double**) malloc2d(2*threads, nangle);
-  int invalid = 0;
-  #pragma omp parallel for schedule(static) reduction(|:invalid)
-  for (int group=0; group<npair/2+npair%2; group++) {
-    const int pair = 2*group;
-    const int count = pair+1 < npair ? 2 : 1;
-    int worker = 0;
-#ifdef _OPENMP
-    worker = omp_get_thread_num();
-#endif
-    double** power_rows = ps+2*worker;
-    for (int row=0; row<count; row++) {
-      invalid |= !eval_logk_slice_row_cov(slice, total_shift,
-                                         log10s[pair+row], nangle,
-                                         power_rows[row]);
-    }
-    if (invalid) {
-      continue;
-    }
-    // Views start at this pair, so the shared kernel sees a local
-    // two-lane group and writes back at the original pair indices.
-    const double* k_rows[2] = {k[0]+pair, k[1]+pair};
-    const double* pk_rows[2] = {pk[0]+pair, pk[1]+pair};
-    // An odd last group repeats row 0 in lane 1; that lane is ignored.
-    const double* ps_rows[2] = {power_rows[0], power_rows[count-1]};
-    double* average_rows[3] = {average[0]+pair, average[1]+pair,
-                               average[2]+pair};
-    // The shifted views make the first local pair index zero.
-    tree_averages_pair_cov(count, nangle, k_rows, pk_rows, corner, weight,
-                           ps_rows, average_rows, 0);
-  }
-  free(ps);
-  free(slice);
-  if (invalid) {
-    log_fatal("%s: nonfinite shifted log wavenumber", __func__);
-    exit(1);
-  }
+  tree_averages_scaled_logk_cov(npair, nangle, k, pk, corner, weight,
+                               a, log10s, shift, NULL, average);
 }
 
 
@@ -1495,9 +1612,43 @@ void limber_spectra_cov(
   // needed by the covariance.
   //
   // collapse(2) lets OpenMP divide the combined (ell, pair-group)
-  // iterations among workers; one iteration is one ell and two pairs.
+  // iterations among workers. Each group holds four pairs on AVX2
+  // and two pairs on the other targets.
   // SIMD shares the matter power and radial weight, but each lane keeps
   // its own pair of windows and its own complete spectrum through storage.
+#if COSMOLIKE_NATIVE_AVX2
+  // A lane is a complete pair of fields. Keep the radial sum in order.
+  // Duplicate the last valid pair in unused lanes of the final group.
+  const int ngroup = npair/4 + (npair%4 != 0);
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int index=0; index<nell; index++) {
+    for (int group=0; group<ngroup; group++) {
+      const int first = 4*group;
+      const int count = npair-first < 4 ? npair-first : 4;
+      const double* left[4];
+      const double* right[4];
+      for (int lane=0; lane<4; lane++) {
+        const int pair = lane < count ? first+lane : npair-1;
+        left[lane] = window[index][pairs[0][pair]];
+        right[lane] = window[index][pairs[1][pair]];
+      }
+      v4d total = simde_mm256_setzero_pd();
+      for (int node=0; node<nnode; node++) {
+        const v4d a = simde_mm256_set_pd(left[3][node], left[2][node],
+                                         left[1][node], left[0][node]);
+        const v4d b = simde_mm256_set_pd(right[3][node], right[2][node],
+                                         right[1][node], right[0][node]);
+        const v4d measure = simde_mm256_set1_pd(power[0][node][index]);
+        total = simde_mm256_fmadd_pd(simde_mm256_mul_pd(a,b), measure, total);
+      }
+      double result[4];
+      simde_mm256_storeu_pd(result, total);
+      for (int lane=0; lane<count; lane++) {
+        spectra[first+lane][index] = result[lane];
+      }
+    }
+  }
+#else
   #pragma omp parallel for collapse(2) schedule(static)
   for (int index=0; index<nell; index++) {
     // At this ell, process two catalog pairs together using the prepared
@@ -1582,6 +1733,7 @@ void limber_spectra_cov(
   }
 
   // Release the scratch: one free per grouped array.
+#endif
   free(window);
   free(power);
   free(pairs);

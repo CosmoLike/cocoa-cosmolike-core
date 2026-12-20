@@ -1,6 +1,7 @@
 #include "dimensions_cov.hpp"
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <pybind11/numpy.h>
 #include <spdlog/spdlog.h>
 #include <vector>
@@ -596,6 +597,7 @@ static cov_array covariance_tree_averages(
 // shapes, the a and shift ranges, K,Q > 0 and the normalized angle rule,
 // as in the two separate entry points.
 // ---------------------------------------------------------------------------
+template<bool relative>
 static cov_array covariance_tree_averages_logk(
     const py::object& raw_k,      // [2,npair], positive K and Q
     const py::object& raw_pk,     // [2,npair], matching linear power
@@ -603,9 +605,12 @@ static cov_array covariance_tree_averages_logk(
     const py::object& raw_weight, // [nangle], normalized dtheta/pi weights
     const double a,          // scale factor inside the initialized range
     const py::object& raw_log10s, // [npair,nangle], base-10 logs before shift
-    const double shift       // common addend; |K+Q| = 10^(log10s+shift)
+    const double shift,      // common addend; |K+Q| = 10^(log10s+shift)
+    const py::object& raw_ratio_geometry // optional (ratio, A, A+B) for relative logs
   )
 {
+  const char* caller = relative ? "covariance_tree_averages_ratio"
+                                : "covariance_tree_averages_logk";
   const auto k = original_array_cov<double>(raw_k);
   const auto pk = original_array_cov<double>(raw_pk);
   const auto corner = original_array_cov<double>(raw_corner);
@@ -630,22 +635,29 @@ static cov_array covariance_tree_averages_logk(
   if (2 != k.shape(0)
       || 2 != pk.shape(0)
       || pk.shape(1) != k.shape(1)
-      || log10s.shape(0) != k.shape(1)
+      || (!relative && log10s.shape(0) != k.shape(1))
       || log10s.shape(1) != corner.size()
       || corner.size() != weight.size()) {
     critical("{}: tree input pair and angle dimensions disagree",
-      "covariance_tree_averages_logk");
+      caller);
     exit(1);
   }
 
   // Power-reader inputs, checked as in covariance_power_logk.
+  if constexpr (relative) {
+    const int nk = checked_count_cov(log10s.shape(0), "ratio rows");
+    if (std::uint64_t(nk)*(std::uint64_t(nk)+1)/2 != std::uint64_t(k.shape(1))) {
+      critical("{}: ratio rows must cover a complete upper triangle", caller);
+      exit(1);
+    }
+  }
   if (!std::isfinite(a)
       || a < limits.a_min
       || a >= 1.0
       || !std::isfinite(shift)
       || nullptr == cosmology.lnPL) {
     critical("{}: initialize power tables and use a_min<=a<1",
-      "covariance_tree_averages_logk");
+      caller);
     exit(1);
   }
 
@@ -655,7 +667,7 @@ static cov_array covariance_tree_averages_logk(
   for (py::ssize_t point=0; point<k.size(); point++) {
     if (k.data()[point] <= 0.0) {
       critical("{}: tree wavenumbers must be positive",
-        "covariance_tree_averages_logk");
+        caller);
       exit(1);
     }
   }
@@ -666,54 +678,148 @@ static cov_array covariance_tree_averages_logk(
         || corner.data()[node] > 2.0
         || weight.data()[node] <= 0.0) {
       critical("{}: need 0<corner<=2 and positive weights",
-        "covariance_tree_averages_logk");
+        caller);
       exit(1);
     }
     normalization += weight.data()[node];
   }
   if (std::fabs(normalization-1.0) > 1.e-10) {
     critical("{}: angular weights must sum to one",
-      "covariance_tree_averages_logk");
+      caller);
     exit(1);
   }
 
-  // Two finite addends can still overflow: every shifted log
-  // wavenumber log10s + shift must itself be finite.
-  const double* const data = log10s.data();
-  const py::ssize_t size = log10s.size();
-  // Bit 1 reports raw nonfinite values; bit 2 reports a nonfinite
-  // shifted sum. OR reduction joins workers before serial error reports.
-  int invalid = 0;
-  #pragma omp parallel for if(size >= 65536) schedule(static) \
-    reduction(|:invalid)
-  for (py::ssize_t i=0; i<size; i++) {
-    if (!std::isfinite(data[i])) {
-      invalid |= 1;
-    } else if (!std::isfinite(data[i] + shift)) {
-      invalid |= 2;
-    }
-  }
-  // Keep finite_cov's existing error prefix for invalid raw entries.
-  if (invalid & 1) {
-    critical("finite_cov: log10s must be finite");
-    exit(1);
-  }
-  if (invalid & 2) {
-    critical("covariance_tree_averages_logk: shifted log wavenumbers "
-             "must be finite");
-    exit(1);
-  }
+  // Each angular row is checked in the logarithmic power reader before
+  // it forms a cell index. Do not scan all angles in a separate pass.
   const int npair = checked_count_cov(k.shape(1), "k pairs");
   const int nangle = checked_count_cov(corner.size(), "angles");
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);
-  std::vector<const double*> logs_rows = input_rows_cov(log10s);
+  std::vector<const double*> logs_rows;
+  std::vector<double> pair_log10k;
+  std::vector<double> pair_ratio;
+  std::vector<const double*> pair_a;
+  std::vector<const double*> pair_sum;
+  struct tree_ratio_rows_cov ratio_rows{};
+  if constexpr (relative) {
+    const int nk = static_cast<int>(log10s.shape(0));
+    const double* modes = k_rows[1];  // first row of the upper triangle
+    std::vector<double> mode_log10k(nk);
+    for (int mode=0; mode<nk; mode++) {
+      mode_log10k[mode] = std::log10(modes[mode]);
+    }
+    // Check the actual repeated K,Q values and the logarithmic axis before
+    // interpreting pair j-i as a shared ratio. A rectangular or permuted
+    // array may have the same size as the triangle but different physics.
+    const double step = nk > 1 ? (mode_log10k[nk-1]-mode_log10k[0])/(nk-1) : 0.0;
+    for (int mode=1; mode<nk; mode++) {
+      const double interval = mode_log10k[mode]-mode_log10k[mode-1];
+      const double scale = std::fmax(1.0, std::fmax(std::fabs(mode_log10k[mode]),
+                                                 std::fabs(mode_log10k[mode-1])));
+      const double tolerance = 1.e-12*std::fabs(step)
+                              +8.0*std::numeric_limits<double>::epsilon()*scale;
+      if (!(interval > 0.0) || std::fabs(interval-step) > tolerance) {
+        critical("{}: K,Q modes must increase uniformly in log k", caller);
+        exit(1);
+      }
+    }
+
+    // The optional geometry is built once for the whole survey. Like log10s,
+    // its contents are the caller's geometry. Check storage, dimensions,
+    // finiteness and the canonical ratios against the physical shell's grid.
+    const bool use_kernels = !raw_ratio_geometry.is_none();
+    cov_array ratios;
+    cov_array coeff_a;
+    cov_array coeff_sum;
+    if (use_kernels) {
+      if (!py::isinstance<py::tuple>(raw_ratio_geometry)) {
+        critical("{}: ratio_geometry must be a tuple (ratio, A, A+B)", caller);
+        exit(1);
+      }
+      const auto geometry = py::reinterpret_borrow<py::tuple>(raw_ratio_geometry);
+      if (3 != geometry.size()) {
+        critical("{}: ratio_geometry must contain three arrays", caller);
+        exit(1);
+      }
+      ratios = original_array_cov<double>(geometry[0]);
+      coeff_a = original_array_cov<double>(geometry[1]);
+      coeff_sum = original_array_cov<double>(geometry[2]);
+      storage_cov(ratios, "ratio");
+      storage_cov(coeff_a, "A");
+      storage_cov(coeff_sum, "A+B");
+      vector_cov(ratios, "ratio");
+      matrix_cov(coeff_a, "A");
+      matrix_cov(coeff_sum, "A+B");
+      if (nk != ratios.size() || nk != coeff_a.shape(0) || nk != coeff_sum.shape(0)
+          || nangle != coeff_a.shape(1) || nangle != coeff_sum.shape(1)) {
+        critical("{}: ratio_geometry has incorrect mode or angle dimensions", caller);
+        exit(1);
+      }
+      for (int mode=0; mode<nk; mode++) {
+        const double ratio = ratios.data()[mode];
+        const double expected = modes[mode]/modes[0];
+        if (!std::isfinite(expected) || !(ratio >= 1.0)
+            || (mode == 0 && ratio != 1.0)
+            || (mode > 0 && ratio <= ratios.data()[mode-1])
+            || std::fabs(ratio/expected-1.0) > 1.e-11) {
+          critical("{}: canonical ratios disagree with the uniform log grid", caller);
+          exit(1);
+        }
+      }
+      pair_ratio.reserve(npair);
+      pair_a.reserve(npair);
+      pair_sum.reserve(npair);
+    }
+
+    logs_rows.reserve(npair);
+    pair_log10k.reserve(npair);
+    int pair = 0;
+    for (int first=0; first<nk; first++) {
+      for (int second=first; second<nk; second++, pair++) {
+        if (k_rows[0][pair] != modes[first] || k_rows[1][pair] != modes[second]) {
+          critical("{}: K,Q must follow the complete upper-triangle order", caller);
+          exit(1);
+        }
+        const int separation = second-first;
+        logs_rows.push_back(log10s.data(separation, 0));
+        pair_log10k.push_back(mode_log10k[first]);
+        if (use_kernels) {
+          pair_ratio.push_back(ratios.data()[separation]);
+          pair_a.push_back(coeff_a.data(separation, 0));
+          pair_sum.push_back(coeff_sum.data(separation, 0));
+        }
+      }
+    }
+    ratio_rows.log10k = pair_log10k.data();
+    if (use_kernels) {
+      ratio_rows.ratio = pair_ratio.data();
+      ratio_rows.coeff_a = pair_a.data();
+      ratio_rows.coeff_sum = pair_sum.data();
+    }
+  } else {
+    logs_rows = input_rows_cov(log10s);
+  }
   std::vector<double*> rows = output_rows_cov(output);
-  tree_averages_logk_cov(npair, nangle, k_rows.data(),
+  tree_averages_scaled_logk_cov(npair, nangle, k_rows.data(),
       pk_rows.data(), corner.data(), weight.data(), a, logs_rows.data(),
-      shift, rows.data());
+      shift, relative ? &ratio_rows : nullptr, rows.data());
   return output;
+}
+
+// Keep the existing absolute-log binding's call signature and arithmetic.
+static cov_array covariance_tree_averages_absolute_logk(
+    const py::object& k,
+    const py::object& pk,
+    const py::object& corner,
+    const py::object& weight,
+    const double a,
+    const py::object& log10s,
+    const double shift
+  )
+{
+  return covariance_tree_averages_logk<false>(k, pk, corner, weight, a,
+                                              log10s, shift, py::none());
 }
 
 // ---------------------------------------------------------------------------
@@ -886,13 +992,23 @@ void bind_production_nongaussian_cov(py::module_& module)
       py::arg("corner").noconvert(), py::arg("weight").noconvert(),
       py::arg("ps").noconvert());
 
-  module.def("covariance_tree_averages_logk", &covariance_tree_averages_logk,
+  module.def("covariance_tree_averages_logk", &covariance_tree_averages_absolute_logk,
       "Planar P/B/T averages [3,npair] with P(|K+Q|) evaluated by "
       "pair from [npair,nangle] base-10 logs plus a scalar shift; "
       "bit-for-bit covariance_power_logk + covariance_tree_averages.",
       py::arg("k").noconvert(), py::arg("pk").noconvert(),
       py::arg("corner").noconvert(), py::arg("weight").noconvert(),
       py::arg("a"), py::arg("log10s").noconvert(), py::arg("shift"));
+
+  module.def("covariance_tree_averages_ratio",
+      &covariance_tree_averages_logk<true>,
+      "Upper triangle of a uniform log grid. Row j-i holds "
+      "log10(|K+Q|/K) at every angle. K and Q are in native units. "
+      "Optional ratio_geometry=(ratio, A, A+B) holds the run-constant F2 kernels.",
+      py::arg("k").noconvert(), py::arg("pk").noconvert(),
+      py::arg("corner").noconvert(), py::arg("weight").noconvert(),
+      py::arg("a"), py::arg("log10s").noconvert(), py::arg("shift"),
+      py::arg("ratio_geometry") = py::none());
 
   module.def("covariance_halo_trispectrum", &covariance_halo_trispectrum,
       "Return five halo terms [5,npoint]: 1h,2h(13),2h(22),3h,4h.",

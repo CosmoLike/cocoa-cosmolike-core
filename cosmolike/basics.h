@@ -884,6 +884,21 @@ long next_even_fft_size_radix7(
 #ifndef __cplusplus
 #include "simde/x86/avx2.h"
 #include "simde/x86/fma.h"
+
+// These kernels benefit from four native doubles per register. SIMDe can
+// emulate that width on narrower machines, where we keep the existing
+// kernels. The trigonometric reduction also needs fused arithmetic.
+#if defined(SIMDE_X86_AVX2_NATIVE)
+#define COSMOLIKE_NATIVE_AVX2 1
+#else
+#define COSMOLIKE_NATIVE_AVX2 0
+#endif
+#if COSMOLIKE_NATIVE_AVX2 && defined(SIMDE_X86_FMA_NATIVE)
+#define COSMOLIKE_NATIVE_AVX2_FMA 1
+#else
+#define COSMOLIKE_NATIVE_AVX2_FMA 0
+#endif
+
 // ---------------------------------------------------------------------------
 // SIMD type aliases for readability.
 //

@@ -17,7 +17,8 @@
 // operation to several numbers at once. Each number occupies a vector
 // position called a lane. v2d is a 128-bit vector of two doubles, lane 0
 // and lane 1. This note serves every SIMD loop of the file; each loop's
-// own comment says what its two lanes hold.
+// own comment says what its lanes hold. The AVX2 path also uses v4d for
+// four independent columns or four angular recurrence nodes.
 //
 // SIMDe calls are named simde_mm_<operation>_pd: "mm" marks a 128-bit
 // vector and "pd" means packed doubles. SIMDe translates each call into
@@ -45,9 +46,27 @@
 // The last bits can therefore differ between x86 and arm64. On one
 // machine they do not depend on the number of threads.
 //
-// loadu/storeu (u for unaligned) accept the address of any double, not
-// only multiples of 16 bytes. Each still reads or writes two consecutive
-// doubles, and both must lie inside the array.
+// loadu/storeu (u for unaligned) accept the address of any double. The
+// two-lane calls access two doubles; four-lane calls access four.
+
+#if COSMOLIKE_NATIVE_AVX2
+// Use the same multiply-add convention as the two-lane kernel. When
+// native FMA is unavailable each half follows that original operation.
+static inline v4d gaussian_fmadd4(v4d a, v4d b, v4d c)
+{
+#ifdef SIMDE_X86_FMA_NATIVE
+  return simde_mm256_fmadd_pd(a, b, c);
+#else
+  const v2d low = simde_mm_fmadd_pd(
+      simde_mm256_castpd256_pd128(a), simde_mm256_castpd256_pd128(b),
+      simde_mm256_castpd256_pd128(c));
+  const v2d high = simde_mm_fmadd_pd(
+      simde_mm256_extractf128_pd(a, 1), simde_mm256_extractf128_pd(b, 1),
+      simde_mm256_extractf128_pd(c, 1));
+  return simde_mm256_set_m128d(high, low);
+#endif
+}
+#endif
 
 // ============================================================================
 // GAUSSIAN COVARIANCE AT INTEGER MULTIPOLES
@@ -307,20 +326,20 @@ void gaussian_project_cov(
     // --- 2. PROJECT GROUPS OF FOUR LEFT AND FOUR RIGHT BINS ---
 
     // A four-by-four group shares kernel reads among sixteen outputs. Each
-    // vector holds two right-bin results, not pieces of a single ell sum.
+    // vector holds distinct right-bin results, not pieces of one ell sum.
     // Thus every result still adds its terms in increasing node order,
     // node = 0, 1, 2, ..., starting at the grid's first multipole, exactly
     // as the scalar loop does. There is no sum across vector lanes and no
     // reduction across OpenMP workers.
-    enum { tile_rows = 4 }; // rows per group; columns are two pairs of lanes
+    enum { tile_rows = 4 }; // rows per group; four independent columns
 
     // Transforming both observables requires every left/right bin pairing.
     // Group four bins on each side so a loaded kernel value can contribute to
     // several entries before moving to the next ell. One worker owns all
     // sixteen sums in that group.
     //
-    // Each SIMD vector accumulates two distinct covariance entries, one per
-    // lane; adding lanes would mix different measured angular bins.
+    // Each SIMD lane accumulates one covariance entry; adding lanes would
+    // mix different measured angular bins.
     // collapse(2) merges the left-group and right-group loops into one list
     // of (left group, right group) tiles; schedule(static) hands each worker
     // a contiguous share of that list.
@@ -340,6 +359,29 @@ void gaussian_project_cov(
         const double* restrict kernel2 = kernel_right[right2];
         const double* restrict kernel3 = kernel_right[right3];
 
+#if COSMOLIKE_NATIVE_AVX2
+        // Four columns occupy four independent lanes; the ell sums keep
+        // their original order. Repeated edge rows and columns are dropped.
+        const double* weighted_rows[tile_rows];
+        v4d vtotals[tile_rows];
+        for (int row=0; row<tile_rows; row++) {
+          const int index = left+row < nleft ? left+row : nleft-1;
+          weighted_rows[row] = weighted_left[index];
+          vtotals[row] = 0 == ell_start ? simde_mm256_setzero_pd()
+              : simde_mm256_set_pd(covariance[index][right3],
+                    covariance[index][right2], covariance[index][right1],
+                    covariance[index][right]);
+        }
+        for (int node=ell_start; node<ell_end; node++) {
+          const v4d vkernels = simde_mm256_set_pd(kernel3[node],
+              kernel2[node], kernel1[node], kernel0[node]);
+          for (int row=0; row<tile_rows; row++) {
+            const v4d vweight = simde_mm256_set1_pd(
+                weighted_rows[row][node-ell_start]);
+            vtotals[row] = gaussian_fmadd4(vweight, vkernels, vtotals[row]);
+          }
+        }
+#else
         // One left weight multiplies all four right kernels at this ell.
         // Each row therefore needs two independent two-column accumulators.
         const double* weighted_rows[tile_rows]; // weighted left rows of group
@@ -431,6 +473,7 @@ void gaussian_project_cov(
               vweight, vkernels_high, vtotals_high[row]);
           }
         }
+#endif
 
         // Copy the completed SIMD sums into the valid output rows and
         // columns. Repeated edge inputs contributed only discarded lanes.
@@ -444,6 +487,9 @@ void gaussian_project_cov(
              row++) {
           double results[4]; // the four column totals of this left row
 
+#if COSMOLIKE_NATIVE_AVX2
+          simde_mm256_storeu_pd(results, vtotals[row]);
+#else
           // storeu_pd writes lane 0 to results[0] and lane 1 to results[1]:
           // the entries (left+row, right) and (left+row, right+1). The
           // unaligned form needs two valid doubles but no 16-byte alignment.
@@ -453,6 +499,7 @@ void gaussian_project_cov(
           // the entries (left+row, right+2) and (left+row, right+3). The
           // offset address results+2 needs no vector alignment either.
           simde_mm_storeu_pd(results+2, vtotals_high[row]);
+#endif
 
           // Keep only the columns that exist in the output matrix.
           for (int column=0;
@@ -1664,13 +1711,12 @@ void realspace_operator_cov(
   //
   // One iteration of the collapsed (probe,bin) loop builds one complete
   // output row; rows are independent, so static scheduling hands whole
-  // rows to workers and no row is shared. SIMD evaluates two angles
-  // together: the lanes accumulate even/odd-node contributions to the same
-  // bin integral, so their subtotals are added after visiting all angles.
+  // rows to workers and no row is shared. SIMD advances two or four angles
+  // together; the even/odd subtotals are added after visiting all angles.
   #pragma omp parallel for collapse(2) schedule(static)
   for (int probe=0; probe<4; probe++) {
     // For this probe, use each bin's own geometry to fill its ell row.
-    // The two SIMD lanes always refer to two angles inside that same bin.
+    // Each SIMD group refers only to angles inside that same bin.
     for (int bin=0; bin<nbin; bin++) {
 #ifdef _OPENMP
       const int thread = omp_get_thread_num();
@@ -1723,9 +1769,8 @@ void realspace_operator_cov(
       // Each degree n produces one harmonic-operator entry, at
       // ell = n + first_ell: sum the current polynomial over angles, then
       // advance its recurrence. SIMD keeps separate even/odd-node sums until
-      // their final addition. All allowed rules are even, and nnode[bin] is
-      // a multiple of nquad, so each two-node load has two real angular
-      // samples of this bin.
+      // their final addition. All allowed rules have a node count divisible
+      // by four, so each SIMD load stays inside this bin.
       for (int degree=0; degree<=ell_max-first_ell; degree++) {
         // scalar: one degree, with A = coefficient[probe][0][degree] and B,
         // C in roles 1, 2, visiting the nodes j in increasing order:
@@ -1748,11 +1793,37 @@ void realspace_operator_cov(
         //
         // Rolling rows: on entry to degree n, previous[j] = P_(n-1)(x_j) and
         // current[j] = P_n(x_j) at every node (0 and 1 when n = 0). A step
-        // at nodes node, node+1 overwrites both rows there with P_n and
+        // at the current nodes overwrites both rows there with P_n and
         // P_(n+1); later nodes still hold P_(n-1) and P_n. After the node
         // loop the rows hold P_n and P_(n+1), ready for degree n+1. The last
         // degree also computes an unused P_(n+1) beyond ell_max.
 
+#if COSMOLIKE_NATIVE_AVX2
+        const v4d va = simde_mm256_set1_pd(coefficient[probe][0][degree]);
+        const v4d vb = simde_mm256_set1_pd(coefficient[probe][1][degree]);
+        const v4d vc = simde_mm256_set1_pd(coefficient[probe][2][degree]);
+        v2d vsum = simde_mm_setzero_pd();
+
+        // Advance four nodes at once. Add the low pair to the even/odd
+        // subtotals before the high pair to preserve the old sum order.
+        // All allowed quadrature sizes are multiples of four.
+        for (int node=0; node<nnode[bin]; node+=4) {
+          const v4d vcurrent = simde_mm256_loadu_pd(current+node);
+          const v4d vprevious = simde_mm256_loadu_pd(previous+node);
+          const v4d vx = simde_mm256_loadu_pd(cosine+node);
+          const v4d vweight = simde_mm256_loadu_pd(weight+node);
+          vsum = simde_mm_fmadd_pd(simde_mm256_castpd256_pd128(vweight),
+              simde_mm256_castpd256_pd128(vcurrent), vsum);
+          vsum = simde_mm_fmadd_pd(simde_mm256_extractf128_pd(vweight, 1),
+              simde_mm256_extractf128_pd(vcurrent, 1), vsum);
+          const v4d vlinear = gaussian_fmadd4(va, vx, vb);
+          const v4d vbackward = simde_mm256_mul_pd(vc, vprevious);
+          const v4d vnext = simde_mm256_fmsub_pd(
+              vlinear, vcurrent, vbackward);
+          simde_mm256_storeu_pd(previous+node, vcurrent);
+          simde_mm256_storeu_pd(current+node, vnext);
+        }
+#else
         // set1_pd: A_n in both lanes; the coefficient is the same at the
         // two angles, though the polynomial values differ.
         const v2d va = simde_mm_set1_pd(coefficient[probe][0][degree]);
@@ -1809,6 +1880,7 @@ void realspace_operator_cov(
           // still hold P_(n-1) and P_n until the loop reaches them.
           simde_mm_storeu_pd(current+node, vnext);
         }
+#endif
 
         // The two lane subtotals of this degree, read out of the register.
         double sum[2];

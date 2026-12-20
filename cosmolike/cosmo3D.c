@@ -15,6 +15,9 @@
 #include "log.c/src/log.h"
 
 #include "basics.h"
+#if COSMOLIKE_NATIVE_AVX2
+#include "exp4.h"
+#endif
 #include "baryons.h"
 #include "cosmo3D.h"
 #include "cosmolike/halo_model/halo.h"
@@ -841,6 +844,25 @@ double p_nonlin(
   return (1 == bary.is_Pk_bary) ? ans * PkRatio_baryons(k, a) : ans;
 }
 
+#if COSMOLIKE_NATIVE_AVX2
+// Restore the units in four adjacent columns. The scalar tail uses the
+// same denominator and cannot read past the last column.
+static void power_exponential(double* values, const int n)
+{
+  const double h = cosmology.coverH0;
+  const double volume = h*h*h;
+  const v4d scale = simde_mm256_set1_pd(volume);
+  int i = 0;
+  for (; i<=n-4; i+=4) {
+    const v4d y = cosmolike_exp4(simde_mm256_loadu_pd(values+i));
+    simde_mm256_storeu_pd(values+i, simde_mm256_div_pd(y, scale));
+  }
+  for (; i<n; i++) {
+    values[i] = exp(values[i])/volume;
+  }
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // P_lin at one scale factor and n wavenumbers: out[m] = p_lin(k[m], a).
 //
@@ -851,14 +873,16 @@ double p_nonlin(
 // Here that half runs once per node, and only the k half (log10 k, its
 // bracket i, dx, the four table reads, exp) runs per wavenumber.
 //
-// Every out[m] is bitwise p_lin(k[m], a): the k half and the bilinear
-// combination are p_lin's expressions verbatim, and the hoisted z half
-// computes the same values from the same a.
+// Arbitrary k arrays use the same arithmetic as p_lin. Only a Limber
+// grid supplies logell, so the split logarithm and four-lane exponential
+// never change the general reader's scalar agreement.
 //
 // Returns:
 //   nothing; P_lin(k[m], a) in (c/H0)^3 units into out[m]
 // ---------------------------------------------------------------------------
-void p_lin_at_a(
+static inline void p_lin_at_a_grid(
+    const double* logell, // log10(ell + 1/2), or NULL for arbitrary k
+    const double shift,  // log10(f_K * c/H0) for a Limber row
     const double a,  // scale factor
     const double* k, // wavenumbers in (c/H0)^-1 units, length n
     const int n,     // number of wavenumbers
@@ -877,9 +901,14 @@ void p_lin_at_a(
   const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
   const double dy = (z      - zj) / (zj1 - zj);
 
-  // k half, per wavenumber, with p_lin's expressions verbatim
+  // Interpolate on the same k cells. The logarithmic shift is common
+  // to the row. Only the Limber branch restores P four values at a time.
+#if COSMOLIKE_NATIVE_AVX2
+  const int vector_exp = NULL != logell;
+#endif
   for (int m=0; m<n; m++) {
-    const double log10k = log10(k[m] / cosmology.coverH0);
+    const double log10k = NULL != logell ?
+        logell[m]-shift : log10(k[m] / cosmology.coverH0);
     const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
                              cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
     const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
@@ -891,22 +920,40 @@ void p_lin_at_a(
                            + (1-dx)*   dy  * cosmology.lnPL[i  ][j+1]
                            +    dx *(1-dy) * cosmology.lnPL[i+1][j  ]
                            +    dx *   dy  * cosmology.lnPL[i+1][j+1];
+#if COSMOLIKE_NATIVE_AVX2
+    if (vector_exp) {
+      out[m] = out_lnP;
+      continue;
+    }
+#endif
     out[m] = exp(
         out_lnP) / (cosmology.coverH0 * cosmology.coverH0 * cosmology.coverH0);
   }
+#if COSMOLIKE_NATIVE_AVX2
+  if (vector_exp) {
+    power_exponential(out, n);
+  }
+#endif
+}
+
+void p_lin_at_a(const double a, const double* k, const int n, double* out)
+{
+  p_lin_at_a_grid(NULL, 0.0, a, k, n, out);
 }
 
 // ---------------------------------------------------------------------------
 // P_nl at one scale factor and n wavenumbers: out[m] = p_nonlin(k[m], a).
 // The z half of the bilinear read runs once, the k half per wavenumber,
-// with p_nonlin's expressions verbatim: every out[m] is bitwise
-// p_nonlin(k[m], a) (see p_lin_at_a for the reasoning).
+// with the same choice of logarithm as the linear reader. Baryonic
+// corrections always use the physical wavenumber.
 //
 // Returns:
 //   nothing; P_nl(k[m], a) in (c/H0)^3 units (times the baryonic ratio
 //   when enabled) into out[m]
 // ---------------------------------------------------------------------------
-void p_nonlin_at_a(
+static inline void p_nonlin_at_a_grid(
+    const double* logell, // log10(ell + 1/2), or NULL for arbitrary k
+    const double shift,  // log10(f_K * c/H0) for a Limber row
     const double a,  // scale factor
     const double* k, // wavenumbers in (c/H0)^-1 units, length n
     const int n,     // number of wavenumbers
@@ -926,9 +973,14 @@ void p_nonlin_at_a(
   const double zj1 = cosmology.lnP[cosmology.lnP_nk][j+1];
   const double dy = (z      - zj) / (zj1 - zj);
 
-  // k half, per wavenumber, with p_nonlin's expressions verbatim
+  // Interpolate on the same k cells. The logarithmic shift is common
+  // to the row. Only the Limber branch restores P four values at a time.
+#if COSMOLIKE_NATIVE_AVX2
+  const int vector_exp = NULL != logell && 1 != bary.is_Pk_bary;
+#endif
   for (int m=0; m<n; m++) {
-    const double log10k = log10(k[m] / coverH0);
+    const double log10k = NULL != logell ?
+        logell[m]-shift : log10(k[m] / coverH0);
     const int i = power_cell((log10k - cosmology.lnP_log10k_min) *
                              cosmology.lnP_log10k_inv_dx, cosmology.lnP_nk);
     const double xi  = cosmology.lnP[i  ][cosmology.lnP_nz];
@@ -940,9 +992,25 @@ void p_nonlin_at_a(
                            + (1-dx)*   dy  * cosmology.lnP[i  ][j+1]
                            +    dx *(1-dy) * cosmology.lnP[i+1][j  ]
                            +    dx *   dy  * cosmology.lnP[i+1][j+1];
+#if COSMOLIKE_NATIVE_AVX2
+    if (vector_exp) {
+      out[m] = out_lnP;
+      continue;
+    }
+#endif
     const double ans = exp(out_lnP) / (coverH0 * coverH0 * coverH0);
     out[m] = (1 == bary.is_Pk_bary) ? ans * PkRatio_baryons(k[m], a) : ans;
   }
+#if COSMOLIKE_NATIVE_AVX2
+  if (vector_exp) {
+    power_exponential(out, n);
+  }
+#endif
+}
+
+void p_nonlin_at_a(const double a, const double* k, const int n, double* out)
+{
+  p_nonlin_at_a_grid(NULL, 0.0, a, k, n, out);
 }
 
 // ---------------------------------------------------------------------------
@@ -1066,6 +1134,32 @@ void Pdelta_at_a(
       break;
   }
 }
+
+// Compute the multipole-dependent part of log10(k) once per grid.
+// The k array is still available for the unmodified baryon correction.
+double* limber_log_ell(const double* ell, const int n)
+{
+  double* logs = (double*) malloc1d(n);
+  for (int i=0; i<n; i++) {
+    logs[i] = log10(ell[i] + 0.5);
+  }
+  return logs;
+}
+
+// All these Limber modes share the same transverse distance. The split
+// logarithm can change the final digits compared to log10(k/coverH0).
+void limber_power_row(const double a, const double* k, const int n,
+                      double* out, const double* logell, const double fk,
+                      const int linear)
+{
+  const double shift = log10(fk*cosmology.coverH0);
+  if (linear || 3 == pdelta_dispatch()) {
+    p_lin_at_a_grid(logell, shift, a, k, n, out);
+  } else {
+    p_nonlin_at_a_grid(logell, shift, a, k, n, out);
+  }
+}
+
 
 // ---------------------------------------------------------------------------
 // Comoving angular diameter distance f_K(chi). Bartelmann & Schneider

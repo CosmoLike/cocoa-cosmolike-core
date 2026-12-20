@@ -379,9 +379,10 @@ static inline double nfw_u(
 //
 // The mass-node sums of p_gm and p_gg call nfw_um4, which is nfw_um
 // with each of its four arguments carrying four nodes (one per lane of
-// a v4d) and each lane of its result bitwise the scalar nfw_um of that
-// node. v4d (four doubles) and v2d (two doubles) are the SIMDe vector
-// types of basics.h, which explains their lanes.
+// a v4d). Without COSMOLIKE_NATIVE_AVX2_FMA, each result lane is bitwise
+// the scalar nfw_um. The AVX2/FMA sine calculation changes rounding.
+// v4d (four doubles) and v2d (two doubles) are the SIMDe vector types
+// of basics.h, which explains their lanes.
 //
 // The helpers below build nfw_um4, in reading order:
 //
@@ -390,13 +391,13 @@ static inline double nfw_u(
 //   nfw_pos4                - position (node index, fraction) of ln t
 //                             on the table grid
 //   nfw_read4               - the linear table read at that position
-//   nfw_sin4                - libm sin on each lane
+//   nfw_sin4 / nfw_sincos4 - scalar libm or AVX2-only reduced sin/cos
 //   nfw_series_step4        - one bracket of the asymptotic series
 //   nfw_G_asym4             - the asymptotic series of G(t)
 //   nfw_um4                 - the kernel itself
 //
 // Each header says what its function computes, how the lanes map to
-// nodes and why its result is bitwise the scalar path's, under the
+// nodes and why the original scalar-trig path is bitwise equal under the
 // strict IEEE flags (-frounding-math -ftrapping-math):
 //   - fused multiply-adds exactly where the scalar path fuses
 //   - sign-bit masks instead of FP compares
@@ -684,6 +685,80 @@ static inline __attribute__((always_inline)) v4d nfw_read4(
 }
 
 
+#if COSMOLIKE_NATIVE_AVX2_FMA
+// ---------------------------------------------------------------------------
+// Four-lane sine and cosine on the same half angle. The fast domain is
+// |angle| <= 1e4. A two-word pi/2 and fused subtracts reduce each lane;
+// Taylor polynomials through degree 19 (sine) and 20 (cosine) then
+// evaluate on [-pi/4, pi/4]. Their coefficients are signed inverse
+// factorials, derived directly from the sine/cosine series. The
+// quadrant selection and out-of-range fallback are lane-local. This is
+// an approximate libm replacement, not bitwise equivalent to nfw_sin4.
+// Extreme and non-finite inputs use the platform sin/cos implementation.
+// ---------------------------------------------------------------------------
+static inline __attribute__((always_inline)) void nfw_sincos4(
+    const v4d angle, v4d* sine, v4d* cosine)
+{
+  double x[4], safe_x[4];
+  simde_mm256_storeu_pd(x, angle);
+  for (int lane=0; lane<4; lane++) {
+    safe_x[lane] = isfinite(x[lane]) && fabs(x[lane]) <= 1.0e4
+        ? x[lane] : 0.0;
+  }
+  const v4d work = simde_mm256_loadu_pd(safe_x);
+  const v4d nearest = simde_mm256_round_pd(
+      simde_mm256_mul_pd(work, simde_mm256_set1_pd(
+          0.63661977236758134308)),
+      SIMDE_MM_FROUND_TO_NEAREST_INT | SIMDE_MM_FROUND_NO_EXC);
+  v4d r = nfw_fnmadd4(nearest,
+      simde_mm256_set1_pd(1.57079632679489655800), work);
+  r = nfw_fnmadd4(nearest,
+      simde_mm256_set1_pd(6.12323399573676603587e-17), r);
+  const v4d z = simde_mm256_mul_pd(r, r);
+  v4d sp = simde_mm256_set1_pd(-8.22063524662432949554e-18);
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(2.81145725434552059811e-15));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(-7.64716373181981640551e-13));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(1.60590438368216133409e-10));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(-2.50521083854417202239e-08));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(2.75573192239858925110e-06));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(-1.98412698412698412526e-04));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(8.33333333333333321769e-03));
+  sp = nfw_fmadd4(sp, z, simde_mm256_set1_pd(-1.66666666666666657415e-01));
+  const v4d sr = nfw_fmadd4(simde_mm256_mul_pd(r, z), sp, r);
+  v4d cp = simde_mm256_set1_pd(4.11031762331216484407e-19);
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(-1.56192069685862252711e-16));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(4.77947733238738525345e-14));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(-1.14707455977297245073e-11));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(2.08767569878681001866e-09));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(-2.75573192239858882758e-07));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(2.48015873015873015658e-05));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(-1.38888888888888894189e-03));
+  cp = nfw_fmadd4(cp, z, simde_mm256_set1_pd(4.16666666666666643537e-02));
+  const v4d cr = nfw_fmadd4(simde_mm256_mul_pd(z, z), cp,
+      simde_mm256_sub_pd(simde_mm256_set1_pd(1.0),
+                         simde_mm256_mul_pd(simde_mm256_set1_pd(0.5), z)));
+  double n[4], sin_reduced[4], cos_reduced[4], out_s[4], out_c[4];
+  simde_mm256_storeu_pd(n,nearest);
+  simde_mm256_storeu_pd(sin_reduced,sr);
+  simde_mm256_storeu_pd(cos_reduced,cr);
+  for (int lane=0; lane<4; lane++) {
+    if (!isfinite(x[lane]) || fabs(x[lane]) > 1.0e4) {
+      cosmo_sincos(x[lane], &out_s[lane], &out_c[lane]);
+      continue;
+    }
+    switch (((int)n[lane]) & 3) {
+      case 0: out_s[lane]=sin_reduced[lane]; out_c[lane]=cos_reduced[lane]; break;
+      case 1: out_s[lane]=cos_reduced[lane]; out_c[lane]=-sin_reduced[lane]; break;
+      case 2: out_s[lane]=-sin_reduced[lane]; out_c[lane]=-cos_reduced[lane]; break;
+      default: out_s[lane]=-cos_reduced[lane]; out_c[lane]=sin_reduced[lane];
+    }
+  }
+  *sine = simde_mm256_loadu_pd(out_s);
+  *cosine = simde_mm256_loadu_pd(out_c);
+}
+
+
+#else
 // ---------------------------------------------------------------------------
 // nfw_sin4: sin on each of four lanes, with the libm sin of the scalar path.
 //
@@ -721,6 +796,9 @@ static inline __attribute__((always_inline)) v4d nfw_sin4(
   // the four sines back into one v4d (loadu reads four doubles from memory)
   return simde_mm256_loadu_pd(sine);
 }
+
+
+#endif
 
 
 // ---------------------------------------------------------------------------
@@ -859,13 +937,12 @@ static inline __attribute__((always_inline)) v4d nfw_G_asym4(
 //      (nfw_series_step4, nfw_G_asym4), skipped when no lane needs it;
 //      per lane, blendv keeps the table value or takes the series;
 //
-//   4. the two sines sin(c x/2) and sin(c x) (nfw_sin4), then the
+//   4. the two sines, from nfw_sin4 or the AVX2 half-angle helper, then the
 //      combination above.
 //
-// Why it is bitwise nfw_um: the same operations in the same order on
-// every lane, a fused multiply-add exactly where the compiler fuses the
-// scalar a*b + c (nfw_fmadd4 / nfw_fnmadd4), and libm sin on every lane
-// (nfw_sin4).
+// With COSMOLIKE_NATIVE_AVX2_FMA off, the same operations and libm sin on
+// every lane retain bitwise scalar nfw_um parity. The AVX2 helper changes
+// trigonometry by small roundoff and needs downstream chi2 comparison.
 //
 // The branch is taken per lane by masks, so a lane past NFW_TASY gets
 // the series value and a lane below it the table value, as the scalar
@@ -1049,6 +1126,27 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
   // 0.5 c x, the half angle
   const v4d vhalf_cx = simde_mm256_mul_pd(vhalf_c, vx);
 
+#if COSMOLIKE_NATIVE_AVX2_FMA
+  v4d vsin_half, vcos_half;
+  nfw_sincos4(vhalf_cx, &vsin_half, &vcos_half);
+  // One reduced angle supplies both sines on ordinary lanes. For extreme
+  // lanes, use the original full-angle sin on the rounded c*x argument.
+  v4d vsin_full = simde_mm256_mul_pd(
+      simde_mm256_mul_pd(simde_mm256_set1_pd(2.0), vsin_half), vcos_half);
+  double half_angle[4], full_angle[4], full_sine[4];
+  simde_mm256_storeu_pd(half_angle, vhalf_cx);
+  simde_mm256_storeu_pd(full_sine, vsin_full);
+  const v4d vcx = simde_mm256_mul_pd(vc, vx);
+  simde_mm256_storeu_pd(full_angle, vcx);
+  int fallback = 0;
+  for (int lane=0; lane<4; lane++) {
+    if (!isfinite(half_angle[lane]) || fabs(half_angle[lane]) > 1.0e4) {
+      full_sine[lane] = sin(full_angle[lane]);
+      fallback = 1;
+    }
+  }
+  if (fallback) vsin_full = simde_mm256_loadu_pd(full_sine);
+#else
   // sin(c x/2)
   const v4d vsin_half = nfw_sin4(vhalf_cx);
 
@@ -1057,6 +1155,7 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
 
   // sin(c x)
   const v4d vsin_full = nfw_sin4(vcx);
+#endif
 
   // Gx - Gu
   const v4d vGx_minus_Gu = simde_mm256_sub_pd(vGx, vGu);
