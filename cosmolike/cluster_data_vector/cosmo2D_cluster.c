@@ -2789,7 +2789,10 @@ static void C_cluster_nonlimber_core(
   static double* x = NULL;
   static double*** fx = NULL;
   static double*** y = NULL;
+  static double** y_rows = NULL;
+  static double** y_pool = NULL;
   static double**** Fy = NULL;
+  static double**** Fy_pool = NULL;
   static cfftlog_config cfg[3];
 
   const int nbin_richness = cluster.richness_nbin;
@@ -2815,8 +2818,9 @@ static void C_cluster_nonlimber_core(
     cluster.cg_npowerspectra*nbin_richness;
 
   // --- 1. GEOMETRY: chi grid, work arrays, FFTLog configuration ---
-  if (NULL == x ||
-      fdiff2(cache_ntable, Ntable.random) ||
+  if (NULL == x || NULL == y || NULL == y_rows || NULL == y_pool
+      || NULL == Fy || NULL == Fy_pool
+      || fdiff2(cache_ntable, Ntable.random) ||
       nrad > nrad_cap ||
       nchi != nchi_built ||
       LNL != LNL_built)
@@ -2832,11 +2836,26 @@ static void C_cluster_nonlimber_core(
     if (NULL != y) {
       free(y);
     }
-    y = (double***) malloc3d(nrad, LNL, nchi);
+    if (NULL != y_rows) {
+      free(y_rows);
+    }
+    if (NULL != y_pool) {
+      free(y_pool);
+    }
+    y_rows = (double**) malloc1d_generic(LNL, sizeof(*y_rows));
+    y_pool = (double**) malloc2d(BLOCK, nchi);
+    y = (double***) malloc1d_generic(nrad, sizeof(*y));
+    for (int r = 0; r < nrad; r++) {
+      y[r] = y_rows;
+    }
     if (NULL != Fy) {
       free(Fy);
     }
-    Fy = (double****) malloc4d(nrad, SIZE2, LNL, nchi);
+    if (NULL != Fy_pool) {
+      free(Fy_pool);
+    }
+    Fy_pool = (double****) malloc4d(nrad, SIZE2, BLOCK, nchi);
+    Fy = (double****) malloc3d_ptr(nrad, SIZE2, LNL);
     // the three configurations of C_cl_tomo (density, RSD, magnification),
     // so the FFTW plans cached in cfftlog_ells_p1/p2 serve both files; the
     // guard band N_pad scales with nchi (see C_cl_tomo_core)
@@ -3072,6 +3091,20 @@ static void C_cluster_nonlimber_core(
       if (0 == converged[row]) {
         row_done[row_r1[row]] = 0;
         row_done[row_r2[row]] = 0;
+      }
+    }
+
+    // p2 indexes absolute multipoles; only this block owns data rows.
+    // Every radial row aliases the one reciprocal y grid, so p2 fills it
+    // once. Fy has separate radial and component rows in a bounded pool.
+    for (int ell = ks; ell < ke; ell++) {
+      y_rows[ell] = y_pool[ell - ks];
+    }
+    for (int r = 0; r < nrad; r++) {
+      for (int component = 0; component < SIZE2; component++) {
+        for (int ell = ks; ell < ke; ell++) {
+          Fy[r][component][ell] = Fy_pool[r][component][ell - ks];
+        }
       }
     }
 
