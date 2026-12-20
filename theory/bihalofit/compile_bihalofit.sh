@@ -16,10 +16,19 @@ _bihalofit_compile() {
     echo "BiHalofit compile needs its core package, Makefile and Cocoa Python" >&2
     return 1
   fi
-  ptop "COMPILING BIHALOFIT" || return 1
+  # A batch shell can inherit ROOTDIR without the display functions.
+  if declare -F ptop >/dev/null; then
+    ptop "COMPILING BIHALOFIT" || return 1
+  else
+    echo "  COMPILING BIHALOFIT"
+  fi
   ( cd "$package" && make all "PYTHON=$python" ) \
     >>"${OUT1:-/dev/stdout}" 2>>"${OUT2:-/dev/stderr}" || return 1
-  pbottom "COMPILING BIHALOFIT" || return 1
+  if declare -F pbottom >/dev/null; then
+    pbottom "COMPILING BIHALOFIT" || return 1
+  else
+    echo "  COMPILING BIHALOFIT DONE"
+  fi
 }
 
 if ! _bihalofit_compile; then

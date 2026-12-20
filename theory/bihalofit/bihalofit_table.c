@@ -1,8 +1,11 @@
-// Takahashi et al. (2019), Appendix B, with the conventions and credit
-// in model.py. For short, middle and long sides s <= k <= l we tabulate
-// ln(B_1h + B_3h) on (z, ln k, ln u, v), u = s/k and v = (l-k)/s.
-// A SIMD instruction acts on several numbers at once. Each of our four
-// lanes evaluates one triangle at a different v and the same z, k, u.
+// Takahashi et al. (2019), Appendix B; numerical conventions in model.py.
+// The matter bispectrum B = B_1h + B_3h combines a small-scale one-halo
+// fit with a three-halo term based on the large-scale tree-level F2 kernel,
+// fitted effective powers P_eff, damping and cyclic d*q corrections.
+// For sides s <= k <= l we tabulate ln B on (z, ln k, ln u, v), where
+// u = s/k and v = (l-k)/s. A SIMDe v4d packs four 64-bit doubles in one
+// AVX2 register (x86-64) or two NEON registers (arm64). Each lane evaluates
+// a triangle at a different v and the same z, k, u.
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -13,7 +16,14 @@
 
 // Five contiguous rows allow a single load per weight for four neighboring
 // triangles. Reuse the same weights at every redshift of one middle side.
-enum { REGULAR1, REGULAR2, GRAVITY, GAP, SUM, NWEIGHT };
+enum {
+  REGULAR1, // regular part of F2(s,k)
+  REGULAR2, // regular part of F2(s,l)
+  GRAVITY,  // F2(k,l)
+  GAP,      // (l-k)/s
+  SUM,      // (l+k)/s
+  NWEIGHT   // number of stored rows
+};
 
 static inline void triangle_weights(
     double s,        // short side, h/Mpc
@@ -39,16 +49,21 @@ static inline void triangle_weights(
       ? one_plus*(3.0+2.0*one_plus)/7.0 + 0.5*c3*(gap/k)*(gap/l)
       : 5.0/7.0 + 0.5*(c3*(k/l)+(c3/k)*l) + 2.0*c3*c3/7.0;
 
-  // In the other two F2 kernels, the term proportional to k/s or l/s
-  // contributes -1/4 plus opposite multiples of gap*sum/(4s^2).
-  // The constant becomes 5/7 - 1/4 = 13/28. Combine the opposite terms
-  // later, multiplying by the difference of the two effective powers.
+  // The tree-level kernel is
+  // F2(a,b) = 5/7 + 0.5*mu*(a/b + b/a) + (2/7)*mu^2.
+  // Here 0.5*c1*(k/s) = -1/4 + (l-k)*(l+k)/(4*s^2), and
+  // 0.5*c2*(l/s) = -1/4 - (l-k)*(l+k)/(4*s^2).
+  // The constant becomes 5/7 - 1/4 = 13/28. Combining the two
+  // opposite terms gives GAP*SUM*(p1-p2)/4 before multiplying by p0.
   w[REGULAR1*stride] = 13.0/28.0 + 2.0*c1*c1/7.0 + 0.5*c1*(s/k);
   w[REGULAR2*stride] = 13.0/28.0 + 2.0*c2*c2/7.0 + 0.5*c2*(s/l);
   w[GAP*stride] = gap/s;
   w[SUM*stride] = sum/s;
 }
 
+// Effective power P_eff(q,z) of Takahashi et al. (2019), Eq. B6.
+// Multiply the evolved linear spectrum by a scale-dependent rational
+// factor and add a nonlinear correction suppressed at small q.
 static inline double effective(
     double q,       // dimensionless k R_nl
     double power,   // P_lin(k,0) in (Mpc/h)^3
@@ -71,17 +86,18 @@ static inline v4d long_power4(
     int squeezed        // k/s > 100 amplifies errors in P(k)-P(l)
   )
 {
-  double wave[4], values[4];
+  double q_lane[4], values[4];
   // Keep the rounded arguments for the platform power and log calls.
-  simde_mm256_storeu_pd(wave,q);
+  simde_mm256_storeu_pd(q_lane,q);
   if (squeezed) {
-    for (int i=0; i<4; i++) values[i] = effective(wave[i],power[i],c);
+    // Match the scalar middle-leg powers to preserve P(k)-P(l).
+    for (int i=0; i<4; i++) values[i] = effective(q_lane[i],power[i],c);
     // The same powers as the middle leg prevent cancellation errors.
     return simde_mm256_loadu_pd(values);
   }
   // Form log(l R_nl) after the product. Adding two separately rounded
   // logarithms can move the fitted powers at high wavenumber.
-  for (int i=0; i<4; i++) values[i] = log(wave[i]);
+  for (int i=0; i<4; i++) values[i] = log(q_lane[i]);
   // Natural logs of the four scaled long sides.
   const v4d logq = simde_mm256_loadu_pd(values);
   // First exponent of the additive power.
@@ -132,7 +148,7 @@ static inline v4d long_power4(
   const v4d g = simde_mm256_set1_pd(c[BH_G]);
   // Quadratic coefficient in the denominator.
   const v4d h = simde_mm256_set1_pd(c[BH_H]);
-  // First factor of q in the numerator.
+  // First product f*q in the numerator.
   const v4d fq = simde_mm256_mul_pd(f, q);
   // Complete f*q^2 in scalar order.
   const v4d fq2 = simde_mm256_mul_pd(fq, q);
@@ -142,7 +158,7 @@ static inline v4d long_power4(
   const v4d gq = simde_mm256_mul_pd(g, q);
   // Constant and linear terms of the denominator.
   const v4d base = simde_mm256_add_pd(unit, gq);
-  // First factor of q in the quadratic term.
+  // First product h*q in the quadratic term.
   const v4d hq = simde_mm256_mul_pd(h, q);
   // Complete h*q^2.
   const v4d hq2 = simde_mm256_mul_pd(hq, q);
@@ -168,10 +184,12 @@ typedef struct {
   double q0, q1, logq1, p0, p1, inv01, damping;
 } fixed_legs;
 
+// A = a[0], alpha = a[stride], beta = a[2*stride] for a single shape,
+// b = c[BH_B], c_scale = c[BH_C].
 // scalar: for (int j=0; j<4; j++) {
 //   one[j] = 1;
 //   for (q in {q0,q1,q2[j]})
-//     one[j] /= (A[j]*q^alpha[j]+b*q^beta[j])*(1+1/(c*q));
+//     one[j] /= (A[j]*q^alpha[j]+b*q^beta[j])*(1+1/(c_scale*q));
 // }
 // Each lane j uses the shape parameters of its own long side q2[j].
 static inline v4d one_halo4(
@@ -182,9 +200,11 @@ static inline v4d one_halo4(
     size_t stride        // nz*nu*nv elements per plane
   )
 {
-  // q0 = q1*u and q2 = q1*(1+u*v). The factors involving only u,v,z
-  // are already in planes 3..6. Two exponentials therefore serve all
-  // three legs. Each sum is A*q^alpha + b*q^beta for its own leg.
+  // q0 = q1*u and q2 = q1*(1+u*v), so
+  // A*q0^alpha = (A*u^alpha)*q1^alpha,
+  // A*q2^alpha = (A*(1+u*v)^alpha)*q1^alpha.
+  // The beta powers factor the same way. Planes 3..6 contain the
+  // factors involving only u,v,z; two exponentials serve all three legs.
   // Common ln(k R_nl) for the middle leg.
   const v4d logq1 = simde_mm256_set1_pd(f->logq1);
   // First fitted exponent for each shape.
@@ -407,11 +427,21 @@ int bihalofit_fill_baseline_table(
   const size_t nlarge = (size_t)nk*shapes;
   const size_t stride = (size_t)nz*shapes;
 
-  // Check individual lengths before taking a log or forming q. A negative
-  // radius and a negative wavenumber could give a positive product.
+  // Check the fitted coefficients before evaluating products or reciprocals.
+  // A negative radius and a negative wavenumber could give a positive q.
   for (int iz=0; iz<nz; iz++) {
-    const double r = coefficients[(size_t)iz*BH_NCOEFF+BH_RADIUS];
-    if (!(r > 0.0 && isfinite(r))) return 1;
+    const double* c = coefficients+(size_t)iz*BH_NCOEFF;
+    for (int i=0; i<BH_NCOEFF; i++) {
+      if (!isfinite(c[i])) return 1;
+    }
+    if (!(c[BH_RADIUS] > 0.0 && c[BH_C] > 0.0)) return 1;
+  }
+  // These four planes must contain normal positive factors. The scalar
+  // fallback reads only planes 0..2 and would hide malformed factored input.
+  if (planes == 7) {
+    for (size_t i=3*stride; i<7*stride; i++) {
+      if (!(shape[i] >= DBL_MIN && isfinite(shape[i]))) return 1;
+    }
   }
 
   // One worker owns an entire k slice. Its five 97 by 33 weight rows
@@ -423,6 +453,7 @@ int bihalofit_fill_baseline_table(
     double* weights = malloc(NWEIGHT*shapes*sizeof(double));
     if (!weights) invalid = 1;
     #pragma omp for schedule(static)
+    // Loop over k first to reuse all five weight rows at every redshift.
     for (int ik=0; ik<nk; ik++) {
       if (invalid) continue;
       const double k = middle[ik];
@@ -444,8 +475,10 @@ int bihalofit_fill_baseline_table(
             invalid = 1;
             break;
           }
+          // Precompute the stable F2 weights for this triangle.
           triangle_weights(s,k,l,shapes,weights+j);
         }
+        if (invalid) break;
       }
       if (invalid) continue;
 
@@ -455,20 +488,25 @@ int bihalofit_fill_baseline_table(
         fixed_legs f;
         f.q1 = k*c[BH_RADIUS];
         f.logq1 = log(f.q1);
+        // P_eff on the middle leg is shared by every u,v at this z,k.
         f.p1 = effective(f.q1,middle[(size_t)nk+ik],c);
         const double factor1 = 1.0+1.0/(c[BH_C]*f.q1);
 
         for (int iu=0; iu<nu; iu++) {
           const size_t is = (size_t)ik*nu+iu;
           f.q0 = small[is]*c[BH_RADIUS];
+          // P_eff on the short leg is shared by all v in this row.
           f.p0 = effective(f.q0,small[nsmall+is],c);
+          // Precompute the one-halo suppression and three-halo damping
+          // of the fixed pair once, leaving only the long leg inside v.
           f.inv01 = 1.0/((1.0+1.0/(c[BH_C]*f.q0))*factor1);
           f.damping = 1.0/(1.0+c[BH_E]*f.q0)/(1.0+c[BH_E]*f.q1);
+          // At k/s > 100 the difference P(k)-P(l) is cancellation-sensitive.
           const int squeezed = small[is] < 0.01*k;
 
           // scalar: for (iv=0; iv<nv; ++iv) out[iv] = log(B_1h + B_3h);
-          // Lane j is the shape at iv+j. Process a full group only when
-          // nv-iv >= 4. Finish shorter tails with the original scalar fit.
+          // Lane writes output[iz,ik,iu,iv+lane]. Process a full group
+          // only when nv-iv >= 4; finish shorter tails with the scalar fit.
           for (int iv=0; iv<nv; ) {
             const size_t j = (size_t)iu*nv+iv;
             const double* wave = large+start+j;
@@ -500,7 +538,8 @@ int bihalofit_fill_baseline_table(
               const v4d below = simde_mm256_cmp_pd(one,maximum,SIMDE_CMP_LE_OQ);
               // Both range tests must hold on each lane.
               const v4d normal = simde_mm256_and_pd(above,below);
-              // All four sign bits are set only for a valid group.
+              // mask == 15 (binary 1111) means all four lanes are
+              // in [DBL_MIN, DBL_MAX].
               const int mask = simde_mm256_movemask_pd(normal);
               if (15 == mask) {
                 // Use matching scalar powers when k and l nearly coincide.
@@ -523,8 +562,12 @@ int bihalofit_fill_baseline_table(
                 continue;
               }
             }
+            // Three-plane inputs, the equal-leg point, shorter tails,
+            // and groups with mask != 15 use the original scalar fit.
             const double q2 = *wave*c[BH_RADIUS];
+            // Reuse the middle-leg P_eff when its side and power coincide.
             const double p2 = same ? f.p1 : effective(q2,*power,c);
+            // Sequential divisions preserve the fit near its range limits.
             const double total = scalar_total(&f,q2,p2,c,a,stride,w,shapes);
             if (!(total > 0.0 && isfinite(total))) {
               invalid = 1;

@@ -9,20 +9,46 @@
 #include "bihalofit_table.h"
 
 namespace py = pybind11;
+// c_style requires C-order storage. Check it and the dtype explicitly
+// before borrowing the array, preserving the .noconvert() input contract.
 using input_array = py::array_t<double, py::array::c_style>;
 
-static void bind_table(py::module_& module)
+static void bind_table(
+    py::module_& module // Python module receiving the table builder
+  )
 {
   module.doc() = "Standalone native BiHalofit baseline table builder";
   // Input arrays are borrowed. Keep the GIL while the kernel's OpenMP
   // workers read them so a Python thread cannot mutate them in the call.
   module.def("bihalofit_fill_baseline_table", [](
-      const input_array& middle, // [2,nk] middle side and P_lin(k,0)
-      const input_array& small,  // [2,nk,nu] short side and its power
-      const input_array& large,  // [2,nk,nu,nv] long side and its power
-      const input_array& shape,  // [3 or 7,nz,nu,nv] triangle fit
-      const input_array& coefficients // [nz,BH_NCOEFF] fit at each z
+      const py::object& middle_input, // [2,nk] middle side and P_lin(k,0)
+      const py::object& small_input,  // [2,nk,nu] short side and its power
+      const py::object& large_input,  // [2,nk,nu,nv] long side and its power
+      const py::object& shape_input,  // [3 or 7,nz,nu,nv] triangle fit
+      const py::object& coefficients_input // [nz,BH_NCOEFF] fit at each z
     ) {
+    // Reject masks on the original objects before NumPy can strip the
+    // array subclass. Borrow validated arrays without copying their data.
+    const py::object masked =
+        py::module_::import("numpy.ma").attr("MaskedArray");
+    const auto borrow = [&](
+        const py::object& value, // original Python input
+        const char* name         // name for error messages
+      ) {
+      if (py::isinstance(value, masked)) {
+        throw py::value_error(std::string(name) + " cannot be a masked array");
+      }
+      if (!input_array::check_(value)) {
+        throw py::type_error(std::string(name) +
+                             " must be a C-contiguous float64 NumPy array");
+      }
+      return py::reinterpret_borrow<input_array>(value);
+    };
+    const auto middle = borrow(middle_input, "middle");
+    const auto small = borrow(small_input, "small");
+    const auto large = borrow(large_input, "large");
+    const auto shape = borrow(shape_input, "shape");
+    const auto coefficients = borrow(coefficients_input, "coefficients");
     if (middle.ndim() != 2 || middle.shape(0) != 2 ||
         small.ndim() != 3 || small.shape(0) != 2 ||
         large.ndim() != 4 || large.shape(0) != 2 ||
@@ -39,10 +65,12 @@ static void bind_table(py::module_& module)
         shape.shape(2) != nu || shape.shape(3) != nv) {
       throw py::value_error("BiHalofit input dimensions disagree");
     }
-    // C takes int dimensions; check every flat offset and Python byte size
-    // before asking NumPy to allocate the output. Checking count <= limit/axis
-    // before multiplication avoids overflowing while performing the check.
-    const auto checked_count = [](std::initializer_list<py::ssize_t> axes) {
+    // C uses int dimensions and size_t flat offsets. Reject nonpositive
+    // axes and cap the total element count at INT_MAX for each array.
+    // Check before multiplying to avoid overflow, including Python byte sizes.
+    const auto checked_count = [](
+        std::initializer_list<py::ssize_t> axes // shape of one array
+      ) {
       size_t count = 1;
       for (const py::ssize_t axis : axes) {
         if (axis <= 0 || axis > INT_MAX ||
@@ -61,7 +89,11 @@ static void bind_table(py::module_& module)
     checked_count({2, nk, nu, nv});
     checked_count({shape.shape(0), nz, nu, nv});
     checked_count({nz, BH_NCOEFF});
-    const auto aligned = [](const input_array& values, const char* name) {
+    const auto aligned = [](
+        const input_array& values, // validated NumPy array
+        const char* name           // name for error messages
+      ) {
+      // alignof(double) is the alignment C needs for each typed read.
       if (reinterpret_cast<std::uintptr_t>(values.data()) % alignof(double)) {
         throw py::value_error(std::string(name) + " must be double-aligned");
       }
@@ -79,13 +111,15 @@ static void bind_table(py::module_& module)
         static_cast<int>(shape.shape(0)), coefficients.data(),
         output.mutable_data());
     if (status != 0) {
-      throw py::value_error("BiHalofit table kernel rejected invalid or nonfinite inputs");
+      throw py::value_error(
+          "BiHalofit table kernel rejected invalid or nonfinite inputs");
     }
     return output;
   }, py::arg("middle").noconvert(), py::arg("small").noconvert(),
      py::arg("large").noconvert(), py::arg("shape").noconvert(),
      py::arg("coefficients").noconvert(),
-     "Build a Python-owned C-order ln B table [nz,nk,nu,nv] without copying inputs.");
+     "Build a Python-owned C-order ln B table [nz,nk,nu,nv] "
+     "without copying inputs.");
 }
 
 // The same library is visible as theory.bihalofit._native and as
@@ -94,7 +128,9 @@ static void bind_table(py::module_& module)
 // import. Python still owns the first one and can abort at shutdown.
 // PEP 489 lets Python create a module for each name and keeps the
 // definition intact. No arrays or Python objects live in static storage.
-static int initialize_table(PyObject* object)
+static int initialize_table(
+    PyObject* object // module created by Python for this import
+  )
 {
   try {
     // Python owns this module. Borrow a temporary reference for binding

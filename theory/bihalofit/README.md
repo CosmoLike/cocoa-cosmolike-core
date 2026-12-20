@@ -43,12 +43,9 @@ One-/three-halo fit diagnostics are available from Python BiHalofit,
 not from a full-B native projection model.
 
 The required table introduces a separate interpolation error and preparation
-cost. The
-recorded comparisons (`tests/studies/bihalofit_validation.md` in the des_3pcf project)
-keep their input choices and numerical results; they do not certify current
-full-forecast accuracy or timing. The regression tests compare the Python
-equation with stored C outputs pinned by SHA-256, and test C
-projection/state behavior with explicitly supplied tables.
+cost. The regression tests compare the Python equation with stored C outputs
+pinned by SHA-256, and test C projection/state behavior with explicitly
+supplied tables. See [Validation and physical limits](#validation).
 
 ## Acknowledgements and origin <a name="acknowledgements"></a>
 
@@ -173,6 +170,8 @@ coordinates are
 z,\qquad \ln r=\ln b,\qquad \ln u=\ln(a/b),\qquad v=(c-b)/a.
 ```
 
+In the native kernel the same ordered sides are called short $`s=a`$,
+middle $`k=b`$ and long $`l=c`$.
 The triangle inequality makes $`0\leq v\leq1`$, and $`u\leq1`$. At $`v=0`$
 the two longer sides coincide; at $`v=1`$ the triangle is flattened. The
 native key `logk` denotes $`\ln r`$, the middle side. This spelling matches
@@ -223,6 +222,7 @@ producer = BiHalofitProducer(
     v=baseline_v,
     boost=2,
     domain="error",
+    use_native_table=True,
 )
 baseline = producer.prepare(
     tables=physical_tables,
@@ -287,7 +287,7 @@ each one changes.
 | `variance_nodes` | Normalization and Gaussian/top-hat integration; default 1000 |
 | `slope_nodes` | Effective-slope integration; default 2000 |
 | `radius_rtol` | Nonlinear-radius bisection; default $`10^{-5}`$ |
-| `block_size` | Number of vectorized triangle queries at once; it controls temporary memory, not numerical resolution |
+| `block_size` | Number of triangles per block in the Python table builder, controlling its temporary memory |
 
 The coarse output axes set the sampling of the full table: the direct
 producer takes them as constructor arguments, and the Cobaya adapter builds
@@ -301,10 +301,10 @@ table through unchanged; it rescales other stages, such as the
 baryon-response reader. Use the individual
 controls to isolate an error source before refining several at once.
 The direct producer exposes quadrature/root controls for additional studies.
-The final four-dimensional table is always stored explicitly; block
-evaluation bounds temporary arrays, not the size of that output or its
-dense C copy. Count the dense nodes before choosing a large boost on four
-axes.
+The final four-dimensional table and its dense C copy are always stored
+explicitly. Python block evaluation bounds the temporary arrays, and the
+native builder manages its own work buffers. Count the dense nodes before
+choosing a large boost on four axes.
 
 ## Cobaya Theory adapter <a name="cobaya-adapter"></a>
 
@@ -329,12 +329,16 @@ and long-side factors of the one-halo term once. The middle leg then
 supplies two powers shared by all three legs. The ratios depend only on
 the shape, so a change in cosmology reuses the side lengths and logarithms
 while rebuilding the power spectrum and fit. Changing an axis rebuilds
-the corresponding geometry.
+the corresponding geometry. If factoring the one-halo powers would cause
+overflow or underflow below the smallest normal double, the producer
+instead supplies the three original shape planes (amplitude and two
+exponents) to the kernel, which evaluates the powers directly.
 
 The two long legs of a squeezed triangle must use consistent powers.
 When the short side is less than one percent of the middle side, the
 difference of these powers can amplify a last-bit error by more than
-a factor of 100. Both long legs use the same scalar powers there.
+a factor of 100. Both long legs evaluate their powers with the same
+scalar power function there.
 The output retains the full redshift and triangle grids.
 
 In a Cobaya YAML, `use_native_table: true` selects the compiled builder
@@ -364,8 +368,9 @@ uniform axes with `baseline_nz: 49`, `baseline_nk: 193`, `baseline_nu: 97`
 and `baseline_nv: 33` nodes, spanning redshift from 0 to
 `baseline_zmax: 3.1`, $`\ln r`$ from -18 to 12, $`\ln u`$ from -24 to 0 and
 $`v`$ from 0 to 1 (`bihalofit.py`). `background_z` can specify the C model's
-different background grid. With `use_emulator: 0` the provider is asked
-for the matter fractions on that grid; their sum is used directly,
+different background grid and defaults to 125 uniform nodes spanning zero
+through the baseline maximum redshift. With `use_emulator: 0` the provider
+is asked for the matter fractions on that grid; their sum is used directly,
 including the provider's massive-neutrino and expansion treatment. With
 `use_emulator: 2` the matter fraction is
 $`\Omega_m(z)=\Omega_m(1+z)^3\,(H(0)/H(z))^2`$ from the emulated
@@ -414,8 +419,9 @@ It does not test a survey likelihood or replace a full inference run.
 
 Component regression, supplied-table projection and refinement are
 different checks. The recorded comparisons (`tests/studies/bihalofit_validation.md` in the des_3pcf project)
-retain their input choices and numerical results. They do not establish
-convergence of every survey Fisher derivative. The fit's use of
+retain their input choices and numerical results. Full-forecast accuracy,
+timing and convergence of each survey Fisher derivative require separate
+measurements. The fit's use of
 $`P(k,0)D(z)^2`$ assumes scale-independent growth; agreement with its
 implementation does not extend its dark-matter-only calibration to
 arbitrary neutrino, dark-energy or feedback models.
@@ -453,5 +459,5 @@ variance array in its input identity, and old outputs retain their own
 copies after replacement. The physical-model and CLI tests compare C and
 Python equations with identical anchors, exercise both covariance adapters,
 and check unchanged power when only the redundant `sigma8` scalar changes.
-These tests establish the interface contract; they do not establish survey
-forecast convergence or a new neutrino halo prescription.
+These tests establish the interface contract within the physical limits
+described above.

@@ -32,9 +32,10 @@ from .model import BiHalofitProducer, _axis, _integer, fit_redshifts
 class bihalofit(Theory):
     """Compute an explicitly requested uniform ln B table from provider arrays.
 
-    The four baseline axes are required configuration values, with the same
-    meanings as BiHalofitProducer. background_z defaults to baseline_z;
-    supply it separately when the C model uses a different background grid.
+    The four baseline axes are optional, with the same meanings as
+    BiHalofitProducer and default counts of (49, 193, 97, 33). background_z
+    defaults to 125 uniform samples from zero through the baseline maximum
+    redshift. Supply it explicitly when the C model uses a different grid.
     power_k is an optional h/Mpc sampling axis; the default covers 1e-5..1e3
     with 256 logarithmic samples. kmax_boltzmann=5 is the provider's actual
     transfer-computation limit in 1/Mpc, independent of that output grid.
@@ -106,7 +107,19 @@ class bihalofit(Theory):
             raise ValueError("Evolving variance requires the shared engine.")
         if "local" == self.variance_source and self.variance_accuracy is not None:
             raise ValueError("variance_accuracy requires the shared engine.")
-        self._variance_engine = None
+        if (not np.isscalar(self.growth_k) or not np.isfinite(self.growth_k)
+                or 0.0 >= self.growth_k):
+            raise ValueError("growth_k must be finite and positive.")
+        self.power_nk = _integer(
+            value=self.power_nk,
+            name="power_nk",
+            minimum=4,
+        )
+        self.background_nz = _integer(
+            value=self.background_nz,
+            name="background_nz",
+            minimum=4,
+        )
         if "shared" == self.variance_source:
             import importlib
             from .variance import SharedVariance
@@ -116,6 +129,10 @@ class bihalofit(Theory):
                 compiled=compiled,
                 reset_core=False,
             )
+        else:
+            from .variance import ReferenceVariance
+
+            self._variance_engine = ReferenceVariance()
         if self.baseline_z is None:
             self.baseline_z = np.linspace(
                 start=0.0,
@@ -154,7 +171,7 @@ class bihalofit(Theory):
         if redshift is None:
             redshift = np.linspace(
                 start=0.0,
-                stop=self.baseline_z[-1],
+                stop=self._producer.z[-1],
                 num=self.background_nz,
             )
         self._background_z = _axis(values=redshift, name="background_z")
@@ -245,7 +262,10 @@ class bihalofit(Theory):
             if (hubble.shape != self._omega_z.shape
                     or np.any(~np.isfinite(hubble)) or np.any(0.0 >= hubble)):
                 raise ValueError("The provider must supply positive H(z).")
-            little_h = float(self.provider.get_param("H0")) / 100.0
+            hubble0 = float(self.provider.get_param("H0"))
+            if not np.isfinite(hubble0) or 0.0 >= hubble0:
+                raise ValueError("The provider must supply one positive H0.")
+            little_h = hubble0 / 100.0
         else:
             hubble = np.asarray(
                 self.provider.get_Hubble(
@@ -275,10 +295,14 @@ class bihalofit(Theory):
             raise ValueError("The provider must supply positive sigma8(z).")
         if 2 == self.use_emulator:
             # Omega_m(z) = omegam (1+z)^3 (H(0)/H(z))^2, as the des_3pcf
-            # likelihood computes it; omega_nu_h2 from mnu as in its yaml.
+            # likelihood computes it.
             omega_m = float(self.provider.get_param("omegam"))
             omega_b0 = float(self.provider.get_param("omegab"))
-            omega_nu_h2 = self.provider.get_param("mnu")*(3.046/3.0)**0.75/94.0708
+            # Convert the neutrino mass sum in eV to Omega_nu h^2 using
+            # the CAMB thermal factor for N_eff=3.046 and the 94.0708 eV
+            # mass-to-density coefficient, as in the likelihood YAML.
+            omega_nu_h2 = (self.provider.get_param("mnu")
+                           * (3.046 / 3.0)**0.75 / 94.0708)
             matter = omega_m * (1.0 + self._omega_z)**3 * (hubble[0] / hubble)**2
         else:
             omega_b = np.asarray(
@@ -312,7 +336,13 @@ class bihalofit(Theory):
                 z=self._background_z,
                 k=np.array([self.growth_k]),
             ),
-        )[:, 0]
+        )
+        if (power.shape != (self._background_z.size, 1)
+                or not np.all(np.isfinite(power)) or np.any(0.0 >= power)):
+            raise ValueError(
+                "The provider must supply positive finite growth power.",
+            )
+        power = power[:, 0]
         tables = {
             "k": self._power_k,
             "p_linear0": linear0,
@@ -326,8 +356,6 @@ class bihalofit(Theory):
         variance = None
         variance_record = None
         if "shared" == self.variance_source:
-            from .variance import SharedVariance
-
             tables["omega_m"] = float(tables["omega_m_z"][0])
             if "evolving" == self.variance_growth:
                 tables["p_linear"] = np.asarray(
@@ -357,18 +385,12 @@ class bihalofit(Theory):
                 variance[name] = snapshot[name]
         normalization = 1.0
         if "local" == self.variance_source:
-            from .variance import ReferenceVariance
-
-            variance_tables = dict(tables)
-            variance_tables["omega_m_z"] = tables["omega_m_z"][
-                np.searchsorted(self._omega_z, self._background_z)
-            ]
             (
                 variance,
                 normalization,
                 variance_record,
-            ) = ReferenceVariance().prepare(
-                tables=variance_tables,
+            ) = self._variance_engine.prepare(
+                tables=tables,
                 fit_nz=self.fit_nz,
                 table_boost=self.table_boost,
                 source_readers=self.source_readers,
@@ -391,6 +413,9 @@ class bihalofit(Theory):
         # The reference fit's finite k integral has a documented scalar
         # normalization. Record it explicitly for the matching linear-IA
         # spectrum; ordinary CAMB power for two-point TATT is unchanged.
+        # Copy the mapping and record before adding adapter-specific metadata.
+        baseline = dict(baseline)
+        baseline["metadata"] = dict(baseline["metadata"])
         baseline["metadata"]["linear_power_normalization"] = normalization
         state["matter_bispectrum"] = baseline
         state["bihalofit_variance_record"] = variance_record

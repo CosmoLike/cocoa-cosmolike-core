@@ -10,9 +10,9 @@ _bihalofit_start() {
     echo "BiHalofit start needs an active Cocoa ROOTDIR" >&2
     return 1
   fi
-  package="${ROOTDIR}/external_modules/code/${COSMOLIKE_NAME:-cosmolike_core}/theory/bihalofit"
-  link="${ROOTDIR}/cobaya/cobaya/theories/bihalofit"
-  if [[ ! -d "$package" || ! -d "${ROOTDIR}/cobaya/cobaya/theories" ]]; then
+  package="${ROOTDIR%/}/external_modules/code/${COSMOLIKE_NAME:-cosmolike_core}/theory/bihalofit"
+  link="${ROOTDIR%/}/cobaya/cobaya/theories/bihalofit"
+  if [[ ! -d "$package" || ! -d "${ROOTDIR%/}/cobaya/cobaya/theories" ]]; then
     echo "BiHalofit start needs its core package and Cobaya theories directory" >&2
     return 1
   fi

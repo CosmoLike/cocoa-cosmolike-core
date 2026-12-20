@@ -6,8 +6,8 @@ _bihalofit_stop() {
     echo "BiHalofit stop needs an active Cocoa ROOTDIR" >&2
     return 1
   fi
-  link="${ROOTDIR}/cobaya/cobaya/theories/bihalofit"
-  package="${ROOTDIR}/external_modules/code/${COSMOLIKE_NAME:-cosmolike_core}/theory/bihalofit"
+  link="${ROOTDIR%/}/cobaya/cobaya/theories/bihalofit"
+  package="${ROOTDIR%/}/external_modules/code/${COSMOLIKE_NAME:-cosmolike_core}/theory/bihalofit"
   [[ -L "$link" ]] || return 0
   target=$(readlink "$link")
   if [[ "$target" != "$package" ]]; then

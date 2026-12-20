@@ -315,7 +315,7 @@ class _Curve:
     def read(
         self,
         coordinates,  # coordinates at which to sample or inspect the input grid
-        endpoint_power=False,  # endpoint power-law exponent for extrapolation
+        endpoint_power=False,  # True extends log P with the original end slopes
     ):
         """Read y; endpoint_power extends log P with its original slope."""
         query = np.asarray(coordinates, dtype=np.float64)
@@ -372,6 +372,9 @@ def _simpson_uniform(
     total += 2.0 * np.sum(values[..., 2:odd_count - 1:2], axis=-1)
     total *= spacing / 3.0
     if 0 == count % 2:
+        # An even node count leaves one interval. Integrating the
+        # quadratic through the last three nodes over just this interval
+        # gives weights -1/12, 2/3 and 5/12 from left to right.
         total += spacing * (5.0 * values[..., -1] / 12.0
                             + 2.0 * values[..., -2] / 3.0
                             - values[..., -3] / 12.0)
@@ -570,7 +573,7 @@ def reference_smoothed_variance(
     window,  # smoothing window applied in the variance integral
     logk_min,  # lower logarithmic wavenumber of the variance integral
     count,  # number of quadrature or grid nodes
-    tail,  # treatment of the high-wavenumber variance tail
+    tail,  # True adds the analytic Gaussian tail above 100 h/Mpc
 ):
     """Integrate k^3 P W^2/(2pi^2), sharing k nodes across redshift rows."""
     coordinates = np.linspace(
@@ -621,22 +624,13 @@ def reference_smoothed_variance(
 class BiHalofit:
     """Own the supplied background and the fitted matter-bispectrum equation.
 
-    Arguments:
-      k, p_linear0     = increasing h/Mpc grid and positive P(k,0), (Mpc/h)^3.
-      z, growth        = redshift grid beginning at zero and D(z), with D(0)=1.
-      omega_m_z        = supplied matter-density fraction, including massive nu.
-      omega_m_redshift = its coordinate grid; None means the background z.
-      ns, sigma8       = primordial slope and target normalization used by the
-                         independent comparison calculation. Trusting raw P
-                         normalization is a separate numerical/physical change
-                         and is not silently selected.
-      fit_nz, table_boost, source_readers = existing C preparation controls.
-      variance_nodes, slope_nodes, radius_rtol = explicit refinement controls;
-          defaults use 1000/2000-node rules and a 1e-5 root tolerance.
+    Inputs use h/Mpc for k and (Mpc/h)^3 for P(k,0). The background
+    starts at z=0 with D(0)=1. Without supplied variance anchors the
+    reference calculation normalizes the spectrum to the given sigma8.
+    With anchors the supplied power amplitude is retained.
 
-    The fit is a DMO prescription. Its full, tree, one-halo and three-halo
-    components are diagnostics of this equation. Only the positive full B
-    is used to prepare a supplied baseline table for C.
+    The tree, one-halo and three-halo components are diagnostics. Only
+    the positive full bispectrum supplies the logarithmic table for C.
     """
 
     def __init__(
@@ -649,20 +643,17 @@ class BiHalofit:
         ns,  # primordial scalar spectral index
         sigma8,  # present-day linear rms fluctuation in spheres of radius 8 Mpc/h
         fit_nz=33,  # redshift sampling of the BiHalofit fit
-        table_boost=8,  # multiplier on the bispectrum interpolation grid
+        table_boost=8,  # refinement of the 1D power, background and fit readers
         source_readers=False,  # True keeps the upstream not-a-knot cubic readers
         omega_m_redshift=None,  # redshift grid of omega_m_z; None means the background z
         variance_nodes=1000,  # number of nodes in the smoothed-variance integral
         slope_nodes=2000,  # number of nodes used to estimate the local spectral slope
         radius_rtol=1.0e-5,  # relative tolerance of the nonlinear-radius solve
-        variance=None,  # provider of the smoothed variance used in the fit
+        variance=None,  # optional z, rnl, neff and sigma8 arrays at fit nodes
     ):
         """Validate and copy every input table, then prepare the readers.
 
-        The class docstring defines each argument. Validation runs before
-        any set-up: a malformed table raises ValueError and leaves no
-        state behind. The copies make the instance independent of the
-        caller's arrays.
+        Copies keep the fit independent of later edits to the inputs.
         """
         self.k = _axis(values=k, name="power k")
         self.z = _axis(values=z, name="background z")
@@ -765,6 +756,9 @@ class BiHalofit:
             )
             growth_squared = self._growth.read(coordinates=anchors)**2
             radius = self._nonlinear_radius(growth_squared=growth_squared)
+            # At R_nl, sigma_G^2 = 1. Equation B2 gives
+            # n_eff = -3 - d ln(sigma_G^2)/d ln R. Differentiating
+            # exp(-(kR)^2) supplies -2(kR)^2 under the integral.
             spectral = -3.0 + 2.0 * self._variance(
                 radius=radius,
                 growth_squared=growth_squared,
@@ -797,7 +791,8 @@ class BiHalofit:
             uniform_segments(coordinates=anchors, name="shared fit redshift")
             if 4 > anchors.size or 0.0 != anchors[0] or anchors[-1] != self.z[-1]:
                 raise ValueError(
-                    "Shared fit anchors must span exactly 0..background zmax with at least four nodes.",
+                    "Shared fit anchors must span exactly 0..background zmax "
+                    "with at least four nodes.",
                 )
             radius = _values(
                 values=variance["rnl"],
@@ -863,7 +858,7 @@ class BiHalofit:
         window,  # smoothing window applied in the variance integral
         logk_min,  # lower logarithmic wavenumber of the variance integral
         count,  # number of quadrature or grid nodes
-        tail,  # treatment of the high-wavenumber variance tail
+        tail,  # True adds the analytic Gaussian tail above 100 h/Mpc
     ):
         """Evaluate the independent finite-grid reference on this spectrum."""
         return reference_smoothed_variance(
@@ -921,6 +916,8 @@ class BiHalofit:
         amplitude2 = amplitude * amplitude
         amplitude3 = amplitude2 * amplitude
         matter = self._omega.read(coordinates=redshift)
+        # B8 fits the one-halo coefficients. The triangle ratios enter
+        # later, once the three side lengths are known.
         return {
             "radius": self._radius.read(coordinates=redshift),
             "loga": -2.167 - 2.944 * amplitude - 1.106 * amplitude2
@@ -933,6 +930,8 @@ class BiHalofit:
             "logbeta": -1.731 - 2.845 * spectral - 1.4995 * spectral2
                        - 0.2811 * spectral3,
             "gamma": 10.0**(0.182 + 0.57 * spectral),
+            # B10 fits the enhanced power, damping and cyclic correction
+            # of the three-halo term.
             "f": 10.0**(-10.533 - 16.838 * spectral - 9.3048 * spectral2
                          - 1.8263 * spectral3),
             "g": 10.0**(2.787 + 2.405 * spectral + 0.4577 * spectral2),
@@ -952,7 +951,7 @@ class BiHalofit:
         k1,  # magnitude of the first triangle side
         k2,  # magnitude of the second triangle side
         k3,  # magnitude of the third triangle side
-        z,  # redshift coordinates of the input tables
+        z,  # query redshift or array broadcast over the triangles
         component=0,  # bispectrum component selected for evaluation
     ):
         """Evaluate broadcast triangles, returning B in (Mpc/h)^6.
@@ -987,12 +986,15 @@ class BiHalofit:
         tolerance = 32.0 * np.finfo(float).eps
         if np.any(2.0 * maximum > np.sum(sides, axis=-1) * (1.0 + tolerance)):
             raise ValueError("Bispectrum sides do not close into a triangle.")
+        # Scale all three sides by the same power of two. This is exact
+        # for normal numbers and keeps products near unity for the ratios.
         exponent = np.frexp(maximum)[1]
         normalized = np.ldexp(sides, -exponent[..., None])
         if np.any(0.0 >= normalized):
             raise ValueError("Triangle side ratio underflows double precision.")
         growth = self._growth.read(coordinates=query_z)
         linear = np.exp(self._linear.read(np.log(sides), endpoint_power=True))
+        # One growth factor per triangle multiplies all three side powers.
         linear *= growth[..., None] * growth[..., None]
         if 1 == component:
             return _tree_sum(sides=normalized, power=linear)
@@ -1006,8 +1008,12 @@ class BiHalofit:
             -1,
             0,
         )
+        # B9 uses r1=s/l and r2=(s+k-l)/l. Subtract k from l first
+        # to avoid losing the small side when k and l are nearly equal.
         ratio1 = small / large
         ratio2 = (small - (large - middle)) / large
+        # The -0.310 and 0.007 shape corrections are fits (B8). Capping
+        # alpha keeps the one-halo term subdominant at low k.
         amplitude = 10.0**(coefficients["loga"]
                           - 0.310 * ratio1**coefficients["gamma"])
         alpha = np.minimum(
@@ -1020,8 +1026,8 @@ class BiHalofit:
         one_halo = np.ones(sides.shape[:-1])
         damping = np.ones(sides.shape[:-1])
         effective = np.empty_like(sides)
-        # There are three physical legs. The Python loop is over those three
-        # terms only; every leg evaluates the full triangle block at once.
+        # B4 multiplies one factor per leg. B6 gives the enhanced P
+        # and damping I on each side. Each array spans all triangles.
         with np.errstate(over="ignore", under="ignore"):
             for leg in range(3):
                 wave = scaled[..., leg]
@@ -1036,6 +1042,8 @@ class BiHalofit:
                               + coefficients["n"] * wave**coefficients["nu"])
                              * (1.0 + (coefficients["p"] * wave)**(-3.0))))
                 damping /= 1.0 + coefficients["e"] * wave
+        # B5 adds d*q_opposite to F2 for each cyclic pair, then
+        # multiplies the sum by I(k1) I(k2) I(k3).
         three_halo = _tree_sum(sides=normalized, power=effective)
         for leg in range(3):
             next_leg = (leg + 1) % 3
@@ -1059,7 +1067,10 @@ def _pair_cosine(
     second,  # magnitude of the second Fourier side
     opposite,  # magnitude of the side opposite the requested angle
 ):
-    """Factor unequal squared sides before dividing by the shortest side."""
+    """Use triangle closure to recover the angle between two wavevectors.
+
+    Factor c^2-b^2 as (c-b)(c+b) before dividing by the short side a.
+    """
     small = np.minimum(first, second)
     large = np.maximum(first, second)
     return (((opposite - large) * (opposite + large)) / small - small) / (
@@ -1071,7 +1082,10 @@ def _gravity(
     second,  # magnitude of the second Fourier side
     opposite,  # magnitude of the side opposite the requested angle
 ):
-    """Evaluate F2 with the C cancellation treatment for antiparallel legs."""
+    """F2 = 5/7 + mu*(a/b+b/a)/2 + 2*mu^2/7, with mu the pair cosine.
+
+    Near opposite directions use 1+mu from side lengths directly.
+    """
     small = np.minimum(first, second)
     large = np.maximum(first, second)
     cosine = _pair_cosine(
@@ -1118,6 +1132,9 @@ def _tree_sum(
         second=small,
         opposite=first,
     )
+    # The two short-long F2 terms each contribute -1/4 to 5/7.
+    # Their opposite large pieces combine into (l-k)(l+k)/(4 s^2)
+    # times P(k)-P(l), so subtract powers before applying the large ratio.
     regular1 = (13.0 / 28.0 + 2.0 * cosine1 * cosine1 / 7.0
                 + 0.5 * cosine1 * (small / first))
     regular2 = (13.0 / 28.0 + 2.0 * cosine2 * cosine2 / 7.0
@@ -1144,7 +1161,7 @@ def prepare_reference_bispectrum(
     tables,  # matter power and background tables used for the fit
     axes,  # coordinates of the bispectrum interpolation table
     fit_nz=33,  # redshift sampling of the BiHalofit fit
-    table_boost=8,  # multiplier on the bispectrum interpolation grid
+    table_boost=8,  # refinement of the 1D power, background and fit readers
     source_readers=False,  # True keeps the upstream not-a-knot cubic readers
 ):
     """Prepare a complete B table and its consistently normalized power.
@@ -1241,18 +1258,18 @@ def bispectrum_axes(
 class BiHalofitProducer:
     """Retain output geometry and the latest table for an exact input state.
 
-    z/logk/logu/v are immutable uniform output axes. boost belongs to the C
-    table upsampling; table_boost in prepare() belongs to the Python fit's
-    power/background readers. They refine different approximations.
-    block_size bounds the number of triangles in one vectorized evaluation;
-    the final four-dimensional ln B table is still an explicitly owned array.
+    Edits to the uniform z/logk/logu/v axes are checked on the next call.
+    boost refines the four-dimensional table in C. table_boost refines
+    the one-dimensional power, background and fit readers in Python.
+    block_size bounds the number of triangles per Python reference block.
+    The final four-dimensional ln B table is still an explicitly owned array.
     Changing a physical array or numerical setting rebuilds the result.
     Older returned owners remain usable after a later cosmology is prepared.
     """
 
     def __init__(
         self,
-        z,  # redshift coordinates of the input tables
+        z,  # uniform output redshift coordinates
         logk,  # logarithmic wavenumber nodes
         logu,  # logarithmic triangle-ratio nodes
         v,  # second triangle-shape coordinate
@@ -1268,30 +1285,6 @@ class BiHalofitProducer:
         block_size are recorded for later prepare() calls; no table is
         built here.
         """
-        self.z = _axis(
-            values=z,
-            name="baseline z",
-            uniform=True,
-        )
-        self.logk = _axis(
-            values=logk,
-            name="baseline logk",
-            uniform=True,
-        )
-        self.logu = _axis(
-            values=logu,
-            name="baseline logu",
-            uniform=True,
-        )
-        self.v = _axis(
-            values=v,
-            name="baseline v",
-            uniform=True,
-        )
-        if 0.0 > self.z[0] or 0.0 < self.logu[-1]:
-            raise ValueError("Baseline coordinates require z>=0 and logu<=0.")
-        if 0.0 > self.v[0] or 1.0 < self.v[-1]:
-            raise ValueError("Baseline v must lie in [0,1].")
         self.boost = _integer(
             value=boost,
             name="baseline boost",
@@ -1304,24 +1297,42 @@ class BiHalofitProducer:
         )
         if domain not in ("error", "clamp"):
             raise ValueError("Baseline domain must be error or clamp.")
-        for name, axis in (("logk", self.logk), ("logu", self.logu)):
-            endpoints = np.exp(axis[[0, -1]])
-            if np.any(~np.isfinite(endpoints)) or np.any(0.0 >= endpoints):
-                raise ValueError(f"Invalid positive baseline exp({name}).")
-        for axis in (
-            self.z,
-            self.logk,
-            self.logu,
-            self.v,
-        ):
-            if self.boost * (axis.size - 1) + 1 > np.iinfo(np.int32).max:
-                raise ValueError("Dense baseline axis exceeds the C range.")
+        self.z, self.logk, self.logu, self.v = self._validated_axes(
+            z, logk, logu, v,
+        )
+        self._checked_axes = self._axis_key()
         self.domain = domain
         if not isinstance(use_native_table, (bool, np.bool_)):
             raise ValueError("use_native_table must be a boolean.")
         self.use_native_table = bool(use_native_table)
         self._latest_cache = None
         self._geometry = None
+
+    def _axis_key(self):
+        """Include the array layout in the comparison of public grid values."""
+        return (self.boost, tuple(
+            (x.shape, x.dtype.str, x.tobytes())
+            for x in (self.z, self.logk, self.logu, self.v)
+        ))
+
+    def _validated_axes(self, z, logk, logu, v):
+        """Apply the same grid checks at construction and after an edit."""
+        z = _axis(z, "baseline z", uniform=True)
+        logk = _axis(logk, "baseline logk", uniform=True)
+        logu = _axis(logu, "baseline logu", uniform=True)
+        v = _axis(v, "baseline v", uniform=True)
+        if 0.0 > z[0] or 0.0 < logu[-1]:
+            raise ValueError("Baseline coordinates require z>=0 and logu<=0.")
+        if 0.0 > v[0] or 1.0 < v[-1]:
+            raise ValueError("Baseline v must lie in [0,1].")
+        for name, axis in (("logk", logk), ("logu", logu)):
+            endpoints = np.exp(axis[[0, -1]])
+            if np.any(~np.isfinite(endpoints)) or np.any(0.0 >= endpoints):
+                raise ValueError(f"Invalid positive baseline exp({name}).")
+        for axis in (z, logk, logu, v):
+            if self.boost * (axis.size - 1) + 1 > np.iinfo(np.int32).max:
+                raise ValueError("Dense baseline axis exceeds the C range.")
+        return z, logk, logu, v
 
     def _python_table(self, model):
         """Reference calculation for arbitrary triangles, in bounded blocks."""
@@ -1376,6 +1387,8 @@ class BiHalofitProducer:
             return previous[1]
 
         k = np.exp(self.logk)
+        # Shapes below are [nk], [nk,nu] and [nk,nu,nv]. The last
+        # coordinate v moves only the long side of the triangle.
         u = np.exp(self.logu)[:, None]
         short = k[:, None] * u[:, 0]
         long = k[:, None, None] + self.v * short[:, :, None]
@@ -1430,8 +1443,10 @@ class BiHalofitProducer:
             shape[5] = amp * scale**alpha
             shape[6] = b * scale**beta
         # Extreme user grids may exhaust the exponent range when a power
-        # is factored. Supply the original three planes in that case.
-        if not (np.isfinite(shape[3:]).all() and np.all(shape[3:] > 0.0)):
+        # is factored. Subnormal values also lose significant digits.
+        # Supply the original three planes in either case.
+        tiny = np.finfo(np.float64).tiny
+        if not (np.isfinite(shape[3:]).all() and np.all(shape[3:] >= tiny)):
             shape = shape[:3]
         return fill(
             middle=leg(sides[0]), small=leg(sides[1]), large=leg(sides[2]),
@@ -1442,12 +1457,12 @@ class BiHalofitProducer:
         self,
         tables,  # matter power and background tables used for the fit
         fit_nz=33,  # redshift sampling of the BiHalofit fit
-        table_boost=8,  # multiplier on the bispectrum interpolation grid
+        table_boost=8,  # refinement of the 1D power, background and fit readers
         source_readers=False,  # True keeps the upstream not-a-knot cubic readers
         variance_nodes=1000,  # number of nodes in the smoothed-variance integral
         slope_nodes=2000,  # number of nodes used to estimate the local spectral slope
         radius_rtol=1.0e-5,  # relative tolerance of the nonlinear-radius solve
-        variance=None,  # provider of the smoothed variance used in the fit
+        variance=None,  # optional z, rnl, neff and sigma8 arrays at fit nodes
         native_input_hash=True,  # include the full native-table digest in metadata
     ):
         """Return the table for explicit supplied arrays, reusing exact matches.
@@ -1460,6 +1475,13 @@ class BiHalofitProducer:
         native_input_hash=False omits only the optional digest of the built
         table; direct reference and export calls retain it by default.
         """
+        # An in-place notebook edit can change a grid without changing its
+        # array identity. Check all four axes before either builder runs.
+        axes = self._axis_key()
+        if axes != self._checked_axes:
+            self._validated_axes(self.z, self.logk, self.logu, self.v)
+            self._checked_axes = axes
+
         required = (
             "k",
             "p_linear0",

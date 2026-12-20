@@ -24,11 +24,18 @@ def reference_matter_fraction(
     tables,  # matter power and background tables used for the fit
     redshift,  # redshift where the matter fraction is required
 ):
-    """Return the upstream code's flat-CPL matter fraction, for comparisons only.
+    """Return the upstream code's CPL matter fraction for comparisons only.
 
     This preserves the upstream equation independently of the toy distance
     tables used by those tests. Production derives a pressureless fraction
     from its expansion history or supplies its exact provider background.
+
+    With a=1/(1+z), Omega_k=1-Omega_m-Omega_de and w(a)=w0+wa*(1-a),
+    the radiation-free Friedmann equation is
+    E(a)^2 = Omega_m/a^3 + Omega_k/a^2
+             + Omega_de*a^(-3*(1+w0+wa))*exp(-3*wa*(1-a)).
+    The upstream form below evaluates Omega_m(a)=Omega_m/(a^3*E(a)^2)
+    using the denominator a^2*E(a)^2, including the curvature term.
     """
     scale = 1.0 / (1.0 + np.asarray(redshift, dtype=np.float64))
     dark = scale**(-1.0 - 3.0 * (tables["w0"] + tables["wa"]))
@@ -227,6 +234,8 @@ class ReferenceVariance:
         # background for this explicit upstream reference only.
         if "omega_m_z" in tables:
             matter_fraction = tables["omega_m_z"]
+            if tables.get("omega_m_redshift") is not None:
+                arguments["omega_m_redshift"] = tables["omega_m_redshift"]
         else:
             redshift = np.asarray(tables["z"], dtype=np.float64)
             matter = tables["omega_m"] * (1.0 + redshift)**3
@@ -245,12 +254,13 @@ class ReferenceVariance:
         )
         hashes = input_hashes(arrays=arguments, settings=settings)
         key = json.dumps(hashes, sort_keys=True)
-        if self._latest is not None and self._latest[0] == key:
+        latest = self._latest
+        if latest is not None and latest[0] == key:
             (
                 fit,
                 multiplier,
                 record,
-            ) = self._latest[1:]
+            ) = latest[1:]
             return (
                 deepcopy(x=fit),
                 multiplier,
@@ -322,7 +332,7 @@ class SharedVariance:
         tables,  # matter power and background tables used for the fit
         parameters,  # cosmological parameters associated with the variance table
         metadata,  # metadata describing the supplied matter tables
-        z,  # redshift coordinates of the input tables
+        z,  # requested output redshift coordinates
         accuracy=None,  # numerical accuracy request for the variance calculation
         growth_mode="factorized",  # choice of growth prescription for the variance
         mass=None,  # halo mass grid for the variance table
@@ -378,6 +388,7 @@ class SharedVariance:
                 raise ValueError(
                     "Factorized variance requires positive growth with D(0)=1.",
                 )
+            # Broadcast (nz, 1) growth against (1, nk) power to get [nz, nk].
             power = growth[:, None]**2 * linear[None, :]
         if (power.shape != (redshift.size, wave.size)
                 or not np.all(np.isfinite(power)) or np.any(0.0 >= power)):
@@ -428,9 +439,11 @@ class SharedVariance:
             neutrino,
         ]))
                 or 0.0 >= hubble or 0.0 > baryon or matter <= baryon
-                or 0.0 > neutrino or neutrino / (hubble / 100.0)**2 >= matter):
+                or 0.0 > neutrino
+                or baryon + neutrino / (hubble / 100.0)**2 >= matter):
             raise ValueError(
-                "Variance cosmology requires finite physical matter/baryon/neutrino densities and h>0.",
+                "Variance cosmology requires finite physical matter/baryon/"
+                "neutrino densities, positive CDM density and h>0.",
             )
         arrays = {
             "k": wave,
@@ -463,6 +476,8 @@ class SharedVariance:
         # Prepare the layout before installing any global state. Returning
         # an earlier cached snapshot above requires no current-core state:
         # the snapshot owns exactly the values recorded by its input key.
+        # The C power setter expects a flat [nk, nz] table with z fastest,
+        # so transpose the provider's [nz, nk] array before flattening.
         flattened = np.ascontiguousarray(np.log(power).T).ravel()
         core = self.compiled.core
         previous_sampling = core.variance_sampling()

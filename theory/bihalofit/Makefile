@@ -1,6 +1,7 @@
 # Build from an activated Cocoa environment. Only the table builder needs
 # OpenMP. The Python module does not link a survey likelihood.
-ROOTDIR ?= $(abspath ../../../../..)
+# Follow the theory link back to the installed core before walking up.
+ROOTDIR ?= $(realpath ../../../../..)
 PYTHON ?= $(ROOTDIR)/.local/bin/python
 CC := $(or $(C_COMPILER),$(CC))
 CXX := $(or $(CXX_COMPILER),$(CXX))
@@ -54,6 +55,9 @@ all: $(MODULE)
 $(MODULE): $(BINDING) bihalofit_table.o
 	$(CXX) $(filter-out $(LIBDIR),$(LDFLAGS)) $(LINK) -fopenmp $(LIBDIR) -o $@ $^ -lm
 
+# Put the local build flags last so inherited optimization flags cannot
+# relax the C kernel's rounding rules. PyMODINIT_FUNC explicitly exports
+# PyInit__native even when the other C++ symbols have hidden visibility.
 $(BINDING): interface.cpp bihalofit_table.h Makefile
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(OPT) -std=c++20 -fvisibility=hidden $(PYBIND_INCLUDES) -c $< -o $@
 
