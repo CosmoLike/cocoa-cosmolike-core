@@ -92,6 +92,30 @@ def _array_bytes(*shape):
     return pointer_tables + data
 
 
+def _pointer_view_bytes(outer, middle, cap):
+    """Count the pointer view that maps absolute multipoles onto one block.
+
+    The C allocator malloc3d_ptr aligns its first two pointer tables.
+    Its last dimension stores addresses, so it has no double-row padding.
+    """
+    return (_aligned(outer * 8) + _aligned(outer * middle * 8)
+            + outer * middle * cap * 8)
+
+
+def _fkem_block_pools(cap, radial, rows):
+    """Count the wavenumber grid and transform storage of one FKEM engine.
+
+    Every radial row uses the same wavenumbers y. The transform Fy has
+    three components for each radial row, but only the current block
+    needs storage. The view maps its 16 slots to the requested multipoles.
+    The input fx has no multipole dimension.
+    """
+    return (_array_bytes(cap, radial)
+            + _array_bytes(rows, 3, 16, radial)
+            + _array_bytes(rows, 3, radial)
+            + _pointer_view_bytes(rows, 3, cap))
+
+
 def _positive(
     native,  # resolved likelihood settings
     key,  # numerical control name
@@ -156,7 +180,7 @@ def _batch_size(
 
     In real space the call covers the entire range. C_gs_tomo_ells and
     C_gg_tomo_ells need only the integers on either side of each eligible
-    Fourier band center. The retained FFTLog arrays still use the full cap.
+    Fourier band center. Only the shared wavenumber grid and index views span the full cap.
     """
     if centers is None:
         return cap
@@ -179,10 +203,11 @@ def estimate(
 ):
     """Estimate the largest named C arrays of one native projection trial.
 
-    The non-Limber cores retain full-cap transform arrays. Their paired
-    Limber call in real space batches every integer below the cap and can use
-    far more scratch than the ordinary interpolation-table fill. The table
-    fill uses the C baseline of 512 dense and 192 coarse multipoles, each
+    Each non-Limber engine keeps one shared wavenumber grid up to its
+    cap. The three-component FFTLog transform uses 16 multipoles at once.
+    In real space, the companion Limber call can use far more memory
+    because it batches every integer below the cap. The interpolation
+    tables instead use 512 dense and 192 coarse multipoles, each
     scaled by accuracyboost. Lens quadrature may split into two panels when
     magnification extends past a lens bin's density support; the default is
     the conservative maximum. Each scratch entry is a separate call peak.
@@ -245,7 +270,10 @@ def estimate(
     scratch = {}
     notes = []
     if centers is not None:
-        notes.append("Fourier FFTLog reserves the full cap but may touch fewer rows.")
+        notes.append(
+            "Fourier batches the integers bracketing the bands. "
+            "The shared FFTLog wavenumber grid still spans the cap."
+        )
 
     # g_tomo and g_lens retain their fine trapezoid samples across calls.
     # The global boost refines the 255 baseline intervals by a power of two.
@@ -305,14 +333,29 @@ def estimate(
                     raise ValueError("Resolve nonlimber_lowrank_rank to an integer 1..16")
             batch = _batch_size(cap=gg_cap, centers=centers)
             if batch and lowrank:
-                # Add two optional velocity rows per bin: an upper count when
-                # nonlinear Kaiser is off. The shared y grid has one copy.
+                # Include the optional two nonlinear-Kaiser rows per bin.
+                # The shared y table alone retains the full low-rank cap;
+                # Fy holds one 16-ell block. The cross-pair arrays use the
+                # largest possible number of pairs as an upper count.
                 rows = nlens * (rank + 3)
-                persistent["gg_lowrank_pools_upper"] = (
-                    _array_bytes(gg_cap, nchi)
-                    + _array_bytes(rows, 3, 16, nchi)
-                    + 2 * _array_bytes(nlens, 16, nchi)
+                pair_upper = nlens * (nlens - 1) // 2
+                nk = ceil(nchi / nl_boost)
+                # The k factors follow the global boost, independently
+                # of the radial refinement. The redshift basis has 128 rows.
+                if nk < 128:
+                    raise ValueError("The low-rank decomposition needs at least 128 k nodes")
+                lowrank_bytes = (
+                    _fkem_block_pools(cap=gg_cap, radial=nchi, rows=rows)
+                    + _array_bytes(nlens, rank, nk)
+                    + _array_bytes(nlens, rank, 128)
                 )
+                if pair_upper:
+                    lowrank_bytes += (
+                        _array_bytes(nlens, 16, nchi)
+                        + _array_bytes(pair_upper, 16, nchi)
+                        + _array_bytes(4, pair_upper, gg_cap)
+                    )
+                persistent["gg_lowrank_pools_upper"] = lowrank_bytes
                 scratch["gg_lowrank_limber_batch"] = _array_bytes(
                     4, nlens, batch, nodes,
                 )
@@ -321,14 +364,19 @@ def estimate(
                         7, nlens, batch, nodes,
                     )
                 notes.append(
-                    "The SVD pools include optional velocity rows. "
-                    "SVD factors, cross-pair arrays and FFTW work are excluded."
+                    "The low-rank pool is an upper count for optional "
+                    "velocity rows and all lens cross pairs. SVD work and "
+                    "FFTW buffers are excluded."
                 )
             elif batch:
-                persistent["gg_fkem_full_cap"] = (
-                    _array_bytes(nlens, cap, nchi)
-                    + _array_bytes(nlens, 3, cap, nchi)
-                    + _array_bytes(nlens, cap, nchi)
+                # Nonlinear Kaiser can add two radial rows per lens bin.
+                # This upper count sizes one FKEM engine; the auto and
+                # cross-pair engines can retain separate pools.
+                persistent["gg_fkem_full_cap"] = _fkem_block_pools(
+                    cap=cap, radial=nchi, rows=3 * nlens)
+                notes.append(
+                    "GG includes optional velocity rows. A separate FKEM "
+                    "cross-pair engine can retain additional arrays."
                 )
                 scratch["gg_nonlimber_limber_batch"] = _array_bytes(
                     4, nlens, batch, nodes,
@@ -343,10 +391,8 @@ def estimate(
         scratch["gs_limber_table"] = _array_bytes(10, nlens, coarse_ell, nodes)
         batch = _batch_size(cap=cap, centers=centers)
         if 0 == native.get("adopt_limber_gs") and batch:
-            persistent["gs_fkem_full_cap"] = (
-                _array_bytes(nlens + nsource, cap, nchi)
-                + _array_bytes(nlens + nsource, 3, cap, nchi)
-            )
+            persistent["gs_fkem_full_cap"] = _fkem_block_pools(
+                cap=cap, radial=nchi, rows=nlens + nsource)
             scratch["gs_nonlimber_limber_batch"] = _array_bytes(
                 10, nlens, batch, nodes,
             )
@@ -818,8 +864,10 @@ def report(
         print("With magnification, one split bin pads the whole table to two panels.")
     else:
         print("The largest estimate uses one lens panel.")
-    print("This assumes all ranks peak together. Leave room for CAMB,")
-    print("Python, FAST-PT, other tables, per-thread storage and other stages.")
+    print("Projection arrays only. All ranks are assumed to peak together.")
+    print("The budget left is for everything outside these arrays.")
+    print("Allow extra RAM for CAMB, Python, FFTW, FAST-PT, optional halo")
+    print("and velocity terms, other tables, per-thread storage and other stages.")
     for note in notes:
         print(f"\t{note}")
     if details:

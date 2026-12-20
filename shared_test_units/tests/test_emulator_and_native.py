@@ -2988,15 +2988,22 @@ def test_projection_row_padding():
     # row pointers share one further block. Eight doubles fit in one.
     assert _array_bytes(2, 9) == (2 * 2 + 1) * 64
     assert _array_bytes(2, 8) == (2 + 1) * 64
+    assert _array_bytes(2, 512) == 64 + 2 * (4096 + 128)
 
 
 def _gs_pools(
-    cap,  # number of multipoles stored for each bin
+    cap,  # number of multipoles in the shared wavenumber grid
     radial,  # samples per radial transform
 ):
-    """Count the one- and three-component FKEM tables for six lenses and four sources."""
+    """Count one shared full-cap grid and the actual 16-ell GGL pools."""
     bins = 6 + 4
-    return _array_bytes(bins, cap, radial) + _array_bytes(bins, 3, cap, radial)
+    pointer_view = ((bins * 8 + 63) // 64 * 64
+                    + (bins * 3 * 8 + 63) // 64 * 64
+                    + bins * 3 * cap * 8)
+    return (_array_bytes(cap, radial)
+            + _array_bytes(bins, 3, 16, radial)
+            + _array_bytes(bins, 3, radial)
+            + pointer_view)
 
 
 class TestProjectionMemory(unittest.TestCase):
@@ -3024,19 +3031,28 @@ class TestProjectionMemory(unittest.TestCase):
         self.assertEqual(result["scratch"]["gs_nonlimber_limber_batch"], _array_bytes(10, 6, 1600, 65536))
         # gg has 4 terms on the same grid when nonlinear bias is disabled.
         self.assertEqual(result["scratch"]["gg_nonlimber_limber_batch"], _array_bytes(4, 6, 1600, 65536))
-        # Retained FFTLog pools use 10 lens/source bins for gs and 6 for gg;
-        # gg keeps an additional six-bin pool for its second contribution.
+        # Only y_rows keeps the full cap. Fy holds 16 multipoles and fx
+        # one radial row per component; GG allows optional velocity rows.
         self.assertEqual(result["persistent"]["gs_fkem_full_cap"], _gs_pools(cap=1600, radial=511 * 32 + 1))
         radial = 511 * 32 + 1
-        gg_pools = 2 * _array_bytes(6, 1600, radial) + _array_bytes(6, 3, 1600, radial)
+        gg_rows = 3 * 6
+        gg_view = ((gg_rows * 8 + 63) // 64 * 64
+                   + (gg_rows * 3 * 8 + 63) // 64 * 64
+                   + gg_rows * 3 * 1600 * 8)
+        gg_pools = (_array_bytes(1600, radial)
+                    + _array_bytes(gg_rows, 3, 16, radial)
+                    + _array_bytes(gg_rows, 3, radial)
+                    + gg_view)
         self.assertEqual(result["persistent"]["gg_fkem_full_cap"], gg_pools)
+        self.assertLess(result["persistent"]["gs_fkem_full_cap"],
+                        _array_bytes(10, 3, 1600, radial))
         self.assertGreater(
             result["scratch"]["gs_nonlimber_limber_batch"],
             result["scratch"]["gs_limber_table"],
         )
 
     def test_fourier_band_centers(self):
-        """The temporary batch is sparse while the retained FFTLog tables are dense."""
+        """Only the temporary Limber batch shrinks with sparse band centers."""
         result = estimate(
             native=_native(),
             active=("gs",),
@@ -3049,6 +3065,14 @@ class TestProjectionMemory(unittest.TestCase):
         size = result["scratch"]["gs_nonlimber_limber_batch"]
         self.assertLess(size, result["scratch"]["gs_limber_table"])
         self.assertEqual(result["persistent"]["gs_fkem_full_cap"], _gs_pools(cap=1600, radial=511 * 32 + 1))
+        real = estimate(
+            native=_native(), active=("gs",), nlens=6, nsource=4,
+            nonlinear_bias=False,
+        )
+        self.assertEqual(result["persistent"]["gs_fkem_full_cap"],
+                         real["persistent"]["gs_fkem_full_cap"])
+        self.assertLess(result["scratch"]["gs_nonlimber_limber_batch"],
+                        real["scratch"]["gs_nonlimber_limber_batch"])
 
     def test_reference_grid_and_one_panel(self):
         """A lower ladder level and one lens panel reduce distinct axes."""
@@ -3143,6 +3167,21 @@ class TestProjectionMemory(unittest.TestCase):
             nonlinear_bias=False,
         )
         self.assertIn("gg_lowrank_pools_upper", result["persistent"])
+        radial = 511 * 32 + 1
+        rows = 6 * (5 + 3)
+        pair_upper = 6 * 5 // 2
+        view = ((rows * 8 + 63) // 64 * 64
+                + (rows * 3 * 8 + 63) // 64 * 64
+                + rows * 3 * 225 * 8)
+        expected = (_array_bytes(225, radial)
+                    + _array_bytes(rows, 3, 16, radial)
+                    + _array_bytes(rows, 3, radial) + view
+                    + _array_bytes(6, 5, 2045)
+                    + _array_bytes(6, 5, 128)
+                    + _array_bytes(6, 16, radial)
+                    + _array_bytes(pair_upper, 16, radial)
+                    + _array_bytes(4, pair_upper, 225))
+        self.assertEqual(result["persistent"]["gg_lowrank_pools_upper"], expected)
         self.assertIn("gg_lowrank_limber_batch", result["scratch"])
         self.assertNotIn("gg_fkem_full_cap", result["persistent"])
         self.assertNotIn("gg_nonlimber_limber_batch", result["scratch"])

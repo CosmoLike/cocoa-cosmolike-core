@@ -4761,6 +4761,13 @@ threads share them. A lens bin can need a second integration interval for
 magnification. The largest bin sets the size of the whole table. The two
 columns show the effect of this split where the lens parameters allow it.
 
+The non-Limber transform stores one wavenumber grid up to the
+multipole cap. The three transforms for each radial row reuse storage
+for 16 multipoles at a time. Their companion Limber integral can still
+need a much larger workspace. In real space that integral covers every
+integer below the cap. In Fourier space it needs only the integers
+bracketing the band centers.
+
 An overrun means that the modeled allocations alone exceed the budget if
 all ranks peak together. Try fewer ranks. If one rank still exceeds the
 budget, plan for a larger machine. A positive balance must cover CAMB,
