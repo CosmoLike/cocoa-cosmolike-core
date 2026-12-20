@@ -1724,6 +1724,7 @@ YAMLS=$PWD/yamls
 RANKS=2
 THREADS=3
 SURVEY_THREADS=3
+STOP_STAGE=2
 WITH_FISHER=1
 PYTHON=check_record
 begin_stage() { stage=$1; [ "$stage" = 2 ]; }

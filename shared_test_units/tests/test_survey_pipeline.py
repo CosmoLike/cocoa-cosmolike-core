@@ -27,6 +27,7 @@ import os
 import unittest
 from pathlib import Path
 import re
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -35,6 +36,7 @@ import pytest
 from cobaya.yaml import yaml_dump
 
 from shared_test_units.common import assert_aborts
+from shared_test_units.worker_process import run_worker
 from shared_test_units.figures import plot_accuracy
 from shared_test_units.native_integration import _native_postprocessing_choice
 from shared_test_units.terminal_output import show_w0wa_accuracy_line
@@ -926,6 +928,84 @@ def test_thread_receipt_rejects_missing_or_changed_candidates(tmp_path):
             del os.environ["OMP_NUM_THREADS"]
         else:
             os.environ["OMP_NUM_THREADS"] = previous
+
+
+@pytest.mark.parametrize("group", ["ordinary", "w0wa"])
+@pytest.mark.parametrize("receipt,apply_state,reset", [
+    ("fresh", None, False),
+    ("matching", 1, False),
+    ("changed", None, True),
+    ("mixed", None, True),
+    ("missing", None, True),
+    ("empty", None, True),
+    ("malformed", None, True),
+    ("changed", 0, False),
+    ("changed", 1, False),
+])
+def test_survey_threads_resume(tmp_path, group, receipt, apply_state, reset):
+    # Test the actual sourced guard with the same progress-file contract
+    # as run_end_to_end.sh, without running the numerical steps.
+    helper = Path(__file__).resolve().parents[1] / "verify_survey_threads.sh"
+    progress = tmp_path / "progress.txt"
+    rows = ["survey_draws 1", "projections_a 1"]
+    if receipt != "fresh":
+        rows += [f"thread_checks_{group} 1", f"block_checks_{group} 1",
+                 f"paired_times_{group} 1", "accuracy_a 1", "accuracy_b 1"]
+        if group == "w0wa":
+            rows.append("w0wa_native_post 1")
+    if apply_state is not None:
+        rows.append(f"apply_{group} {apply_state}")
+    original = "\n".join(rows) + "\n"
+    progress.write_text(original)
+
+    for label in ("a", "b"):
+        if receipt == "fresh" or (label == "b" and receipt == "missing"):
+            continue
+        folder = tmp_path / "survey_accuracy" / label
+        folder.mkdir(parents=True)
+        records = [{"setting": "ordinary", "threads": 9},
+                   {"setting": "finer", "threads": 9}]
+        if receipt == "changed":
+            for row in records:
+                row["threads"] = 15
+        if label == "b":
+            if receipt == "mixed":
+                records[1]["threads"] = 15
+            elif receipt == "empty":
+                records = []
+        contents = json.dumps(records)
+        if label == "b" and receipt == "malformed":
+            contents = "{"
+        (folder / "thread_checks.json").write_text(contents)
+
+    result = run_worker(
+        ["bash", "-c", """
+PROGRESS="$1"
+RUN_DATA_VECTOR_DIR="$2"
+PYTHON="$3"
+step_done () {
+  awk -v name="$1" '$1 == name { last = $2 } END { exit last != 1 }' "$PROGRESS"
+}
+error () { echo "$1" >&2; }
+source "$4" "$5" 9 a b
+""", "resume", str(progress), str(tmp_path), sys.executable, str(helper), group],
+        capture_output=True, text=True, check=False,
+    )
+
+    if receipt == "changed" and apply_state is not None:
+        assert result.returncode == 1
+        assert "USE THE ORIGINAL LAYOUT OR A NEW RUN" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+    if reset:
+        markers = ["accuracy_a 0", "accuracy_b 0"]
+        if group == "w0wa":
+            markers.append("w0wa_native_post 0")
+        markers += [f"block_checks_{group} 0", f"paired_times_{group} 0",
+                    f"thread_checks_{group} 0"]
+        assert progress.read_text() == original + "\n".join(markers) + "\n"
+    else:
+        assert progress.read_text() == original
 
 
 def test_publish_preserves_science_records_and_excludes_paired_times(tmp_path):
