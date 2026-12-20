@@ -79,6 +79,15 @@ double feedback_bispectrum_3pcf(
 
 typedef struct baseline_3pcf baseline_3pcf;
 
+// Compare all entries with the already owned dense ln B table. When
+// boost is one, the supplied grid and the dense grid have the same
+// dimensions. The caller checks the four axes and all model controls.
+int baseline_matches_logb_3pcf(
+  const baseline_3pcf* owner, // prepared model or dense baseline
+  const double* values, // supplied contiguous ln B values
+  const int count // number of entries in values
+);
+
 // Validate axes and finite logarithms without allocating or upsampling.
 void baseline_validate_3pcf(
   const baseline_input_3pcf* input // required input table

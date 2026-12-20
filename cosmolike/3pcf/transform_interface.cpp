@@ -19,6 +19,7 @@
 #include "transform_interface.hpp"
 #include "transform_wrapper.hpp"
 #include "physics_interface.hpp"
+#include "physics_wrapper.hpp"
 #include "cosmolike/basics.h"
 
 namespace py = pybind11;
@@ -1108,6 +1109,9 @@ class transform_owner_3pcf {
     this->aperture_triplets_.swap(aperture_triplets);
     this->aperture_real_.swap(aperture_real);
     this->aperture_imag_.swap(aperture_imag);
+    // Installing new bins or a new quadrature invalidates the previous
+    // projection even if the physical model is unchanged.
+    this->last_aperture_model_.reset();
     this->aperture_nfilter_ = aperture_nfilter;
     this->aperture_keep_.swap(keep);
     this->aperture_sides_.swap(sides);
@@ -1187,6 +1191,20 @@ class transform_owner_3pcf {
     // result holds one moment per row; values holds the moments of one
     // triplet, one per unique radius triplet.
     transform_array result(nrow);
+    // Shear calibration multiplies the final moments only. The model
+    // owns all its physical tables, and the plan owns the fixed bins and
+    // integration controls. Reuse the uncalibrated row only if the same
+    // model is still alive and every alignment parameter matches.
+    const auto handle = model.cast<std::shared_ptr<physics_owner_3pcf>>();
+    if (0 == component && this->last_aperture_model_.lock() == handle &&
+        same_aperture_parameters(this->last_ia_, parameters)) {
+      for (int row=0; row<nrow; row++) {
+        result.mutable_data()[row] =
+            this->uncalibrated_[row]*calibration_factors[row];
+      }
+      finite_transform(result);
+      return result;
+    }
     const int ntriplet = this->aperture_triplets_.size()/3;
     std::vector<double> values(this->aperture_nfilter_);
 
@@ -1280,6 +1298,11 @@ class transform_owner_3pcf {
       }
     }
 
+    if (0 == component) {
+      this->uncalibrated_.assign(result.data(), result.data()+nrow);
+      this->last_ia_ = parameters;
+      this->last_aperture_model_ = handle;
+    }
     for (int row=0; row<nrow; row++) {
       result.mutable_data()[row] *= calibration_factors[row];
     }
@@ -1447,6 +1470,26 @@ class transform_owner_3pcf {
   }
 
  private:
+  // A weak pointer cannot keep an old cosmology's large table alive.
+  std::weak_ptr<physics_owner_3pcf> last_aperture_model_;
+  physics_ia_3pcf last_ia_ = {};
+  std::vector<double> uncalibrated_;
+
+  // Compare physical fields explicitly. Padding in the C struct can
+  // differ even for two identical parameter sets.
+  static bool same_aperture_parameters(const physics_ia_3pcf& a,
+                                       const physics_ia_3pcf& b)
+  {
+    return a.a1 == b.a1 && a.eta1 == b.eta1 &&
+           a.a2 == b.a2 && a.eta2 == b.eta2 && a.bta == b.bta &&
+           a.ct == b.ct && a.zpivot == b.zpivot && a.c1rho == b.c1rho &&
+           a.fb == b.fb && a.power_mode == b.power_mode &&
+           a.ct_mode == b.ct_mode && a.suppress_only == b.suppress_only &&
+           a.operator_component == b.operator_component &&
+           a.intrinsic_legs == b.intrinsic_legs &&
+           a.feedback_amplitude == b.feedback_amplitude;
+  }
+
   // Shared input contract of the production methods: b_L must match
   // this plan's [lmax+1, nell, nell] shape, aligned and finite.
   void validate(

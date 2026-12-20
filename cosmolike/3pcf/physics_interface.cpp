@@ -2448,6 +2448,19 @@ void bind_threepcf_physics(
     "notebook adapter; physics_model_production_with_bispectrum "
     "documents the contract.");
 
+  // Compare against the model's independent copy in C. Keep the GIL
+  // throughout this read, as for the other borrowed input arrays.
+  model.def("matches_bispectrum", [](
+      const physics_owner_3pcf& owner,
+      const physics_array& values) {
+    if (1 != values.ndim() || values.size() > INT_MAX) {
+      return false;
+    }
+    return 0 != physics_matches_logb_3pcf(
+        owner.get(), values.data(), static_cast<int>(values.size()));
+  }, py::arg("log_bispectrum").noconvert(),
+     "Check the flat ln B values against the owned table before reuse.");
+
   // --- 3. POINT AND ANGULAR QUERIES --------------------------------------
   // Direct evaluations of the model: bispectra at physical or angular
   // triangles, Legendre multipoles and full aperture means. The
