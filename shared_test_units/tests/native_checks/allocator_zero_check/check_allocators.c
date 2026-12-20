@@ -211,6 +211,38 @@ static void check_four_dimensions(
   free(values);
 }
 
+#ifdef CHECK_CANDIDATE_ONLY
+static void check_page_stride(void)
+{
+  double** a2 = (double**) malloc2d(3, 512);
+  double*** a3 = (double***) malloc3d(2, 2, 1024);
+  double**** a4 = (double****) malloc4d(2, 2, 2, 2048);
+  assert((unsigned char*)a2[1]-(unsigned char*)a2[0] == 4096+128);
+  assert((unsigned char*)a3[0][1]-(unsigned char*)a3[0][0]
+         == 8192+128);
+  assert((unsigned char*)a4[0][0][1]-(unsigned char*)a4[0][0][0]
+         == 16384+128);
+  for (int i=0; i<3; i++) {
+    assert((uintptr_t)a2[i] % 64 == 0);
+    write_row(a2[i], 512*sizeof(double), i+1);
+  }
+  for (int i=0; i<3; i++) {
+    check_row(a2[i], 512*sizeof(double), i+1);
+  }
+  write_row(a3[0][0], 1024*sizeof(double), 5);
+  write_row(a3[0][1], 1024*sizeof(double), 6);
+  check_row(a3[0][0], 1024*sizeof(double), 5);
+  check_row(a3[0][1], 1024*sizeof(double), 6);
+  write_row(a4[0][0][0], 2048*sizeof(double), 7);
+  write_row(a4[0][0][1], 2048*sizeof(double), 8);
+  check_row(a4[0][0][0], 2048*sizeof(double), 7);
+  check_row(a4[0][0][1], 2048*sizeof(double), 8);
+  free(a4);
+  free(a3);
+  free(a2);
+}
+#endif
+
 int main(
   const int argc, // optional --positive excludes empty allocations
   char** argv // command-line arguments
@@ -256,6 +288,11 @@ int main(
     fftw_complex kernel;
     hankel_kernel_FT(500., &kernel, args, 2);
     assert(fabs(hypot(kernel[0], kernel[1]) - 1.) < 1.e-12);
+  }
+#endif
+#ifdef CHECK_CANDIDATE_ONLY
+  if (!positive) {
+    check_page_stride();
   }
 #endif
   const int dimensions[3] = {0, 1, 9};

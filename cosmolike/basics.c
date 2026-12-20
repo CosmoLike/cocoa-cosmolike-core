@@ -418,6 +418,18 @@ static inline size_t pad_to_64(size_t nbytes)
   return nbytes + (alignment - nbytes % alignment) % alignment;
 }
 
+static inline size_t pad_row_bytes(size_t nbytes)
+{
+  size_t padded = pad_to_64(nbytes);
+  // Keep consecutive rows from starting at the same page offset.
+  // The extra 128 bytes preserve 64-byte alignment. The pointer
+  // tables and the number of physical samples do not change.
+  if (4096 <= padded && 0 == padded % 4096) {
+    padded += 128;
+  }
+  return padded;
+}
+
 void**** malloc4d(
     const long nx,  // extent of the 1st dimension
     const long ny,  // extent of the 2nd dimension
@@ -442,7 +454,7 @@ void**** malloc4d(
 
   // each row of nw doubles, padded
   size_t nwp = (size_t)nw * sizeof(double);
-  nwp = pad_to_64(nwp);
+  nwp = pad_row_bytes(nwp);
   nwp = nwp / sizeof(double);
 
   size_t nbytes = nxp * sizeof(double***) +
@@ -521,7 +533,7 @@ void*** malloc3d(
 
   // each row of nz doubles, padded
   size_t nzp = (size_t)nz * sizeof(double);
-  nzp = pad_to_64(nzp);
+  nzp = pad_row_bytes(nzp);
   nzp = nzp / sizeof(double);
 
   size_t nbytes = nxp * sizeof(double**) +
@@ -617,7 +629,7 @@ void** malloc2d(
   nxp = nxp/sizeof(double*);
 
   size_t nyp = (size_t)ny * sizeof(double);
-  nyp = pad_to_64(nyp);
+  nyp = pad_row_bytes(nyp);
   nyp = nyp/sizeof(double);
 
   size_t nbytes = sizeof(double*)*nxp+sizeof(double)*(size_t)nx*nyp;

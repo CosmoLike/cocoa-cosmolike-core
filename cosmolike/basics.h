@@ -262,7 +262,8 @@ double simd_array_sum(
 //
 // Padded rows. The data are stored as rows of the last index. Each row
 // starts on a 64-byte boundary and is padded up to a multiple of 64 bytes:
-// a row of ny doubles occupies nyp = 8*ceil(ny/8) doubles, so row i+1
+// a row of ny doubles occupies nyp = 8*ceil(ny/8) doubles, plus 16
+// doubles when that padded stride is a multiple of 4096 bytes. Row i+1
 // starts nyp (not ny) doubles after row i. The ny values of a row are
 // contiguous; the block is not one flat array of nx*ny values. Pointer
 // tables are padded as a whole, so each table and the data start on a
