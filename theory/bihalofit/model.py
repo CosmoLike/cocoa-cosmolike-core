@@ -1315,6 +1315,7 @@ class BiHalofitProducer:
         self.z, self.logk, self.logu, self.v = self._validated_axes(
             z, logk, logu, v,
         )
+        self._checked_axis_objects = (self.z, self.logk, self.logu, self.v)
         self._checked_axes = self._axis_key()
         self.domain = domain
         if not isinstance(use_native_table, (bool, np.bool_)):
@@ -1554,10 +1555,14 @@ class BiHalofitProducer:
         """
         # An in-place notebook edit can change a grid without changing its
         # array identity. Check all four axes before either builder runs.
-        axes = self._axis_key()
-        if axes != self._checked_axes:
-            self._validated_axes(self.z, self.logk, self.logu, self.v)
-            self._checked_axes = axes
+        self.boost = _integer(value=self.boost, name="baseline boost", minimum=1)
+        axes = (self.z, self.logk, self.logu, self.v)
+        # Replacements with the same values must still become owned arrays.
+        if (any(x is not y for x, y in zip(axes, self._checked_axis_objects))
+                or self._axis_key() != self._checked_axes):
+            self.z, self.logk, self.logu, self.v = self._validated_axes(*axes)
+            self._checked_axis_objects = (self.z, self.logk, self.logu, self.v)
+            self._checked_axes = self._axis_key()
 
         required = (
             "k",

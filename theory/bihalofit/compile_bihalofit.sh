@@ -17,14 +17,14 @@ _bihalofit_compile() {
     return 1
   fi
   # A batch shell can inherit ROOTDIR without the display functions.
-  if declare -F ptop >/dev/null; then
+  if typeset -f ptop >/dev/null 2>&1; then
     ptop "COMPILING BIHALOFIT" || return 1
   else
     echo "  COMPILING BIHALOFIT"
   fi
   ( cd "$package" && make all "PYTHON=$python" ) \
     >>"${OUT1:-/dev/stdout}" 2>>"${OUT2:-/dev/stderr}" || return 1
-  if declare -F pbottom >/dev/null; then
+  if typeset -f pbottom >/dev/null 2>&1; then
     pbottom "COMPILING BIHALOFIT" || return 1
   else
     echo "  COMPILING BIHALOFIT DONE"

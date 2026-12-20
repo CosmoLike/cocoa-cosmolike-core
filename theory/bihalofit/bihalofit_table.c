@@ -448,6 +448,10 @@ int bihalofit_fill_baseline_table(
     }
     if (!(c[BH_RADIUS] > 0.0 && c[BH_C] > 0.0)) return 1;
   }
+  // Require finite amplitude, alpha and beta in either layout.
+  for (size_t i=0; i<3*stride; i++) {
+    if (!isfinite(shape[i])) return 1;
+  }
   // These four planes must contain normal positive factors. The scalar
   // fallback reads only planes 0..2 and would hide malformed factored input.
   if (planes == 7) {
