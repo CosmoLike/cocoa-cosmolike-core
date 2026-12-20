@@ -3100,12 +3100,12 @@ def _gs_pools(
     cap,  # number of multipoles in the shared wavenumber grid
     radial,  # samples per radial transform
 ):
-    """Count one shared full-cap grid and the actual 16-ell GGL pools."""
+    """Count the shared 16-ell grid and the actual GGL pools."""
     bins = 6 + 4
     pointer_view = ((bins * 8 + 63) // 64 * 64
                     + (bins * 3 * 8 + 63) // 64 * 64
                     + bins * 3 * cap * 8)
-    return (_array_bytes(cap, radial)
+    return ((cap * 8 + 63) // 64 * 64 + _array_bytes(16, radial)
             + _array_bytes(bins, 3, 16, radial)
             + _array_bytes(bins, 3, radial)
             + pointer_view)
@@ -3132,52 +3132,58 @@ class TestProjectionMemory(unittest.TestCase):
             nsource=4,
             nonlinear_bias=False,
         )
-        # 1 GiB holds 28 complete columns with 12 possible gs planes
-        # and 24 with 14 possible gg planes. A shorter final group
-        # needs no larger allocation. Only the active planes are charged.
+        # Unknown IA allows either 2 NLA or 6 TATT planes for the combined
+        # nonlinear/linear gs call. The fewer planes can reserve more bytes
+        # because the integer group width rounds down.
         self.assertEqual(
             result["scratch"]["gs_nonlimber_limber_batch"],
-            _array_bytes(10, 6, 28, 65536),
+            max(_array_bytes(2, 6, 170, 65536),
+                _array_bytes(6, 6, 56, 65536)),
         )
         # gg has 4 terms on the same grid when nonlinear bias is disabled.
         self.assertEqual(
             result["scratch"]["gg_nonlimber_limber_batch"],
-            _array_bytes(4, 6, 24, 65536),
+            _array_bytes(4, 6, 85, 65536),
         )
-        # Only y_rows keeps the full cap. Fy holds 16 multipoles and fx
-        # one radial row per component; GG allows optional velocity rows.
+        # Both y and Fy hold 16 multipoles, while fx holds one radial
+        # row per component; GG allows optional velocity rows.
         self.assertEqual(result["persistent"]["gs_fkem_full_cap"], _gs_pools(cap=1600, radial=511 * 32 + 1))
         radial = 511 * 32 + 1
         gg_rows = 3 * 6
         gg_view = ((gg_rows * 8 + 63) // 64 * 64
                    + (gg_rows * 3 * 8 + 63) // 64 * 64
                    + gg_rows * 3 * 1600 * 8)
-        gg_pools = (_array_bytes(1600, radial)
+        gg_pools = ((1600 * 8 + 63) // 64 * 64 + _array_bytes(16, radial)
                     + _array_bytes(gg_rows, 3, 16, radial)
                     + _array_bytes(gg_rows, 3, radial)
                     + gg_view)
         self.assertEqual(result["persistent"]["gg_fkem_full_cap"], gg_pools)
         self.assertLess(result["persistent"]["gs_fkem_full_cap"],
                         _array_bytes(10, 3, 1600, radial))
-        # Both the full-cap and the coarse calculation fill a complete group.
+        # The coarse full-only calculation has one fewer power plane.
         self.assertEqual(
-            result["scratch"]["gs_nonlimber_limber_batch"],
             result["scratch"]["gs_limber_table"],
+            max(_array_bytes(1, 6, 341, 65536),
+                _array_bytes(5, 6, 68, 65536)),
         )
+        self.assertEqual(result["scratch"]["gg_limber_table"],
+                         _array_bytes(3, 6, 113, 65536))
 
     def test_lens_batch_boundary(self):
         """Check the last full group and a one-column tail in both kernels."""
         # The longest lens bin sets the width. At the finer setting a
         # second integration panel doubles the number of radial nodes.
-        for block, planes, one, two in (("gs", 12, 56, 28), ("gg", 14, 48, 24)):
+        for planes, one, two in ((1, 682, 341), (2, 341, 170),
+                                 (4, 170, 85), (6, 113, 56),
+                                 (9, 75, 37), (10, 68, 34), (11, 62, 31)):
             for panels, limit in ((1, one), (2, two)):
-                nodes = 32768*panels
-                for count in (limit-1, limit, limit+1):
+                nodes = 32768 * panels
+                for count in (limit - 1, limit, limit + 1):
                     self.assertEqual(
                         _lens_width(count, planes, 6, nodes), min(count, limit),
                     )
             # One column still makes progress when it exceeds the target.
-            self.assertEqual(_lens_width(50, planes, 512, 65536), 1)
+            self.assertEqual(_lens_width(50, planes, 8192, 65536), 1)
             self.assertEqual(_lens_width(0, planes, 6, 65536), 0)
 
     def test_fourier_band_centers(self):
@@ -3224,8 +3230,11 @@ class TestProjectionMemory(unittest.TestCase):
         )
         self.assertEqual(
             result["scratch"]["gs_nonlimber_limber_batch"],
-            _array_bytes(10, 6, 56, 32768),
+            max(_array_bytes(2, 6, 341, 32768),
+                _array_bytes(6, 6, 113, 32768)),
         )
+        self.assertEqual(result["scratch"]["gg_nonlimber_limber_batch"],
+                         _array_bytes(4, 6, 170, 32768))
         self.assertEqual(result["persistent"]["gs_fkem_full_cap"], _gs_pools(cap=800, radial=511 * 16 + 1))
         one_panel = estimate(
             native=native,
@@ -3235,11 +3244,14 @@ class TestProjectionMemory(unittest.TestCase):
             nonlinear_bias=False,
             panels=1,
         )
-        # 113 half-width columns fit rather than twice the 56 above.
+        # The width doubles within a column, with the integer floor.
         self.assertEqual(
             one_panel["scratch"]["gs_nonlimber_limber_batch"],
-            _array_bytes(10, 6, 113, 16384),
+            max(_array_bytes(2, 6, 682, 16384),
+                _array_bytes(6, 6, 227, 16384)),
         )
+        self.assertEqual(one_panel["scratch"]["gg_nonlimber_limber_batch"],
+                         _array_bytes(4, 6, 341, 16384))
         self.assertEqual(
             one_panel["persistent"]["gs_fkem_full_cap"],
             result["persistent"]["gs_fkem_full_cap"],
@@ -3264,13 +3276,17 @@ class TestProjectionMemory(unittest.TestCase):
             nsource=4,
             nonlinear_bias=True,
         )
-        self.assertGreater(
+        self.assertEqual(
             biased["scratch"]["gg_nonlimber_limber_batch"],
-            plain["scratch"]["gg_nonlimber_limber_batch"],
+            max(plain["scratch"]["gg_nonlimber_limber_batch"],
+                _array_bytes(4, 6, 34, 65536)
+                + _array_bytes(6, 6, 34, 65536)),
         )
         self.assertEqual(
             biased["scratch"]["gs_nonlimber_limber_batch"],
-            plain["scratch"]["gs_nonlimber_limber_batch"],
+            max(plain["scratch"]["gs_nonlimber_limber_batch"],
+                _array_bytes(5, 6, 68, 65536),
+                _array_bytes(9, 6, 37, 65536)),
         )
         native["adopt_limber_gg"] = 1
         native["adopt_limber_gs"] = 1
@@ -3306,7 +3322,7 @@ class TestProjectionMemory(unittest.TestCase):
         view = ((rows * 8 + 63) // 64 * 64
                 + (rows * 3 * 8 + 63) // 64 * 64
                 + rows * 3 * 225 * 8)
-        expected = (_array_bytes(225, radial)
+        expected = ((225 * 8 + 63) // 64 * 64 + _array_bytes(16, radial)
                     + _array_bytes(rows, 3, 16, radial)
                     + _array_bytes(rows, 3, radial) + view
                     + _array_bytes(6, 5, 2045)
@@ -3320,8 +3336,36 @@ class TestProjectionMemory(unittest.TestCase):
         self.assertNotIn("gg_nonlimber_limber_batch", result["scratch"])
         self.assertEqual(
             result["scratch"]["gg_lowrank_limber_batch"],
-            _array_bytes(4, 6, 24, 65536),
+            _array_bytes(4, 6, 85, 65536),
         )
+
+    def test_active_ordinary_vs_tatt_planes(self):
+        """A short batch exposes all actual full and linear-term planes."""
+        native = _native()
+        centers = [20.0, 30.0, 40.0]
+        native["IA_model"] = 0
+        nla = estimate(
+            native=native, active=("gs", "gg"), nlens=6, nsource=4,
+            nonlinear_bias=False, centers=centers,
+        )["scratch"]
+        native["IA_model"] = 1
+        tatt = estimate(
+            native=native, active=("gs", "gg"), nlens=6, nsource=4,
+            nonlinear_bias=True, centers=centers,
+        )["scratch"]
+        self.assertEqual(nla["gs_limber_table"], _array_bytes(1, 6, 3, 65536))
+        self.assertEqual(nla["gs_nonlimber_limber_batch"],
+                         _array_bytes(2, 6, 6, 65536))
+        self.assertEqual(tatt["gs_limber_table"], _array_bytes(8, 6, 3, 65536))
+        self.assertEqual(tatt["gs_nonlimber_limber_batch"],
+                         _array_bytes(9, 6, 6, 65536))
+        self.assertEqual(nla["gg_limber_table"], _array_bytes(3, 6, 3, 65536))
+        self.assertEqual(tatt["gg_limber_table"],
+                         _array_bytes(3, 6, 3, 65536)
+                         + _array_bytes(6, 6, 3, 65536))
+        self.assertEqual(tatt["gg_nonlimber_limber_batch"],
+                         _array_bytes(4, 6, 6, 65536)
+                         + _array_bytes(6, 6, 6, 65536))
 
     def test_shell_tables_and_extra_probes(self):
         """Persistent lensing samples and CMB cross probes use their own axes."""
@@ -3338,12 +3382,22 @@ class TestProjectionMemory(unittest.TestCase):
         self.assertGreater(result["persistent"]["source_lensing_trapezoids"], 0)
         self.assertGreater(result["persistent"]["lens_lensing_trapezoids"], 0)
         plain = result["scratch"]["gk_limber_table"]
-        self.assertEqual(plain, _array_bytes(3, 6, 576, 65536))
+        self.assertEqual(plain, _array_bytes(1, 6, 341, 65536))
         biased = estimate(
             native=native, active=("gk",), nlens=6, nsource=4,
             nonlinear_bias=True,
         )
-        self.assertEqual(biased["scratch"]["gk_limber_table"], 2*plain)
+        self.assertEqual(biased["scratch"]["gk_limber_table"],
+                         max(plain, _array_bytes(1, 6, 85, 65536)
+                             + _array_bytes(3, 6, 85, 65536)))
+        # At a short grid, the biased path uses precisely four planes.
+        short = estimate(
+            native=native, active=("gk",), nlens=6, nsource=4,
+            nonlinear_bias=True, centers=[20.0, 30.0, 40.0],
+        )
+        self.assertEqual(short["scratch"]["gk_limber_table"],
+                         _array_bytes(1, 6, 3, 65536)
+                         + _array_bytes(3, 6, 3, 65536))
         self.assertGreater(result["scratch"]["ks_limber_table"], 0)
         self.assertNotIn("gs_nonlimber_limber_batch", result["scratch"])
 

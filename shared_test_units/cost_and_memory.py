@@ -105,12 +105,12 @@ def _pointer_view_bytes(outer, middle, cap):
 def _fkem_block_pools(cap, radial, rows):
     """Count the wavenumber grid and transform storage of one FKEM engine.
 
-    Every radial row uses the same wavenumbers y. The transform Fy has
-    three components for each radial row, but only the current block
-    needs storage. The view maps its 16 slots to the requested multipoles.
-    The input fx has no multipole dimension.
+    Every radial row uses the same 16 wavenumber rows y, addressed
+    through an absolute-multipole pointer view. The transform Fy also
+    holds a 16-multipole block behind its own views. The input fx has
+    no multipole dimension.
     """
-    return (_array_bytes(cap, radial)
+    return (_aligned(cap * 8) + _array_bytes(16, radial)
             + _array_bytes(rows, 3, 16, radial)
             + _array_bytes(rows, 3, radial)
             + _pointer_view_bytes(rows, 3, cap))
@@ -180,12 +180,18 @@ def _lens_width(
 ):
     """Use the same independent column groups as lens_batch_size in cosmo2D.c.
 
-    All multipoles are still evaluated. Reserve a group for the optional
-    tables too, then charge only the arrays that the trial actually uses.
-    A single column is the smallest possible group.
+    The width depends on the active planes. At least one column is
+    reserved when the nominal budget is smaller than one column.
     """
     columns = GIB // 8 // planes // bins // nodes
     return min(count, max(1, columns))
+
+
+def _limber_batch_bytes(count, bins, nodes, *blocks):
+    """Count separate spectral blocks at the width of their active planes."""
+    width = _lens_width(count, sum(blocks), bins, nodes)
+    return sum(_array_bytes(planes, bins, width, nodes)
+               for planes in blocks if planes)
 
 
 def _batch_size(
@@ -196,7 +202,8 @@ def _batch_size(
 
     In real space the call covers the entire range. C_gs_tomo_ells and
     C_gg_tomo_ells need only the integers on either side of each eligible
-    Fourier band center. Only the shared wavenumber grid and index views span the full cap.
+    Fourier band center. Only the absolute-multipole pointer views
+    span the full cap.
     """
     if centers is None:
         return cap
@@ -213,14 +220,14 @@ def estimate(
     active,           # tuple of probe keys, such as ("ss", "gs", "gg")
     nlens,            # number of lens tomographic bins
     nsource,          # number of source tomographic bins
-    nonlinear_bias,   # whether any lens bin has nonzero b2
+    nonlinear_bias,   # whether nonzero lens b2 is possible
     panels=2,         # maximum lens quadrature panels: one or two
     centers=None,     # log-spaced Fourier band centers, None for real space
 ):
     """Estimate the largest named C arrays of one native projection trial.
 
-    Each non-Limber engine keeps one shared wavenumber grid up to its
-    cap. The three-component FFTLog transform uses 16 multipoles at once.
+    Each non-Limber engine keeps 16 shared wavenumber rows and the
+    three-component FFTLog transform for 16 multipoles at once.
     The companion Limber call visits every requested multipole in groups
     sized for the largest lens bin. The gg scratch estimate covers auto
     spectra. Pairs of distinct lens bins use a separate kernel. The
@@ -234,7 +241,7 @@ def estimate(
       active         = tuple of probe keys in the data vector.
       nlens          = lens-bin count, positive when a lens probe is active.
       nsource        = source-bin count, positive for a source probe.
-      nonlinear_bias = true if any lens bin has nonzero b2.
+      nonlinear_bias = true if nonzero b2 is possible.
       panels         = maximum lens panels, either 1 or 2.
       centers        = Fourier band centers for direct calls, if applicable.
 
@@ -289,7 +296,7 @@ def estimate(
     if centers is not None:
         notes.append(
             "Fourier batches the integers bracketing the bands. "
-            "The shared FFTLog wavenumber grid still spans the cap."
+            "The FFTLog pointer views span the cap."
         )
 
     # g_tomo and g_lens retain their fine trapezoid samples across calls.
@@ -328,14 +335,35 @@ def estimate(
         nchi = 0
         cap = 0
 
+    # A bin's b2 may vanish at an evaluated point. An extra plane can
+    # shrink the width by rounding, so retain the larger allocation
+    # over the possible active sets.
+    hod = native.get("include_HOD_GX", 0) == 1
+    halo_ia = native.get("include_halo_IA", 0) == 1
+    bias_choices = (0, 1) if nonlinear_bias and not hod else (0,)
+    ia_model = native.get("IA_model")
+    if hod or halo_ia or ia_model == 0:
+        tatt_choices = (0,)
+    elif ia_model == 1:
+        tatt_choices = (1,)
+    else:
+        tatt_choices = (0, 1)
+    # The standard survey likelihoods have no alpha2 or nonlinear Kaiser.
+    # Include these extras when the resolved model explicitly enables them.
+    alpha_choices = (0, 1) if native.get("higher_order_bias") == 1 else (0,)
+    nlk = 2 if native.get("nonlinear_kaiser") == 1 else 0
+
     if "gg" in active:
         nodes = _quadrature_nodes(native=native, block="gg", panels=panels)
-        width = _lens_width(dense_ell, 14, nlens, nodes)
-        scratch["gg_limber_table"] = _array_bytes(3, nlens, width, nodes)
-        if nonlinear_bias:
-            scratch["gg_limber_table"] += _array_bytes(
-                6, nlens, width, nodes,
-            )
+        scratch["gg_limber_table"] = max(
+            _limber_batch_bytes(dense_ell, nlens, nodes,
+                                (1 if hod else 3 + alpha), 6 * bias, 2 * hod)
+            for bias in bias_choices for alpha in alpha_choices
+        )
+        notes.append(
+            "Cross-bin GG pair kernels, if present, use their own capped "
+            "multipole groups and pair grids; pair-specific buffers are excluded."
+        )
         if 0 == native.get("adopt_limber_gg"):
             lowrank = native.get("nonlimber_lowrank_gg")
             if lowrank not in (0, 1):
@@ -350,12 +378,10 @@ def estimate(
                         or not 1 <= rank <= 16):
                     raise ValueError("Resolve nonlimber_lowrank_rank to an integer 1..16")
             batch = _batch_size(cap=gg_cap, centers=centers)
-            batch = _lens_width(batch, 14, nlens, nodes)
             if batch and lowrank:
                 # Include the optional two nonlinear-Kaiser rows per bin.
-                # The shared y table alone retains the full low-rank cap;
-                # Fy holds one 16-ell block. The cross-pair arrays use the
-                # largest possible number of pairs as an upper count.
+                # Both y and Fy hold a 16-ell block. The cross-pair
+                # arrays use the largest possible pair count.
                 rows = nlens * (rank + 3)
                 pair_upper = nlens * (nlens - 1) // 2
                 nk = ceil(nchi / nl_boost)
@@ -375,13 +401,11 @@ def estimate(
                         + _array_bytes(4, pair_upper, gg_cap)
                     )
                 persistent["gg_lowrank_pools_upper"] = lowrank_bytes
-                scratch["gg_lowrank_limber_batch"] = _array_bytes(
-                    4, nlens, batch, nodes,
+                scratch["gg_lowrank_limber_batch"] = max(
+                    _limber_batch_bytes(batch, nlens, nodes,
+                                        4 + alpha, 7 * bias, nlk)
+                    for bias in bias_choices for alpha in alpha_choices
                 )
-                if nonlinear_bias:
-                    scratch["gg_lowrank_limber_batch"] += _array_bytes(
-                        7, nlens, batch, nodes,
-                    )
                 notes.append(
                     "The low-rank pool is an upper count for optional "
                     "velocity rows and all lens cross pairs. SVD work and "
@@ -397,25 +421,30 @@ def estimate(
                     "GG includes optional velocity rows. A separate FKEM "
                     "cross-pair engine can retain additional arrays."
                 )
-                scratch["gg_nonlimber_limber_batch"] = _array_bytes(
-                    4, nlens, batch, nodes,
+                scratch["gg_nonlimber_limber_batch"] = max(
+                    _limber_batch_bytes(batch, nlens, nodes,
+                                        4 + alpha, 6 * bias, nlk)
+                    for bias in bias_choices for alpha in alpha_choices
                 )
-                if nonlinear_bias:
-                    scratch["gg_nonlimber_limber_batch"] += _array_bytes(
-                        6, nlens, batch, nodes,
-                    )
 
     if "gs" in active:
         nodes = _quadrature_nodes(native=native, block="gs", panels=panels)
-        width = _lens_width(coarse_ell, 12, nlens, nodes)
-        scratch["gs_limber_table"] = _array_bytes(10, nlens, width, nodes)
+        # RSD is disabled for gs in the core. HOD and halo IA carry
+        # their own spectra, and the nonlinear term has four TATT slots.
+        extra = int(hod) + 2 * int(halo_ia)
+        scratch["gs_limber_table"] = max(
+            _limber_batch_bytes(coarse_ell, nlens, nodes,
+                                1 + 4 * tatt + 3 * bias, extra)
+            for tatt in tatt_choices for bias in bias_choices
+        )
         batch = _batch_size(cap=cap, centers=centers)
-        batch = _lens_width(batch, 12, nlens, nodes)
         if 0 == native.get("adopt_limber_gs") and batch:
             persistent["gs_fkem_full_cap"] = _fkem_block_pools(
                 cap=cap, radial=nchi, rows=nlens + nsource)
-            scratch["gs_nonlimber_limber_batch"] = _array_bytes(
-                10, nlens, batch, nodes,
+            scratch["gs_nonlimber_limber_batch"] = max(
+                _limber_batch_bytes(batch, nlens, nodes,
+                                    2 + 4 * tatt + 3 * bias)
+                for tatt in tatt_choices for bias in bias_choices
             )
 
     if "ss" in active:
@@ -426,10 +455,12 @@ def estimate(
         scratch["ss_limber_table"] = _array_bytes(spectra, coarse_ell, nodes)
     if "gk" in active:
         nodes = _quadrature_nodes(native=native, block="gk", panels=panels)
-        scratch["gk_limber_table"] = _array_bytes(3, nlens, coarse_ell, nodes)
-        if nonlinear_bias:
-            # The three one-loop spectra live in their own KB allocation.
-            scratch["gk_limber_table"] += _array_bytes(3, nlens, coarse_ell, nodes)
+        # The fixed RSD-off CMB kernel has one P_delta plane and three
+        # optional one-loop spectra in their separate KB allocation.
+        scratch["gk_limber_table"] = max(
+            _limber_batch_bytes(coarse_ell, nlens, nodes, 1, 3 * bias)
+            for bias in bias_choices
+        )
     if "ks" in active:
         nodes = _quadrature_nodes(native=native, block="ks", panels=1)
         scratch["ks_limber_table"] = _array_bytes(nsource, coarse_ell, nodes)
@@ -437,6 +468,16 @@ def estimate(
     unknown = sorted(set(active) - {"ss", "gs", "gg", "gk", "ks"})
     if unknown:
         notes.append("Probe blocks not modeled: " + ", ".join(unknown))
+    if set(active) & {"cs", "cc", "cg"}:
+        notes.append(
+            "Cluster Limber spectra use capped multipole groups. Cluster "
+            "and richness bins, node supports and other cluster buffers "
+            "are excluded."
+        )
+    notes.append(
+        "Per-node weights, worker scratch, FFTW, covariance and other "
+        "buffers are outside the projection allocation estimate."
+    )
     return {"persistent": persistent, "scratch": scratch, "notes": notes}
 
 

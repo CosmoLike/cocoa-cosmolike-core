@@ -780,8 +780,8 @@ double w_ks_tomo(
 // bins, as in the gg batch: each bin's sum runs over its own nodes):
 //   WB[5][clustering_nbin][npts]        W_gal, W_mag, b1, bmag, W_k
 //   WO[4][clustering_nbin][npts]        b2, bs2, b3, bK    (one-loop only)
-//   KG[3][clustering_nbin][nell][npts]  PK, W_RSD, mask
-//   KB[3][clustering_nbin][nell][npts]  P_d1d2, P_d1s2, P_d1p3
+//   KG[1 or 3][clustering_nbin][width][npts]  PK and optional RSD rows
+//   KB[3][clustering_nbin][width][npts]  P_d1d2, P_d1s2, P_d1p3
 //                                       (one-loop only; zero outside the
 //                                       FPTbias k range)
 //
@@ -818,13 +818,12 @@ static void C_gk_tomo_limber_work(
   const int nbin = redshift.clustering_nbin;
   const int nonlinear_bias = has_b2_galaxies();
 
-  // per-node arrays are padded to the largest node count over the bins
-  int npts_max = 0;
-  for (int zl=0; zl<nbin; zl++) {
-    if (cn_all[zl].npts > npts_max) {
-      npts_max = cn_all[zl].npts;
-    }
-  }
+  // The matter plane is always present. RSD adds a velocity and a
+  // support mask, and nonlinear galaxy bias adds three loop spectra.
+  const int nKG = include_RSD_GK ? 3 : 1;
+  const int planes = nKG + (nonlinear_bias ? 3 : 0);
+  int npts_max;
+  const int width = lens_batch_size(cn_all, nbin, planes, nell, &npts_max);
   // -----------------------------------------------------------------------
   // Warm up all functions that lazily initialize internal static tables.
   // Must be called single-threaded before any parallel region touches them.
@@ -866,19 +865,28 @@ static void C_gk_tomo_limber_work(
   // Allocate precomputed arrays (padded to npts_max)
   // -----------------------------------------------------------------------
   double*** WB  = (double***) malloc3d(5, nbin, npts_max);
-  double**** KG = (double****) malloc4d(3, nbin, nell, npts_max);
+  double**** KG = (double****) malloc4d(nKG, nbin, width, npts_max);
+  double* zero = NULL;
+  double* one = NULL;
+  if (!include_RSD_GK) {
+    zero = (double*) calloc1d(npts_max);
+    one = (double*) malloc1d(npts_max);
+    for (int p=0; p<npts_max; p++) {
+      one[p] = 1.0;
+    }
+  }
   double*** WO  = NULL;
   double**** KB = NULL;
   if (1 == nonlinear_bias) {
     WO = (double***) malloc3d(4, nbin, npts_max);
-    KB = (double****) malloc4d(3, nbin, nell, npts_max);
+    KB = (double****) malloc4d(3, nbin, width, npts_max);
   }
 
   // per-thread scratch of the batched P reads (Pdelta_at_a, cosmo3D.c: one
-  // call per node, the z half of the table read once per node instead of
+  // call per node and group, the z bracket reused across the group instead of
   // once per multipole): KPN[2t] = the node's Limber wavenumbers,
   // KPN[2t+1] = P
-  double** KPN = (double**) malloc2d(2*omp_get_max_threads(), nell);
+  double** KPN = (double**) malloc2d(2*omp_get_max_threads(), width);
   #pragma omp parallel
   {
     // ---------------------------------------------------------------------
@@ -907,141 +915,147 @@ static void C_gk_tomo_limber_work(
         }
       }
     }
-    // ---------------------------------------------------------------------
-    // Precompute: P_delta of every node at every multipole, one batched
-    // read per node (see KPN). Its own loop over (bin, node), since the
-    // fill below runs over (bin, ell, node); nowait, because the two write
-    // disjoint slots.
-    // ---------------------------------------------------------------------
-    #pragma omp for collapse(2) schedule(static) nowait
-    for (int zl=0; zl<nbin; zl++) {
-      for (int node=0; node<npts_max; node++) {
-        const cosmo_nodes* cn = &cn_all[zl];
-        if (node >= cn->npts) {
-          continue; // padding node: bin zl has fewer nodes
-        }
-        double* restrict kn = KPN[2*omp_get_thread_num()];
-        double* restrict pn = KPN[2*omp_get_thread_num() + 1];
-        for (int i=0; i<nell; i++) {
-          kn[i] = (lx[i] + 0.5)/cn->data[CN_FK][node];
-        }
-        Pdelta_at_a(cn->data[CN_A][node], kn, nell, pn);
-        for (int i=0; i<nell; i++) {
-          KG[0][zl][i][node] = pn[i];
-        }
-      }
-    }
-    // ---------------------------------------------------------------------
-    // Precompute: RSD kernel and its support, one-loop kernels
-    // ---------------------------------------------------------------------
-    #pragma omp for collapse(3) schedule(static)
-    for (int zl=0; zl<nbin; zl++) {
-      for (int i=0; i<nell; i++) {
+
+    for (int offset=0; offset<nell; ) {
+      const int count = width < nell-offset ? width : nell-offset;
+      // ---------------------------------------------------------------------
+      // Precompute: P_delta of every node at every multipole, one batched
+      // read per node (see KPN). Its own loop over (bin, node), since the
+      // fill below runs over (bin, ell, node); nowait, because the two write
+      // disjoint slots.
+      // ---------------------------------------------------------------------
+      #pragma omp for collapse(2) schedule(static) nowait
+      for (int zl=0; zl<nbin; zl++) {
         for (int node=0; node<npts_max; node++) {
           const cosmo_nodes* cn = &cn_all[zl];
           if (node >= cn->npts) {
             continue; // padding node: bin zl has fewer nodes
           }
-          const double fK  = cn->data[CN_FK][node];
-          const double ell = lx[i] + 0.5;
-          const double k   = ell/fK;
-          KG[1][zl][i][node] = 0.0;
-          KG[2][zl][i][node] = 1.0;
-          if (1 == include_RSD_GK) {
-            const double chi_0 = ell/k;
-            const double chi_1 = (ell + 1.0)/k;
-            if (chi_1 > chi_a_min) {
-              KG[2][zl][i][node] = 0.0;
+          double* restrict kn = KPN[2*omp_get_thread_num()];
+          double* restrict pn = KPN[2*omp_get_thread_num() + 1];
+          for (int i=0; i<count; i++) {
+            kn[i] = (lx[offset+i] + 0.5)/cn->data[CN_FK][node];
+          }
+          Pdelta_at_a(cn->data[CN_A][node], kn, count, pn);
+          for (int i=0; i<count; i++) {
+            KG[0][zl][i][node] = pn[i];
+          }
+        }
+      }
+      // ---------------------------------------------------------------------
+      // Precompute: RSD kernel and its support, one-loop kernels
+      // ---------------------------------------------------------------------
+      #pragma omp for collapse(3) schedule(static)
+      for (int zl=0; zl<nbin; zl++) {
+        for (int i=0; i<count; i++) {
+          for (int node=0; node<npts_max; node++) {
+            const cosmo_nodes* cn = &cn_all[zl];
+            if (node >= cn->npts) {
+              continue; // padding node: bin zl has fewer nodes
             }
-            else {
-              const double a_0 = a_chi(chi_0);
-              const double a_1 = a_chi(chi_1);
-              KG[1][zl][i][node] = W_RSD(ell, a_0, a_1, zl);
+            const double fK  = cn->data[CN_FK][node];
+            const double ell = lx[offset+i] + 0.5;
+            const double k   = ell/fK;
+            if (1 == include_RSD_GK) {
+              KG[1][zl][i][node] = 0.0;
+              KG[2][zl][i][node] = 1.0;
+              const double chi_0 = ell/k;
+              const double chi_1 = (ell + 1.0)/k;
+              if (chi_1 > chi_a_min) {
+                KG[2][zl][i][node] = 0.0;
+              }
+              else {
+                const double a_0 = a_chi(chi_0);
+                const double a_1 = a_chi(chi_1);
+                KG[1][zl][i][node] = W_RSD(ell, a_0, a_1, zl);
+              }
+            }
+            if (1 == nonlinear_bias) {
+              const double lnk = log(k);
+              const int in = (lnk >= limbias[0] && lnk <= limbias[1]);
+              const double* lb = limbias;
+              const int N = FPTbias.N;
+              KB[0][zl][i][node] = in ?
+                interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
+                           lb[0], lb[1], lb[2], lnk) : 0.0;
+              KB[1][zl][i][node] = in ?
+                interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
+                           lb[0], lb[1], lb[2], lnk) : 0.0;
+              KB[2][zl][i][node] = in ?
+                interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
+                           lb[0], lb[1], lb[2], lnk) : 0.0;
             }
           }
+        }
+      }
+      // -----------------------------------------------------------------------
+      // Main integration loop. Row pointers are hoisted so the inner index
+      // walks contiguous rows; restrict promises no aliasing (no reload
+      // checks; see the main fill loop of dC_ks_dlnk_tomo_limber_work).
+      // -----------------------------------------------------------------------
+      #pragma omp for collapse(2) schedule(static)
+      for (int zl=0; zl<nbin; zl++) {
+        for (int i=0; i<count; i++) {
+          const cosmo_nodes* cn = &cn_all[zl];
+          const int npts = cn->npts; // the nodes of bin zl
+          const double ell = lx[offset+i] + 0.5;
+          const double ep  = ell_prefactor[offset+i];
+
+          const double* restrict fK     = cn->data[CN_FK];
+          const double* restrict dchida = cn->data[CN_DCHIDA];
+          const double* restrict wt     = cn->data[CN_WT];
+          const double* restrict WGAL   = WB[0][zl];
+          const double* restrict WMAG   = WB[1][zl];
+          const double* restrict b1     = WB[2][zl];
+          const double* restrict bmag   = WB[3][zl];
+          const double* restrict WKC    = WB[4][zl];
+          const double* restrict PK     = KG[0][zl][i];
+          const double* restrict WRSD   = include_RSD_GK ? KG[1][zl][i] : zero;
+          const double* restrict mask   = include_RSD_GK ? KG[2][zl][i] : one;
+
+          double sum = 0.0;
           if (1 == nonlinear_bias) {
-            const double lnk = log(k);
-            const int in = (lnk >= limbias[0] && lnk <= limbias[1]);
-            const double* lb = limbias;
-            const int N = FPTbias.N;
-            KB[0][zl][i][node] = in ?
-              interpol1d(FPTbias.tab[FPTBIAS_D1D2], N,
-                         lb[0], lb[1], lb[2], lnk) : 0.0;
-            KB[1][zl][i][node] = in ?
-              interpol1d(FPTbias.tab[FPTBIAS_D1S2], N,
-                         lb[0], lb[1], lb[2], lnk) : 0.0;
-            KB[2][zl][i][node] = in ?
-              interpol1d(FPTbias.tab[FPTBIAS_D1P3], N,
-                         lb[0], lb[1], lb[2], lnk) : 0.0;
+            const double* restrict growfac = cn->data[CN_GROWFAC];
+            const double* restrict b2   = WO[0][zl];
+            const double* restrict bs2  = WO[1][zl];
+            const double* restrict b3   = WO[2][zl];
+            const double* restrict bk   = WO[3][zl];
+            const double* restrict d1d2 = KB[0][zl][i];
+            const double* restrict d1s2 = KB[1][zl][i];
+            const double* restrict d1p3 = KB[2][zl][i];
+            #pragma omp simd reduction(+:sum)
+            for (int node=0; node<npts; node++) {
+              const double W_tot = WGAL[node]*b1[node]
+                  + WMAG[node]*ep*bmag[node] + WRSD[node];
+              const double k = ell/fK[node];
+              const double g4 = growfac[node]*growfac[node]
+                              *growfac[node]*growfac[node];
+              const double oneloop = WGAL[node]*
+                (g4*(0.5*b2[node]*d1d2[node]
+                   + 0.5*bs2[node]*d1s2[node] + 0.5*b3[node]*d1p3[node]) +
+                 (bk[node]*k*k*PK[node]));
+              sum += mask[node]*WKC[node]*
+                ((W_tot*PK[node] + oneloop)
+                  *dchida[node]/(fK[node]*fK[node]))*wt[node];
+            }
           }
+          else {
+            #pragma omp simd reduction(+:sum)
+            for (int node=0; node<npts; node++) {
+              const double W_tot = WGAL[node]*b1[node]
+                  + WMAG[node]*ep*bmag[node] + WRSD[node];
+              sum += mask[node]*WKC[node]*((W_tot*PK[node])
+                  *dchida[node]/(fK[node]*fK[node]))*wt[node];
+            }
+          }
+          table[zl][offset+i] = sum*ep;
         }
       }
+      offset += count;
     }
   }
-
-  // -----------------------------------------------------------------------
-  // Main integration loop. Row pointers are hoisted so the inner index
-  // walks contiguous rows; restrict promises no aliasing (no reload
-  // checks; see the main fill loop of dC_ks_dlnk_tomo_limber_work).
-  // -----------------------------------------------------------------------
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int zl=0; zl<nbin; zl++) {
-    for (int i=0; i<nell; i++) {
-      const cosmo_nodes* cn = &cn_all[zl];
-      const int npts = cn->npts; // the nodes of bin zl
-      const double ell = lx[i] + 0.5;
-      const double ep  = ell_prefactor[i];
-
-      const double* restrict fK     = cn->data[CN_FK];
-      const double* restrict dchida = cn->data[CN_DCHIDA];
-      const double* restrict wt     = cn->data[CN_WT];
-      const double* restrict WGAL   = WB[0][zl];
-      const double* restrict WMAG   = WB[1][zl];
-      const double* restrict b1     = WB[2][zl];
-      const double* restrict bmag   = WB[3][zl];
-      const double* restrict WKC    = WB[4][zl];
-      const double* restrict PK     = KG[0][zl][i];
-      const double* restrict WRSD   = KG[1][zl][i];
-      const double* restrict mask   = KG[2][zl][i];
-
-      double sum = 0.0;
-      if (1 == nonlinear_bias) {
-        const double* restrict growfac = cn->data[CN_GROWFAC];
-        const double* restrict b2   = WO[0][zl];
-        const double* restrict bs2  = WO[1][zl];
-        const double* restrict b3   = WO[2][zl];
-        const double* restrict bk   = WO[3][zl];
-        const double* restrict d1d2 = KB[0][zl][i];
-        const double* restrict d1s2 = KB[1][zl][i];
-        const double* restrict d1p3 = KB[2][zl][i];
-        #pragma omp simd reduction(+:sum)
-        for (int node=0; node<npts; node++) {
-          const double W_tot = WGAL[node]*b1[node]
-              + WMAG[node]*ep*bmag[node] + WRSD[node];
-          const double k = ell/fK[node];
-          const double g4 = growfac[node]*growfac[node]
-                          *growfac[node]*growfac[node];
-          const double oneloop = WGAL[node]*
-            (g4*(0.5*b2[node]*d1d2[node]
-               + 0.5*bs2[node]*d1s2[node] + 0.5*b3[node]*d1p3[node]) +
-             (bk[node]*k*k*PK[node]));
-          sum += mask[node]*WKC[node]*
-            ((W_tot*PK[node] + oneloop)
-              *dchida[node]/(fK[node]*fK[node]))*wt[node];
-        }
-      }
-      else {
-        #pragma omp simd reduction(+:sum)
-        for (int node=0; node<npts; node++) {
-          const double W_tot = WGAL[node]*b1[node]
-              + WMAG[node]*ep*bmag[node] + WRSD[node];
-          sum += mask[node]*WKC[node]*((W_tot*PK[node])
-              *dchida[node]/(fK[node]*fK[node]))*wt[node];
-        }
-      }
-      table[zl][i] = sum*ep;
-    }
-  }
+  free(zero);
+  free(one);
   free(WB);
   free(KG);
   free(KPN);

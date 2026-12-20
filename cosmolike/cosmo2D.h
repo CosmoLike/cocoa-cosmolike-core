@@ -28,6 +28,15 @@ typedef struct {
   double** data;  // data[param][p]: cosmological quantities at each node
 } cosmo_nodes;
 
+// Number of whole multipoles that fit the common Limber workspace.
+int lens_batch_size(
+    const cosmo_nodes* cn_all, // quadrature rule for each bin or pair
+    const int rows,            // number of lens bins or cross pairs
+    const int planes,          // simultaneous spectral tables
+    const int nell,            // total number of multipoles
+    int* npts_max              // longest radial row, including both panels
+  );
+
 // ---------------------------------------------------------------------------
 // Column indices into cosmo_nodes.data[param][p].
 // CN_NPARAMS is a count, not a column: enum auto-increment gives the

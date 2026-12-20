@@ -4746,7 +4746,7 @@ model or starting a test.
 ```bash
 tool=external_modules/code/cosmolike_core/shared_test_units/cost_and_memory.py
 python "$tool" projects/lsst_y1 --ranks 1 2
-python "$tool" projects/desy1xplanck --ranks 1 4 10 --memory-gib 450
+python "$tool" projects/desy1xplanck --ranks 1 6 10 --memory-gib 503.68
 ```
 
 The first command uses available RAM on the laptop or the memory assigned
@@ -4761,15 +4761,24 @@ threads share them. A lens bin can need a second integration interval for
 magnification. The largest bin sets the size of the whole table. The two
 columns show the effect of this split where the lens parameters allow it.
 
-The non-Limber transform stores one wavenumber grid up to the
-multipole cap. The three transforms for each radial row reuse storage
-for 16 multipoles at a time. Their companion Limber integral covers every
-integer below the cap in real space and the neighboring integers of the
-band centers in Fourier space. Galaxy–shear and the clustering of each
-lens bin with itself process independent groups of multipoles. The
-temporary spectra target about 1 GiB per call. This excludes padding,
-CAMB and other tables. Cross-spectra of distinct lens bins use separate
-temporary arrays that this estimate omits.
+The FKEM and low-rank non-Limber transforms reuse 16 rows of
+wavenumbers and transform values. Pointer arrays still span the full
+multipole range. The companion Limber integral uses every integer below
+the cap in real space and the integers bracketing the band centers in
+Fourier space.
+
+Galaxy–shear, clustering and galaxy–CMB lensing process independent
+groups of multipoles. Each group keeps the full radial quadrature for
+every multipole. The group width depends on the active spectra, the
+number of bins or pairs and the longest radial grid. The temporary
+spectra target about 1 GiB per call, with at least one multipole even
+when a single column exceeds that amount.
+
+The estimate includes the modeled optical and CMB arrays. It omits
+the separate clustering cross-pair and cluster workspaces, which
+depend on the pair lists, richness bins and radial support. Their
+grouping limits only temporary spectra. For a full memory budget,
+measure a worker over several model evaluations.
 
 An overrun means that the modeled allocations alone exceed the budget if
 all ranks peak together. Try fewer ranks. If one rank still exceeds the
