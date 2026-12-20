@@ -793,6 +793,19 @@ static void bind_threepcf_core_bridge(
 
   // A [](...) {...} argument is a lambda, an unnamed function that def
   // stores as the Python callable.
+  core.def("default_variance_sampling", []() {
+    const threepcf_variance_sampling sampling =
+        threepcf_core_default_variance_sampling();
+    py::dict result;
+    result["mass_nodes"] = sampling.mass_nodes;
+    result["scale_factor_nodes"] = sampling.scale_factor_nodes;
+    result["gaussian_radius_nodes"] = sampling.gaussian_radius_nodes;
+    result["gaussian_scale_factor_nodes"] =
+        sampling.gaussian_scale_factor_nodes;
+    result["gaussian_inverse_nodes"] = sampling.gaussian_inverse_nodes;
+    return result;
+  }, "Return the reset defaults without changing any core state.");
+
   core.def("variance_sampling", []() {
     const threepcf_variance_sampling sampling =
         threepcf_core_variance_sampling();

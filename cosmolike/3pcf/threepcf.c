@@ -239,6 +239,20 @@ static uint64_t bridge_draw(void)
   return counter;
 }
 
+// Read the same grid sizes a new setup would use, without invalidating
+// any tables belonging to a likelihood in this process.
+threepcf_variance_sampling threepcf_core_default_variance_sampling(void)
+{
+  Ntab grid = {0};
+  set_default_variance_grids(&grid);
+  const threepcf_variance_sampling sampling = {
+    grid.N_M[NODES_DENSE], grid.N_a, grid.sigma_gauss_nr,
+    grid.sigma_gauss_na, grid.sigma_gauss_ninv
+  };
+  return sampling;
+}
+
+
 // The current node counts of the shared variance tables, read from
 // Ntable. They are the same counts the ordinary core's accuracy
 // initializer sets.

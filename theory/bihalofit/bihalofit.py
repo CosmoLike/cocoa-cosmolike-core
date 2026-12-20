@@ -99,6 +99,15 @@ class bihalofit(Theory):
         if "local" == self.variance_source and self.variance_accuracy is not None:
             raise ValueError("variance_accuracy requires the shared engine.")
         self._variance_engine = None
+        if "shared" == self.variance_source:
+            import importlib
+            from .variance import SharedVariance
+
+            compiled = importlib.import_module(name=self.variance_module)
+            self._variance_engine = SharedVariance(
+                compiled=compiled,
+                reset_core=False,
+            )
         if self.baseline_z is None:
             self.baseline_z = np.linspace(
                 start=0.0,
@@ -310,14 +319,6 @@ class bihalofit(Theory):
         if "shared" == self.variance_source:
             from .variance import SharedVariance
 
-            if self._variance_engine is None:
-                # The calling survey supplies its compiled interface; a
-                # reusable theory block must not select DES implicitly.
-                import importlib
-
-                compiled = importlib.import_module(name=self.variance_module)
-
-                self._variance_engine = SharedVariance(compiled=compiled)
             tables["omega_m"] = float(tables["omega_m_z"][0])
             if "evolving" == self.variance_growth:
                 tables["p_linear"] = np.asarray(
@@ -362,6 +363,9 @@ class bihalofit(Theory):
                 fit_nz=self.fit_nz,
                 table_boost=self.table_boost,
                 source_readers=self.source_readers,
+                variance_nodes=self.variance_nodes,
+                slope_nodes=self.slope_nodes,
+                radius_rtol=self.radius_rtol,
             )
             tables["p_linear0"] = tables["p_linear0"] * normalization
         baseline = self._producer.prepare(

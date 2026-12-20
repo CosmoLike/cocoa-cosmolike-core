@@ -191,6 +191,9 @@ class ReferenceVariance:
         fit_nz=33,  # coefficient redshift count in the uniform production mode
         table_boost=8,  # dense-reader ratio used by the reference calculation
         source_readers=False,  # retain the upstream cubic-reader convention
+        variance_nodes=1000,  # nodes in the reference variance integral
+        slope_nodes=2000,  # nodes in the reference slope integral
+        radius_rtol=1.0e-5,  # radius root relative tolerance
     ):
         """Return owned fit arrays, the power multiplier and their input record.
 
@@ -236,6 +239,9 @@ class ReferenceVariance:
             "fit_nz": fit_nz,
             "table_boost": table_boost,
             "source_readers": source_readers,
+            "variance_nodes": variance_nodes,
+            "slope_nodes": slope_nodes,
+            "radius_rtol": radius_rtol,
         }
         hashes = input_hashes(arrays=arguments, settings=settings)
         key = json.dumps(hashes, sort_keys=True)
@@ -299,17 +305,21 @@ class SharedVariance:
     unrelated manual core settings do not redefine that baseline.
     """
 
-    def __init__(self, compiled):
-        """Bind the compiled module and reset the C core once.
+    def __init__(self, compiled, reset_core=True):
+        """Bind the compiled module and optionally reset the C core once.
 
-        compiled.core.initial_setup() mutates the C library's global
-        state, so constructing a SharedVariance has a side effect beyond
+        When reset_core is true, compiled.core.initial_setup() mutates the C library's global
+        state, so constructing a standalone owner has a side effect beyond
         this object. The unboosted variance sampling copied here is the
         baseline that later accuracy requests scale.
         """
         self.compiled = compiled
-        compiled.core.initial_setup()
-        self.baseline = deepcopy(x=compiled.core.variance_sampling())
+        if reset_core:
+            compiled.core.initial_setup()
+            baseline = compiled.core.variance_sampling()
+        else:
+            baseline = compiled.core.default_variance_sampling()
+        self.baseline = deepcopy(x=baseline)
         self._latest = None
 
     def prepare(
@@ -460,24 +470,30 @@ class SharedVariance:
         # the snapshot owns exactly the values recorded by its input key.
         flattened = np.ascontiguousarray(np.log(power).T).ravel()
         core = self.compiled.core
-        core.set_variance_sampling(**sampling)
-        core.set_cosmological_parameters(
-            omega_matter=matter,
-            omega_baryon=baryon,
-            hubble=hubble,
-            omega_nu_h2=neutrino,
-        )
-        core.set_linear_power_spectrum(
-            log10k=np.log10(wave),
-            z=redshift,
-            lnP=flattened,
-        )
-        snapshot = core.variance_snapshot(
-            z=query,
-            mass=masses,
-            reference_rho=reference_rho,
-            include_fit=bool(include_fit),
-        )
+        previous_sampling = core.variance_sampling()
+        try:
+            if previous_sampling != sampling:
+                core.set_variance_sampling(**sampling)
+            core.set_cosmological_parameters(
+                omega_matter=matter,
+                omega_baryon=baryon,
+                hubble=hubble,
+                omega_nu_h2=neutrino,
+            )
+            core.set_linear_power_spectrum(
+                log10k=np.log10(wave),
+                z=redshift,
+                lnP=flattened,
+            )
+            snapshot = core.variance_snapshot(
+                z=query,
+                mass=masses,
+                reference_rho=reference_rho,
+                include_fit=bool(include_fit),
+            )
+        finally:
+            if previous_sampling != sampling:
+                core.set_variance_sampling(**previous_sampling)
         owned = deepcopy(x=snapshot)
         self._latest = (key, owned)
         return deepcopy(x=owned), json.loads(key)

@@ -256,6 +256,9 @@ typedef struct {
   int gaussian_inverse_nodes; // ln(R) as a function of ln(sigma_G^2)
 } threepcf_variance_sampling;
 
+// Return the five reset defaults without changing the installed state.
+threepcf_variance_sampling threepcf_core_default_variance_sampling(void);
+
 // Return the five current node counts of the shared variance tables.
 threepcf_variance_sampling threepcf_core_variance_sampling(void);
 

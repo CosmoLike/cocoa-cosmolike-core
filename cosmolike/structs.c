@@ -228,6 +228,20 @@ void reset_nuisance_struct(void)
 
 
 // ---------------------------------------------------------------------------
+// Set just the variance grid dimensions. The three-point theory can
+// read them into a private Ntab without resetting the survey or advancing
+// the global setup counter.
+void set_default_variance_grids(Ntab* grid)
+{
+  grid->N_a      = 256;   // a nodes: lensing efficiency, sigma^2(M, a)
+  grid->N_M[NODES_DENSE]      = 1024;  // ln M nodes of sigma^2(M)
+  grid->sigma_gauss_nr = 256;   // sigma_G^2/slope lnR nodes
+  grid->sigma_gauss_na = 256;   // sigma_G^2/slope a rows
+  grid->sigma_gauss_ninv = 256; // inverse-table nodes per a row
+}
+
+
+// ---------------------------------------------------------------------------
 // Starts a new setup of the table sizes: every Ntable field back to its
 // default (sizes, refinements, accuracy boosts, non-Limber and photo-z
 // options), with the table cache key Ntable.random = 0.
@@ -258,7 +272,7 @@ void reset_Ntable_struct(void)
   // the angular range in rad; init_binning_real_space sets it
   Ntable.vt[RANGE_MIN] = 0.0;
   Ntable.vt[RANGE_MAX] = 0.0;
-  Ntable.N_a      = 256;   // a nodes: lensing efficiency, sigma^2(M, a)
+  set_default_variance_grids(&Ntable);
   Ntable.N_a_refinement = 1; // init_lensing_efficiency_refinement
   Ntable.N_k_lin  = 512;   // no core file reads it
   Ntable.N_k_nlin = 512;   // ln k nodes of the halo-model power tables
@@ -268,7 +282,6 @@ void reset_Ntable_struct(void)
   // sets it); cosmo2D.c's real-space projections and set_bin_average in
   // basics.c read it
   Ntable.Ntheta   = 256;
-  Ntable.N_M[NODES_DENSE]      = 1024;  // ln M nodes of sigma^2(M)
   // N_M[NODES_COARSE]: no table reads this slot (structs.h); the FFTLog
   // variance of cosmo3D.c fills every N_M[NODES_DENSE] node itself
   Ntable.N_M[NODES_COARSE] = 192;
@@ -290,11 +303,6 @@ void reset_Ntable_struct(void)
   Ntable.halo_na_lens = 51;  // p_gm/p_gg a nodes per lens bin
   Ntable.halo_ia_lmax = 6;   // halo IA multipoles: F21's l <= 6
   Ntable.halo_ia_na = 51;    // halo IA a nodes over the source range
-  // Gaussian-window variance tables (cosmo3D.c): dense lnR and a node
-  // counts and the per-row inverse-table density
-  Ntable.sigma_gauss_nr = 256;   // sigma_G^2/slope lnR nodes
-  Ntable.sigma_gauss_na = 256;   // sigma_G^2/slope a rows
-  Ntable.sigma_gauss_ninv = 256; // inverse-table nodes per a row
   Ntable.NL_Nchi  = 512;   // chi nodes of the non-Limber FFTLog grid
   Ntable.NL_Nchi_boost = 1.0; // init_nonlimber_accuracy_boost
   Ntable.NL_zmax = 4.0; // init_nonlimber_zmax; independent of sampling boosts

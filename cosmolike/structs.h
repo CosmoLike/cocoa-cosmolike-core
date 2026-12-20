@@ -764,6 +764,10 @@ extern nuisanceparams nuisance;
 
 extern lim limits;
 
+// Fill the five unboosted variance dimensions. Leave all other fields
+// and the setup counter alone.
+void set_default_variance_grids(Ntab* grid);
+
 extern Ntab Ntable;
 // Setup counter: reset_Ntable_struct advances it. Code that keeps state
 // for one setup (the unboosted grid sizes of the accuracy boosts, the
