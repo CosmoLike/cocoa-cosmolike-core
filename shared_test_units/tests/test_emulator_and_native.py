@@ -155,6 +155,93 @@ EMUL2_THEORY = {
 }
 
 
+@pytest.mark.parametrize("project", ("des_y3", "lsst_y1", "lssty1xdesi"))
+def test_ee2_likelihood_requirements(project):
+    """Both theory routes must declare the parameters read by EE2.
+
+    The installed likelihood class is constructed without loading survey
+    data. Supply small grids in place of the grids produced by initialize,
+    then inspect the actual get_requirements method for each theory route.
+    Check the EE2 parameters, the ordinary matter-power and distance
+    requests, and the data-vector emulator (which bypasses EE2).
+    A child process avoids loading different projects' native libraries
+    into the same interpreter.
+
+    Arguments:
+        project = the installed survey project whose likelihood is checked.
+    """
+    from importlib.util import find_spec
+
+    root = Path(__file__).resolve().parents[5]
+    interface = root / "projects" / project / "interface"
+    if not interface.is_dir():
+        pytest.skip(f"{project} project is not installed")
+    if find_spec(f"cobaya.likelihoods.{project}") is None:
+        pytest.skip(f"{project} likelihood is not linked into Cobaya")
+    native = f"cosmolike_{project}_interface"
+    if not (interface / f"{native}.so").is_file() and find_spec(native) is None:
+        pytest.skip(f"{native} is not compiled")
+    if find_spec("euclidemu2") is None:
+        pytest.skip("EuclidEmulator2 is not installed")
+
+    code = dedent("""
+        import sys
+        import numpy as np
+        from cobaya.component import get_component_class
+
+        project, interface = sys.argv[1:]
+        sys.path.insert(0, interface)
+        name = f"{project}.cosmic_shear"
+        cls = get_component_class(
+            name=name, kind="likelihood", allow_external=False,
+        )
+        like = cls(name=name, initialize=False)
+        like.probe = "xi"
+        like._load_cb_power = True
+        like.z_interp_1D = np.array([0.0, 1.0])
+        like.z_interp_2D = np.array([0.0, 1.0])
+        like.z_interp_2D_camb = np.array([0.0, 1.0])
+        like.log10k_interp_2D = np.array([-3.0, 1.0])
+        ee2_params = {"ns", "omegab", "mnu", "w", "wa"}
+        for route in (0, 1, 2):
+            like.use_emulator = route
+            for nonlinear in (1, 2):
+                like.non_linear_emul = nonlinear
+                for optional_theories in (False, True):
+                    like.IA_code = int(optional_theories)
+                    like.external_baryon_suppression = optional_theories
+                    requirements = like.get_requirements()
+                    if route == 1:
+                        assert requirements == {"cosmic_shear": None}
+                        continue
+                    if nonlinear == 1:
+                        missing = ee2_params - requirements.keys()
+                        assert not missing, (route, nonlinear, missing)
+                    else:
+                        assert not {"ns", "w", "wa"} & requirements.keys()
+                    assert {"As", "H0", "omegam", "omegab",
+                            "Pk_interpolator", "comoving_radial_distance"
+                            } <= requirements.keys()
+                    assert requirements["Pk_interpolator"]["vars_pairs"] == [
+                        ("delta_tot", "delta_tot"), ("delta_nonu", "delta_nonu"),
+                    ]
+                    assert ("omnuh2" in requirements) == (route == 0)
+                    assert ("Cl" in requirements) == (route == 0)
+                    if route == 2:
+                        assert "mnu" in requirements
+                    for quantity in ("IA_PS", "bias_PS", "baryon_suppression"):
+                        assert (quantity in requirements) == optional_theories
+        """)
+    completed = run_worker(
+        args=[sys.executable, "-B", "-c", code, project, str(interface)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
 def test_resolved_emul2_providers_refuse_hidden_backends():
     """Check the resolved-model guard that finds CAMB hidden behind emulators.
 
