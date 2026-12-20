@@ -209,7 +209,7 @@ class ReferenceVariance:
         Side effects:
           Retains one immutable result; never changes core globals or inputs.
         """
-        from .model import BiHalofit, input_hashes
+        from .model import BiHalofit, _variance_settings, input_hashes
 
         arguments = {}
         for name in (
@@ -235,14 +235,14 @@ class ReferenceVariance:
             dark *= np.exp(-3.0 * tables["wa"] * redshift / (1.0 + redshift))
             matter_fraction = matter / (matter + dark)
         arguments["omega_m_z"] = matter_fraction
-        settings = {
-            "fit_nz": fit_nz,
-            "table_boost": table_boost,
-            "source_readers": source_readers,
-            "variance_nodes": variance_nodes,
-            "slope_nodes": slope_nodes,
-            "radius_rtol": radius_rtol,
-        }
+        settings = _variance_settings(
+            fit_nz=fit_nz,
+            table_boost=table_boost,
+            source_readers=source_readers,
+            variance_nodes=variance_nodes,
+            slope_nodes=slope_nodes,
+            radius_rtol=radius_rtol,
+        )
         hashes = input_hashes(arrays=arguments, settings=settings)
         key = json.dumps(hashes, sort_keys=True)
         if self._latest is not None and self._latest[0] == key:
@@ -271,12 +271,7 @@ class ReferenceVariance:
             "growth_mode": "factorized",
             "normalization": "legacy scalar sigma8 normalization",
             "power_normalization": multiplier,
-            "sampling": {
-                "variance_nodes": model.variance_nodes,
-                "slope_nodes": model.slope_nodes,
-                "radius_rtol": model.radius_rtol,
-                **settings,
-            },
+            "sampling": settings,
             "input_sha256": hashes,
         }
         encoded = json.dumps(record, sort_keys=True)
@@ -471,6 +466,13 @@ class SharedVariance:
         flattened = np.ascontiguousarray(np.log(power).T).ravel()
         core = self.compiled.core
         previous_sampling = core.variance_sampling()
+        # Before the first native setup these counts are all zero. The
+        # setter requires at least two nodes on every axis. Restore a live
+        # likelihood's sampling, but never send cold counts to that setter.
+        restore_sampling = (
+            previous_sampling != sampling
+            and all(count >= 2 for count in previous_sampling.values())
+        )
         try:
             if previous_sampling != sampling:
                 core.set_variance_sampling(**sampling)
@@ -492,7 +494,7 @@ class SharedVariance:
                 include_fit=bool(include_fit),
             )
         finally:
-            if previous_sampling != sampling:
+            if restore_sampling:
                 core.set_variance_sampling(**previous_sampling)
         owned = deepcopy(x=snapshot)
         self._latest = (key, owned)

@@ -135,6 +135,52 @@ def _integer(
     return int(value)
 
 
+def _variance_settings(
+    fit_nz,  # redshifts used to fit the nonlinear radius and slope
+    table_boost,  # refinement of the interpolation grid
+    source_readers,  # use the upstream cubic-spline boundary rule
+    variance_nodes,  # quadrature nodes for the variance
+    slope_nodes,  # quadrature nodes for the local spectral slope
+    radius_rtol,  # fractional tolerance on the radius solve
+):
+    """Use identical controls for the fit, its input hash and saved settings.
+
+    For example, 16, 16.0 and a NumPy integer of value 16 all specify
+    the same quadrature. Check the counts before converting to integers
+    so a fractional order cannot be truncated to a valid one.
+    """
+    if not isinstance(source_readers, (bool, np.bool_)):
+        raise ValueError("source_readers must be an explicit Boolean.")
+    if (not isinstance(radius_rtol, (float, int, np.floating, np.integer))
+            or not np.isfinite(radius_rtol) or 0.0 >= radius_rtol
+            or 1.0 <= radius_rtol):
+        raise ValueError("radius_rtol must lie between zero and one.")
+    return {
+        "fit_nz": _integer(
+            value=fit_nz,
+            name="fit_nz",
+            minimum=4,
+        ),
+        "table_boost": _integer(
+            value=table_boost,
+            name="table_boost",
+            minimum=1,
+        ),
+        "source_readers": bool(source_readers),
+        "variance_nodes": _integer(
+            value=variance_nodes,
+            name="variance_nodes",
+            minimum=4,
+        ),
+        "slope_nodes": _integer(
+            value=slope_nodes,
+            name="slope_nodes",
+            minimum=4,
+        ),
+        "radius_rtol": float(radius_rtol),
+    }
+
+
 def _values(
     values,  # table to copy and validate
     shape,  # required array dimensions
@@ -652,35 +698,22 @@ class BiHalofit:
                 or not np.isfinite(ns) or not np.isfinite(sigma8)
                 or 0.0 >= sigma8):
             raise ValueError("Require finite ns and positive finite sigma8.")
-        if not isinstance(source_readers, (bool, np.bool_)):
-            raise ValueError("source_readers must be an explicit Boolean.")
-        if (not np.isfinite(radius_rtol) or 0.0 >= radius_rtol
-                or 1.0 <= radius_rtol):
-            raise ValueError("radius_rtol must lie between zero and one.")
+        settings = _variance_settings(
+            fit_nz=fit_nz,
+            table_boost=table_boost,
+            source_readers=source_readers,
+            variance_nodes=variance_nodes,
+            slope_nodes=slope_nodes,
+            radius_rtol=radius_rtol,
+        )
         self.ns = float(ns)
         self.sigma8 = float(sigma8)
-        self.fit_nz = _integer(
-            value=fit_nz,
-            name="fit_nz",
-            minimum=4,
-        )
-        self.table_boost = _integer(
-            value=table_boost,
-            name="table_boost",
-            minimum=1,
-        )
-        self.source_readers = bool(source_readers)
-        self.variance_nodes = _integer(
-            value=variance_nodes,
-            name="variance_nodes",
-            minimum=4,
-        )
-        self.slope_nodes = _integer(
-            value=slope_nodes,
-            name="slope_nodes",
-            minimum=4,
-        )
-        self.radius_rtol = float(radius_rtol)
+        self.fit_nz = settings["fit_nz"]
+        self.table_boost = settings["table_boost"]
+        self.source_readers = settings["source_readers"]
+        self.variance_nodes = settings["variance_nodes"]
+        self.slope_nodes = settings["slope_nodes"]
+        self.radius_rtol = settings["radius_rtol"]
         logk = np.log(self.k)
         uniform_segments(
             coordinates=logk,
@@ -1330,37 +1363,22 @@ class BiHalofitProducer:
             if (name not in tables or not np.isscalar(tables[name])
                     or not np.isfinite(tables[name])):
                 raise ValueError(f"BiHalofit needs a finite scalar {name}.")
+        settings = _variance_settings(
+            fit_nz=fit_nz,
+            table_boost=table_boost,
+            source_readers=source_readers,
+            variance_nodes=variance_nodes,
+            slope_nodes=slope_nodes,
+            radius_rtol=radius_rtol,
+        )
         controls = {
             "ns": float(tables["ns"]),
             "sigma8": float(tables["sigma8"]),
-            "fit_nz": _integer(
-                value=fit_nz,
-                name="fit_nz",
-                minimum=4,
-            ),
-            "table_boost": _integer(
-                value=table_boost,
-                name="table_boost",
-                minimum=1,
-            ),
-            "variance_nodes": _integer(
-                value=variance_nodes,
-                name="variance_nodes",
-                minimum=4,
-            ),
-            "slope_nodes": _integer(
-                value=slope_nodes,
-                name="slope_nodes",
-                minimum=4,
-            ),
-            "radius_rtol": float(radius_rtol),
-            "source_readers": bool(source_readers),
+            **settings,
             "baseline_boost": self.boost,
             "domain": self.domain,
             "block_size": self.block_size,
         }
-        if not isinstance(source_readers, (bool, np.bool_)):
-            raise ValueError("source_readers must be an explicit Boolean.")
         geometry = {
             "output_z": self.z,
             "output_logk": self.logk,
@@ -1409,12 +1427,7 @@ class BiHalofitProducer:
             **arrays,
             ns=controls["ns"],
             sigma8=controls["sigma8"],
-            fit_nz=controls["fit_nz"],
-            table_boost=controls["table_boost"],
-            source_readers=controls["source_readers"],
-            variance_nodes=controls["variance_nodes"],
-            slope_nodes=controls["slope_nodes"],
-            radius_rtol=controls["radius_rtol"],
+            **settings,
             variance=fit_variance,
         )
         shape = (
