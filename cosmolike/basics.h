@@ -887,8 +887,7 @@ long next_even_fft_size_radix7(
   );
 
 #ifndef __cplusplus
-#include "simde/x86/avx2.h"
-#include "simde/x86/fma.h"
+#include "simd4.h"
 
 // These kernels benefit from four native doubles per register. SIMDe can
 // emulate that width on narrower machines, where we keep the existing
@@ -933,8 +932,6 @@ long next_even_fft_size_radix7(
 //   v4i  = 4 int32s (SSE2): the per-lane table indices of the gathers in
 //          limber_fill_interp (i32gather_pd: one instruction on x86 AVX2)
 // ---------------------------------------------------------------------------
-typedef simde__m256d v4d;
-typedef simde__m128d v2d;
 typedef simde__m128i v4i;
 
 // ---------------------------------------------------------------------------

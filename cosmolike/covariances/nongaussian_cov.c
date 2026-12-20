@@ -1100,9 +1100,9 @@ typedef v4d tree_vec;
 #define TREE_SUB simde_mm256_sub_pd
 #define TREE_MUL simde_mm256_mul_pd
 #define TREE_DIV simde_mm256_div_pd
-#define TREE_FMADD simde_mm256_fmadd_pd
+#define TREE_FMADD cosmo_fmadd4
 #define TREE_FMSUB simde_mm256_fmsub_pd
-#define TREE_FNMADD simde_mm256_fnmadd_pd
+#define TREE_FNMADD cosmo_fnmadd4
 #define TREE_STOREU simde_mm256_storeu_pd
 #else
 #define TREE_PACK(row) simde_mm_set_pd((row)[i1], (row)[i0])
