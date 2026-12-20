@@ -200,7 +200,11 @@ static inline void nfw_profile_reset(
   if (NULL != prof->fg_slope) {
     free(prof->fg_slope);
   }
+#ifdef __cplusplus
+  *prof = nfw_profile{};
+#else
   *prof = (nfw_profile) {0};
+#endif
 }
 
 
@@ -256,8 +260,8 @@ static inline double nfw_um(
     const double ln1c        // ln(1 + c)
   )
 {
-  const double* restrict tab_f = prof->tab[0];  // f(t) on the ln t grid
-  const double* restrict tab_G = prof->tab[1];  // G(t) = g(t) + ln t
+  const double* RESTRICT tab_f = prof->tab[0];  // f(t) on the ln t grid
+  const double* RESTRICT tab_G = prof->tab[1];  // G(t) = g(t) + ln t
   const double lnxu = lnx + ln1c;       // ln xu, xu = (1 + c) x
   const double xu = (1.0 + c)*x;
 
@@ -375,6 +379,8 @@ static inline double nfw_u(
 }
 
 
+// The packed readers use the C-only SIMD types and helpers of basics.h.
+#ifndef __cplusplus
 // ---------------------------------------------------------------------------
 // SIMD path of the halo spectra: nfw_um on four mass nodes at once.
 //
@@ -1053,8 +1059,8 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
     const v4d vln1c          // ln(1 + c) on four lanes
   )
 {
-  const double* restrict tab_f = prof->tab[0];  // f(t) on the ln t grid
-  const double* restrict tab_G = prof->tab[1];  // G(t) = g(t) + ln t
+  const double* RESTRICT tab_f = prof->tab[0];  // f(t) on the ln t grid
+  const double* RESTRICT tab_G = prof->tab[1];  // G(t) = g(t) + ln t
 
   // 1 in all four lanes
   const v4d vone = simde_mm256_set1_pd(1.0);
@@ -1237,6 +1243,8 @@ static inline __attribute__((always_inline)) v4d nfw_um4(
 }
 
 
+#endif // C-only SIMD helpers
+
 // ---------------------------------------------------------------------------
 // nfw_fg_read: f(t) and g(t), the auxiliary functions of the sine and
 // cosine integrals (the table banner above), read from the table of
@@ -1304,10 +1312,10 @@ static inline void nfw_fg_read(
   )
 {
   if (t <= NFW_TASY) {
-    const double* restrict tab_f   = prof->tab[0];       // f(t_i)
-    const double* restrict tab_G   = prof->tab[1];       // G(t_i)
-    const double* restrict slope_f = prof->fg_slope[0];  // h df/dln t
-    const double* restrict slope_G = prof->fg_slope[1];  // h dG/dln t
+    const double* RESTRICT tab_f   = prof->tab[0];       // f(t_i)
+    const double* RESTRICT tab_G   = prof->tab[1];       // G(t_i)
+    const double* RESTRICT slope_f = prof->fg_slope[0];  // h df/dln t
+    const double* RESTRICT slope_G = prof->fg_slope[1];  // h dG/dln t
 
     // node i, fraction s of [i, i + 1]
     double s;

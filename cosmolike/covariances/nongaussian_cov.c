@@ -1101,15 +1101,15 @@ static inline v4d tree_pack_node4(
 // Lanes 0..3 represent pairs pair..pair+3; missing tail pairs repeat
 // the last valid input but never write an output.
 void tree_averages_pair_cov(
-    const int npair,
-    const int nangle,
-    const double* const* k,
-    const double* const* pk,
-    const double* corner,
-    const double* weight,
-    const double* const* ps,
-    double* const* average,
-    const int pair
+    const int npair,         // total number of external pairs
+    const int nangle,        // angular quadrature nodes shared by all pairs
+    const double* const* k,  // [2][npair], positive K and Q
+    const double* const* pk, // [2][npair], P_K and P_Q
+    const double* corner,    // [nangle], stable 1+cos(theta)
+    const double* weight,    // [nangle], normalized dtheta/pi
+    const double* const* ps, // [npair][nangle], P(|K+Q|)
+    double* const* average,  // [3][npair], AvgP, AvgB, AvgT
+    const int pair           // index of the first pair in this group
   )
 {
   // A lane owns one complete (K,Q) pair. Duplicate a valid pair into
@@ -1122,9 +1122,13 @@ void tree_averages_pair_cov(
   const int i1 = pair+1 < npair ? pair+1 : npair-1;
   const int i2 = npair-pair > 2 ? pair+2 : npair-1;
   const int i3 = npair-pair > 3 ? pair+3 : npair-1;
+  // Pack K for the four pair lanes, repeating the last pair in the tail.
   const v4d vk = tree_pack4(k[0], i0, i1, i2, i3);
+  // Pack each pair's second wavenumber Q in the same lane order.
   const v4d vq = tree_pack4(k[1], i0, i1, i2, i3);
+  // Pack the four external powers evaluated at K.
   const v4d vpk = tree_pack4(pk[0], i0, i1, i2, i3);
+  // Pack their companion powers evaluated at Q.
   const v4d vpq = tree_pack4(pk[1], i0, i1, i2, i3);
 
   // For c = 1+cos(theta), |K+Q|^2 = (Q-K)^2 + 2*K*Q*c.
@@ -1220,6 +1224,7 @@ void tree_averages_pair_cov(
     const v4d vfraction = simde_mm256_div_pd(vnumerator, vs2);
     // Assemble the regular and fractional F2 pieces into G.
     const v4d vg = simde_mm256_add_pd(vregular, vfraction);
+    // Read P(|K+Q|) for all four pairs at this angular node.
     const v4d vps = tree_pack_node4(ps, node, i0, i1, i2, i3);
     // Copy this node's angular weight to all pair lanes.
     const v4d vw = simde_mm256_set1_pd(weight[node]);
@@ -1278,12 +1283,19 @@ void tree_averages_ratio_pair_cov(
     double* const* average       // [3][count], AvgP/B/T
   )
 {
+  if (count < 1 || count > 4) {
+    log_fatal("tree_averages_ratio_pair_cov needs 1 to 4 pairs, got %d", count);
+    exit(1);
+  }
+
   // Unused lanes read the final valid pair. The write below stops at count.
   const int i0 = 0;
   const int i1 = count > 1 ? 1 : 0;
   const int i2 = count > 2 ? 2 : i1;
   const int i3 = count-1;
+  // Pack P_K into four lanes, repeating the last valid pair if needed.
   const v4d vpk = tree_pack4(pk[0], i0, i1, i2, i3);
+  // Pack P_Q with the same pair-to-lane mapping.
   const v4d vpq = tree_pack4(pk[1], i0, i1, i2, i3);
   // Subtract P_K from P_Q in each pair lane.
   const v4d difference = simde_mm256_sub_pd(vpq, vpk);
@@ -1296,13 +1308,16 @@ void tree_averages_ratio_pair_cov(
   // scalar: at each angle, add w*P_s, w*P_s*G and w*P_s*G^2
   // to the same pair's accumulators; the angle loop has no SIMD tail.
   for (int node=0; node<nangle; node++) {
+    // Load the first F2 coefficient A at this angle for each pair's ratio.
     const v4d va = tree_pack_node4(coeff_a, node, i0, i1, i2, i3);
+    // Load the combined F2 coefficient A+B for the same pairs.
     const v4d vsum = tree_pack_node4(coeff_sum, node, i0, i1, i2, i3);
     // G = A*P_Q+B*P_K = A*(P_Q-P_K)+(A+B)*P_K.
     // Multiply the tabulated A+B coefficient by P_K in every lane.
     const v4d vsum_pk = simde_mm256_mul_pd(vsum, vpk);
     // Add A*(P_Q-P_K), the stable two-kernel combination G.
     const v4d vg = cosmo_fmadd4(va, difference, vsum_pk);
+    // Read the internal power P(|K+Q|) at this angle for each pair.
     const v4d power = tree_pack_node4(ps, node, i0, i1, i2, i3);
     // Copy this angular quadrature weight to all four pair lanes.
     const v4d vw = simde_mm256_set1_pd(weight[node]);
@@ -1393,7 +1408,7 @@ void validate_tree_rule_cov(
 // ---------------------------------------------------------------------------
 // Average supplied internal linear power for all external (K,Q) pairs.
 // validate_tree_rule_cov checks geometry once; an OpenMP static loop
-// assigns each adjacent two-pair SIMD group to one worker. The physics
+// assigns each adjacent four-pair SIMD group to one worker. The physics
 // of AvgP, AvgB and AvgT is derived above the single-group kernel.
 // ---------------------------------------------------------------------------
 void tree_averages_cov(

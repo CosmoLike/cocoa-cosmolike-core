@@ -134,7 +134,8 @@ void tree_averages_scaled_logk_cov(
     const double* corner, // [nangle], stable 1+cos(theta)
     const double* weight, // [nangle], normalized dtheta/pi
     const double a, // shell scale factor
-    const double* const* log10s, // absolute log10|K+Q| or relative log10(|K+Q|/K)
+    const double* const* log10s, // absolute log10|K+Q| or relative
+                                // log10(|K+Q|/K) rows
     const double shift, // shared log10 wavenumber offset
     const struct tree_ratio_rows_cov* ratio_rows, // NULL for absolute logs
     double* const* average // [3][npair], AvgP/B/T

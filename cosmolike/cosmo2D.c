@@ -1006,9 +1006,10 @@ void legendre_sums_xipm(
 //   2. High-ell (l = LMIN_tab..LMAX-1): fast interpolation from the cached
 //      log-spaced table via C_ss_tomo_limber_fill with AVX2 gather
 //
-// The final Hankel sum over ~100k multipoles is legendre_sums_xipm (above):
-// 2 pairs x 4 theta bins per pass over l, SIMD-vectorized via #pragma omp
-// simd with one reduction accumulator per (pair, theta bin, +/-).
+// The final Hankel sum over ~100k multipoles uses legendre_sums_xipm.
+// Two pairs and four theta bins share each block of multipoles. Each
+// (pair, theta bin, +/-) accumulator uses a SIMDe v4d with four partial
+// multipole sums, combined before publishing the output.
 //
 // Cache invalidation (the keys of cache[]):
 //   - allocations and Gl_pm kernels (angular binning Ntable.Ntheta and
@@ -1383,8 +1384,9 @@ double xi_pm_tomo(
 // The data vector selects the path with like.adopt_limber[LIMBER_GS] (yaml key
 // adopt_limber_gs; 1 by default).
 //
-// The final Hankel sum is legendre_sums (above): 4 spectra x 4 theta bins
-// per pass over l, SIMD-vectorized via #pragma omp simd.
+// The final Hankel sum, legendre_sums (above), shares multipole blocks
+// across four spectra and four theta bins. Each output uses a SIMDe
+// v4d to accumulate four partial sums over multipoles.
 //
 // Only lens-source pairs with redshift overlap contribute (test_zoverlap);
 // non-overlapping pairs return 0.
@@ -4389,8 +4391,16 @@ static void C_gs_tomo_limber_work(
   }
 
   const int active[10] = {
-    NULL != table, rsd, tatt, tatt, tatt, tatt,
-    nonlinear_bias, nonlinear_bias, nonlinear_bias, NULL != table_lin
+    NULL != table,    // 0: P_delta(k, a)
+    rsd,              // 1: W_RSD
+    tatt,             // 2: mixA
+    tatt,             // 3: mixB
+    tatt,             // 4: ta_dE1
+    tatt,             // 5: ta_dE2
+    nonlinear_bias,   // 6: d1d2
+    nonlinear_bias,   // 7: d1s2
+    nonlinear_bias,   // 8: d1p3
+    NULL != table_lin // 9: separable P_lin
   };
   int nplanes = 0;
   for (int m = 0; m < 10; m++) {
@@ -4598,8 +4608,10 @@ static void C_gs_tomo_limber_work(
     const double* ell_prefactor = ell_prefactor_all + offset;
     const double* ell_prefactor2 = ell_prefactor2_all + offset;
 
-    // The RSD support cut and FPT range checks may leave nodes unwritten.
-    // Clear those active planes for the current batch in parallel.
+    // The RSD distance cut can skip a node entirely, so clear all active
+    // planes when RSD is on. Otherwise P_delta and separable P_lin are
+    // filled at every node, and only the FPT kernels (slots 2..8) can
+    // be left unwritten outside their tabulated wavenumber range.
     if (rsd || tatt || nonlinear_bias) {
       #pragma omp parallel for collapse(3) schedule(static)
       for (int m = 0; m < 10; m++) {
@@ -5886,11 +5898,11 @@ static void C_gg_tomo_limber_work(
   const int sel = has_selection_galaxies();
 
   const int active[5] = {
-    NULL != table || NULL != table_dd,
-    rsd,
-    rsd || 1 == gg_kwin.active,
-    NULL != table_lin || NULL != table_dd_lin,
-    1 == alpha2 && NULL != table
+    NULL != table || NULL != table_dd,          // 0: P_delta(k, a)
+    rsd,                                       // 1: W_RSD
+    rsd || 1 == gg_kwin.active,                 // 2: node support mask
+    NULL != table_lin || NULL != table_dd_lin,  // 3: separable P_lin
+    1 == alpha2 && NULL != table               // 4: P_lin(k, a) for alpha2
   };
   int nKG = 0;
   for (int m = 0; m < 5; m++) {

@@ -45,8 +45,8 @@
 //
 // The last bits can therefore differ between x86 and arm64. On one
 // machine they do not depend on the number of threads.
-// The four-lane branch uses the shared cosmo_fmadd4/cosmo_fmsub4 helpers;
-// on ARM64 they split into two hardware-fused 128-bit halves.
+// The native AVX2 branch uses the shared four-lane cosmo_fmadd4 and
+// cosmo_fmsub4 helpers. ARM64 uses the two-lane branch with NEON.
 //
 // loadu/storeu (u for unaligned) accept the address of any double. The
 // two-lane calls access two doubles; four-lane calls access four.

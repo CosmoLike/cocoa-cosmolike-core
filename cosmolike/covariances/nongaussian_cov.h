@@ -62,7 +62,7 @@ void halo_moments_cov(
 // coeff_a = F2(k+q,-q); coeff_sum = F2(k+q,-q)+F2(k+q,-k).
 // ratio uses the same canonical Q/K as both kernels.
 void tree_averages_ratio_pair_cov(
-    const int count,               // valid pairs in this four-lane group
+    const int count,               // valid pairs in this group (1 to 4)
     const int nangle,              // shared angular nodes
     const double* const* pk,       // [2][count], P(K) and P(Q)
     const double* weight,          // [nangle], normalized dtheta/pi

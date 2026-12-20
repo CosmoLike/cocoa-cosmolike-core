@@ -501,8 +501,8 @@ static cov_array covariance_power_logk(
 //
 // Validation: finite values and matching shapes; K,Q > 0;
 // 0 < corner <= 2; positive weights summing to one within 1e-10.
-// tree_averages_cov gives each OpenMP worker two (K,Q) pairs; it reads no
-// core table.
+// Each OpenMP iteration handles up to four (K,Q) pairs in one SIMD group.
+// tree_averages_cov reads no core table.
 // ---------------------------------------------------------------------------
 static cov_array covariance_tree_averages(
     const py::object& raw_k,      // [2,npair], positive K and Q
@@ -607,8 +607,9 @@ static cov_array covariance_tree_averages_logk(
     const py::object& raw_corner, // [nangle], stable 1+cos(theta)
     const py::object& raw_weight, // [nangle], normalized dtheta/pi weights
     const double a,          // scale factor inside the initialized range
-    const py::object& raw_log10s, // [npair,nangle], base-10 logs before shift
-    const double shift,      // common addend; |K+Q| = 10^(log10s+shift)
+    const py::object& raw_log10s, // [npair,nangle] absolute log10|K+Q|
+                                  // or [nk,nangle] relative log10(|K+Q|/K)
+    const double shift,      // common log10 wavenumber offset
     const py::object& raw_ratio_geometry // optional (ratio, A, A+B) for relative logs
   )
 {

@@ -206,7 +206,11 @@ double simd_array_sum(
     // Add the next four elements to the independent second accumulator.
     accum_B = simde_mm256_add_pd(accum_B, loaded_B);
   }
-  double result = simd_horizontal_sum(accum_A) + simd_horizontal_sum(accum_B);
+  // Combine the four lane subtotals of the first accumulator.
+  const double sum_A = simd_horizontal_sum(accum_A);
+  // Combine the four lane subtotals of the second accumulator.
+  const double sum_B = simd_horizontal_sum(accum_B);
+  double result = sum_A + sum_B;
   for (; q < n; q++) { // Scalar tail: remaining 0-7 elements, one at a time
     result += a[q];
   }

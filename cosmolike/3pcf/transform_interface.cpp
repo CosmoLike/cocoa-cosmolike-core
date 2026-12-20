@@ -1493,8 +1493,10 @@ class transform_owner_3pcf {
   // Compare physical fields explicitly. C struct padding is not part of
   // any physical parameter and can differ for identical values, so a
   // bytewise memcmp would invalidate a correct cache hit.
-  static bool same_aperture_parameters(const physics_ia_3pcf& a,
-                                       const physics_ia_3pcf& b)
+  static bool same_aperture_parameters(
+      const physics_ia_3pcf& a, // cached physical parameters
+      const physics_ia_3pcf& b  // requested physical parameters
+    )
   {
     return a.a1 == b.a1 && a.eta1 == b.eta1 &&
            a.a2 == b.a2 && a.eta2 == b.eta2 && a.bta == b.bta &&

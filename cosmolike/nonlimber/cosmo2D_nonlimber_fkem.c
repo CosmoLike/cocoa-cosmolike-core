@@ -222,16 +222,16 @@ static double** C_cl_tomo_core(
       free((void*) x);
     }
     x =  (double*) malloc1d(nchi);
-    // Every radial row has the same reciprocal grid. p2 recognizes the
-    // shared row pointers and fills the table only once.
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
     if (NULL != y_pool) {
       free((void*) y_pool);
     }
-    // The absolute-multipole table owns pointers only. Just the current
-    // run has grid data, with the same padded rows as before.
+    // Every radial row shares the grid (k+1)/x[nchi-1-q] at multipole k.
+    // y_rows holds one pointer per multipole, while y_pool stores only
+    // BLOCK grids of nchi samples. Each block repoints y_rows[k] to
+    // its pool row, which the transform fills once and consumers read.
     y_rows = (double**) malloc1d_generic(limits.LMAX_NOLIMBER, sizeof(*y_rows));
     y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
@@ -241,8 +241,8 @@ static double** C_cl_tomo_core(
     for (int i=0; i<SIZE1; i++) {
       y[i] = y_rows;
     }
-    // Absolute multipole pointers are rewired to one block of data
-    // before each transform. Only the current run is read afterwards.
+    // Similarly, Fy uses one pointer per absolute multipole and keeps
+    // transform values for just the current block in Fy_pool.
     if (NULL != Fy_pool) {
       free((void*) Fy_pool);
     }
@@ -547,7 +547,8 @@ static double** C_cl_tomo_core(
         }
       }
     }
-    // p2 and all consumers use absolute multipoles within this run.
+    // Point the current multipoles at the shared grid rows p2 fills.
+    // Each multipole k in [ks, ke) now uses pool row k - ks.
     for (int k=ks; k<ke; k++) {
       y_rows[k] = y_pool[k - ks];
     }
@@ -1046,15 +1047,16 @@ static double** C_gs_tomo_core(
       free((void*) x);
     }
     x = (double*) malloc1d(nchi);
-    // The reciprocal grid is shared by every lens and source row.
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
     if (NULL != y_pool) {
       free((void*) y_pool);
     }
-    // The absolute-multipole table owns pointers only. Just the current
-    // run has grid data, with the same padded rows as before.
+    // Every radial row shares the grid (k+1)/x[nchi-1-q] at multipole k.
+    // y_rows holds one pointer per multipole, while y_pool stores only
+    // BLOCK grids of nchi samples. Each block repoints y_rows[k] to
+    // its pool row, which the transform fills once and consumers read.
     y_rows = (double**) malloc1d_generic(LNL, sizeof(*y_rows));
     y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
@@ -1339,7 +1341,8 @@ static double** C_gs_tomo_core(
       }
     }
 
-    // p2 and all consumers use absolute multipoles within this run.
+    // Point the current multipoles at the shared grid rows p2 fills.
+    // Each multipole k in [ks, ke) now uses pool row k - ks.
     for (int k=ks; k<ke; k++) {
       y_rows[k] = y_pool[k - ks];
     }
@@ -1781,16 +1784,16 @@ static double** C_cl_tomo_fkem_pairs_core(
       free((void*) fx);
     }
     fx = (double***) malloc3d(SIZE1, 3, nchi);
-    // y: the grid (k+1)/x is the same for every bin, so every row aliases
-    // one shared table, which the transform fills once
     if (NULL != y_rows) {
       free((void*) y_rows);
     }
     if (NULL != y_pool) {
       free((void*) y_pool);
     }
-    // The absolute-multipole table owns pointers only. Just the current
-    // run has grid data, with the same padded rows as before.
+    // Every radial row shares the grid (k+1)/x[nchi-1-q] at multipole k.
+    // y_rows holds one pointer per multipole, while y_pool stores only
+    // BLOCK grids of nchi samples. Each block repoints y_rows[k] to
+    // its pool row, which the transform fills once and consumers read.
     y_rows = (double**) malloc1d_generic(LNL, sizeof(*y_rows));
     y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
@@ -2112,7 +2115,8 @@ static double** C_cl_tomo_fkem_pairs_core(
       }
     }
 
-    // p2 and all consumers use absolute multipoles within this run.
+    // Point the current multipoles at the shared grid rows p2 fills.
+    // Each multipole k in [ks, ke) now uses pool row k - ks.
     for (int k=ks; k<ke; k++) {
       y_rows[k] = y_pool[k - ks];
     }

@@ -50,7 +50,7 @@ static inline v4d cosmolike_exp4(
   // Choose n so that |r| <= ln(2)/2.
   const v4d n = simde_mm256_round_pd(powers,
       SIMDE_MM_FROUND_TO_NEAREST_INT | SIMDE_MM_FROUND_NO_EXC);
-  // Use a truncated high part so n*ln2_hi fits exactly.
+  // The low 21 fraction bits are zero, so n*ln2_hi fits exactly.
   const v4d ln2_hi = simde_mm256_set1_pd(0x1.62e42fee00000p-1);
   // Portion of x carried by those n powers of two.
   const v4d leading = simde_mm256_mul_pd(n, ln2_hi);
@@ -66,55 +66,58 @@ static inline v4d cosmolike_exp4(
   // The linear part of exp(r) is 1 + main_r + minus_low. Add the
   // small correction to terms of order r^2 before restoring main_r.
   // On |r| <= ln(2)/2, the degree-14 series has coefficients 1/j!.
+  // Store 1/j! rounded once to binary64 (nearest, ties to even).
+  // With dynamic rounding enabled, writing the divisions here can make
+  // the compiler repeat them for every four samples.
   // Evaluate even and odd powers in parallel as polynomials in r^2.
   // One multiplication advances each series by two powers of r.
   const v4d square = simde_mm256_mul_pd(r, r);
   // Start the even series at 1/14!.
-  v4d even = simde_mm256_set1_pd(1.0/87178291200.0);
+  v4d even = simde_mm256_set1_pd(0x1.93974a8c07c9dp-37);
   // Start the odd series at 1/13!.
-  v4d odd = simde_mm256_set1_pd(1.0/6227020800.0);
-  // Coefficient of r^12 in exp(r).
-  const v4d c12 = simde_mm256_set1_pd(1.0/479001600.0);
+  v4d odd = simde_mm256_set1_pd(0x1.6124613a86d09p-33);
+  // Coefficient 1/12! of r^12 in exp(r).
+  const v4d c12 = simde_mm256_set1_pd(0x1.1eed8eff8d898p-29);
   // Include degree 12 in the even series.
   even = cosmo_fmadd4(even, square, c12);
-  // Coefficient of r^11 in exp(r).
-  const v4d c11 = simde_mm256_set1_pd(1.0/39916800.0);
+  // Coefficient 1/11! of r^11 in exp(r).
+  const v4d c11 = simde_mm256_set1_pd(0x1.ae64567f544e4p-26);
   // Include degree 11 in the odd series.
   odd = cosmo_fmadd4(odd, square, c11);
-  // Coefficient of r^10 in exp(r).
-  const v4d c10 = simde_mm256_set1_pd(1.0/3628800.0);
+  // Coefficient 1/10! of r^10 in exp(r).
+  const v4d c10 = simde_mm256_set1_pd(0x1.27e4fb7789f5cp-22);
   // Include degree 10 in the even series.
   even = cosmo_fmadd4(even, square, c10);
-  // Coefficient of r^9 in exp(r).
-  const v4d c9 = simde_mm256_set1_pd(1.0/362880.0);
+  // Coefficient 1/9! of r^9 in exp(r).
+  const v4d c9 = simde_mm256_set1_pd(0x1.71de3a556c734p-19);
   // Include degree 9 in the odd series.
   odd = cosmo_fmadd4(odd, square, c9);
-  // Coefficient of r^8 in exp(r).
-  const v4d c8 = simde_mm256_set1_pd(1.0/40320.0);
+  // Coefficient 1/8! of r^8 in exp(r).
+  const v4d c8 = simde_mm256_set1_pd(0x1.a01a01a01a01ap-16);
   // Include degree 8 in the even series.
   even = cosmo_fmadd4(even, square, c8);
-  // Coefficient of r^7 in exp(r).
-  const v4d c7 = simde_mm256_set1_pd(1.0/5040.0);
+  // Coefficient 1/7! of r^7 in exp(r).
+  const v4d c7 = simde_mm256_set1_pd(0x1.a01a01a01a01ap-13);
   // Include degree 7 in the odd series.
   odd = cosmo_fmadd4(odd, square, c7);
-  // Coefficient of r^6 in exp(r).
-  const v4d c6 = simde_mm256_set1_pd(1.0/720.0);
+  // Coefficient 1/6! of r^6 in exp(r).
+  const v4d c6 = simde_mm256_set1_pd(0x1.6c16c16c16c17p-10);
   // Include degree 6 in the even series.
   even = cosmo_fmadd4(even, square, c6);
-  // Coefficient of r^5 in exp(r).
-  const v4d c5 = simde_mm256_set1_pd(1.0/120.0);
+  // Coefficient 1/5! of r^5 in exp(r).
+  const v4d c5 = simde_mm256_set1_pd(0x1.1111111111111p-7);
   // Include degree 5 in the odd series.
   odd = cosmo_fmadd4(odd, square, c5);
-  // Coefficient of r^4 in exp(r).
-  const v4d c4 = simde_mm256_set1_pd(1.0/24.0);
+  // Coefficient 1/4! of r^4 in exp(r).
+  const v4d c4 = simde_mm256_set1_pd(0x1.5555555555555p-5);
   // Include degree 4 in the even series.
   even = cosmo_fmadd4(even, square, c4);
-  // Coefficient of r^3 in exp(r).
-  const v4d c3 = simde_mm256_set1_pd(1.0/6.0);
+  // Coefficient 1/3! of r^3 in exp(r).
+  const v4d c3 = simde_mm256_set1_pd(0x1.5555555555555p-3);
   // Include degree 3 in the odd series.
   odd = cosmo_fmadd4(odd, square, c3);
-  // Coefficient of r^2 in exp(r).
-  const v4d c2 = simde_mm256_set1_pd(1.0/2.0);
+  // Coefficient 1/2! of r^2 in exp(r).
+  const v4d c2 = simde_mm256_set1_pd(0.5);
   // Include degree 2 in the even series.
   even = cosmo_fmadd4(even, square, c2);
   // Combine the even and odd terms starting at degree two.

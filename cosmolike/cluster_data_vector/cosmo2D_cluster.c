@@ -64,9 +64,8 @@
 // two perform the scalar operations in the scalar order on every
 // element, so they match the scalar reference bitwise. The Limber and
 // cluster radial sums accumulate consecutive nodes in four SIMDe lanes
-// on both x86-64 and arm64.
-// They use the original quadrature, with a different addition order.
-// Other targets keep the OpenMP reductions.
+// on all targets, including x86-64 and arm64. They use the original
+// quadrature, with a different addition order.
 // ============================================================================
 
 // <complex.h> before every header that includes <fftw3.h> (basics.h,
@@ -91,7 +90,6 @@
 #include "cosmolike/cosmo2D.h"
 #include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmolike/IA.h"
-#include "cosmolike/halo_model/halo_profile.h"
 #include "cosmolike/radial_weights.h"
 #include "cosmolike/redshift_spline.h"
 #include "cosmolike/structs.h"
@@ -1711,7 +1709,8 @@ static void C_cs_tomo_limber_work(
         int p = 0;
         for (; p <= npts-4; p += 4) {
           // Form density plus magnification at nodes p..p+3.
-          const v4d lens = cluster_limber_leg4(density, magnification, vmag_ell, p);
+          const v4d lens = cluster_limber_leg4(
+              density, magnification, vmag_ell, p);
           // Read the four source-convergence weights.
           const v4d convergence = cluster_row4(kappa, p);
           // Read the matching intrinsic-alignment subtraction.
