@@ -701,6 +701,17 @@ class BaccoFeedback:
                 source_k,
                 np.log(tables["p_linear_nu"]),
             )
+        # Power responses on B's individual legs use the same
+        # continuation as P, with the physical triangle sides. These
+        # clipped k values, their unique-index map and the low-k taper
+        # depend only on the fixed triangle grid, so prepare them once.
+        leg_k = np.clip(
+            sides.ravel(),
+            settings.low_k_anchor,
+            settings.high_k_anchor,
+        )
+        unique_k, inverse = np.unique(leg_k, return_inverse=True)
+        leg_taper = smooth_turn_on(value=sides / settings.low_k_anchor)
         for index, redshift in enumerate(z):
             evaluated_z = min(float(redshift), 3.0)
             fade = 1.0
@@ -715,16 +726,6 @@ class BaccoFeedback:
             )
             cold_p = np.exp(np.log(cold_p) * taper_p * fade)
             cold_b = np.exp(np.log(cold_b) * taper_b * fade)
-            # Power responses on B's individual legs must use the same
-            # continuation as P, not the k values of the mapped B triangle.
-            leg_k = np.clip(
-                sides.ravel(),
-                settings.low_k_anchor,
-                settings.high_k_anchor,
-            )
-            # Many triangles reuse a side. Evaluate each distinct power
-            # wavenumber once, then put the results back in triangle order.
-            unique_k, inverse = np.unique(leg_k, return_inverse=True)
             returned_k, leg_response = emulator.power.get_baryonic_boost(
                 k=unique_k,
                 **dict(coordinates, expfactor=1.0 / (1.0 + evaluated_z)),
@@ -741,7 +742,6 @@ class BaccoFeedback:
             leg_response = leg_response.reshape(sides.shape)
             if np.any(0.0 >= leg_response) or not np.all(np.isfinite(leg_response)):
                 raise ValueError("BACCO supplied invalid triangle-leg power responses.")
-            leg_taper = smooth_turn_on(value=sides / settings.low_k_anchor)
             leg_response = np.exp(np.log(leg_response) * leg_taper * fade)
             weight_p = _cold_weights(
                 k=physical_k,
