@@ -977,6 +977,24 @@ def test_nautilus_posterior_output(
         assert not parameter_names.exists()
 
 
+def test_plain_nautilus_reserves_score_name_before_sampling(tmp_path):
+    """Reject an ambiguous output column before writing a checkpoint."""
+    from cobaya.model import get_model
+    from cocoa_hybrid_sampling import parser_for, run_nautilus
+
+    info = {
+        "likelihood": {"analytic": {"external": "lambda chi2, y: -0.5*(chi2+y)**2"}},
+        "params": {name: {"prior": {"min": -1., "max": 1.}}
+                   for name in ("chi2", "y")},
+    }
+    args = parser_for("nautilus", tmp_path, 1, hybrid=False).parse_args([])
+    with get_model(info) as model:
+        names = list(model.parameterization.sampled_params())
+        with pytest.raises(ValueError, match="chi2 conflicts"):
+            run_nautilus(model, None, args, tmp_path / "plain", names)
+    assert not (tmp_path / "plain_checkpoint.hdf5").exists()
+
+
 def test_plain_nautilus_full_posterior_score(tmp_path):
     """Use Cobaya's Gaussian and external priors in the saved score.
 

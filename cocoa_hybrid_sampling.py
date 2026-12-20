@@ -649,6 +649,11 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
         prior factor, sampled parameters, then derived chi2 = -2 log posterior)
         and <prefix>.paramnames.
     """
+    # Plain chains derive chi2 from the posterior. Reserve the column
+    # before Nautilus creates a checkpoint or evaluates any samples.
+    if not cobaya_output and "chi2" in names:
+        raise ValueError("sampled parameter chi2 conflicts with chain score")
+
     from nautilus import Prior, Sampler
 
     class LineStatusSampler(Sampler):
@@ -717,8 +722,6 @@ def run_nautilus(model, pool, args, prefix, names, cobaya_output=False, resume=F
             columns = collection.columns[2:]
             labels = _collection_labels(model=model, collection=collection)
     else:
-        if "chi2" in names:
-            raise ValueError("sampled parameter chi2 conflicts with chain score")
         points, log_weight, log_like = sampler.posterior()
         plain_rows = _plain_nautilus_rows(
             model, points, log_weight, log_like)
