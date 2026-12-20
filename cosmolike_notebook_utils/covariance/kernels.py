@@ -1065,7 +1065,18 @@ def observed_spectra(
     sqrt((ell-1)(ell+2)/(ell(ell+1))). White shape-noise powers already
     describe the measured shear and must not receive this factor.
     """
-    values = np.asarray(a=spectra, dtype=float)
+    # The public function never changes an input, including an array view.
+    values = np.array(spectra, dtype=float, order="C", copy=True)
+    _scale_source_legs(values, ell=ell, nlens=nlens)
+    return values
+
+
+def _scale_source_legs(
+    values,  # private [ell, field, field] array, modified in place
+    ell,     # one multipole for every leading row
+    nlens,   # number of scalar fields before the first shear field
+):
+    """Convert an owned spectrum to the real-space spin convention."""
     modes = np.asarray(a=ell, dtype=float)
 
     # One square field matrix per multipole, and ell >= 2: the spin factor
@@ -1082,14 +1093,12 @@ def observed_spectra(
             or not 0 <= nlens <= values.shape[1]):
         raise ValueError("nlens must be an integer within the field count")
 
-    # factors is [nell,nfield]: 1 in the scalar columns and the spin factor
-    # in the source columns. The None axes broadcast it along each field
-    # index, so C[l,i,j] is multiplied by f[l,i]*f[l,j]: one factor per
-    # source leg, and its square for a source-source pair.
-    factors = np.ones(shape=(len(modes), values.shape[1]), dtype=float)
+    # Multiply the first shear index, then the second. The lens
+    # factor is one. Broadcasting a single column avoids two more
+    # arrays the size of the full spectrum.
     spin = np.sqrt((modes-1.0)*(modes+2.0)/(modes*(modes+1.0)))
-    factors[:, nlens:] = spin[:, None]
-    return np.ascontiguousarray(values*factors[:, :, None]*factors[:, None, :])
+    values[:, nlens:, :] *= spin[:, None, None]
+    values[:, :, nlens:] *= spin[:, None, None]
 
 
 def gaussian_block(

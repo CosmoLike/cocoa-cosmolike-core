@@ -52,8 +52,22 @@ import numpy as np
 from .kernels import (
     _mass_grid, _two_halo_slope, angular_rule, correlation_pair_area, footprint_mask,
     limber_spectra,
-    log_multipole_grid, non_gaussian_multipoles, observed_spectra,
+    log_multipole_grid, non_gaussian_multipoles, _scale_source_legs,
 )
+
+
+def _mirror_upper(matrix):
+    """Copy the upper covariance triangle onto the lower one in place.
+
+    The two projection orders can differ by rounding. Work on disjoint
+    rectangles plus one small diagonal block at a time, preserving the
+    diagonal and avoiding full-size triangular copies.
+    """
+    for start in range(0, len(matrix), 256):
+        end = min(start+256, len(matrix))
+        matrix[end:, start:end] = matrix[start:end, end:].T
+        row, col = np.triu_indices(end-start, k=1)
+        matrix[start+col, start+row] = matrix[start+row, start+col]
 
 
 def _survey_gaussian(
@@ -953,6 +967,12 @@ def _survey_covariance(
             linear=False,
             include_oneloop=oneloop,
         )
+    # Only a common Limber calculation aliases the two cubes. Keep
+    # that shared storage, saving the low multipoles before replacing
+    # them in the Gaussian signal. SSC always uses the Limber values.
+    signal = snapshot["spectra"]
+    common = signal is lensing_spectra
+    limber_low = None
     if model["nonlimber"]:
         # Recompute multipoles through the cutoff with the non-Limber
         # correction (exact minus Limber, linear power) on galaxy-galaxy
@@ -979,45 +999,26 @@ def _survey_covariance(
             nonlimber_nchi=settings["nonlimber_nchi"],
             **options,
         )
-        # Without IA, Gaussian and SSC share one array: copy it before the
-        # in-place update so the SSC mean signal stays Limber.
-        snapshot["spectra"] = snapshot["spectra"].copy()
-        snapshot["spectra"][selected] = low["spectra"]
+        if common:
+            limber_low = signal[selected]
+        signal[selected] = low["spectra"]
+        del low
 
-    # b_spectra holds TATT B-mode spectra and is None otherwise. In real
-    # space source_factor stays None, so compress_operators applies its
-    # default real-space transfer.
+    # limber_spectra builds owned C-order cubes. Convert each distinct
+    # array once. The Fourier band powers use the unscaled spectra.
     b_signal = snapshot.get("b_spectra")
     source_factor = None
     if "real" == space:
-        # The core angular transforms carry an additional source-leg
-        # factor relative to unit-normalized Wigner kernels. Preserve that
-        # real-space convention in the mean, G, SSC and cNG together.
-        signal = observed_spectra(
-            snapshot["spectra"],
-            ell=ell,
-            nlens=nlens,
-        )
-        ssc_signal = observed_spectra(
-            lensing_spectra,
-            ell=ell,
-            nlens=nlens,
-        )
+        _scale_source_legs(signal, ell=ell, nlens=nlens)
+        if not common:
+            _scale_source_legs(lensing_spectra, ell=ell, nlens=nlens)
+        if limber_low is not None:
+            _scale_source_legs(limber_low, ell=ell[:len(limber_low)], nlens=nlens)
         if b_signal is not None:
-            b_signal = observed_spectra(
-                b_signal,
-                ell=ell,
-                nlens=nlens,
-            )
+            _scale_source_legs(b_signal, ell=ell, nlens=nlens)
     else:
-        # A Fourier band averages the core C_ell directly. Do not apply
-        # the conversion used only to match the real-space transforms.
-        signal = np.ascontiguousarray(snapshot["spectra"])
-        ssc_signal = np.ascontiguousarray(lensing_spectra)
         source_factor = np.sqrt((ell-1)*ell*(ell+1)*(ell+2))/(ell+0.5)**2
-    # The projected means below use signal and ssc_signal. Drop the raw
-    # spectra now, before building the angular operators.
-    del snapshot, lensing_spectra
+    del snapshot
     checkpoint("all_pairs_gaussian_spectra", started)
 
     # --- 2. Measurement operators and the common survey footprint ---
@@ -1154,26 +1155,33 @@ def _survey_covariance(
         fields = rows[selected, 1:]
         # Paired index arrays pick C_AB(ell) for each selected (A,B) row;
         # the transpose gives [nrow,nell] for the projection.
-        spectra = np.ascontiguousarray(ssc_signal[:, fields[:, 0], fields[:, 1]].T)
-        gaussian_power = signal[:, fields[:, 0], fields[:, 1]].T.copy()
-        # xi+ projects C_EE+C_BB and xi- projects C_EE-C_BB, so TATT B modes
-        # enter with opposite signs. Fourier rows are E-mode only.
-        if b_signal is not None and "real" == space and probe in (0, 1):
+        first, second = fields.T
+        # Integer indexing copies the selected spectra, so the adjustments
+        # below cannot modify the full cube or a later probe's projection.
+        power = np.ascontiguousarray(signal[:, first, second].T)
+        include_b = b_signal is not None and "real" == space and probe in (0, 1)
+        if include_b:
             sign = 1.0 if 0 == probe else -1.0
-            gaussian_power += sign*b_signal[:, fields[:, 0], fields[:, 1]].T
+            power += sign*b_signal[:, first, second].T
         gaussian_signal[selected] = interface.covariance_project(
-            left=np.ascontiguousarray(gaussian_power),
+            left=power,
             right=kernels[probe],
             weight=np.ones(len(ell)),
         )
-        observable_signal[selected] = interface.covariance_project(
-            left=spectra,
-            right=kernels[probe],
-            weight=np.ones(len(ell)),
-        )
-
-        del spectra, gaussian_power
-    del signal, ssc_signal, b_signal
+        if common and limber_low is None and not include_b:
+            observable_signal[selected] = gaussian_signal[selected]
+        else:
+            if not common or include_b:
+                power = np.ascontiguousarray(lensing_spectra[:, first, second].T)
+            if limber_low is not None:
+                power[:, :len(limber_low)] = limber_low[:, first, second].T
+            observable_signal[selected] = interface.covariance_project(
+                left=power,
+                right=kernels[probe],
+                weight=np.ones(len(ell)),
+            )
+        del power
+    del signal, lensing_spectra, b_signal, limber_low
     checkpoint("observable_signal", tick)
 
     # --- 4. Shared matter trispectrum and response at each radial shell ---
@@ -1266,7 +1274,7 @@ def _survey_covariance(
     )
     # The projection rounds the (i,j) and (j,i) sums separately; copying
     # the upper triangle onto the lower one makes ssc exactly symmetric.
-    ssc = np.triu(ssc)+np.triu(ssc, k=1).T
+    _mirror_upper(ssc)
     cng = project_connected(
         interface=interface,
         rows=rows,

@@ -74,9 +74,10 @@ from .forecast import _json_array, _theta_edges
 from .kernels import (
     cap_mask, correlation_pair_area, footprint_area, footprint_mask,
     limber_spectra, noise_powers, non_gaussian_multipoles, observed_spectra,
+    _scale_source_legs,
 )
 from .survey import (
-    _matter_covariance_tables, _survey_gaussian, compress_operators,
+    _matter_covariance_tables, _mirror_upper, _survey_gaussian, compress_operators,
     has_oneloop_bias, observable_rows, project_connected,
 )
 
@@ -398,10 +399,7 @@ def count_statistics(
         right=response,
         weight=weight,
     )
-    # np.triu(ssc) keeps the diagonal and upper triangle; adding the
-    # transpose of the strict upper triangle (k=1) copies it below the
-    # diagonal, so ssc is exactly symmetric.
-    ssc = np.triu(ssc)+np.triu(ssc, k=1).T
+    _mirror_upper(ssc)
 
     # --- 5. COUNT-TWO-POINT SSC CROSS BLOCK ---
 
@@ -1369,12 +1367,10 @@ def _joint_limber(
         snapshot=snapshot,
         catalogs=catalogs,
     )
-    signal = observed_spectra(
-        spectra=spectra,
-        ell=ell,
-        nlens=nlens+len(catalogs['number_per_sr']),
-    )
-    return geometry, base, nlens, catalogs, signal
+    # The cluster projection owns the new cube. The separate snapshot
+    # remains untouched for the galaxy and source windows.
+    _scale_source_legs(spectra, ell=ell, nlens=nlens+len(catalogs['number_per_sr']))
+    return geometry, base, nlens, catalogs, spectra
 
 
 def compute_forecast(
@@ -1923,17 +1919,15 @@ def compute_forecast(
     ndata = len(two_point)+len(count_positions)
     response = np.empty((ndata, nstate))
     response[two_point] = shell
+    del shell
     response[count_positions] = counts['shell_response']
     ssc = interface.covariance_project(
         left=response,
         right=response,
         weight=dchi*variance,
     )
-    # Entries (i,j) and (j,i) multiply in different orders and can differ by
-    # roundoff. np.triu keeps the upper triangle with the diagonal; adding
-    # the transpose of the strict upper triangle (k=1) fills the lower one,
-    # so the matrix is exactly symmetric.
-    ssc = np.triu(ssc)+np.triu(ssc, k=1).T
+    del response
+    _mirror_upper(ssc)
 
     # With an area table, two counts of one shell share the footprint
     # Omega(z), so their SSC uses the long-mode variance of that footprint.
@@ -1954,7 +1948,7 @@ def compute_forecast(
             right=counts['shell_response'],
             weight=np.ascontiguousarray(dchi*count_variance),
         )
-        count_ssc = np.triu(count_ssc)+np.triu(count_ssc, k=1).T
+        _mirror_upper(count_ssc)
         ssc[np.ix_(count_positions, count_positions)] = count_ssc
 
     # In the biased-tracer cNG approximation the matter trispectrum has
@@ -1977,9 +1971,10 @@ def compute_forecast(
     joint_gaussian = np.zeros((ndata, ndata))
     joint_gaussian[np.ix_(two_point, two_point)] = gaussian
     joint_gaussian[np.ix_(count_positions, count_positions)] = gaussian_counts['poisson']
+    del gaussian
     joint_cng = np.zeros((ndata, ndata))
     joint_cng[np.ix_(two_point, two_point)] = connected
-    del gaussian, connected
+    del connected
     components = {
         'gaussian': joint_gaussian,
         'ssc': ssc,
@@ -2014,7 +2009,8 @@ def compute_forecast(
             # differ by roundoff across the diagonal; retain one computed
             # triangle, as in the ordinary SSC/cNG assembly. This neither
             # changes a diagonal variance nor repairs a negative mode.
-            components[name] = np.triu(transformed)+np.triu(transformed, k=1).T
+            _mirror_upper(transformed)
+            components[name] = transformed
         # Localize the means as y=T*x: with these operands covariance_project
         # returns sum_j x[row,j]*T[i,j] at [row,i].
         localized_mean = interface.covariance_project(
