@@ -17,9 +17,9 @@
 
 
 // SIMD (single instruction, multiple data) keeps independent integrals in
-// separate lanes. v2d holds two wavenumbers in each halo-moment sum; v4d
-// holds four masses in the profile builder or four (K,Q) pairs in the tree
-// average. No horizontal sum mixes different physical points.
+// separate lanes. In a halo moment each lane carries one k or one (K,Q)
+// pair through the entire mass integral. The profile builder instead
+// evaluates four independent masses at a time.
 //
 // SIMDe maps a v4d to one AVX register on x86 and two NEON registers on
 // arm64. cosmo_fmadd4/fnmadd4/fmsub4 split those halves where needed so
@@ -113,6 +113,49 @@ static double halo_wynn_cov(
 }
 
 // ---------------------------------------------------------------------------
+// AVX2 groups four independent halo mass integrals per register.
+// The two-lane path below retains the original pairwise loads and stores.
+// ---------------------------------------------------------------------------
+#if defined(SIMDE_X86_AVX2_NATIVE)
+enum { moment_lanes_cov = 4 };
+typedef v4d moment_vector_cov;
+
+// scalar: v[lane] = profile[lane][node]. Each row is contiguous in M.
+static inline moment_vector_cov moment_profiles_cov(
+    const double* const* profile, int node
+  )
+{
+  // set_pd specifies the highest lane first.
+  return simde_mm256_set_pd(profile[3][node], profile[2][node],
+                            profile[1][node], profile[0][node]);
+}
+
+// scalar: multiply the two density legs of the same pair, lane by lane.
+static inline moment_vector_cov moment_product_cov(
+    moment_vector_cov left, moment_vector_cov right
+  )
+{
+  return simde_mm256_mul_pd(left, right);
+}
+
+// scalar: sum[lane] = fma(legs[lane], weight, sum[lane]).
+static inline moment_vector_cov moment_add_cov(
+    moment_vector_cov legs, double weight, moment_vector_cov sum
+  )
+{
+  // At fixed (a,M), the abundance and bias weights are shared by all k.
+  return cosmo_fmadd4(legs, simde_mm256_set1_pd(weight), sum);
+}
+
+// Copy the individual sums into a full-width, possibly unaligned array.
+static inline void moment_store_cov(double* result, moment_vector_cov sum)
+{
+  simde_mm256_storeu_pd(result, sum);
+}
+
+#endif
+
+// ---------------------------------------------------------------------------
 // Build the mass moments shared by halo-model super-sample covariance
 // (SSC, the response to density modes larger than the survey) and the
 // connected non-Gaussian (cNG) covariance.
@@ -200,9 +243,8 @@ static double halo_wynn_cov(
 //   2. Compute each mass/scale-factor abundance, bias and concentration
 //      once. Store the five mass weights needed by all later sums together.
 //   3. Compute u(k|M) once per (a,k,M), shared by every pair involving k.
-//   4. Sum I11 and the five pair moments. SIMDe lanes 0 and 1 hold the
-//      I11 mass integrals at two wavenumbers, k[row][index] and
-//      k[row][next], or the five moments of two different (K,Q) pairs.
+//   4. Sum I11 and the five pair moments. Each SIMD lane integrates
+//      I11 at one wavenumber or the five moments of one (K,Q) pair.
 //      Each lane adds its mass nodes in a fixed order (I11: nodes above
 //      10^4 first, then the tail panels downward; pairs: increasing mass).
 //      No sum is split between threads.
@@ -646,6 +688,121 @@ void halo_moments_cov(
   // The default low-mass panels give a sequence of partial integrals.
   // Extrapolate that sequence and add only its residual zero-k completion.
   //
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  // A short last group repeats its last valid profile for scratch
+  // reads. Only the physical lanes write output or run extrapolation.
+  const moment_vector_cov zero = {0};
+  #pragma omp parallel for collapse(2) schedule(static)
+  for (int row=0; row<na; row++) {
+    for (int index=0; index<nk; index+=moment_lanes_cov) {
+      const int count = nk-index < moment_lanes_cov ? nk-index : moment_lanes_cov;
+      const double* u[moment_lanes_cov];
+      for (int lane=0; lane<moment_lanes_cov; lane++) {
+        u[lane] = profile[row][index+(lane < count ? lane : count-1)];
+      }
+
+      // scalar: I11(k) += u(k|M) * dn * b(M) * M/rho_cb.
+      // Integrate the resolved mass range first, in increasing mass.
+      const double* weight = weights[0][row];
+      moment_vector_cov sum = zero;
+      for (int node=tail_nodes; node<nmass; node++) {
+        // Read this mass at each k and update that k's running integral.
+        const moment_vector_cov profile_k = moment_profiles_cov(u, node);
+        sum = moment_add_cov(profile_k, weight[node], sum);
+      }
+
+      double result[moment_lanes_cov];
+      if (ntail > 0) {
+        double partial[moment_lanes_cov][11];
+
+        // Append panels downward from [1,10^4] to [10^-40,10^-36] in
+        // M_sun/h. Visit nodes inside each panel in the order of stage 2.
+        // scalar: partial[lane][n] is I11(k) down to mass 10^(-4n).
+        for (int panel=ntail-1; panel>=0; panel--) {
+          for (int node=panel*tail_nquad; node<(panel+1)*tail_nquad; node++) {
+            // Continue the same sums without combining different k lanes.
+            const moment_vector_cov profile_k = moment_profiles_cov(u, node);
+            sum = moment_add_cov(profile_k, weight[node], sum);
+          }
+          // Save one partial integral per wavenumber for this lower bound.
+          moment_store_cov(result, sum);
+          for (int lane=0; lane<count; lane++) {
+            partial[lane][ntail-1-panel] = result[lane];
+          }
+        }
+        for (int lane=0; lane<count; lane++) {
+          result[lane] = halo_wynn_cov(partial[lane]);
+        }
+      }
+      else {
+        // A finite mass interval uses the resolved integral directly.
+        moment_store_cov(result, sum);
+      }
+
+      // The extra profile slot holds the completion halo at M_min.
+      for (int lane=0; lane<count; lane++) {
+        i11[row][index+lane] = result[lane]+completion[row]*u[lane][nmass];
+      }
+    }
+  }
+
+  // --- 4b. FIVE PAIR MOMENTS FROM THE SAME TWO PROFILES PER LANE ---
+
+  // A lane owns one (K,Q) pair. For each halo mass, reuse its K and Q
+  // profiles to form the two-, three- and four-leg contributions.
+  // Each additional leg supplies a volume V = M/rho_cb. The mass weights
+  // from stage 2 include those factors, the abundance dn and any bias b.
+  // An I11-only request sets npair to zero and needs no worker team.
+  #pragma omp parallel for collapse(2) schedule(static) if(npair > 0)
+  for (int row=0; row<na; row++) {
+    for (int index=0; index<npair; index+=moment_lanes_cov) {
+      const int count = npair-index < moment_lanes_cov ? npair-index : moment_lanes_cov;
+      const double* uk[moment_lanes_cov];
+      const double* uq[moment_lanes_cov];
+      for (int lane=0; lane<moment_lanes_cov; lane++) {
+        const int pair = index+(lane < count ? lane : count-1);
+        uk[lane] = profile[row][pairs[0][pair]];
+        uq[lane] = profile[row][pairs[1][pair]];
+      }
+
+      moment_vector_cov sums[5] = {zero, zero, zero, zero, zero};
+      // scalar: for each (K,Q) pair, in increasing mass order,
+      //   p = u(K|M)*u(Q|M)
+      //   I02 += p*dn*V^2                 I12 += p*dn*b*V^2
+      //   I13(K,Q,Q) += p*u(Q|M)*dn*b*V^3
+      //   I13(K,K,Q) += p*u(K|M)*dn*b*V^3
+      //   I04(K,K,Q,Q) += p*p*dn*V^4
+      for (int node=0; node<nmass; node++) {
+        // Gather both profiles at this mass, in matching pair order.
+        const moment_vector_cov k_leg = moment_profiles_cov(uk, node);
+        const moment_vector_cov q_leg = moment_profiles_cov(uq, node);
+        // Form the two common legs before appending any further factors.
+        const moment_vector_cov p = moment_product_cov(k_leg, q_leg);
+
+        // I02 and I12 share p. Only I12 includes the bias weight.
+        sums[0] = moment_add_cov(p, weights[1][row][node], sums[0]);
+        sums[1] = moment_add_cov(p, weights[2][row][node], sums[1]);
+        // The two I13 terms share a weight and differ in the third leg.
+        const moment_vector_cov kqq = moment_product_cov(p, q_leg);
+        const moment_vector_cov kkq = moment_product_cov(p, k_leg);
+        sums[2] = moment_add_cov(kqq, weights[3][row][node], sums[2]);
+        sums[3] = moment_add_cov(kkq, weights[3][row][node], sums[3]);
+        // I04 has two K legs and two Q legs, with no bias factor.
+        const moment_vector_cov kkqq = moment_product_cov(p, p);
+        sums[4] = moment_add_cov(kkqq, weights[4][row][node], sums[4]);
+      }
+
+      // Unpack each role and discard the duplicate lanes of a short group.
+      for (int role=0; role<5; role++) {
+        double result[moment_lanes_cov];
+        moment_store_cov(result, sums[role]);
+        for (int lane=0; lane<count; lane++) {
+          moments[role][row][index+lane] = result[lane];
+        }
+      }
+    }
+  }
+#else
   // For one scale factor, each worker computes two such integrals. SIMD
   // shares their mass weights, but each lane keeps a different k and its
   // complete mass sum. Adding lanes would mix different physical scales.
@@ -907,6 +1064,7 @@ void halo_moments_cov(
       }
     }
   }
+#endif
 
   // The caller keeps only i11 and moments; all construction tables end here.
   free(shape);
