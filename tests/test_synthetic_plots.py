@@ -79,21 +79,20 @@ def test_one_cosmology_uses_the_notebook_panels_and_local_lens_ids():
         plt.close(fig)
 
 
-def test_aperture_forecast_uses_retained_radii_and_marginal_errors():
+def test_aperture_panels_show_only_the_des_vector():
     data = dict(
         theta_arcmin=np.array([7., 14., 25., 40.]),
-        mask=np.array([False, True, True, True]),
+        mask=np.ones(4, dtype=bool),
         bins=np.zeros((4, 3), dtype=int),
+        probe=np.full(4, "Map3"),
         signal=np.array([8., 4., 2., 1.]) * 1.e-9,
-        covariance=np.diag(np.array([4., 3., 2., 1.])**2 * 1.e-20),
     )
-    fig = plots["aperture_figure"](data)
+    (name, fig), = plots["figures"](data, "des_3pcf")
     try:
+        assert name == "aperture"
         ax = fig.axes[0]
-        np.testing.assert_array_equal(ax.lines[0].get_xdata(), [14., 25., 40.])
-        bars = np.asarray(ax.collections[0].get_segments())
-        half_widths = (bars[:, 1, 1] - bars[:, 0, 1]) / 2
-        np.testing.assert_allclose(half_widths, [3.e-10, 2.e-10, 1.e-10], atol=0)
-        assert "Forecast" in fig.legends[0].get_texts()[-1].get_text()
+        np.testing.assert_array_equal(ax.lines[0].get_xdata(), data["theta_arcmin"])
+        np.testing.assert_allclose(ax.lines[0].get_ydata(), data["signal"], atol=0)
+        assert not ax.collections
     finally:
         plt.close(fig)

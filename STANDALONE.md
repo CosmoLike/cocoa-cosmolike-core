@@ -73,7 +73,7 @@ threads on a machine with eight available cores.
 python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode spectra --ia TATT --threads 8
 ```
 
-The installed examples and the six survey scripts default to four
+The installed examples and the seven survey scripts default to four
 threads. Their `--threads` argument sets the CosmoLike thread count
 even when the shell has a different `OMP_NUM_THREADS` value.
 
@@ -148,16 +148,29 @@ borrowed-array production interfaces stay in the Cocoa projects.
 
 ### Worked examples
 
-The [six synthetic survey scripts](https://github.com/CosmoLike/cocoa-cosmolike-core/tree/lowrank_fftlog/examples)
+The [seven synthetic survey scripts](https://github.com/CosmoLike/cocoa-cosmolike-core/tree/lowrank_fftlog/examples)
 live in the source repository. They compute analytic redshift samples,
-signals, covariances and scale cuts. Install the `camb,plot` extras
+signals and scale cuts. Six calculate a covariance too. The DES 3PCF
+example predicts the 80 aperture moments selected by the likelihood.
+Install the `camb,plot` extras
 to draw the figures. With the checkout as the working directory, try
 
 ```bash
 python examples/roman_fourier_3x2pt.py --plots figures --output roman_fourier.npz
 ```
 
-The following LSST examples are installed directly with the package.
+For the LSST Y1 real-space likelihood settings, the checkout also has
+a five-bin example. It sets `raw.init_ntable_lmax(65000)` for the
+prediction. This limit is independent of the non-Limber transition
+at multipole 225 and the covariance calculation's upper limit of 100000.
+
+```bash
+python examples/lsst_y1_3x2pt.py --threads 8 --output lsst_y1.npz --plots figures
+```
+
+The following LSST demonstrations are installed directly with the package.
+They illustrate Fourier spectra, Fisher forecasts and a three-point transform.
+Use the real-space script above for the project's MCMC observable.
 
 **Step :one:** Evaluate shear spectra with tidal alignment and tidal torquing (TATT).
 

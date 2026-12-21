@@ -4,19 +4,25 @@ The optical probes are xi+, xi-, galaxy-galaxy lensing and galaxy
 clustering in real space. Galaxy-CMB convergence and shear-CMB convergence
 are also in real space. CMB convergence auto-power is measured in Fourier
 bands. All catalog redshift distributions and CMB reconstruction noise
-are synthetic. The geometry, number densities, redshift bin counts and
-angular cuts are illustrative of a DES Y3 and Planck-like joint analysis.
+are synthetic. The tomographic bin counts, angular binning and scale
+cuts match the DES Y3 × Planck PR4 baseline. The number densities are
+rounded DES Y3 values. The CMB pixel window and bandpower response
+are synthetic approximations with the project's multipole support.
 
-The model uses nonlinear matter power from CAMB, linear galaxy bias,
-NLA intrinsic alignments and the Limber approximation for all probes.
-It uses a common footprint with the Gaussian f_sky covariance approximation.
+The mean follows the numerical model of desy1xplanck EXAMPLE_MCMC4:
+HMCode-2020 matter power, NLA with power-law redshift evolution,
+perturbative galaxy bias and magnification, FKEM for clustering and
+Limber for the other probes.
+The synthetic fiducial uses zero point-mass and calibration offsets.
+The Gaussian covariance assumes a common footprint (f_sky approximation).
 The optical covariance uses analytic white pair noise. The CMB map has
 colored reconstruction noise and its two cross probes use a filtered
 map. The example omits connected non-Gaussian and super-sample covariance.
 The native CMB auto projection integrates matter fluctuations out to z=40.
-Optical signal sums stop at ell=100000. The CMB filter makes the smallest
-uncut real-space bins nearly redundant. The scale-cut covariance is the
-matrix intended for inversion.
+The MCMC angular mean uses the native LMAX=75000 tables. The covariance
+uses integer multipoles from 2 through 100000 and independent CMB factors
+(2, 2, 4). The synthetic CMB noise uses no measured map or covariance.
+The scale-cut covariance is the matrix intended for inversion.
 """
 
 import numpy as np
@@ -26,12 +32,12 @@ from cosmolike_core import covariance as cov
 from cosmolike_core.analytic_nz import smail_tomographic_nz
 from cosmolike_notebook_utils.covariance.kernels import (
     correlation_pair_area,
-    limber_spectra,
     observed_spectra,
 )
 
 from _common import (
-    Y3_LENS_DENSITY, Y3_SIGMA_E, Y3_SOURCE_DENSITY, run_example, setup_optical,
+    MCMC_COSMOLOGY, Y3_LENS_DENSITY, Y3_SIGMA_E, Y3_SOURCE_DENSITY,
+    install_cosmology, install_mcmc_cosmology, run_example,
 )
 
 
@@ -40,8 +46,16 @@ NLENS, NSOURCE = 6, 4
 AREA_DEG2 = 4143.0
 LENS_BIAS = np.array([1.5, 1.6, 1.7, 1.8, 2.0, 2.2])
 THETA_EDGES_ARCMIN = np.geomspace(0.25, 250.0, 31)
-ELL_MAX = 100_000
-CMB_ELL_MIN, CMB_ELL_MAX = 8, 2048
+SIGNAL_LMAX = 75_000
+COVARIANCE_ELL_MAX = 100_000
+COVARIANCE_NQUAD = 96
+MAGNIFICATION_BIAS = np.array([0.43, 0.30, 1.75, 1.94, 1.56, 2.96])
+IA_A1 = np.array([0.7, -1.7])
+CMB_CROSS_ELL_MIN, CMB_CROSS_ELL_MAX = 8, 2048
+CMB_ELL_MIN, CMB_ELL_MAX = 2, 2500
+CMB_NSIDE = 1024
+CMB_BAND_FIRST = np.array([8, 41, 85, 130, 175, 220, 265, 310, 355])
+CMB_BAND_LAST = np.array([40, 84, 129, 174, 219, 264, 309, 354, 400])
 CMB_FWHM_ARCMIN = 7.0
 CMB_FIELD = NLENS + NSOURCE
 
@@ -59,36 +73,91 @@ def redshift_distributions():
     return lens_nz, source_nz
 
 
+def initialize_model(threads, lens_nz, source_nz):
+    """Install the project's MCMC model on the analytic galaxy samples."""
+    cl.initialize(n_threads=threads, accuracy_boost=1., integration_accuracy=0)
+    raw.init_ntable_lmax(SIGNAL_LMAX)
+    raw.init_survey_parameters(
+        surveyname="DES_Y3_analytic", area=AREA_DEG2,
+        sigma_e=float(np.sqrt(np.mean(Y3_SIGMA_E**2))),
+    )
+    raw.init_probes_cmb(possible_probes="6x2pt")
+    raw.init_cosmo_runmode(is_linear=False)
+    raw.init_binning(ntheta_bins=30, theta_min_arcmin=0.25, theta_max_arcmin=250.)
+    raw.init_adopt_limber_gs(1)
+    raw.init_adopt_limber_gg(0)
+    raw.init_lmax_nonlimber(150)
+    raw.init_nonlimber_zmax(4.)
+    raw.init_nonlimber_tolerance(gg_tol=0.002, gs_tol=0.01)
+    raw.init_accuracy_boost_cmb(
+        integration_accuracy_gk=1., integration_accuracy_ks=1.,
+        integration_accuracy_kk=1.,
+    )
+
+    # The analytic samples supply densities at z_mid, unlike the
+    # project's histograms in Z_LOW. Use its cubic spline interpolation.
+    raw.init_photoz_conventions(interpolation_type=0, zmid_convention=1)
+    raw.init_lens_sample_size(NLENS)
+    raw.set_lens_sample(lens_nz)
+    raw.init_source_sample_size(NSOURCE)
+    raw.set_source_sample(source_nz)
+    raw.init_ntomo_powerspectra()
+
+    raw.init_IA(ia_model=0, ia_redshift_evolution=3, ia_code=0)
+    raw.init_bias(bias_model=[0, 0, 0, 1, 0])
+    install_mcmc_cosmology(threads, cosmology=MCMC_COSMOLOGY, kmax=10.)
+    # A1 is the amplitude at the IA pivot and eta is its redshift slope.
+    raw.set_nuisance_ia(A1=IA_A1, A2=np.zeros(2), B_TA=np.zeros(1))
+    zero = np.zeros(NLENS)
+    raw.set_nuisance_bias(
+        B1=LENS_BIAS, B2=zero, B_MAG=MAGNIFICATION_BIAS,
+        B3nl=zero, BK=zero,
+    )
+    # The analytic catalogs define our fiducial calibration and redshift
+    # distributions, and the example sets these nuisance shifts to zero.
+    raw.set_nuisance_clustering_photoz(bias=zero, stretch=np.ones(NLENS))
+    raw.set_nuisance_shear_photoz(bias=np.zeros(NSOURCE))
+    raw.set_nuisance_shear_calib(M=np.zeros(NSOURCE))
+
+
 def optical_spectra(ell):
     """Return every optical field pair, including unmeasured lens crosses."""
-    # Individual C_gg wrappers return autos only. The common radial
-    # quadrature supplies the lens cross spectra required by Wick's theorem.
-    snapshot = limber_spectra(
-        interface=raw, ell=ell, a_edges=1/(1+np.array([
-            3.5, 2.0, 1.5, 1.0, 0.7, 0.4, 0.2, 1e-5,
-        ])),
-        nquad=96, nwindow=16385, include_ia=True, include_rsd=False,
-        linear=False,
-    )
-    return observed_spectra(snapshot["spectra"], ell, nlens=NLENS)
+    # The measured vector contains lens autos only. Wick contractions
+    # nonetheless require all lens crosses. Evaluate those with the native
+    # FKEM/Limber hybrid, which includes magnification and RSD.
+    raw.init_gg_cross_pairs([x for i in range(NLENS) for j in range(i+1, NLENS)
+                             for x in (i, j)])
+    gg = raw.C_gg_cross_tomo(ell)
+    gs = raw.C_gs_tomo_limber(ell)
+    ss, _ = raw.C_ss_tomo_limber(ell)
+    # Native ss fills only the upper triangle. Mirror its off-diagonal
+    # entries to obtain the symmetric field matrix.
+    ss = ss + ss.transpose(0, 2, 1)
+    i = np.arange(NSOURCE)
+    ss[:, i, i] *= 0.5
+    spectra = np.empty((len(ell), CMB_FIELD, CMB_FIELD))
+    spectra[:, :NLENS, :NLENS] = gg
+    spectra[:, :NLENS, NLENS:] = gs
+    spectra[:, NLENS:, :NLENS] = gs.transpose(0, 2, 1)
+    spectra[:, NLENS:, NLENS:] = ss
+    # NLA has no BB signal. White B-mode shape noise is handled by the
+    # native Gaussian covariance's real-space pair-noise terms.
+    return observed_spectra(spectra, ell, nlens=NLENS)
 
 
-def cmb_spectra(ell, optical):
-    """Extend the optical spectra with the lens and shear crosses with kappa."""
-    # These are the native CMB convergence spectra, with the source plane
-    # at z=1090 and the native kk matter integral extending to z=40.
-    raw.init_probes_cmb(possible_probes="6x2pt")
-    raw.init_accuracy_boost_cmb(
-        integration_accuracy_gk=2.0, integration_accuracy_ks=2.0,
-        integration_accuracy_kk=4.0,
-    )
+def cmb_spectra(ell):
+    """Read the native CMB convergence spectra (no map filters yet)."""
     gk = raw.C_gk_tomo_limber(ell)
     ks = raw.C_ks_tomo_limber(ell)
     kk = np.asarray(raw.C_kk_limber(ell)).reshape(-1)
-
-    # Use the same convention as observed_spectra on each optical shear leg.
+    # Same conversion as observed_spectra, on the single shear leg of ks.
     source_factor = np.sqrt((ell-1)*(ell+2)/(ell*(ell+1)))
-    ks = ks * source_factor[:, None]
+    return gk, ks*source_factor[:, None], kk
+
+
+def joint_spectra(ell, optical):
+    """Pack the CMB and optical spectra into a single symmetric field matrix."""
+    gk, ks, kk = cmb_spectra(ell)
     spectra = np.empty((len(ell), CMB_FIELD+1, CMB_FIELD+1))
     spectra[:, :CMB_FIELD, :CMB_FIELD] = optical
     spectra[:, :NLENS, CMB_FIELD] = gk
@@ -123,14 +192,14 @@ def measured_pairs():
 
 def scale_cuts(rows, band_centers):
     """Assign a physical scale and a pair of catalog bins to each entry."""
-    theta = np.sqrt(THETA_EDGES_ARCMIN[:-1] * THETA_EDGES_ARCMIN[1:])
-    # A fixed length subtends a larger angle at lower redshift. These
-    # rounded minimum angles in arcmin reproduce the DES Y3 x Planck cuts.
-    # Infinite thresholds exclude every angle in the last two MagLim bins.
+    theta = np.asarray(raw.get_binning_real_space()).reshape(-1)
+    # The zero-based first retained angular bin per lens bin reproduces
+    # DESY3xPlanckR4_6x2pt_Maglim_baseline_archive.mask exactly.
+    # A first bin of 30 removes the entire lens bin.
     galaxy_cuts = {
-        "gamma_t": [25., 20., 13., 10., np.inf, np.inf],
-        "w_theta": [32., 25., 16., 16., np.inf, np.inf],
-        "gk":      [25., 20., 16., 13., np.inf, np.inf],
+        "gamma_t": [20, 19, 17, 16, 30, 30],
+        "w_theta": [21, 20, 18, 18, 30, 30],
+        "gk":      [20, 19, 18, 17, 30, 30],
     }
     minimum = []
     for kind, first, _ in rows[:-1]:  # the last row, kk, is in Fourier space
@@ -138,10 +207,10 @@ def scale_cuts(rows, band_centers):
         if name in galaxy_cuts:
             minimum.append(galaxy_cuts[name][first])
         elif name == "ks":
-            minimum.append(16.)
+            minimum.append(18)
         else:
-            minimum.append(2.5)  # both shear correlations
-    angular_mask = theta[None, :] >= np.asarray(minimum)[:, None]
+            minimum.append(10)
+    angular_mask = np.arange(len(theta))[None, :] >= np.asarray(minimum)[:, None]
 
     # Repeat each pair for all its scales. Record local bin numbers and
     # use -1 for kappa, which has no tomographic bin. NaN in a coordinate
@@ -158,23 +227,68 @@ def scale_cuts(rows, band_centers):
     )
 
 
-def cmb_operators(operators, cmb_range, cmb_ell):
-    """Smooth the cross-correlations and bin the convergence auto-power."""
-    # A Gaussian beam and multipole range apply only to the two CMB cross
-    # probes. Their operators represent the filter for one kappa field.
-    beam_sigma = np.deg2rad(CMB_FWHM_ARCMIN/60)/np.sqrt(8*np.log(2))
-    beam = np.exp(-0.5*cmb_ell*(cmb_ell+1)*beam_sigma**2)
-    gk_operator = operators[3][:, cmb_range] * beam
-    ks_operator = operators[2][:, cmb_range] * beam
+def cmb_windows(cmb_ell):
+    """Set up the synthetic measurement response for the CMB probes."""
+    # Approximate the HEALPix pixel window by a Gaussian with the same
+    # small-angle second moment as a square pixel of area 4pi/(12 Nside^2).
+    pixel_area = 4*np.pi / (12*CMB_NSIDE**2)
+    pixel_sigma = np.sqrt(pixel_area/12)
+    pixel_window = np.exp(-0.5*cmb_ell*(cmb_ell+1)*pixel_sigma**2)
 
-    # Use nine synthetic, noise-debiased kappa bands over ell=8..400.
-    # No map-level transfer matrix or measured bandpower offsets are needed.
-    band_edges = np.rint(np.geomspace(CMB_ELL_MIN, 401, 10)).astype(np.int32)
-    band_first, band_last = band_edges[:-1], band_edges[1:]-1
+    # Synthetic mode-weighted bands have the exact PR4 band boundaries.
+    # They use no measured primary-CMB corrections or band offsets.
     bands = raw.covariance_bandpower_operator(
-        first=band_first, last=band_last, ell_min=CMB_ELL_MIN, nell=len(cmb_ell),
+        first=CMB_BAND_FIRST, last=CMB_BAND_LAST,
+        ell_min=CMB_ELL_MIN, nell=len(cmb_ell),
     )
-    return gk_operator, ks_operator, bands, band_first, band_last
+    offsets = np.zeros(len(CMB_BAND_FIRST))
+    beam_sigma = np.deg2rad(CMB_FWHM_ARCMIN/60)/np.sqrt(8*np.log(2))
+    cross_filter = pixel_window * np.exp(-0.5*cmb_ell*(cmb_ell+1)*beam_sigma**2)
+    cross_filter *= (cmb_ell >= CMB_CROSS_ELL_MIN) & (cmb_ell <= CMB_CROSS_ELL_MAX)
+
+    return pixel_window, cross_filter, bands, offsets
+
+
+def cmb_operators(operators, cross_filter):
+    """Apply the single-map filter once to each angular cross-correlation."""
+    gk_operator = operators[3] * cross_filter
+    ks_operator = operators[2] * cross_filter
+    return gk_operator, ks_operator
+
+
+def signal_prediction(rows, bands, offsets, cmb_ell, pixel_window):
+    """Evaluate the native configuration's unmasked six-probe mean."""
+    raw.init_cmb_cross_correlation(
+        lmin=CMB_CROSS_ELL_MIN, lmax=CMB_CROSS_ELL_MAX, fwhm=CMB_FWHM_ARCMIN,
+        pixel_window=np.r_[np.ones(CMB_ELL_MIN), pixel_window],
+    )
+    # Native real-space calls use the MCMC Legendre sums, interpolation
+    # tables and gg's per-bin non-Limber early-exit tolerance.
+    xi_plus, xi_minus = raw.xi_pm_tomo()
+    gamma_t = raw.w_gammat_tomo()
+    w_theta = raw.w_gg_tomo()
+    gk = np.asarray(raw.w_gk_tomo())
+    ks = np.asarray(raw.w_ks_tomo())
+    kk = np.asarray(raw.C_kk_limber_table(cmb_ell)).reshape(-1)
+    # Match Cocoa: accumulate in increasing ell before subtracting each
+    # band offset, which is zero for these synthetic bands.
+    kk = np.add.accumulate(bands*kk, axis=1)[:, -1] - offsets
+
+    signals = []
+    for kind, first, second in rows:
+        if kind < 2:
+            signals.append((xi_plus, xi_minus)[kind][:, first-NLENS, second-NLENS])
+        elif kind == 2:
+            signals.append(gamma_t[:, first, second-NLENS])
+        elif kind == 3:
+            signals.append(w_theta[:, first, second])
+        elif kind == 4:
+            signals.append(gk[:, first])
+        elif kind == 5:
+            signals.append(ks[:, second-NLENS])
+        else:
+            signals.append(kk)
+    return np.concatenate(signals)
 
 
 def joint_covariance(rows, kernels, optical_cov, full_spectra, cmb_ell, noise, cmb_noise):
@@ -218,27 +332,37 @@ def joint_covariance(rows, kernels, optical_cov, full_spectra, cmb_ell, noise, c
 def compute(threads=4):
     """Project the mean and covariance with the same filters and bins."""
     lens_nz, source_nz = redshift_distributions()
-    setup_optical(
-        threads, "DES_Y3_analytic", AREA_DEG2, Y3_SIGMA_E,
-        lens_nz, source_nz, LENS_BIAS,
-    )
+    initialize_model(threads, lens_nz, source_nz)
 
-    # 1. Signal spectra on consecutive integer multipoles.
-    # Each field index holds a lens bin, E-mode source bin or CMB kappa.
-    ell = np.arange(2, ELL_MAX+1, dtype=float)
+    # 1. Measurement operators. The optical covariance integrates to a
+    # higher multipole than the MCMC mean. CMB cross-correlations are
+    # limited to ell=8..2048, while the auto-band operator spans 2..2500.
+    ell = np.arange(2, COVARIANCE_ELL_MAX+1, dtype=float)
     cmb_range = (ell >= CMB_ELL_MIN) & (ell <= CMB_ELL_MAX)
     cmb_ell = ell[cmb_range]
-    optical = optical_spectra(ell)
-    full_spectra = cmb_spectra(cmb_ell, optical[cmb_range])
-
-    # 2. Measurement operators and noise.
-    # A real-space operator contains the angular-bin average of the full-sky
-    # spin kernel and its (2ell+1)/(4pi) weight. A bandpower operator averages
-    # C_ell with weights proportional to 2ell+1.
     theta_edges = np.deg2rad(THETA_EDGES_ARCMIN/60)
     operators = np.ascontiguousarray(raw.covariance_realspace_operator(
-        edges_rad=theta_edges, ell_max=ELL_MAX, nquad=96,
+        edges_rad=theta_edges, ell_max=COVARIANCE_ELL_MAX, nquad=COVARIANCE_NQUAD,
     )[:, :, 2:])
+    pixel_window, cross_filter, bands, offsets = cmb_windows(cmb_ell)
+    gk, ks = cmb_operators(operators[:, :, cmb_range], cross_filter)
+    optical_rows, rows = measured_pairs()
+
+    # 2. Compute the mean with the MCMC integration accuracy settings.
+    signal = signal_prediction(rows, bands, offsets, cmb_ell, pixel_window)
+
+    # 3. Covariance spectra. The covariance retains its independent
+    # multipole range, angular quadrature and CMB integration controls.
+    # Preserve the covariance's higher-resolution P(k,z) tables at the
+    # same cosmological parameter point.
+    install_cosmology(threads, power_refinement=8, cosmology=MCMC_COSMOLOGY)
+    raw.init_accuracy_boost_cmb(
+        integration_accuracy_gk=2., integration_accuracy_ks=2.,
+        integration_accuracy_kk=4.,
+    )
+    optical = optical_spectra(ell)
+    full_spectra = joint_spectra(cmb_ell, optical[cmb_range])
+
     area_sr = cov.footprint_area(AREA_DEG2)
     noise = cov.noise_powers(
         lens_density=Y3_LENS_DENSITY, source_density=Y3_SOURCE_DENSITY,
@@ -247,20 +371,10 @@ def compute(threads=4):
     # Assume uniform pair availability across the common footprint.
     pair_area = correlation_pair_area(area_sr, theta_edges, np.ones(len(theta_edges)-1))
 
-    gk, ks, bands, band_first, band_last = cmb_operators(operators, cmb_range, cmb_ell)
-    optical_rows, rows = measured_pairs()
-
-    # 3. Project each field pair into angular bins or bandpowers. The
-    # signal has no noise bias. The same kernels act on both axes of C.
-    all_kernels = (*operators, gk, ks, bands)
-    signals = []
-    for kind, first, second in rows:
-        spectra = optical if kind < 4 else full_spectra
-        signals.append(all_kernels[kind] @ spectra[:, first, second])
-
-    # 4. The native optical calculation includes the white pair-noise tail
-    # for both shear E and B. Only multipoles in the CMB map contribute to
-    # the remaining blocks, so slice the optical kernels once for each spin.
+    # 4. Project the covariance with the same measurement windows.
+    # The native optical calculation includes the white pair-noise tail
+    # for both E and B. The CMB-containing blocks use the overlap of the
+    # corresponding measurement windows on ell=2..2500.
     optical_cov = raw.covariance_gaussian_real(
         spectra=optical, noise=noise, rows=optical_rows, operators=operators,
         ell_min=2, area_sr=area_sr, pair_area_sr2=pair_area,
@@ -271,16 +385,26 @@ def compute(threads=4):
     covariance = joint_covariance(
         rows, kernels, optical_cov, full_spectra, cmb_ell, noise, cmb_noise,
     )
+    # Label each band by its nominal mode-weighted multipole.
+    band_centers = []
+    for first, last in zip(CMB_BAND_FIRST, CMB_BAND_LAST):
+        band_ell = np.arange(first, last+1)
+        band_centers.append(np.average(band_ell, weights=2*band_ell+1))
+    band_centers = np.asarray(band_centers)
     return {
-        "signal": np.concatenate(signals),
+        "signal": signal,
         "covariance": covariance,
-        **scale_cuts(rows, bands @ cmb_ell),
+        **scale_cuts(rows, band_centers),
         "theta_edges_arcmin": THETA_EDGES_ARCMIN,
         "cmb_ell": cmb_ell,
         "cmb_noise": cmb_noise,
         "cmb_field_spectra": full_spectra,
-        "cmb_band_first": band_first,
-        "cmb_band_last": band_last,
+        "cmb_band_first": CMB_BAND_FIRST,
+        "cmb_band_last": CMB_BAND_LAST,
+        "cmb_pixel_window": pixel_window,
+        "cmb_cross_filter": cross_filter,
+        "cmb_band_operator": bands,
+        "cmb_band_offset": offsets,
         "lens_nz": lens_nz,
         "source_nz": source_nz,
         "lens_density_arcmin2": Y3_LENS_DENSITY,
@@ -288,6 +412,12 @@ def compute(threads=4):
         "sigma_e_component": Y3_SIGMA_E,
         "area_deg2": AREA_DEG2,
         "linear_galaxy_bias": LENS_BIAS,
+        "magnification_bias": MAGNIFICATION_BIAS,
+        "ia_a1": IA_A1,
+        "signal_lmax": SIGNAL_LMAX,
+        "covariance_lmax": COVARIANCE_ELL_MAX,
+        "cosmology_parameter": np.array(list(MCMC_COSMOLOGY)),
+        "cosmology_value": np.array(list(MCMC_COSMOLOGY.values())),
     }
 
 

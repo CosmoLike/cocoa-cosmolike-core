@@ -1,12 +1,13 @@
-"""Synthetic DES Y3-like 6x2pt + N cluster analysis.
+"""Synthetic DES Y6-like 6x2pt + N cluster analysis.
 
-Add cosmic shear and galaxy-galaxy lensing to the 4x2pt + N combination.
-Generate all catalog distributions and the complete joint mean and
-Gaussian, super-sample and connected non-Gaussian covariance in memory.
-The model uses linear biases, massless neutrinos, zero IA and magnification,
-with no environmental selection correction. The cNG term uses the biased
-matter trispectrum and the count-spectrum cross covariance uses SSC only.
-See _clusters.py for the shared physics, scale cuts and data layout.
+Add cosmic shear, galaxy-galaxy lensing and the remaining MagLim lens bins
+to the cluster analysis. The mean uses the native des_cluster likelihood
+physics and accuracy, with analytic redshift distributions. An independent
+halo covariance calculation provides Gaussian, super-sample and connected
+non-Gaussian contributions in the same observable layout, using its
+supported massless-neutrino model with abundance-weighted cluster kernels,
+zero magnification and no scale-dependent selection correction.
+See _clusters.py for the model limits.
 """
 
 from _common import run_example
@@ -14,10 +15,8 @@ from _clusters import joint_forecast
 
 
 def compute(threads=4):
-    """Keep the full measurement, including count-shear correlations."""
-    # All probes share the same density fluctuations. Building one joint
-    # covariance preserves their cross terms when we add the optical data.
-    return joint_forecast(threads)
+    """Calculate CL+3x2pt with the six two-point functions and counts."""
+    return joint_forecast(threads, n_probes=6)
 
 
 if __name__ == "__main__":

@@ -145,7 +145,7 @@ not start a second set of workers inside a calculation.
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_DYNAMIC=FALSE
 ```
 
-**Step :six:** Compute the Roman Fourier bandpowers and covariance,
+**Step :six:** Compute the Roman Fourier spectra and covariance,
 then draw the figures. The wheel includes OpenMP. Here `--threads 4`
 requests four OpenMP threads.
 Use `--threads 8` if you have eight cores available. For a Python
@@ -159,13 +159,14 @@ The last command saves the synthetic Roman Fourier prediction and
 covariance in `roman_fourier.npz` and writes five figures to `plots/`.
 Each panel shows one redshift bin at the same cosmology. The factor
 $`\alpha`$ printed in the corner multiplies the plotted spectrum.
-The curves include all 15 bands. The covariance plot uses the 13 bands
-per galaxy bin that survive the multipole cut.
+The MCMC model evaluates each curve at 15 logarithmic band centers.
+The covariance counts the modes in each band. Thirteen bands per
+galaxy bin survive the multipole cut.
 
 ![Roman Fourier galaxy clustering in eight redshift bins with the notebook's per-panel scale factors.](examples/figures/roman_fourier_3x2pt_clustering.png)
 
 The [examples guide](examples/README.md#plots) shows how to redraw the
-figures from a saved archive and explains the six synthetic surveys.
+figures from a saved archive and explains the seven synthetic surveys.
 For calculations alone, omit `--plots plots` and install only the
 `camb` extra. [CosmoLike Core for Python](STANDALONE.md) is the
 detailed reference: building wheels, dependency bounds, the CAMB

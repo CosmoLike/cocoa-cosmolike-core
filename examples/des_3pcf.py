@@ -1,14 +1,10 @@
-"""Synthetic DES-like tomographic third-order aperture-mass measurement.
+"""Synthetic DES-like tomographic third-order aperture-mass prediction.
 
 Four analytic source samples, a DES-sized survey area, and four aperture
 radii define a vector of 80 third moments. A native BiHalofit bispectrum
-supplies the lensing mean. The disconnected Gaussian covariance is computed
-from the lensing cross-spectra, shape noise, and a circular center window.
-This is a Gaussian approximation to the scatter of a non-Gaussian signal,
-so the connected non-Gaussian covariance terms are omitted.
-We keep the full compensated-Gaussian aperture estimator throughout, so the
-mean and covariance describe the same observable. The released DES Y3
-triangle selection is a different estimator.
+supplies the lensing mean using the finite side-angle-side triangle
+selection and numerical settings of the DES likelihood. The example
+produces the data vector and its plots.
 
 Run with python examples/des_3pcf.py after installing cosmolike-core[camb].
 """
@@ -16,201 +12,190 @@ Run with python examples/des_3pcf.py after installing cosmolike-core[camb].
 from itertools import combinations_with_replacement
 
 import numpy as np
-from numpy.polynomial.legendre import leggauss
 
 import cosmolike_core as cl
 from cosmolike_core.analytic_nz import smail_tomographic_nz
 from cosmolike_core.theory.bihalofit.model import (
-    BiHalofitProducer, bispectrum_axes, fit_redshifts,
+    BiHalofitProducer, bispectrum_axes,
 )
+from cosmolike_core.theory.bihalofit.variance import ReferenceVariance
 
 from _common import (
-    COSMOLOGY, Y3_SIGMA_E, Y3_SOURCE_DENSITY, install_cosmology, run_example,
+    MCMC_COSMOLOGY, Y3_SIGMA_E, Y3_SOURCE_DENSITY, run_example,
 )
 
 
 NSOURCE = 4
 AREA_DEG2 = 4143.0
 RADII_ARCMIN = np.array([7.0, 14.0, 25.0, 40.0])
-MIN_RADIUS_ARCMIN = 14.0
 ARCMIN_TO_RAD = np.pi / (180.0 * 60.0)
-C_OVER_H0 = 2997.92458  # Mpc/h
 
-# Pure gravitational lensing. Use the tabulated nonlinear P(k,z) for the
-# power spectrum entering the covariance, with zero IA and feedback.
+# Pure gravitational lensing with zero IA and feedback.
 PARAMETERS = {"power_mode": 2}
 
 
-def make_model(source_nz, tables, threads):
-    """Prepare BiHalofit from CAMB and construct the owning lensing model."""
-    k = 10.0 ** tables["log10k_2D"]  # h/Mpc
-    z_power = np.asarray(tables["z_2D"])
-    # Cover the complete source redshift support in the model.
-    last = np.searchsorted(z_power, source_nz[-1, 0], side="right") + 1
-    z = z_power[:last]
-    a = 1.0 / (1.0 + z)
-    linear0 = np.exp(np.asarray(tables["lnP_linear"]).reshape(k.size, -1)[:, 0])
-    nonlinear = np.exp(
-        np.asarray(tables["lnP_nonlinear"]).reshape(k.size, -1)[:, :last].T
-    )  # [z, k], (Mpc/h)^3
+# Numerical settings from DES 3PCF's likelihood/joint_shear.yaml and
+# mcmc/EXAMPLE_EMUL2_MCMC3.yaml. Use CAMB in this standalone example.
+DES_COSMOLOGY = dict(MCMC_COSMOLOGY, tau=0.0697186)
+ZMAX = 3.1
+POWER_NZ = 125
+POWER_NK = 256
+SOURCE_NZ = 9601
+SAS_EDGES_ARCMIN = np.geomspace(0.5, 80.0, 21)
+SAS_LOWER_CUT_ARCMIN = 8.0
+PHI_BINS = 63
+MAP_LMAX = 20
+MAP_MMAX = 20
+PROJECTION_SETTINGS = dict(
+    ell_min=0.001, ell_max=300000.0, epmu=0.0001,
+    nr=32, nu=24, nv=24, np=32, npu_log=24, npu_linear=24,
+    nell=64, npsi_log=32, npsi_linear=32, nmu_log=32, nmu_linear=32,
+    lmax=MAP_LMAX, reference_mode=False, table_boost=2,
+    multipole_boost=2, npsi=80, nshape=160, shape_stretch=10.1062201,
+    signed_baseline=1, residual_scaling=1, psi_scale=0.02,
+    prepare_multipoles=1,
+)
 
-    # The raw core returns dimensionless background distances. Convert
-    # to Mpc/h and dz/dchi in h/Mpc for the 3PCF physics interface.
-    chi = np.asarray(cl.raw.chi(a)).ravel() * C_OVER_H0
-    dz_dchi = np.asarray(cl.raw.hoverh0(a)).ravel() / C_OVER_H0
-    growth = np.asarray(cl.raw.growfac(a)).ravel()
-    omega_m = COSMOLOGY["omegam"]
-    # For the massless-neutrino cosmology, rho_m scales as (1+z)^3.
-    omega_m_z = omega_m * (1.0 + z)**3 / (dz_dchi * C_OVER_H0)**2
 
-    # BiHalofit needs the nonlinear radius and local spectral slope as
-    # well as sigma8 at each fit redshift. The raw core computes these
-    # from the installed linear spectrum. Use its standard fit/grid nodes.
-    fit_z = fit_redshifts(z[-1])
-    fit = np.array([
-        cl.raw.bihalofit_background(1.0 / (1.0 + redshift)) for redshift in fit_z
-    ])
-    sigma8 = fit[0, 2]
+def make_des_model(source_nz, threads):
+    """Build the DES MCMC physics tables directly from a single CAMB run."""
+    import camb
+
+    # Match the DES likelihood's P(k,z) and background sampling before
+    # the model's internal table refinement. CAMB supplies the power
+    # rather than the MCMC emulator, including the massive neutrino.
+    cosmology = DES_COSMOLOGY
+    h = cosmology["H0"] / 100.0
+    z = np.linspace(0.0, ZMAX, POWER_NZ)
+    k = np.geomspace(1.0e-5, 1.0e3, POWER_NK)  # h/Mpc
+    k_physical = k * h
+    omnuh2 = cosmology["mnu"] * (3.046 / 3.0)**0.75 / 94.0708
+    pars = camb.set_params(
+        H0=cosmology["H0"], ombh2=cosmology["omegab"] * h**2,
+        omch2=(cosmology["omegam"] - cosmology["omegab"]) * h**2 - omnuh2,
+        mnu=cosmology["mnu"], omk=0.0, tau=cosmology["tau"],
+        As=cosmology["As_1e9"] * 1.0e-9, ns=cosmology["ns"],
+        w=cosmology["w"], wa=cosmology["wa"], dark_energy_model="ppf",
+        halofit_version="mead2020", AccuracyBoost=1.0,
+        num_massive_neutrinos=1, nnu=3.046, standard_neutrino_neff=3.046,
+        neutrino_hierarchy="degenerate", accurate_massive_neutrino_transfers=False,
+        bbn_predictor="PRIMAT_Yp_DH_ErrorMC_2021.dat", WantCls=False,
+        lAccuracyBoost=1.0, lSampleBoost=1.0, DoLateRadTruncation=True,
+    )
+    pars.set_matter_power(redshifts=z, kmax=5.0, k_per_logint=0, silent=True)
+    pars.NonLinear = camb.model.NonLinear_both
+    results = camb.get_results(pars)
+    # Read total-matter power. The likelihood extrapolates the CAMB
+    # interpolator to 1.01 times the largest requested physical k.
+    options = dict(var1="delta_tot", var2="delta_tot", hubble_units=False,
+                   k_hunit=False, extrap_kmax=1.01 * k_physical[-1])
+    linear = results.get_matter_power_interpolator(nonlinear=False, **options)
+    nonlinear = results.get_matter_power_interpolator(nonlinear=True, **options)
+    p_linear0 = linear.P(0.0, k_physical) * h**3
+    p_nonlinear = nonlinear.P(z, k_physical) * h**3
+    growth_power = linear.P(z, 0.05)  # growth_k, in 1/Mpc
+    growth = np.sqrt(growth_power / growth_power[0])
+    chi = results.comoving_radial_distance(z) * h  # Mpc/h
+    dz_dchi = results.hubble_parameter(z) / (299792.458 * h)
+    omega_m_z = sum(results.get_Omega(species, z) for species in ("baryon", "cdm", "nu"))
+    sigma8 = results.get_sigma8_0()
+
+    # The project uses the local BiHalofit variance fit, including its
+    # scalar normalization for the reference finite-k sigma8 integral.
+    # Keep the resulting normalized linear spectrum and fit anchors in
+    # the model while the nonlinear spectrum remains the CAMB prediction.
+    fit_settings = dict(fit_nz=33, table_boost=8, source_readers=False,
+                        variance_nodes=1000, slope_nodes=2000, radius_rtol=1.0e-5)
+    tables = dict(k=k, p_linear0=p_linear0, z=z, growth=growth,
+                  omega_m_z=omega_m_z, ns=cosmology["ns"], sigma8=sigma8)
+    variance, normalization, _ = ReferenceVariance().prepare(tables, **fit_settings)
+    tables["p_linear0"] = p_linear0 * normalization
+    print("Building the native DES BiHalofit table", flush=True)
     producer = BiHalofitProducer(
-        **bispectrum_axes(z[-1]), use_native_table=True, omp_threads=threads,
+        **bispectrum_axes(ZMAX), use_native_table=True, omp_threads=threads,
     )
-    baseline = producer.prepare(
-        tables={
-            "k": k, "p_linear0": linear0, "z": z, "growth": growth,
-            "omega_m_z": omega_m_z, "ns": COSMOLOGY["ns"], "sigma8": sigma8,
-        },
-        variance={"z": fit_z, "rnl": fit[:, 0], "neff": fit[:, 1], "sigma8": fit[:, 2]},
-    )
+    baseline = producer.prepare(tables=tables, variance=variance, **fit_settings)
     if baseline["metadata"]["table_builder"] != "native":
         raise RuntimeError("This example requires the native BiHalofit table builder")
-
-    # The model owns the physical tables and lensing kernels for all
-    # four source samples. It remains valid independently of raw state.
-    return cl.raw.threepcf.notebook.PhysicsModelWithBispectrum(
-        k=k, p_linear0=linear0, z=z, p_nonlinear=nonlinear,
+    model = cl.raw.threepcf.notebook.PhysicsModelWithBispectrum(
+        k=k, p_linear0=tables["p_linear0"], z=z, p_nonlinear=p_nonlinear,
         chi=chi, dz_dchi=dz_dchi, growth=growth,
         sources=source_nz[:, 1:].T, source_z=source_nz[:, 0],
-        omega_m=omega_m, sigma8=sigma8,
-        omega_m_z=baseline["background_omega_m_z"], baseline=baseline["native"],
+        omega_m=float(omega_m_z[0]), sigma8=sigma8,
+        omega_m_z=omega_m_z, baseline=baseline["native"],
         los_zmin=0.005, nlos=129, kernel_nz=401, table_boost=8,
+        source_readers=False,
+    )
+    return model, dict(
+        power_z=z, power_k_hmpc=k,
+        bihalofit_grid_shape=np.array([baseline["native"][axis].size
+                                      for axis in ("z", "logk", "logu", "v")]),
     )
 
 
-def aperture_mean(model, triplets, ell_count=64, phi_count=32):
-    """Integrate the projected BiHalofit bispectrum over Fourier triangles."""
-    # Integrate d ell on log-spaced bins. The filter is
-    # U_R(ell) = (ell R)^2 exp[-(ell R)^2 / 2] / 2.
-    # The native contraction supplies the ell1*ell2/(2*pi)^3 measure,
-    # evaluates the third leg by triangle closure, and applies U_R to
-    # all three legs. Use equal radii on every leg of a triplet.
-    edges = np.geomspace(5.0, 6000.0, ell_count + 1)
-    ell = np.sqrt(edges[:-1] * edges[1:])
-    dell = np.diff(edges)
-    # The integrand is unchanged by phi -> 2*pi-phi. Integrate half
-    # the circle with a Gauss-Legendre rule and double its weights.
-    x, w = leggauss(phi_count)
-    phi = 0.5 * np.pi * (x + 1.0)
-    dphi = np.pi * w
+def finite_sas_mean(model, triplets):
+    """Project the finite side-angle-side triangle estimator of DES Y3."""
+    threepcf = cl.raw.threepcf
+    notebook = threepcf.notebook
+    # Apply the same cut as the DES likelihood to the lower edges of
+    # the two measured triangle sides. Their third side follows from
+    # the opening angle. Keep every one of the four aperture radii.
+    lower = SAS_EDGES_ARCMIN[:-1]
+    theta = lower[lower >= SAS_LOWER_CUT_ARCMIN] * ARCMIN_TO_RAD
+    dlnt = np.log(SAS_EDGES_ARCMIN[1] / SAS_EDGES_ARCMIN[0])
+    dphi = np.pi / PHI_BINS
+    phi = (np.arange(PHI_BINS) + 0.5) * dphi
+    ell, indices = threepcf.aligned_fft_grid(theta, dlnt, 0.01, 100000.0, 512)
+    # The standalone notebook bindings expose the same transform and
+    # projection kernels as the DES likelihood. Build the plan and its
+    # weights explicitly using the likelihood's geometric representative.
+    plan = notebook.TransformPlan(
+        ell, phi, indices, lmax=MAP_LMAX, mmax=MAP_MMAX,
+        dlnt=dlnt, window=False, npsi=200, padding=0,
+        projection="centroid", ordered_legs=True,
+    )
+    sides = theta * np.exp(0.5 * dlnt)
     filters = np.repeat((RADII_ARCMIN * ARCMIN_TO_RAD)[:, None], 3, axis=1)
-    return np.concatenate([
-        model.aperture_full_notebook(
-            ell, dell, phi, dphi, filters, bins, parameters=PARAMETERS,
-        ) for bins in triplets
-    ])
-
-
-def aperture_covariance(model, bins, radius_index, ell_step=1.0, radial_count=640):
-    """Compute all fifteen Gaussian Wick pairings for each row pair."""
-    notebook = cl.raw.threepcf.notebook
-    # The low-level notebook kernels accept an array of filtered fields.
-    # Each field label identifies one source bin and one aperture radius.
-    # Build the lensing C_ell matrix once for all source-bin pairs. A fine
-    # linear multipole quadrature resolves J0(ell*r) out to the survey
-    # diameter. The exponential filters suppress the upper endpoint.
-    ell = np.arange(0.5 * ell_step, 5000.0, ell_step)
-    dell = np.full_like(ell, ell_step)
-    power = np.empty((NSOURCE, NSOURCE, ell.size))
-    for i, j in combinations_with_replacement(range(NSOURCE), 2):
-        power[i, j] = model.nla_power_notebook(ell, [i, j], parameters=PARAMETERS)
-        power[j, i] = power[i, j]
-
-    # Disjoint photometric bins have independent white shape noise.
-    # Convert the galaxy density from arcmin^-2 to sr^-1. The same
-    # shape noise is present at different radii of a given source bin.
-    for i in range(NSOURCE):
-        density_sr = Y3_SOURCE_DENSITY[i] / ARCMIN_TO_RAD**2
-        power[i, i] += Y3_SIGMA_E[i]**2 / density_sr
-
-    field_bin = np.tile(np.arange(NSOURCE), RADII_ARCMIN.size)
-    field_radius = np.repeat(RADII_ARCMIN * ARCMIN_TO_RAD, NSOURCE)
-    x = (field_radius[:, None] * ell[None, :])**2
-    filters = 0.5 * x * np.exp(-0.5 * x)
-    field_power = power[field_bin[:, None], field_bin[None, :], :]
-
-    # A uniform circular center window of area A has radius sqrt(A/pi).
-    # The normalized overlap density of two shifted circles is
-    # g(r)=2/(pi*A) [acos(t)-t*sqrt(1-t^2)], t=r/(2*survey_radius).
-    # Multiplication by 2*pi*r*dr integrates over center separations.
-    area = AREA_DEG2 * (np.pi / 180.0)**2
-    diameter = 2.0 * np.sqrt(area / np.pi)
-    edges = np.r_[0.0, np.geomspace(1.0e-6, diameter, radial_count + 1)]
-    radius = 0.5 * (edges[1:] + edges[:-1])
-    t = radius / diameter
-    overlap = 2.0 / (np.pi * area) * (np.arccos(t) - t * np.sqrt(1.0 - t**2))
-    radial_weights = 2.0 * np.pi * radius * np.diff(edges) * overlap
-
-    # The native pair integral evaluates
-    # K_ab(r) = integral d ell ell/(2*pi) U_a(ell) U_b(ell) C_ab(ell) J0(ell*r).
-    # The Gaussian six-field moment comprises six all-cross and nine
-    # one-cross pairings. The latter also need K(0). This covariance is
-    # for raw aperture-map products, averaged over the circular window.
-    pair = notebook.filtered_pair(
-        ell, dell, np.r_[0.0, radius], filters, field_power,
+    wr, wi = notebook.aperture_weights(sides, sides, phi, dlnt, dphi, filters)
+    settings = threepcf.accuracy_projection_settings(
+        accuracy=threepcf.init_3pcf_accuracy(), baseline=PROJECTION_SETTINGS,
     )
-    triplet_fields = bins + radius_index[:, None] * NSOURCE
-    return notebook.gaussian_aperture_covariance(
-        triplet_fields, pair[:, :, 1:], pair[:, :, 0], radial_weights,
-    )
+    # Prepare all twenty ordered source triplets in one batch, sharing
+    # the physical triangle and line-of-sight work. Zero IA and
+    # calibration offsets define the illustrative gravity-only mean.
+    print("Projecting DES finite-SAS aperture moments", flush=True)
+    grids = model.projection_grids_notebook(triplets, parameters=PARAMETERS,
+                                            settings=settings)
+    signal = np.concatenate([plan.aperture_from_grid(grid, wr, wi) for grid in grids])
+    return signal, dict(fft_ell=ell, phi=phi, sas_theta_lower_arcmin=theta/ARCMIN_TO_RAD)
 
 
 def compute(threads=4):
-    """Return the complete pre-cut signal, covariance and scale mask."""
-    # Smail n(z) proportional to z^2 exp[-(z/0.48)^1.5], with Gaussian
-    # photometric errors sigma_z=0.05(1+z). Split by equal expected
-    # photometric counts and normalize each true-redshift distribution.
+    """Return the finite-SAS prediction using DES MCMC numerical settings."""
     source_nz = smail_tomographic_nz(
-        np.linspace(0.005, 2.8, 560), z0=0.48, alpha=1.5,
+        np.linspace(0.0, ZMAX, SOURCE_NZ), z0=0.48, alpha=1.5,
         sigma_z0=0.05, n_equal_bins=NSOURCE,
     )
     cl.initialize(n_threads=threads)
-    cl.raw.init_cosmo_runmode(is_linear=False)
-    # The 3PCF model refines the CAMB table internally by a factor of
-    # eight, so provide the standard CAMB table to it.
-    tables = install_cosmology(threads, power_refinement=1)
-    print("Building the native BiHalofit bispectrum table", flush=True)
-    model = make_model(source_nz, tables, threads)
-
-    # A sorted triplet is unique for equal filter radii. There are 20
-    # combinations with replacement of four source bins and three legs.
-    # Within each triplet, the radius varies fastest in the data vector.
-    triplets = np.array(list(combinations_with_replacement(range(NSOURCE), 3)))
+    model, physics_grids = make_des_model(source_nz, threads)
+    triplets = np.array(list(combinations_with_replacement(range(NSOURCE), 3)), dtype=np.int32)
     bins = np.repeat(triplets, RADII_ARCMIN.size, axis=0)
-    radius_index = np.tile(np.arange(RADII_ARCMIN.size), triplets.shape[0])
-    theta_arcmin = RADII_ARCMIN[radius_index]
-    print("Projecting third-order aperture moments", flush=True)
-    signal = aperture_mean(model, triplets)
-    print("Integrating the Gaussian aperture covariance", flush=True)
-    covariance = aperture_covariance(model, bins, radius_index)
-
-    # Discard the smallest aperture radius, since small angular scales
-    # are more sensitive to uncertain nonlinear matter physics. This
-    # illustrative radius cut is inspired by the DES 3PCF analysis.
-    mask = theta_arcmin >= MIN_RADIUS_ARCMIN
+    theta_arcmin = np.tile(RADII_ARCMIN, triplets.shape[0])
+    signal, transform_grids = finite_sas_mean(model, triplets)
+    if signal.shape != theta_arcmin.shape or not np.isfinite(signal).all():
+        raise ValueError("Invalid DES finite-SAS prediction")
+    # All eighty DES Map3 rows survive. The triangle selection was
+    # performed inside the projection rather than by rejecting radii.
     return dict(
-        signal=signal, covariance=covariance, mask=mask,
+        signal=signal, mask=np.ones(signal.size, dtype=bool),
         probe=np.full(signal.size, "Map3"), bins=bins, theta_arcmin=theta_arcmin,
         source_nz=source_nz, source_density_arcmin2=Y3_SOURCE_DENSITY,
         sigma_e_component=Y3_SIGMA_E, area_deg2=AREA_DEG2,
+        aperture_estimator="finite_sas", sas_edges_arcmin=SAS_EDGES_ARCMIN,
+        sas_side_keep=SAS_EDGES_ARCMIN[:-1] >= SAS_LOWER_CUT_ARCMIN,
+        cosmology_parameter=np.array(list(DES_COSMOLOGY)),
+        cosmology_value=np.array(list(DES_COSMOLOGY.values())),
+        **physics_grids, **transform_grids,
     )
 
 

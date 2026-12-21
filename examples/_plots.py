@@ -1,4 +1,4 @@
-"""Plot the six synthetic surveys using the CosmoLike notebook utilities.
+"""Plot the synthetic surveys using the CosmoLike notebook utilities.
 
 Start with figures() at the bottom. Every plot reads the same arrays that
 the script can save, so a redraw never needs cosmological calculations.
@@ -28,6 +28,7 @@ FOURIER_CMAP = LinearSegmentedColormap.from_list(
 
 # The probe sequence also identifies older .npz files without a survey tag.
 SURVEYS = {
+    "lsst_y1_3x2pt": ("LSST Y1 real space", "xi_plus xi_minus gamma_t w"),
     "roman_real_3x2pt": ("Roman real space", "xi_plus xi_minus gamma_t w"),
     "roman_fourier_3x2pt": ("Roman Fourier space", "EE gE gg"),
     "des_y3_4x2pt_n": ("DES Y3-like 4×2pt + N", "w_gg w_cg N w_cc Y_cs"),
@@ -87,20 +88,17 @@ def aperture_figure(data):
     radius = np.unique(data["theta_arcmin"][keep])
     triplets = data["bins"][keep][::len(radius)]
     # The third moment varies fastest in radius within a triplet.
-    # Check the row order before reshaping, including the error bars.
+    # Check the row order before reshaping the measured triangle selection.
     shape = (len(triplets), len(radius))
     if (not np.array_equal(data["bins"][keep], np.repeat(triplets, len(radius), axis=0))
             or not np.array_equal(data["theta_arcmin"][keep], np.tile(radius, len(triplets)))):
         raise ValueError("Each source triplet needs the same ordered aperture radii")
     mean = data["signal"][keep].reshape(shape)
-    sigma = np.sqrt(np.diag(data["covariance"])[keep]).reshape(shape)
     fig, _ = threepcf.plot_Map3(
-        [(radius, mean)], triplets=triplets, data=(radius, mean), sigma=sigma,
-        legend=["Third aperture moment"], marker=[""], bintextpos=None,
-        colorbar=None, show=None, ncols=5, figsize=(15, 10),
+        [(radius, mean)], triplets=triplets, legend=["DES triangle selection"],
+        marker=["o"], bintextpos=None, colorbar=None, show=None,
+        ncols=5, figsize=(15, 10),
     )
-    # The bars are forecast uncertainties, with no observed data here.
-    fig.legends[0].get_texts()[-1].set_text(r"Forecast $\pm 1\sigma$")
     return fig
 
 
@@ -186,6 +184,8 @@ def optical_figures(data):
     harmonic = dict(cmap=FOURIER_CMAP, lmin=30, lmax=4000, yaxislabelsize=17,
                     rescale=1, ydecades=4, show=None)
     angles = [0.25, 250] if "kk" in names else [2.5, 250]
+    if "theta_edges_arcmin" in data:
+        angles = data["theta_edges_arcmin"][[0, -1]].tolist()
     galaxy = dict(bintextpos=[0.8, 0.875], bintextsize=20, ylim=[0.75, 1.3],
                   yaxislabelsize=17, yaxisticklabelsize=14, xaxisticklabelsize=20,
                   thetashow=angles, rescale=1, ydecades=4, show=None)
@@ -335,10 +335,10 @@ def figures(data, case):
     """Yield one figure at a time to bound memory for large survey matrices."""
     survey, _ = SURVEYS[case]
     probes = list(dict.fromkeys(data["probe"]))
-    yield from matrix_figures(data, survey)
     if "Map3" in probes:
         yield "aperture", aperture_figure(data)
         return
+    yield from matrix_figures(data, survey)
     yield from optical_figures(data)
     if "N" in probes:
         yield from cluster_figures(data)

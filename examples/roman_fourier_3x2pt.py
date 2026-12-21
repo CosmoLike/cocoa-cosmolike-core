@@ -1,42 +1,28 @@
-"""Roman-like Fourier 3x2pt with a covariance computed from the same sky.
-
-Follow a shear, galaxy-shear or galaxy-clustering spectrum from a smooth
-redshift distribution to the bandpowers that survive a multipole cut.
-"""
-
-import numpy as np
+"""Roman-like Fourier 3x2pt with predictions at the MCMC multipole centers."""
 
 from _common import run_example
-from _roman import forecast, measurements, roman_sample
+from _optical import roman_sample, roman_survey, three_probes
+
+
+def survey_inputs():
+    """Define the analytic sample, bias and measured lens-source pairs."""
+    nz = roman_sample(z0=0.144, alpha=0.682, scatter=0.02)
+    survey = roman_survey(nz, [1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2., 2.1])
+
+    # Omit the nine lens-source pairs absent from the MCMC measurement.
+    excluded = [(4, 0), (5, 0), (6, 0), (6, 1), (6, 2),
+                (7, 0), (7, 1), (7, 2), (7, 3)]
+    return survey, excluded
 
 
 def compute(threads=4):
-    """Compute EE, galaxy-E and galaxy-galaxy spectra in 15 bands."""
-    nz = roman_sample(z0=0.144, alpha=0.682, scatter=0.02)
+    """Compute EE, galaxy-E and galaxy-galaxy spectra at 15 multipoles."""
+    survey, excluded = survey_inputs()
+    data, _ = three_probes(threads, survey, excluded)
 
-    # A foreground source has little lensing signal from a distant lens.
-    # Omit these nine (lens, source) pairs as in the Roman Fourier project.
-    excluded = [(4, 0), (5, 0), (6, 0), (6, 1), (6, 2),
-                (7, 0), (7, 1), (7, 2), (7, 3)]
-
-    # Rounding the shared edges once avoids gaps and double counting.
-    # For example, the last band includes ell=4000. Each integer multipole
-    # contributes with weight 2*ell+1, its number of independent modes.
-    edges = np.rint(np.geomspace(30, 4001, 16)).astype(np.int32)
-    result, _ = forecast(
-        threads, nz, "fourier", excluded,
-        band_first=edges[:-1], band_last=edges[1:] - 1,
-    )
-
-    # One EE spectrum supplies both real-space shear correlations, so
-    # the second label (the xi-minus slot) has no rows in Fourier space.
-    data = measurements(result, nz, ["EE", "", "gE", "gg"])
-    ell = np.tile(result["coordinate"], len(result["rows"]))
-
-    # The geometric center labels the band for this scale cut. Keep all
-    # shear bandpowers and discard small-scale galaxy modes above ell=2000.
-    keep = (data["probe"] == "EE") | (ell < 2000)
-    return dict(**data, mask=keep, ell=ell, band_edges=edges)
+    # Only probes containing galaxy positions have the ell < 2000 cut.
+    data["mask"] = (data["probe"] == "EE") | (data["ell"] < 2000)
+    return data
 
 
 if __name__ == "__main__":
