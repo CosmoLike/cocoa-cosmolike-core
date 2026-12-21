@@ -52,6 +52,52 @@ AVX2 and FMA. The macOS wheel workflow targets Apple Silicon on macOS 14
 or newer. These are local build instructions. No public index or conda
 channel publication is assumed.
 
+## OpenMP in Python
+
+The repaired wheel includes the OpenMP runtime. A source build requires
+OpenMP for both C and C++. There is no separate pip extra to enable it.
+
+**Step :one:** Before starting Python or Jupyter, keep the linear
+algebra libraries on one thread. CosmoLike distributes work across
+cores inside its native calculations.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_DYNAMIC=FALSE
+```
+
+**Step :two:** Choose how many threads one calculation may use. For
+example, run the installed LSST Y1 spectra calculation with eight
+threads on a machine with eight available cores.
+
+```bash
+python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode spectra --ia TATT --threads 8
+```
+
+The installed examples and the six survey scripts default to four
+threads. Their `--threads` argument sets the CosmoLike thread count
+even when the shell has a different `OMP_NUM_THREADS` value.
+
+**In a script or notebook**, start a new model with the desired thread
+count before loading the survey and cosmology.
+
+```python
+import cosmolike_core as cl
+cl.initialize(n_threads=8)
+```
+
+To change the thread count between calculations while keeping the
+current model, use the setter. Calling `initialize` again resets the
+model.
+
+```python
+cl.set_omp_threads(4)
+```
+
+If you use a setup helper such as `setup_lsst_y1_analytic` below,
+pass `n_threads` to the helper because it initializes the model itself.
+When running several processes at once, divide the available cores
+among them. Some operations are serial even with multiple workers.
+
 ## Calculate a shear spectrum
 
 ```python
@@ -178,10 +224,27 @@ machine, `COSMOLIKE_NATIVE=1` enables CPU-specific instructions and link-time
 optimization. Keep it off for redistribution. For a different Linux CPU
 baseline supply `-DCOSMOLIKE_ARCH_FLAGS=...` through `CMAKE_ARGS`.
 
-An unrepaired wheel still needs its native SDK. Use the
+An unrepaired wheel still needs its native SDK. On Apple Silicon,
+the next two steps bundle the shared libraries, including the OpenMP
+runtime, with the extension. Start with just the wheel from Step :two:
+in `dist/`.
+
+**Step :three:** Install the macOS wheel repair tool in the build environment.
+
+```bash
+python -m pip install 'delocate>=0.13,<0.14'
+```
+
+**Step :four:** Write the repaired wheel to the folder used by the
+[installation instructions](#install-a-local-wheel).
+
+```bash
+delocate-wheel --require-archs arm64 -w wheelhouse dist/cosmolike_core-*.whl
+```
+
+For the complete macOS and Linux build procedures, see the
 [wheel workflow](https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/.github/workflows/wheels.yml)
-to bundle shared libraries
-with delocate on macOS or auditwheel on Linux. Verify third-party licenses
+which uses delocate on macOS and auditwheel on Linux. Verify third-party licenses
 before redistribution. Conda builds use the solver's shared libraries.
 The [Rattler recipe](https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/conda-recipe/recipe.yaml)
 builds a local checkout.

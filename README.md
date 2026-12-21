@@ -138,7 +138,18 @@ python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.
 python -m pip check
 ```
 
-**Step :five:** Compute the Roman Fourier bandpowers and covariance, then draw the figures.
+**Step :five:** Keep the linear algebra libraries on one thread so they do
+not start a second set of workers inside a calculation.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_DYNAMIC=FALSE
+```
+
+**Step :six:** Compute the Roman Fourier bandpowers and covariance,
+then draw the figures. The wheel includes OpenMP. Here `--threads 4`
+requests four OpenMP threads.
+Use `--threads 8` if you have eight cores available. For a Python
+session, see [OpenMP in Python](STANDALONE.md#openmp-in-python).
 
 ```bash
 python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots

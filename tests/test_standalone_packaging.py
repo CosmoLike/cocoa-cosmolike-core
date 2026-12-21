@@ -137,10 +137,15 @@ def test_native_spectra_and_reset():
     for result in (*raw.xi_pm_tomo(), raw.w_gg_tomo(), raw.w_gammat_tomo()):
         assert np.all(np.isfinite(result))
     original = ee.copy()
-    # Changing only the OpenMP team must leave the signal intact.
+    # The 3PCF binding reads the same OpenMP runtime as the spectra.
+    # Check the requested count too. Identical signals alone would
+    # miss a setter that silently left every calculation serial.
+    assert raw.threepcf.get_omp_threads() == 2
     cl.set_omp_threads(1)
+    assert raw.threepcf.get_omp_threads() == 1
     first = raw.C_ss_tomo_limber(ell)[0]
     cl.set_omp_threads(4)
+    assert raw.threepcf.get_omp_threads() == 4
     np.testing.assert_array_equal(first, raw.C_ss_tomo_limber(ell)[0])
     parameters = {k: y1.FIDUCIAL_COSMOLOGY[k] for k in ("omegam", "omegab", "H0")}
     with pytest.raises(ValueError):

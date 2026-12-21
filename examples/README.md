@@ -76,15 +76,32 @@ python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.
 python -m pip check
 ```
 
-**Step :five:** Compute the Roman Fourier bandpowers and covariance, then draw the figures.
+**Step :five:** Set the linear algebra libraries to one thread before
+starting Python. CosmoLike uses OpenMP to divide a single forecast
+among CPU cores. These settings keep matrix operations from requesting
+another set of workers at the same time.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_DYNAMIC=FALSE
+```
+
+**Step :six:** Compute the Roman Fourier bandpowers and covariance,
+then draw the figures. The wheel includes OpenMP. This command
+requests four threads.
 
 ```bash
 python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
 ```
 
-Every script accepts `--threads`, the number of OpenMP workers (default
-4), an optional `--output` naming a new `.npz` file and an optional
-`--plots` directory. Omit both output options for a numerical summary.
+All six scripts default to four threads. For eight cores, replace
+`--threads 4` with `--threads 8`. Setting `OMP_NUM_THREADS` alone
+leaves the script's default at four. For the aperture example the same
+option controls the native BiHalofit table and the projection. Some
+steps run serially. A redraw with `--from-npz` skips the calculation.
+
+Use `--output` for a new `.npz` file and `--plots` for a directory of
+figures. Omit both for a numerical summary. See [OpenMP in Python](../STANDALONE.md#openmp-in-python)
+to set the worker count from a notebook.
 
 # The scripts and their helpers <a name="scripts"></a>
 
