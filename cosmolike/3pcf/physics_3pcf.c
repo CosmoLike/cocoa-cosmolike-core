@@ -128,6 +128,14 @@ static int reference_interval_3pcf(
   double coordinate // finite query; returned cell clamps to an edge
 );
 
+// Platform SIMD note
+// SIMDe defines SIMDE_X86_AVX2_NATIVE when compiling for x86 with AVX2.
+// One 256-bit register then holds four doubles. Apple Silicon (NEON) and
+// SSE2 use two doubles per 128-bit register. Where the loops differ,
+// the narrower path avoids splitting a wide vector across two registers.
+// The equations, quadrature nodes and order of each sum stay the same.
+// Individual floating-point operations can round differently.
+
 // Vector arithmetic. SIMD (single instruction, multiple data) applies
 // one operation to several numbers at once; each number occupies a
 // vector position called a lane. v2d holds two doubles in one
@@ -268,6 +276,7 @@ struct physics_model_3pcf {
   double* kernel_shape; // NLA kernel over chi(1+z) [nbin,kernel_nz]
   double* los_z;        // LOS node redshifts, increasing [nlos]
   double* los_chi;      // LOS node comoving distances [nlos]
+  // Only the AVX2 reader forms log(ell3) - log(chi) for groups of nodes.
 #if defined(SIMDE_X86_AVX2_NATIVE)
   double* log_los_chi;  // natural log of the same immutable distances
 #endif
@@ -3447,16 +3456,19 @@ void physics_projected_batch_3pcf(
 }
 
 
+// The three intrinsic-alignment terms all vanish at an inactive node.
+// Use the same test when preparing a group and when reading one member.
+// Skipped entries in the group have no stored power.
+static inline int residual_inactive(const physics_ia_coefficients* c)
+{
+  return 0.0 == c->quadratic && 0.0 == c->density && 0.0 == c->velocity;
+}
+
+// For each line-of-sight distance chi, the closing side samples
+// P(k3,z) at k3 = ell3/chi. The grouped reader can reuse log(ell3) for
+// all distances and log(chi) for all triangles. For comparison splines,
+// extreme ratios and the power-law continuation, use the scalar quotient.
 #if defined(SIMDE_X86_AVX2_NATIVE)
-// On native AVX2 the production residual reader prepares groups of
-// four powers for cosmolike_exp4. The Mac and other hosts keep their
-// original scalar power reader, including its floating-point rounding.
-// The grouped reader can subtract logarithms instead of
-// dividing and taking a logarithm at each line-of-sight node. Retain the
-// original reader for source-comparison splines, other power conventions,
-// extreme quotients and endpoint power-law continuation. A small margin
-// at each edge also keeps roundoff in the log difference from changing
-// which side of an endpoint the original quotient would use.
 static inline int residual_uniform_logk(
     const physics_model_3pcf* model,
     const physics_power_row* row,
@@ -3470,6 +3482,12 @@ static inline int residual_uniform_logk(
   }
   const double value = log_ell3 - model->log_los_chi[node];
   const physics_spline* lower = row->lower;
+  // 0x1p-38 is 2^(-38), about 3.6e-12 in ln k. Inside this distance
+  // from either endpoint, use log(ell3/chi) so a rounding difference
+  // cannot switch the reader between interpolation and continuation.
+  // Inside (-700,700), exp(ln k) would be a normal double. Outside
+  // this range, keep the scalar quotient for extreme wavenumbers.
+  // The exponential below has a separate bound on ln P.
   const double margin = 0x1p-38;
   if (!(value > -700.0 && value < 700.0
         && lower->inverse_spacing > 0.0
@@ -3502,12 +3520,14 @@ static inline void residual_puv_power_block(
   for (int lane=0; lane<count; lane++) {
     const int node = first + lane;
     const physics_ia_coefficients* c = projection->coefficients + node;
-    if (0.0 == c->quadratic && 0.0 == c->density && 0.0 == c->velocity) {
+    if (residual_inactive(c)) {
       continue;
     }
     double logk;
     if (residual_uniform_logk(model, rows+node, node, log_ell3, &logk)) {
       log_power[lane] = uniform_power_row_log(rows+node, logk);
+      // Set bit lane in the four-bit mask. Only marked entries still
+      // need exp. A clear bit means an inactive node or a scalar read.
       fast |= 1U << lane;
     } else {
       power[lane] = read_power_row(rows+node, ell3/model->los_chi[node]);
@@ -3521,7 +3541,8 @@ static inline void residual_puv_power_block(
     // Inactive and scalar lanes carry harmless zero stand-ins.
     // Read four independent interpolated log powers.
     const v4d logs = simde_mm256_loadu_pd(log_power);
-    // Exponentiate each lane with the shared portable helper.
+    // cosmolike_exp4 uses its polynomial for |ln P| <= 700 and the
+    // system exp otherwise. Binary64 overflows near ln P = 709.78.
     const v4d values = cosmolike_exp4(logs);
     // Recover the independent powers in their original node order.
     double result[4];
@@ -3541,6 +3562,70 @@ static inline void residual_puv_power_block(
   }
 }
 #endif
+
+
+// The reader borrows the prepared redshift rows for this triangle.
+// AVX2 groups four neighboring distances, each with its own P(k3,z).
+// The scalar reader uses the original distance at each node.
+typedef struct {
+  const physics_power_row* rows;        // redshift brackets [nlos]
+  double ell3;                          // closing angular multipole
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  const physics_projection_3pcf* first; // IA weights at the radial nodes
+  double log_ell3;                      // one logarithm for all groups
+  double power[4];                      // active nodes of the current group
+#else
+  const physics_model_3pcf* model;      // line-of-sight distances
+#endif
+} residual_p3_reader;
+
+// Start one line-of-sight integral. Each worker owns its own reader.
+static inline void residual_p3_begin(
+    residual_p3_reader* reader,
+    const physics_projection_3pcf* first,
+    const double ell3
+  )
+{
+  const physics_model_3pcf* model = first->model;
+  reader->rows = model->los_power + (size_t)first->ia.power_mode*model->nlos;
+  reader->ell3 = ell3;
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  reader->first = first;
+  reader->log_ell3 = log(ell3);
+#else
+  reader->model = model;
+#endif
+}
+
+// Visit every node in order and return 1 if it contributes to the sum.
+// A group must be ready before testing the first node. Even if node 0
+// is inactive, nodes 1 to 3 may need their entries in the same group.
+static inline int residual_p3_at(
+    residual_p3_reader* reader,
+    const int node,
+    const physics_ia_coefficients* c,
+    double* p3 // P(ell3/chi,z), written only at an active node
+  )
+{
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  if (0 == node%4) {
+    residual_puv_power_block(reader->first, reader->rows, node,
+                             reader->ell3, reader->log_ell3, reader->power);
+  }
+  if (residual_inactive(c)) {
+    return 0;
+  }
+  // The remainder is the node's position within this group of four.
+  *p3 = reader->power[node%4];
+#else
+  if (residual_inactive(c)) {
+    return 0;
+  }
+  const physics_model_3pcf* model = reader->model;
+  *p3 = read_power_row(reader->rows + node, reader->ell3/model->los_chi[node]);
+#endif
+  return 1;
+}
 
 
 // Project a TATT residual on the PUV grid, where the two input legs
@@ -3574,27 +3659,15 @@ static int residual_puv_3pcf(
   const physics_projection_3pcf* first = batch->first;
   const physics_model_3pcf* model = first->model;
   const int n = batch->nprojection;
-  const physics_power_row* rows = model->los_power
-    + (size_t)first->ia.power_mode*model->nlos;
-#if defined(SIMDE_X86_AVX2_NATIVE)
-  const double log_ell3 = log(ell3);
-  double power_block[4];
-#endif
+  residual_p3_reader reader;
+  residual_p3_begin(&reader, first, ell3);
+
   for (int node=0; node<model->nlos; node++) {
-#if defined(SIMDE_X86_AVX2_NATIVE)
-    if (0 == node%4) {
-      residual_puv_power_block(first, rows, node, ell3, log_ell3, power_block);
-    }
-#endif
     const physics_ia_coefficients* c = first->coefficients + node;
-    if (0.0 == c->quadratic && 0.0 == c->density && 0.0 == c->velocity) {
+    double p3;
+    if (!residual_p3_at(&reader, node, c, &p3)) {
       continue;
     }
-#if defined(SIMDE_X86_AVX2_NATIVE)
-    const double p3 = power_block[node%4];
-#else
-    const double p3 = read_power_row(rows + node, ell3/model->los_chi[node]);
-#endif
     if (!(fabs(p1[node]) < 0x1p100 && fabs(p2[node]) < 0x1p100
         && fabs(p3) < 0x1p100)) {
       return 0;

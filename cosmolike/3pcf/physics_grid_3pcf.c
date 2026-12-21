@@ -132,6 +132,14 @@ static int omp_get_thread_num(void) { return 0; }
 // reads for the baryonic-feedback responses and for the supplied matter
 // bispectrum.
 
+// Platform SIMD note
+// SIMDe defines SIMDE_X86_AVX2_NATIVE when compiling for x86 with AVX2.
+// One 256-bit register then holds four doubles. Apple Silicon (NEON) and
+// SSE2 use two doubles per 128-bit register. Where the loops differ,
+// the narrower path avoids splitting a wide vector across two registers.
+// The equations, quadrature nodes and order of each sum stay the same.
+// Individual floating-point operations can round differently.
+
 // Vector arithmetic. SIMD (single instruction, multiple data) applies
 // one operation to several numbers at once; each number occupies a
 // vector position called a lane. v2d holds two doubles in one
@@ -478,8 +486,9 @@ static double* upsample_uniform_grid(
       exit(1);
     }
 
+    // The line scatter writes every element once before any read.
+    // AVX2 skips zero-fill. Other builds keep the zeroed allocation.
 #if defined(SIMDE_X86_AVX2_NATIVE)
-    // Each dense cell is assigned exactly once by the line scatter.
     double* output = malloc1d((int)(before*after*new_count));
 #else
     double* output = calloc1d((int)(before*after*new_count));
@@ -1238,6 +1247,58 @@ static size_t multipole_grid_index(
 }
 
 
+// Project B(mu) onto adjacent Legendre degrees. For degree L+j,
+// lane j combines the quadrature weight and Legendre factor in w:
+//
+//   result[j] = sum_node w[node,j] B(mu[node]).
+//
+// The group has four degrees on AVX2 and two on 128-bit hosts. Each
+// lane visits the same nodes in increasing index order. The caller
+// supplies one result slot per lane and handles leftover degrees.
+static inline void contract_legendre_group_3pcf(
+  const double* restrict group_weights, // [count,width] Legendre weights
+  const double* values, // [count] sampled projected bispectrum B(mu)
+  int count, // number of mu nodes in the quadrature
+  double* result // [width] independent sums, one per degree
+)
+{
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  // Initialize four independent running sums.
+  v4d sum = simde_mm256_setzero_pd();
+  for (int node=0; node<count; node++) {
+    // Load the four degrees' stored weights for this node.
+    const v4d weight = simde_mm256_loadu_pd(group_weights
+      + (size_t)node*4);
+    // Broadcast B(mu[node]) into all four lanes.
+    const v4d value = simde_mm256_set1_pd(values[node]);
+    // Multiply each degree's weight by the shared sample.
+    const v4d term = simde_mm256_mul_pd(weight, value);
+    // Add the product to the degree's own running sum.
+    sum = simde_mm256_add_pd(sum, term);
+  }
+  // Store the four completed sums in degree order.
+  simde_mm256_storeu_pd(result, sum);
+#else
+  // Preserve the two-lane accumulation on NEON and SSE2.
+  // Initialize the two independent running sums.
+  v2d sum = simde_mm_setzero_pd();
+  for (int node=0; node<count; node++) {
+    // Load the adjacent degrees' weights for this node.
+    const v2d weight = simde_mm_loadu_pd(group_weights
+      + (size_t)node*2);
+    // Broadcast B(mu[node]) into both lanes.
+    const v2d value = simde_mm_set1_pd(values[node]);
+    // Multiply each degree's weight by the shared sample.
+    const v2d term = simde_mm_mul_pd(weight, value);
+    // Add the product to the degree's own running sum.
+    sum = simde_mm_add_pd(sum, term);
+  }
+  // Store the two completed sums in degree order.
+  simde_mm_storeu_pd(result, sum);
+#endif
+}
+
+
 // ---------------------------------------------------------------------------
 // Integrate the prepared projected-bispectrum tables into the Legendre
 // multipole table b_L(ELL,PSI) for both charts. At one two-leg
@@ -1300,6 +1361,8 @@ static void prepare_multipole_grid(
         "core allocator count");
       exit(1);
     }
+    // Every grouped weight is assigned before the contraction reads it.
+    // AVX2 skips zero-fill. Other builds keep the zeroed allocation.
 #if defined(SIMDE_X86_AVX2_NATIVE)
     grouped_weights = malloc1d((int)grid_product(ngroup, count, width));
 #else
@@ -1403,53 +1466,13 @@ static void prepare_multipole_grid(
             const double* values = 0 == component ? baseline : residual;
             int order = 0;
 
-            // scalar: for each degree L independently:
-            //
-            //   double sum = 0.0;
-            //   for (int node=0; node<count; node++)
-            //     sum += weights[L*count + node]*values[node];
-            //
-            // Lane j holds degree L+j, with four lanes on native AVX2
-            // and two lanes otherwise. Every sum follows the original
-            // increasing mu-node accumulation order.
+            // Each call contracts one group of adjacent degrees.
             for (; order + width - 1<=lmax; order += width) {
               const double* restrict group_weights
                 = grouped_weights + (size_t)order*count;
               double result[width];
-#if defined(SIMDE_X86_AVX2_NATIVE)
-              // Initialize four independent running sums.
-              v4d sum = simde_mm256_setzero_pd();
-              for (int node=0; node<count; node++) {
-                // Load the four degrees' stored weights for this node.
-                const v4d weight = simde_mm256_loadu_pd(group_weights
-                  + (size_t)node*4);
-                // Broadcast B(mu[node]) into all four lanes.
-                const v4d value = simde_mm256_set1_pd(values[node]);
-                // Multiply each degree's weight by the shared sample.
-                const v4d term = simde_mm256_mul_pd(weight, value);
-                // Add the product to the degree's own running sum.
-                sum = simde_mm256_add_pd(sum, term);
-              }
-              // Store the four completed sums in degree order.
-              simde_mm256_storeu_pd(result, sum);
-#else
-              // Preserve the two-lane accumulation on NEON and SSE2.
-              // Initialize the two independent running sums.
-              v2d sum = simde_mm_setzero_pd();
-              for (int node=0; node<count; node++) {
-                // Load the adjacent degrees' weights for this node.
-                const v2d weight = simde_mm_loadu_pd(group_weights
-                  + (size_t)node*2);
-                // Broadcast B(mu[node]) into both lanes.
-                const v2d value = simde_mm_set1_pd(values[node]);
-                // Multiply each degree's weight by the shared sample.
-                const v2d term = simde_mm_mul_pd(weight, value);
-                // Add the product to the degree's own running sum.
-                sum = simde_mm_add_pd(sum, term);
-              }
-              // Store the two completed sums in degree order.
-              simde_mm_storeu_pd(result, sum);
-#endif
+              contract_legendre_group_3pcf(group_weights, values,
+                count, result);
               // Scatter the independent sums into their degree planes.
               for (int lane=0; lane<width; lane++) {
                 grid->multipoles[multipole_grid_index(grid, component,
