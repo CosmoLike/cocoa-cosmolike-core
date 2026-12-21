@@ -2,6 +2,7 @@
 // then defines fftw_complex as the C99 double complex type.
 #include <complex.h>
 #include <gsl/gsl_math.h>
+#include <limits.h>
 #include <math.h>
 #ifdef _OPENMP
 #include <omp.h>
@@ -33,6 +34,32 @@ enum { SCUTS_SIMD_WIDTH = 4 };
 // A negative kmax asks the full-spectrum drivers to leave the optional
 // upper-k window off; it is not a physical negative wavenumber cut.
 static const double SCUTS_NO_WINDOW_KMAX = -1.0;
+
+// Check the live model and tomography before any response table lookup.
+static void validate_shear_response(const char* where)
+{
+  if (1 == get_include_halo_IA()) {
+    log_fatal("include_halo_IA = 1 is not implemented in %s", where);
+    exit(1);
+  }
+  const long long shear_pairs =
+    (long long)redshift.shear_nbin *
+    ((long long)redshift.shear_nbin + 1) / 2;
+  if (redshift.shear_nbin <= 0 || shear_pairs > INT_MAX ||
+      tomo.shear_Npowerspectra != shear_pairs) {
+    log_fatal("%s: shear pair count must match source bins", where);
+    exit(1);
+  }
+}
+
+static void validate_real_space_shear_response(const char* where)
+{
+  validate_shear_response(where);
+  if (1 == gg_kwin.active) {
+    log_fatal("%s: the k window is on (Fourier scale cuts only)", where);
+    exit(1);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Physical scale cuts from the response function RF (2011.06469 eq 17).
@@ -314,6 +341,7 @@ double dC_ss_dlnk_tomo_limber(
     const int EE      // 1 = E-mode, 0 = B-mode
   )
 {
+  validate_shear_response(__func__);
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double**** table;
   // cached ln l and ln k grid bounds and steps
@@ -571,6 +599,7 @@ double dlnC_ss_dlnk_tomo_limber(
     const int EE      // 1 = E-mode, 0 = B-mode
   )
 {
+  validate_shear_response(__func__);
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double**** table;
   // cached ln l and ln k grid bounds and steps
@@ -914,6 +943,7 @@ void RF_C_ss_tomo_limber_work(
     double**** table       // output [2][NSIZE][nkmax][nl]: EE and BB
   )
 {
+  validate_shear_response(__func__);
   if (nkmax <= 0 || nl <= 0) {
     log_fatal("nkmax = %d and nl = %d must be positive", nkmax, nl);
     exit(1);
@@ -1088,6 +1118,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
     const double k    // wavenumber in (Mpc/h)^-1
   ) // returns [2][NSIZE*Ntheta] (caller frees): [0] = xi+, [1] = xi-
 {
+  validate_real_space_shear_response(__func__);
   static double*** Glpm = NULL; //Glpm[0] = Gl+, Glpm[1] = Gl-
   static double* ln_ell = NULL;
   static double*** dCgrid = NULL; // dC at one k on the table's ell grid
@@ -1388,6 +1419,7 @@ double dlnxi_dlnk_pm_tomo(
     const int nj      // second source redshift bin
   )
 {
+  validate_real_space_shear_response(__func__);
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table = NULL;
   // cached ln k grid bounds and step
@@ -1667,6 +1699,7 @@ void RF_xi_tomo_limber_work(
     double**** table       // output [2][NSIZE][nkmax][Ntheta]: xi+ and xi-
   )
 {
+  validate_real_space_shear_response(__func__);
   if (nkmax <= 0) {
     log_fatal("nkmax = %d must be positive", nkmax);
     exit(1);

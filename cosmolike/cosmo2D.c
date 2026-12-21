@@ -171,7 +171,7 @@ typedef struct {
 //
 // Cache keys: the C_l^gg and C_l^gs interpolation tables and the
 // real-space w_gammat_tomo and w_gg_tomo key their caches on the flag,
-// so flipping it rebuilds them on the next read. init_include_HOD_GX
+// so flipping it rebuilds them on the next read. set_include_HOD_GX
 // also redraws nuisance.random_galaxy_bias on a flip, a key of every
 // galaxy-bias consumer.
 //
@@ -206,7 +206,10 @@ void set_include_HOD_GX(const int flag)
     log_fatal("include_HOD_GX = 1 requires use_nonlinear_kaiser_GG = 0");
     exit(1);
   }
-  include_HOD_GX = flag;
+  if (include_HOD_GX != flag) {
+    include_HOD_GX = flag;
+    nuisance.random_galaxy_bias = cosmolike_next_tag();
+  }
 }
 
 
@@ -241,7 +244,21 @@ void set_include_halo_IA(const int flag)
     log_fatal("invalid include_halo_IA = %d (0 or 1)", flag);
     exit(1);
   }
-  include_halo_IA = flag;
+  if (include_halo_IA != flag) {
+    include_halo_IA = flag;
+    nuisance.random_ia = cosmolike_next_tag();
+  }
+}
+
+
+// A Fourier k cut changes the spectrum. Check before looking up a cached
+// real-space prediction, even when no projection needs recomputing.
+static inline void require_unwindowed_spectrum(const char* name)
+{
+  if (1 == gg_kwin.active) {
+    log_fatal("%s: the k window is on (Fourier scale cuts only)", name);
+    exit(1);
+  }
 }
 
 
@@ -1036,7 +1053,8 @@ double xi_pm_tomo(
     const int nj,     // second source redshift bin
     const int limber  // 1 = Limber (required), 0 = not implemented
   )
-{  
+{
+  require_unwindowed_spectrum(__func__);
   const long long shear_pairs =
     (long long)redshift.shear_nbin *
     ((long long)redshift.shear_nbin + 1) / 2;
@@ -1422,6 +1440,7 @@ double w_gammat_tomo(
     const int limber  // 1 = full Limber, 0 = non-Limber FFTLog + Limber hybrid
   )
 {
+  require_unwindowed_spectrum(__func__);
   static double** Pl = NULL;
   static double* w_vec = NULL;
   static double** Cl = NULL;
@@ -1740,6 +1759,7 @@ double w_gg_tomo(
     const int limber  // 1 = full Limber, 0 = non-Limber FFTLog + Limber hybrid
   )
 {
+  require_unwindowed_spectrum(__func__);
   static double** Pl = NULL;
   static double* w_vec = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
@@ -3673,10 +3693,7 @@ double C_ss_tomo_limber(
   static double*** coarse_curv = NULL; // natural-cubic-spline c coefficients
   // the k window serves the Fourier scale cuts only; this cached table
   // feeds every real-space xi_pm and must never store windowed spectra
-  if (1 == gg_kwin.active) {
-    log_fatal("%s: the k window is on (Fourier scale cuts only)", __func__);
-    exit(1);
-  }
+  require_unwindowed_spectrum(__func__);
 
   // one row per shear pair: cache[6] holds the pair count of the tables
   if (NULL == table ||
@@ -5310,10 +5327,7 @@ double C_gs_tomo_limber(
   static double** coarse_curv = NULL; // natural-cubic-spline c coefficients
   // the k window serves the Fourier scale cuts only; this cached table
   // feeds every real-space gamma_t and must never store windowed spectra
-  if (1 == gg_kwin.active) {
-    log_fatal("%s: the k window is on (Fourier scale cuts only)", __func__);
-    exit(1);
-  }
+  require_unwindowed_spectrum(__func__);
 
   // one row per ggl pair: cache[10] holds the pair count of the tables
   if (NULL == table ||
@@ -6858,6 +6872,7 @@ double C_gg_tomo_limber(
     const int nj      // second lens redshift bin (must equal ni)
   )
 { // cross redshift bin not supported
+  (void) has_selection_galaxies();
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static int cached_hm[4] = {-1, -1, -1, -1};
   static double** table = NULL;
@@ -6866,10 +6881,7 @@ double C_gg_tomo_limber(
   static cosmo2d_log_grid grid;
   // the k window serves the Fourier scale cuts only; this cached
   // real-space table must never store windowed spectra
-  if (1 == gg_kwin.active) {
-    log_fatal("%s: the k window is on (Fourier scale cuts only)", __func__);
-    exit(1);
-  }
+  require_unwindowed_spectrum(__func__);
 
   // one row per lens bin: cache[7] holds the bin count of the tables
   if (NULL == table ||
@@ -7028,9 +7040,8 @@ void C_gg_tomo_limber_fill(
 // triangle.
 //
 // Cache invalidation:
-// none here - the C++ wrapper (init_gg_cross_pairs) bumps
-// Ntable.random after this call, the convention of every setter pair
-// in this file.
+// The list fixes the order of the cross spectra in the data vector.
+// Refresh Ntable.random even for a replacement of the same length.
 //
 // Side effects: writes gg_cross_i, gg_cross_j and gg_cross_npairs
 // (structs.h).
@@ -7055,6 +7066,7 @@ void set_gg_cross_pairs(
               "(unset_gg_kwindow first)");
     exit(1);
   }
+  int changed = gg_cross_npairs != npairs;
   for (int n=0; n<npairs; n++) {
     if (bi[n] < 0 ||
         bj[n] <= bi[n] ||
@@ -7064,10 +7076,16 @@ void set_gg_cross_pairs(
                 redshift.clustering_nbin);
       exit(1);
     }
+    if (gg_cross_i[n] != bi[n] || gg_cross_j[n] != bj[n]) {
+      changed = 1;
+    }
     gg_cross_i[n] = bi[n];
     gg_cross_j[n] = bj[n];
   }
   gg_cross_npairs = npairs;
+  if (changed) {
+    Ntable.random = cosmolike_next_tag();
+  }
 }
 
 

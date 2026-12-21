@@ -270,10 +270,9 @@ arma::Col<double> p_gg_cpp(
 // mean galaxy bias in nuisance.gb[0][ni].
 //
 // Cache invalidation:
-// draws a new nuisance.random_galaxy_bias before calling set_HOD.
-// set_HOD integrates the HOD directly (no table reads), but it writes
-// nuisance.hod, gc and gb, so the fresh key makes every HOD-keyed
-// table rebuild on its next read and the galaxy-bias caches of
+// set_HOD draws a new nuisance.random_galaxy_bias after integrating the
+// HOD and writing nuisance.hod, gc and gb, so the fresh key makes every
+// HOD-keyed table rebuild on its next read and the galaxy-bias caches of
 // cosmo2D.c see a changed key too.
 //
 // Parameters:
@@ -291,7 +290,6 @@ void set_HOD_cpp(
     spdlog::critical("set_HOD_cpp: invalid bin input ni = {}", ni);
     exit(1);
   }
-  nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   set_HOD(ni);
 }
 

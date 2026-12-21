@@ -580,7 +580,7 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
 // set_gg_cross_pairs (cosmo2D.c), which this wrapper feeds.
 //
 // Cache invalidation:
-// bumps Ntable.random, so every consumer of the layout rebuilds.
+// The C setter refreshes Ntable.random when the list or its order changes.
 //
 // Parameters:
 //   pairs_flat - flat (i0, j0, i1, j1, ...) pair list
@@ -611,7 +611,6 @@ void init_gg_cross_pairs(arma::Col<int> pairs_flat)
     bin_j(n) = pairs_flat(2*n + 1);
   }
   set_gg_cross_pairs(bin_i.memptr(), bin_j.memptr(), npairs);
-  Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: npairs = {}; {}", fname, npairs, errends);
 }
 

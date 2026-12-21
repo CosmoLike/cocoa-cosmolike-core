@@ -313,6 +313,8 @@ int check_LF(void)
 // luminosity terms of A_LF and f_red_LF at the survey limit
 // survey.m_lim. The extra slope eta_ia_highz above z_hi carries the
 // uncertainty of extrapolating the redshift scaling to high z.
+// A C caller changing survey.m_lim must refresh nuisance.random_ia
+// so cached spectra use the new luminosity threshold.
 // ---------------------------------------------------------------------------
 double A_IA_Joachimi(const double a)
 {

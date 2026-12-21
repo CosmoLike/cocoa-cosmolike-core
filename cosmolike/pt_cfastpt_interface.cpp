@@ -157,8 +157,8 @@ int get_fastpt_nodes()
 // Units: input k in h/Mpc, spectra in (Mpc/h)^3; stored as k * coverH0 and
 // P / coverH0^3 (FPTIA_K holds k, all other rows hold spectra).
 //
-// The rebuild is skipped when N, k_min, k_max, k_cutoff and every table
-// entry match the stored values (fdiff).
+// Keep the allocation when the grid and the converted data agree, including
+// N, k_min, k_max, k_cutoff and every entry (fdiff).
 //
 // On update: frees a separate internal table only, then the output table
 // (see the aliasing comment below), reallocates tab as 12 x N, re-aliases
@@ -258,7 +258,8 @@ void set_IA_PS(
   }
 
   // rebuild: the grid in code units, a fresh 12 x N table, converted entries
-  if (1 == cache_update || 1 == force_cache_update_test) {
+  const bool rebuild = (1 == cache_update || 1 == force_cache_update_test);
+  if (rebuild) {
     FPTIA.krange[RANGE_MIN]  = kmin * coverH0;     // input in units of h/Mpc
     FPTIA.krange[RANGE_MAX]  = kmax * coverH0;     // input in units of h/Mpc
     FPTIA.N      = N;
@@ -293,10 +294,13 @@ void set_IA_PS(
         }
       }
     }
-    nuisance.random_ia = RandomNumber::get_instance().get();
   }
 
-  // mark the table as Python-installed, rebuilt or not (header above)
+  // Reuse matching rows. When Python takes over a native table, the
+  // previous projection can still refer to an earlier Python spectrum.
+  if (rebuild || !is_FPT_IA_from_python()) {
+    nuisance.random_ia = RandomNumber::get_instance().get();
+  }
   set_FPT_IA_from_python();
 }
 
@@ -307,8 +311,8 @@ void set_IA_PS(
 // Units: input k in h/Mpc and spectra in (Mpc/h)^3; stored as k * coverH0,
 // P / coverH0^3 (FPTBIAS_K holds k) and sigma4 / coverH0^3.
 //
-// The rebuild is skipped when N, k_min, k_max, k_cutoff, sigma4 and every
-// table entry match the stored values (fdiff).
+// Keep the allocation when the grid and the converted data agree, including
+// N, k_min, k_max, k_cutoff, sigma4 and every entry (fdiff).
 //
 // On update: frees a separate internal table only, then the output table
 // (see the aliasing comment below), reallocates tab as 8 x N, re-aliases
@@ -414,7 +418,8 @@ void set_bias_PS(
   }
 
   // rebuild: grid, sigma4 in code units, a fresh 8 x N table, converted entries
-  if (1 == cache_update || 1 == force_cache_update_test) {
+  const bool rebuild = (1 == cache_update || 1 == force_cache_update_test);
+  if (rebuild) {
     FPTbias.N        = N;
     FPTbias.krange[RANGE_MIN]    = kmin * coverH0;    // input in units of h/Mpc
     FPTbias.krange[RANGE_MAX]    = kmax * coverH0;    // input in units of h/Mpc
@@ -449,10 +454,13 @@ void set_bias_PS(
         }
       }
     }
-    nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
 
-  // mark the table as Python-installed, rebuilt or not (header above)
+  // Reuse matching rows. When Python takes over a native table, the
+  // previous projection can still refer to an earlier Python spectrum.
+  if (rebuild || !is_FPT_bias_from_python()) {
+    nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
+  }
   set_FPT_bias_from_python();
 }
 

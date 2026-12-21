@@ -1310,9 +1310,9 @@ static struct {
 // all bins at once.
 //
 // Cache invalidation:
-//   rebuild (sizes, GL nodes, every allocation): Ntable.random
-//     or redshift.random_clustering
-//   refill (and the a grid): those two, cosmology.random,
+//   rebuild (sizes, GL nodes, every allocation): Ntable.random,
+//     redshift.random_clustering, or a changed lens-bin count
+//   refill (and the a grid): any rebuild, cosmology.random,
 //     nuisance.random_galaxy_bias, nuisance.random_photoz_clustering or
 //     redshift.random_shear (amax_lens reads the source n(z)'s lower
 //     edge when magnification bias is on)
@@ -1321,6 +1321,7 @@ static void hod_tables(void)
 {
   static int cached_hm[4] = {-1, -1, -1, -1};
   const int rebuilt = (NULL == hod_.tab ||
+                       hod_.nbin != redshift.clustering_nbin ||
                        fdiff2(hod_.cache[1], Ntable.random) ||
                        fdiff2(hod_.cache[3], redshift.random_clustering));
   // --- 1. ALLOCATION ---
@@ -1994,7 +1995,7 @@ void ln_k_spline_upsample(
 //   allocation lives here, one block each from malloc1d/malloc2d/
 //   malloc3d):
 //     - Ntable.random
-//     - redshift.random_clustering (the bin count of the clustering n(z))
+//     - redshift.random_clustering or a changed lens-bin count
 //     - an OpenMP max thread count exceeding scratch capacity
 //
 //   refill:
@@ -2073,6 +2074,7 @@ double p_gm(
   const int grow_scratch = threads > nthreads_cap;
 #endif
   const int rebuild = NULL == table ||
+      nbin != redshift.clustering_nbin ||
       fdiff2(cache[1], Ntable.random) ||
       fdiff2(cache[3], redshift.random_clustering) ||
       grow_scratch ||
@@ -2654,6 +2656,7 @@ double p_gg(
   const int grow_scratch = threads > nthreads_cap;
 #endif
   const int rebuild = NULL == table ||
+      nbin != redshift.clustering_nbin ||
       fdiff2(cache[1], Ntable.random) ||
       fdiff2(cache[3], redshift.random_clustering) ||
       grow_scratch ||
@@ -3131,11 +3134,9 @@ static double hod_bgal_direct(
 // set_HOD runs bin by bin, so it cannot read the all-bin hod_ tables.
 //
 // Cache invalidation:
-//   set_HOD draws no key. A C caller must draw a new
-//   nuisance.random_galaxy_bias, or the HOD-keyed tables (hod_tables,
-//   p_gm, p_gg) and the galaxy-bias caches of cosmo2D.c keep their old
-//   values. The Python binding set_HOD_cpp (halo_model/halo_wrapper.cpp)
-//   draws it before the call.
+//   set_HOD draws a new nuisance.random_galaxy_bias after updating the
+//   HOD, concentration and mean galaxy bias, invalidating the HOD and
+//   galaxy-bias caches for C and C++ callers alike.
 //
 // Parameters:
 //   ni - lens bin, 0 <= ni <= 4 (the five redshift slices of the table);
@@ -3144,6 +3145,10 @@ static double hod_bgal_direct(
 // ---------------------------------------------------------------------------
 void set_HOD(const int ni)
 {
+  if (ni < 0 || ni >= redshift.clustering_nbin || ni > 4) {
+    log_fatal("set_HOD: invalid lens bin ni = %d", ni);
+    exit(1);
+  }
   const double z = zmean(ni);
   const double a = 1.0/(z + 1.0);
 
@@ -3225,6 +3230,7 @@ void set_HOD(const int ni)
   // profile u_g is the NFW transform at c_g = gc[ni] c(M), and p_gm and
   // p_gg abort unless gc[ni] > 0
   nuisance.gc[ni] = 1.0;
+  nuisance.random_galaxy_bias = cosmolike_next_tag();
 
   log_debug("HOD: bin %d; <z> %.2f; <b_g> %.2f", ni, z, nuisance.gb[0][ni]);
 }

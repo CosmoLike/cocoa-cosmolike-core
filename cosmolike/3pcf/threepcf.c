@@ -1514,8 +1514,6 @@ void reset_threepcf_core_bridge(void)
 // C++ interface does not call them.
 //
 // Deliberate differences, each tied to machinery the bridge never reads:
-//   - set_distances calls no set_chi_bucket_index (cosmo3D.c): the
-//     bridge walks the stored z axis directly;
 //   - set_growth leaves the growth-rate row f at zero (f_growth in
 //     cosmo3D.c reads that row; no bridge path calls it);
 //   - set_source_sample runs no nz_source_photoz warm-up
@@ -1581,9 +1579,9 @@ void threepcf_core_set_distances(
 {
   if (NULL == z
       || NULL == chi
-      || n < 5) {
+      || n < 5 || n > INT_MAX/2) {
     log_fatal("threepcf bridge: set_distances needs matching z and chi "
-              "arrays with at least five nodes");
+              "arrays with 5 to INT_MAX/2 nodes");
     exit(1);
   }
   for (int i=0; i<n; i++) {
@@ -1618,6 +1616,7 @@ void threepcf_core_set_distances(
       cosmology.chi[0][i] = z[i];
       cosmology.chi[1][i] = chi[i];
     }
+    set_chi_bucket_index(); // keep a_chi's bracket lookup in step
     cosmology.random = cosmolike_next_tag();
   }
 }
@@ -2046,14 +2045,24 @@ void threepcf_core_set_nuisance_shear_photoz(
 // torque and density-weighting operators.
 void threepcf_core_init_ia(
   const int ia_model, // 0 = IA_MODEL_NLA, 1 = IA_MODEL_TATT
-  const int ia_redshift_evolution // NO_IA .. IA_REDSHIFT_EVOLUTION (IA.h)
+  const int ia_redshift_evolution, // NO_IA .. IA_REDSHIFT_EVOLUTION (IA.h)
+  const int ia_code // 0 = C-FAST-PT; other backends unsupported
 )
 {
-  // every IA consumer keys on nuisance.random_ia: redraw it when the
-  // model registry changes, as init_IA_fastpt does
+  if (0 != ia_code) {
+    log_fatal("threepcf bridge supports only IA_code = 0 (C-FAST-PT); got %d",
+              ia_code);
+    exit(1);
+  }
+  // The model registry and backend both feed IA consumers. The backend
+  // also selects FPTbias, whose consumers key on random_galaxy_bias.
   if (nuisance.IA_MODEL != ia_model ||
-      nuisance.IA != ia_redshift_evolution) {
+      nuisance.IA != ia_redshift_evolution ||
+      nuisance.IA_code != ia_code) {
     nuisance.random_ia = cosmolike_next_tag();
+    if (nuisance.IA_code != ia_code) {
+      nuisance.random_galaxy_bias = cosmolike_next_tag();
+    }
     // The meaning of the ia[][] rows depends on the redshift mode
     // (structs.h): under IA_REDSHIFT_BINNING, ia[1][2] is the A_2
     // amplitude of bin 2, while under IA_REDSHIFT_EVOLUTION it is the
@@ -2090,9 +2099,7 @@ void threepcf_core_init_ia(
               ia_redshift_evolution);
     exit(1);
   }
-  // IA_code = 0 selects CFASTPT, the C FAST-PT implementation; the
-  // bridge never uses the Python FAST-PT dispatch of the full core.
-  nuisance.IA_code = 0;
+  nuisance.IA_code = ia_code;
 }
 
 // set_nuisance_IA equivalent: amplitudes for the active nuisance.IA

@@ -81,6 +81,11 @@ void set_FPT_IA_from_python(void);
 
 void set_FPT_bias_from_python(void);
 
+// Read the current producer's permission flag before a Python resend.
+int is_FPT_IA_from_python(void);
+
+int is_FPT_bias_from_python(void);
+
 // initial_setup clears both Python read-permission flags, so a model
 // never reads tables installed by an earlier model. Native ownership
 // markers survive the reset to force a rebuild of Python-sized storage

@@ -32,8 +32,8 @@ namespace cosmolike_interface
 // Supported: NLA only, Limber gs only, perturbative-bias galaxies only
 // (include_HOD_GX = 0).
 //
-// A flip redraws nuisance.random_ia, the tag every IA consumer (C_ss,
-// C_gs, xi_pm, gamma_t) keys on.
+// A flip redraws nuisance.random_ia in the C setter, the tag every IA
+// consumer (C_ss, C_gs, xi_pm, gamma_t) keys on.
 //
 // Validation: the value must be 0 or 1, else critical() + exit(1).
 //
@@ -49,13 +49,7 @@ void init_include_halo_IA(const int include_halo_IA)
     critical("{}: invalid include_halo_IA = {}", fname, include_halo_IA);
     exit(1);
   }
-  // every IA consumer (C_ss, C_gs and their projections xi_pm,
-  // gamma_t) keys on nuisance.random_ia: redraw it on a flip, so none
-  // of them serves a value of the other IA model
-  if (get_include_halo_IA() != include_halo_IA) {
-    set_include_halo_IA(include_halo_IA);
-    nuisance.random_ia = RandomNumber::get_instance().get();
-  }
+  set_include_halo_IA(include_halo_IA);
   debug("{}: {}", fname, errends);
   return;
 }
@@ -69,6 +63,8 @@ void init_include_halo_IA(const int include_halo_IA)
 // 1 = python FAST-PT fed through set_IA_PS).
 //
 // A change of any of the three redraws nuisance.random_ia, the IA key.
+// The FAST-PT backend also selects the galaxy-bias table, so changing
+// IA_code redraws nuisance.random_galaxy_bias.
 //
 // Validation: values outside these sets are critical() + exit(1).
 //
@@ -91,6 +87,9 @@ void init_IA_fastpt(
       nuisance.IA != IA_REDSHIFT_EVOL ||
       nuisance.IA_code != IA_code) {
     nuisance.random_ia = RandomNumber::get_instance().get();
+  }
+  if (nuisance.IA_code != IA_code) {
+    nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
 
   if (0 == IA_MODEL || 1 == IA_MODEL) {
@@ -133,7 +132,7 @@ void init_IA_fastpt(
 // ia[0][0..1] = (A_ia, eta_ia), ia[1][0..1] = (A2_ia, eta_ia_tt),
 // ia[2][0] = b_TA, and the pivot nuisance.oneplusz0_ia = 1.62.
 //
-// Every call writes nuisance.c1rhocrit_ia = 0.01389; the other IA modes
+// Every call enforces nuisance.c1rhocrit_ia = 0.01389. The other IA modes
 // (NO_IA, IA_NLA_LF) change nothing else.
 //
 // The constants: c1rhocrit_ia is the dimensionless product Cbar1 rho_crit
@@ -195,11 +194,13 @@ void set_nuisance_IA(
   // arXiv:2601.09133); this setter does not write it, and no two-point
   // code path reads it.
 
-  // the SuperCOSMOS normalization Cbar1 rho_crit (header above),
-  // written on every call
+  // A change in the SuperCOSMOS normalization also changes IA spectra.
   int cache_update = 0;
   constexpr double c1_times_rho_critical = 0.01389;
-  nuisance.c1rhocrit_ia = c1_times_rho_critical;
+  if (fdiff(nuisance.c1rhocrit_ia, c1_times_rho_critical)) {
+    nuisance.c1rhocrit_ia = c1_times_rho_critical;
+    cache_update = 1;
+  }
 
   // IA_REDSHIFT_BINNING: one (A1, A2, b_TA) triple per source bin
   if (nuisance.IA == IA_REDSHIFT_BINNING)

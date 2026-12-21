@@ -412,6 +412,16 @@ void set_FPT_bias_from_python(void)
   FPTbias_tab_is_native = 0;
 }
 
+int is_FPT_IA_from_python(void)
+{
+  return FPTIA_tab_from_python;
+}
+
+int is_FPT_bias_from_python(void)
+{
+  return FPTbias_tab_from_python;
+}
+
 // initial_setup clears read permission for the prior model's Python
 // tables, but does not change which producer owns their allocations.
 //
@@ -568,6 +578,12 @@ void get_FPT_bias(void)
  
   if (new_tables)
   {
+    // A direct native rebuild can replace a Python table while an IA_code=1
+    // projection remains warm. Invalidate that projection so its next call
+    // reaches FPT_bias_tables' missing-Python-table guard.
+    if (FPTbias_tab_from_python) {
+      nuisance.random_galaxy_bias = cosmolike_next_tag();
+    }
     FPTbias_tab_from_python = 0; // the table below replaces any Python one
     // k range in H0/c units: 0.05 to 1e6, about 1.7e-5 to 334 h/Mpc
     // (c/H0 = 2997.92458 Mpc/h). k_cutoff = 1e4 (about 3.3 h/Mpc) is
@@ -1477,6 +1493,11 @@ void get_FPT_IA(void)
                           FPTIA.tab != owned_tab);
   if (new_tables)
   {
+    // A covariance/native rebuild can replace a Python table while IA
+    // projections remain warm; force their next call through the guard.
+    if (FPTIA_tab_from_python) {
+      nuisance.random_ia = cosmolike_next_tag();
+    }
     FPTIA_tab_from_python = 0; // the table below replaces any Python one
     // k range and k_cutoff in H0/c units, as in get_FPT_bias
     FPTIA.krange[RANGE_MIN]    = 0.05;

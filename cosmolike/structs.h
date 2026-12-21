@@ -1085,6 +1085,7 @@ typedef struct
   double n_lens;                  // lens galaxy density per arcmin^2
   double m_lim;                   // limiting apparent magnitude of the
                                   // sources (IA luminosity function, IA.c)
+                                  // Update nuisance.random_ia on a change.
   char name[CHAR_MAX_SIZE];        // survey label
 } sur;
 

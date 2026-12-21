@@ -24,6 +24,15 @@
 #include "cosmolike/structs.h"
 #include "log.c/src/log.h"
 
+// Reject the unsupported IA model even when a response table is cached.
+static void halo_IA_unsupported(const char* where)
+{
+  if (1 == get_include_halo_IA()) {
+    log_fatal("include_halo_IA = 1 is not implemented in %s", where);
+    exit(1);
+  }
+}
+
 
 
 // SIMD applies one operation to several values at once. SIMDe's v4d
@@ -262,6 +271,7 @@ double dC_ks_dlnk_tomo_limber(
     const int ni      // source redshift bin
   )
 {
+  halo_IA_unsupported(__func__);
   static uint64_t cache[MAX_SIZE_ARRAYS];
   static double*** table;
   // table grid: ln l (lnl_min, lnl_max, dlnl), ln k (lnk_min, lnk_max, dlnk)
@@ -475,6 +485,7 @@ double dlnC_ks_dlnk_tomo_limber(
     const int ni      // source redshift bin
   )
 {
+  halo_IA_unsupported(__func__);
   static uint64_t cache[MAX_SIZE_ARRAYS];
   // The normalization uses the ks quadrature factor, which may change
   // independently of Ntable.random.
@@ -689,6 +700,7 @@ void RF_C_ks_tomo_limber_work(
     double*** table        // out: RF(kmax) of C_l^ks [NSIZE][nkmax][nl]
   )
 {
+  halo_IA_unsupported(__func__);
   if (nkmax <= 0 || nl <= 0) {
     log_fatal("nkmax = %d and nl = %d must be positive", nkmax, nl);
     exit(1);
@@ -838,6 +850,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
     const double k    // wavenumber in (Mpc/h)^-1
   ) // returns [NSIZE*Ntheta] (caller frees), NSIZE = shear_nbin
 {
+  halo_IA_unsupported(__func__);
   static double** Pl = NULL;
   static double* cmbf = NULL;   // CMB filter
   static double* ln_ell = NULL;
@@ -1075,6 +1088,7 @@ double dlnw_ks_dlnk_tomo(
     const int ni      // source redshift bin
   )
 {
+  halo_IA_unsupported(__func__);
   static uint64_t cache[MAX_SIZE_ARRAYS];
   // The normalization uses the ks quadrature factor, which may change
   // independently of Ntable.random.
@@ -1303,6 +1317,7 @@ void RF_w_ks_tomo_limber_work(
                            // [NSIZE][nkmax][Ntheta]
   )
 {
+  halo_IA_unsupported(__func__);
   if (nkmax <= 0) {
     log_fatal("nkmax = %d must be positive", nkmax);
     exit(1);

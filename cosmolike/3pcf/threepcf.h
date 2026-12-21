@@ -399,14 +399,15 @@ void threepcf_core_set_nuisance_shear_photoz(
   int n                 // must equal redshift.shear_nbin
 );
 
-// init_IA_fastpt equivalent (IA_code fixed at 0): the IA model registry
-// flags nuisance.IA_MODEL and nuisance.IA. The ia[][] rows change
+// init_IA_fastpt equivalent: accepts only IA_code = 0 (C-FAST-PT),
+// reporting other backends as unsupported. The ia[][] rows change
 // meaning with nuisance.IA, so a change of the redshift mode resets
 // every IA amplitude to zero; install them again afterwards. A change
 // of IA_MODEL alone keeps them.
 void threepcf_core_init_ia(
   int ia_model,             // 0 = IA_MODEL_NLA, 1 = IA_MODEL_TATT
-  int ia_redshift_evolution // NO_IA .. IA_REDSHIFT_EVOLUTION (IA.h)
+  int ia_redshift_evolution, // NO_IA .. IA_REDSHIFT_EVOLUTION (IA.h)
+  int ia_code               // 0 = C-FAST-PT; other backends unsupported
 );
 
 // set_nuisance_IA equivalent: amplitudes for the active nuisance.IA

@@ -64,13 +64,8 @@ void init_include_HOD_GX(const int include_HOD_GX)
     critical("{}: invalid include_HOD_GX = {}", fname, include_HOD_GX);
     exit(1);
   }
-  // every galaxy-bias consumer (C_gg, C_gs and their projections w,
-  // gamma_t) keys on nuisance.random_galaxy_bias: redraw it on a flip,
-  // so none of them serves a value of the other galaxy model
-  if (get_include_HOD_GX() != include_HOD_GX) {
-    set_include_HOD_GX(include_HOD_GX);
-    nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
-  }
+  // The C setter also refreshes the galaxy-bias key on a change.
+  set_include_HOD_GX(include_HOD_GX);
   debug("{}: {}", fname, errends);
   return;
 }

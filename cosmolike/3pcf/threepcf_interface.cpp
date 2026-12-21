@@ -1045,10 +1045,20 @@ static void bind_threepcf_core_bridge(
   }, "Install the per-bin source photo-z shifts.",
       py::arg("bias").noconvert());
 
-  core.def("init_IA", &threepcf_core_init_ia,
-      "Install the IA registry flags (IA.h: model and redshift "
-      "dependence).",
-      py::arg("ia_model"), py::arg("ia_redshift_evolution"));
+  core.def("init_IA", [](const int ia_model,
+                         const int ia_redshift_evolution,
+                         const int ia_code) {
+      if (0 != ia_code) {
+        spdlog::critical("3pcf bridge supports only IA_code = 0 "
+                         "(C-FAST-PT); got {}", ia_code);
+        std::exit(1);
+      }
+      threepcf_core_init_ia(ia_model, ia_redshift_evolution, ia_code);
+    },
+      "Install the IA registry flags and C-FAST-PT backend (IA_code = 0).",
+      py::arg("ia_model").none(false).noconvert(),
+      py::arg("ia_redshift_evolution").none(false).noconvert(),
+      py::arg("ia_code").none(false).noconvert());
 
   core.def("set_nuisance_ia", [](
     const array_3pcf& A1, // linear tidal-alignment parameters
