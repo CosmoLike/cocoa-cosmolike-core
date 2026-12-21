@@ -7,10 +7,8 @@ and run without a survey checkout, data files, Cobaya or `start_cocoa.sh`.
 
 ## Install a local wheel
 
-The distribution name is `cosmolike`. Python code continues to use
-`import cosmolike_core as cl`. If you tried the earlier local wheel
-named `cosmolike-core`, start in a new environment because the two
-distributions provide the same Python files.
+Install the distribution as `cosmolike-core` and import it in Python with
+`import cosmolike_core as cl`.
 
 Use a fresh CPython 3.10, 3.11 or 3.12 environment. The following example
 takes an already repaired wheel in `wheelhouse/` for your Python and machine.
@@ -18,7 +16,7 @@ takes an already repaired wheel in `wheelhouse/` for your Python and machine.
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install --find-links ./wheelhouse 'cosmolike[camb]==0.1.0'
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
 ```
 
 The base installation accepts user-supplied cosmology tables. The `camb`
@@ -148,7 +146,7 @@ builds a local checkout.
 ### Check a repaired wheel
 
 ```bash
-python -m pip install --find-links ./wheelhouse 'cosmolike[dev,plot]==0.1.0'
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[dev,plot]==0.1.0'
 suite="$PWD/tests"
 (
   unset ROOTDIR PYTHONPATH

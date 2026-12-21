@@ -119,7 +119,7 @@ def run_example(compute, description):
         except ModuleNotFoundError as error:
             if error.name != "matplotlib":
                 raise
-            parser.error("plotting needs the 'cosmolike[plot]' extra")
+            parser.error("plotting needs the 'cosmolike-core[plot]' extra")
         case = Path(sys.argv[0]).stem
         if args.plots.is_file() or any(args.plots.glob(f"{case}_*.{args.plot_format}")):
             parser.error("choose a directory without existing plots for this survey")

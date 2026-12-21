@@ -96,7 +96,7 @@ are reference material for particular calculations.
 
 # Quick start: the standalone Python package <a name="standalone"></a>
 
-The pip distribution is `cosmolike`. Import it in Python with
+The pip distribution is `cosmolike-core`. Import it in Python with
 `import cosmolike_core as cl`. The package uses the same native kernels
 as Cocoa. It lets a reader explore synthetic galaxy
 samples, data-vector predictions and covariance calculations without
@@ -116,7 +116,7 @@ commands from the root of this repository.
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install --find-links ./wheelhouse 'cosmolike[camb,plot]==0.1.0'
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
 python -m pip check
 python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
 ```

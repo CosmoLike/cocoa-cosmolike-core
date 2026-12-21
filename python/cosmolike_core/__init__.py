@@ -73,7 +73,7 @@ def get_camb_cosmology(
     except ModuleNotFoundError as exc:
         if exc.name == "camb":
             raise ModuleNotFoundError(
-                "CAMB is required for get_camb_cosmology; install cosmolike[camb].",
+                "CAMB is required for get_camb_cosmology; install cosmolike-core[camb].",
                 name="camb",
             ) from exc
         raise

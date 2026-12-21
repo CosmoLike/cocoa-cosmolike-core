@@ -35,7 +35,7 @@ def test_package_boundary():
 def test_supported_versions():
     # Read the built distribution. An edited source file alone cannot
     # establish which interpreters and libraries pip will accept.
-    package = metadata.distribution("cosmolike")
+    package = metadata.distribution("cosmolike-core")
     python = SpecifierSet(package.metadata["Requires-Python"])
     assert "3.10" in python and "3.12.1" in python
     assert "3.9" not in python and "3.13" not in python
