@@ -640,7 +640,11 @@ def install_ia(
     Returns:
       nothing.
     """
-    core.init_IA(ia_model=IA_MODEL_TATT, ia_redshift_evolution=mode)
+    core.init_IA(
+        ia_model=IA_MODEL_TATT,
+        ia_redshift_evolution=mode,
+        ia_code=0,
+    )
     core.set_nuisance_ia(
         A1=numpy.array(values["A1"]),
         A2=numpy.array(values["A2"]),

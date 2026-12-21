@@ -311,6 +311,7 @@ def capture(
             core.init_IA(
                 ia_model=controls["ia_model"],
                 ia_redshift_evolution=controls["ia_redshift_evolution"],
+                ia_code=0,
             )
             core.set_nuisance_ia(
                 A1=first,
