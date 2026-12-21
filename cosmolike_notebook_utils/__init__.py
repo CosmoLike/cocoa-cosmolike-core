@@ -112,3 +112,26 @@ from .fisher import (add_gaussian_priors, get_Fisher, get_Fisher2,
                      plot_Fisher, plot_Fisher_amplitude_cut,
                      plot_Fisher_prior_walls, predict_fom_noise)
 from .plot_diagnostics import plot_response_function, plot_scale_cuts
+
+
+def set_notebook_accuracy(
+    interface,
+    *,
+    accuracy_boost,
+    integration_accuracy,
+    internal_accuracyboost,
+):
+    """Apply a notebook's current global and FAST-PT accuracy controls.
+
+    After initialization, the native global boost scales the FAST-PT fraction
+    captured at the first boost of that setup. Apply the requested product
+    after the global boost so subsequent notebook configuration changes take
+    effect while keeping the native setup baseline intact.
+    """
+    interface.init_accuracy_boost(
+        accuracy_boost=accuracy_boost,
+        integration_accuracy=integration_accuracy,
+    )
+    interface.init_fpt_internal_boost(
+        internal_boost=float(internal_accuracyboost) * float(accuracy_boost),
+    )
