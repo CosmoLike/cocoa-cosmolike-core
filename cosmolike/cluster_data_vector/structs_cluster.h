@@ -208,6 +208,9 @@ typedef struct
 
 extern clusterparams cluster;
 
+// Restore the DES Y6 defaults and unit integration factors; free the
+// redshift and area tables and refresh all six cluster.random_* tags.
+// Call serially outside OpenMP regions.
 void reset_cluster_struct(void);
 
 #ifdef __cplusplus

@@ -29,6 +29,15 @@ CMBparams cmb =
   .theory_offset_kk = NULL
 };
 
+// ---------------------------------------------------------------------------
+// Restore the CMB measurement and numerical defaults for a new setup.
+//
+// Disable all three probes, restore unit quadrature factors, and clear
+// the multipole ranges and beam. Free the owned HEALPix window, band-power
+// matrix and theory offsets and reset the covariance correction to one.
+// Renew cmb.random so dependent cached filters and predictions can
+// refresh. Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_cmb_struct(void)
 {
   cmb.random = cosmolike_next_tag();

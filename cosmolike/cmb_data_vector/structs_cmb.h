@@ -10,6 +10,15 @@ extern "C" {
 #define CMB_PROBE_KK 2
 #define NCMB_PROBES 3
 
+// ---------------------------------------------------------------------------
+// CMB lensing model and measurement configuration (stored in cmb).
+//
+// The gk, ks and kk spectra use the same background cosmology and power
+// spectra as other two-point probes. This struct supplies their separate
+// quadrature accuracy factors, the beam and pixel-window filters for
+// real-space cross-correlations, and the auto-spectrum band-power
+// binning and theory offsets. cmb.random tags CMB-specific settings.
+// ---------------------------------------------------------------------------
 typedef struct
 {
   // ---------------------------------------------------
@@ -68,6 +77,9 @@ typedef struct
 } CMBparams;
 
 extern CMBparams cmb;
+// Restore the unit quadrature factors and unset probe/filter/binning
+// defaults. Free the pixel window, theory offsets and band-power matrix,
+// renew cmb.random, and call serially outside OpenMP regions.
 void reset_cmb_struct(void);
 
 #ifdef __cplusplus

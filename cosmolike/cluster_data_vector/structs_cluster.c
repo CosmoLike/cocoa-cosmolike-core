@@ -1,6 +1,8 @@
 #include <stdlib.h>
 #include "structs_cluster.h"
 
+// The startup cluster model and accuracy defaults match reset_cluster_struct;
+// the reset also clears installed survey tables and renews cache tags.
 clusterparams cluster =
 {
   .integration_accuracy_cg = 1.0,
@@ -33,7 +35,9 @@ clusterparams cluster =
 // selection bias, the Tinker 2010 mass function at the fixed amplitude
 // alpha = 0.368 (what DES ran), Y transform on, NLA-type IA in the 2-halo
 // lensing term, C_c = -2 magnification. The mass range [1e12, 1e16] Msun/h
-// brackets every halo that can reach lambda_obs >= 20.
+// brackets every halo that can reach lambda_obs >= 20. The reset also frees
+// the redshift-distribution and survey-area tables and refreshes all six
+// cluster cache tags; call serially outside OpenMP regions.
 void reset_cluster_struct(void)
 {
   cluster.random_model = cosmolike_next_tag();
