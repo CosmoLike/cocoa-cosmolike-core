@@ -1512,6 +1512,19 @@ def build_nz_cache_tests(ci):
                 # nonzero sample, beyond the terminal edge of bin 0.
                 assert library.nz_source_photoz(1.99, 1) > 0.
             assert endpoint() == full_endpoint()
+            if late_second:
+                # The second bin extends the full range past bin 0's
+                # terminal jump. That one jump still needs a correction.
+                cutoffs = library.shear_cutoffs
+                cutoffs.argtypes = [ctypes.c_double, ctypes.c_double,
+                                   ctypes.POINTER(ctypes.c_double)]
+                cutoffs.restype = ctypes.c_int
+                edges = (ctypes.c_double * 2)()
+                amin = 1. / (1. + full_endpoint())
+                count = cutoffs(amin, 1., edges)
+                assert 1 == count
+                np.testing.assert_allclose(edges[0], 1. / (1. + 1.65),
+                                           rtol=0, atol=5e-13)
             ci.set_nuisance_shear_photoz(bias=[0., 0.])
             if late_second:
                 # Without the shift the last center covers both bins again.
@@ -1584,6 +1597,9 @@ def build_nz_cache_tests(ci):
         library.omp_get_max_threads.restype = ctypes.c_int
         previous_threads = library.omp_get_max_threads()
         parallel_threads = int(os.environ.get("OMP_NUM_THREADS", "8"))
+        if parallel_threads < 2:
+            pytest.skip(f"Parallel histogram lookup needs at least two threads. "
+                        f"OMP_NUM_THREADS={parallel_threads}.")
         # the z column of the histogram file: nine nodes 0.1 apart
         z = np.arange(9, dtype=float) * .1 + .05
         if irregular:

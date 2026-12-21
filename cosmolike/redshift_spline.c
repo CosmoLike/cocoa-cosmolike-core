@@ -230,10 +230,9 @@ double zmax_ss_limber(void)
 // zmax_ss_limber puts the outermost jump at the integration boundary,
 // unless it keeps the full range. Only distinct interior jumps require
 // a correction. The Akima reader returns zero outside the outer
-// boundaries of the histogram.
-//
-// The count is 0 for the Akima reconstruction and whenever fewer than
-// two bins have a nonzero final sample.
+// boundaries of the histogram. A single nonzero final sample can still
+// leave an interior jump when another bin extends the full integration
+// range beyond it. Akima reconstruction has no such jump.
 //
 // Call after zmax_ss_limber has prepared the spline, outside OpenMP.
 // The shifts can change between calls even when the spline is reused.
@@ -253,13 +252,11 @@ int shear_cutoffs(
     exit(1);
   }
   int count = 0;
-  int nonzero = 0;
   const int last = Ntable.shear_nzbins - 1;
   for (int bin=0; bin<redshift.shear_nbin; bin++) {
     if (0.0 == redshift.shear_zdist_table[bin][last]) {
       continue;
     }
-    nonzero++;
     const double shift = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][bin];
     const double end = source_spline_end + shift;
     if (!(end > 0.0)) {
@@ -284,7 +281,7 @@ int shear_cutoffs(
     edges[pos] = edge;
     count++;
   }
-  return nonzero > 1 ? count : 0;
+  return count;
 }
 
 // ---------------------------------------------------------------------------
@@ -2883,9 +2880,11 @@ double g_tomo(
   const double amax = 0.999999;
 
   // one row per source bin: cache[4] holds the bin count of the tables
-  // Ntable.random covers the coarse and fine grid sizes.
+  // The lookup table has N_a columns. The integrands have Na columns.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.shear_nbin;
+      cache[4] != (uint64_t) redshift.shear_nbin ||
+      cache[5] != (uint64_t) Ntable.N_a ||
+      cache[6] != (uint64_t) Na;
   if (rebuild) {
     if (NULL != table) {
       free(table);
@@ -2968,6 +2967,8 @@ double g_tomo(
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
+    cache[5] = (uint64_t) Ntable.N_a;
+    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -3080,9 +3081,11 @@ double g2_tomo(
   const double amax = 0.999999;
 
   // one row per source bin: cache[4] holds the bin count of the tables
-  // Ntable.random covers the coarse and fine grid sizes.
+  // The lookup table has N_a columns. The integrands have Na columns.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.shear_nbin;
+      cache[4] != (uint64_t) redshift.shear_nbin ||
+      cache[5] != (uint64_t) Ntable.N_a ||
+      cache[6] != (uint64_t) Na;
   if (rebuild) {
     if (NULL != table) {
       free(table);
@@ -3169,6 +3172,8 @@ double g2_tomo(
     cache[2] = nuisance.random_photoz_shear;
     cache[3] = redshift.random_shear;
     cache[4] = (uint64_t) redshift.shear_nbin;
+    cache[5] = (uint64_t) Ntable.N_a;
+    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -3278,9 +3283,11 @@ double g_lens(
   const double amax = 0.999999;
 
   // one row per lens bin: cache[4] holds the bin count of the tables
-  // Ntable.random covers the coarse and fine grid sizes.
+  // The lookup table has N_a columns. The integrands have Na columns.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
-      cache[4] != (uint64_t) redshift.clustering_nbin;
+      cache[4] != (uint64_t) redshift.clustering_nbin ||
+      cache[5] != (uint64_t) Ntable.N_a ||
+      cache[6] != (uint64_t) Na;
   if (rebuild) {
     if (NULL != table) {
       free(table);
@@ -3362,6 +3369,8 @@ double g_lens(
     cache[2] = nuisance.random_photoz_clustering;
     cache[3] = redshift.random_clustering;
     cache[4] = (uint64_t) redshift.clustering_nbin;
+    cache[5] = (uint64_t) Ntable.N_a;
+    cache[6] = (uint64_t) Na;
   }
 
   if (ni < 0 || ni > redshift.clustering_nbin - 1) {
