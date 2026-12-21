@@ -20,7 +20,7 @@ notebook's interface-bound callable as an argument instead (the `dv`
 and `ddv` parameters of the Fisher helpers).
 
 The import above binds the functions named at the end of this file
-(cnu.plot_xi, cnu.get_Fisher, ...). They come from four modules:
+(cnu.plot_xi, cnu.get_Fisher, ...). They come from these modules:
 
   camb_cosmology     get_camb_cosmology: one CAMB run packaged into
                      the tuple set_cosmology consumes, on the nested
@@ -39,6 +39,8 @@ The import above binds the functions named at the end of this file
                      to the matter power spectrum, both
                      d ln DV / d ln k and the cumulative R(k_max).
                      plot_thread_scaling is not bound as cnu.*.
+  plot_fastpt        matched C-FAST-PT and Python FAST-PT spectra,
+                     residuals, internal-grid and radial-kernel plots.
   fisher             get_ddv and get_ddv_dkit differentiate the mean.
                      get_Fisher and get_Fisher2 assemble information,
                      add_gaussian_priors adds prior precision, and
@@ -112,6 +114,8 @@ from .fisher import (add_gaussian_priors, get_Fisher, get_Fisher2,
                      plot_Fisher, plot_Fisher_amplitude_cut,
                      plot_Fisher_prior_walls, predict_fom_noise)
 from .plot_diagnostics import plot_response_function, plot_scale_cuts
+from .plot_fastpt import (plot_bias_comparison, plot_ia_comparison,
+                          plot_internal_boost_and_p13_kernels)
 
 
 def set_notebook_accuracy(

@@ -862,6 +862,7 @@ their modules.
 | --- | --- |
 | [cosmo2D_wrapper.cpp](cosmo2D_wrapper.cpp), [header](cosmo2D_wrapper.hpp) | Angular spectra, real-space correlations, bin centers and tomographic pair maps. |
 | [cosmo3D_wrapper.cpp](cosmo3D_wrapper.cpp), [header](cosmo3D_wrapper.hpp) | The linear growth factor and the linear and nonlinear matter power. |
+| [pt_cfastpt_wrapper.cpp](pt_cfastpt_wrapper.cpp), [header](pt_cfastpt_wrapper.hpp) | Native IA, galaxy bias and Kaiser spectra at redshift zero, the two radial P13 kernels, and IA templates at one scale factor. |
 | [bias_wrapper.cpp](bias_wrapper.cpp), [header](bias_wrapper.hpp) | The one-loop galaxy-bias templates of C-FAST-PT at one scale factor. |
 | [halo_model/halo_wrapper.cpp](halo_model/halo_wrapper.cpp), [header](halo_model/halo_wrapper.hpp) | Galaxy-matter and galaxy-galaxy halo spectra (`p_gm_cpp`, `p_gg_cpp`) and HOD setters (`set_HOD_cpp`, `set_nuisance_hod_cpp`). |
 | [halo_model/halo_ia_wrapper.cpp](halo_model/halo_ia_wrapper.cpp), [header](halo_model/halo_ia_wrapper.hpp) | Halo-model intrinsic alignment: the red-central fraction, the two-halo window and the one-halo alignment spectra, with scalar and array queries. |
@@ -878,6 +879,53 @@ Read the matching wrapper header before interpreting an array. The
 ordinary angular wrappers expose selected tomographic pairs; unused
 entries in a rectangular output can be zero because no pair was selected.
 Such a zero is not a computed covariance cross spectrum.
+
+### Comparing C-FAST-PT with Python FAST-PT
+
+Starting from the activated `Cocoa/` directory, run the following command
+to compare the intrinsic alignment and galaxy bias terms before projection.
+
+```bash
+python projects/lsst_y1/tests/data_vector/print_fastpt_kernels.py \
+  --k-min 0.001 --k-max 1 --n-print 8 --csv --plots
+```
+
+Use another survey's project directory to change the fiducial cosmology.
+The script reads `EXAMPLE_EVALUATE1.yaml`, calls CAMB once and supplies
+Python FAST-PT with the same linear power and output wavenumbers as the
+native table. The comparison runs at a convolution grid fraction of 0.5
+by default and repeats with one convolution node per output node.
+`--internal-boost` controls the fraction and `--refinement` multiplies
+the output node count. These options apply only to this diagnostic.
+The tables, residuals and plots go to
+`projects/<project>/chains/print_fastpt_kernels/` unless you set
+`--output-dir`. Each project's `tests/COMPARE_CFASTPT_FASTPT.ipynb`
+walks through the same [shared calculation](../shared_test_units/fastpt_kernels.py).
+
+Read the signed difference as C minus Python. Near a sign change,
+dividing by the local value can magnify a small absolute error.
+The summary therefore divides by the largest absolute Python value in
+each band as well. A dash in the pointwise ratio and an empty CSV field
+mark a value within 0.1% of the band peak around zero. The quadratic
+galaxy-bias spectra are shown both raw and with their low-wavenumber
+constants removed. The C calculation uses a fixed table for `P_d1p3`.
+Python computes that term for each cosmology, so the test reports it
+separately from the five dynamically computed bias spectra.
+
+The table getters return independent NumPy copies at redshift zero,
+with k in h/Mpc and power in (Mpc/h)³. The two template readers take
+k in H₀/c, return power in (c/H₀)³ and scale the spectra by D(a)⁴.
+The notebook checks that interpolation at z = 0.5. For this controlled
+comparison both input tables use the same excluded upper k endpoint.
+A likelihood that passes the last sampled k as its upper bound instead
+uses a slightly different spacing. The existing projected data-vector
+tests continue to check the full likelihood. DESI and DES 3PCF use only
+the native template reader and still compare the z = 0 spectra to Python.
+
+Use a fresh notebook kernel or a separate process. The diagnostic resets
+the project state. A native table request can replace Python-installed
+rows, so a later calculation with `IA_code = 1` must reinstall them with
+`set_IA_PS` and `set_bias_PS`.
 
 # Cluster observables <a name="clusters"></a>
 
