@@ -48,31 +48,39 @@ published on PyPI. The install below resolves a binary wheel from
 `wheelhouse/`, and a fresh clone of the repository contains no wheels.
 If you build from source, follow the
 [native build instructions](../STANDALONE.md#build-from-source) and
-place the compatible, repaired wheel in `wheelhouse/` before step 3.
+place the compatible, repaired wheel in `wheelhouse/` before Step :three:.
+Open a shell at the root of the core checkout.
 
-1. Open a shell at the root of the core checkout.
+**Step :one:** Create a fresh Python environment.
 
-2. Create and activate a fresh environment:
+```bash
+python3.11 -m venv .venv
+```
 
-   ```bash
-   python3.11 -m venv .venv
-   source .venv/bin/activate
-   ```
+**Step :two:** Activate it in this terminal.
 
-3. Install the CAMB and plotting extras. CAMB supplies the matter power
-   spectrum and distances. The notebook functions use Matplotlib.
-   For numerical calculations alone you can omit `,plot`.
+```bash
+source .venv/bin/activate
+```
 
-   ```bash
-   python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
-   python -m pip check
-   ```
+**Step :three:** Install the local wheel with CAMB for the matter power spectrum and
+distances, and the plotting libraries for the notebook figures.
 
-4. Calculate the bandpowers, covariance and figures in one run.
+```bash
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
+```
 
-   ```bash
-   python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
-   ```
+**Step :four:** Check the installed dependencies.
+
+```bash
+python -m pip check
+```
+
+**Step :five:** Compute the Roman Fourier bandpowers and covariance, then draw the figures.
+
+```bash
+python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
+```
 
 Every script accepts `--threads`, the number of OpenMP workers (default
 4), an optional `--output` naming a new `.npz` file and an optional
@@ -103,15 +111,15 @@ tomographic arrays used by [the notebook plotters](../cosmolike_notebook_utils/R
 This section follows `roman_fourier_3x2pt.py` from the shell to the
 saved archive. The other scripts behave the same way.
 
-**Step 1. Generate the archive once.** If the quick start already
-created `roman_fourier.npz`, continue with step 2. Otherwise run the
+**Step :one:** Generate the archive once. If the quick start already
+created `roman_fourier.npz`, continue with Step :two:. Otherwise run the
 following command from the checkout root.
 
 ```bash
 python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
 ```
 
-**Step 2. Read the printed summary.** The script checks the retained
+**Step :two:** Read the printed summary. The script checks the retained
 covariance by factoring it as $`C = L L^{\mathsf T}`$ with a
 lower-triangular matrix $`L`$. For a symmetric covariance, a successful
 Cholesky factorization confirms positive definiteness at the working
@@ -124,7 +132,7 @@ Some scripts also report progress while they run: the Roman scripts
 print one projection line, the cluster scripts print cumulative stage
 times, and the aperture script prints its stage names.
 
-**Step 3. Inspect the archive.** The archive stores the uncut arrays,
+**Step :three:** Inspect the archive. The archive stores the uncut arrays,
 so another selection needs no recomputation. `result.files` lists every
 key. The following keeps the rows that the saved mask retains:
 
@@ -171,7 +179,7 @@ Cluster scripts store global field IDs in `bins`. The saved
 decode them. A `bins` index of -1 marks a slot without a tomographic
 bin: the CMB lensing field and the second index of each count row.
 
-**Step 4. Try a tighter selection.** The saved mask is one analysis
+**Step :four:** Try a tighter selection. The saved mask is one analysis
 choice, not part of the data. A useful first variation is a tighter
 galaxy scale cut built from the stored coordinates:
 
@@ -200,8 +208,7 @@ Use the same script that generated the archive. After the quick start
 you can make a PDF version of the five Roman Fourier figures.
 
 ```bash
-python examples/roman_fourier_3x2pt.py --from-npz roman_fourier.npz \
-  --plots plots --plot-format pdf
+python examples/roman_fourier_3x2pt.py --from-npz roman_fourier.npz --plots plots --plot-format pdf
 ```
 
 `--from-npz` loads the stored prediction, covariance and cuts. It skips
@@ -216,12 +223,17 @@ source bin. The Roman and cluster scripts also show the Gaussian, SSC
 and cNG terms divided by the same total standard deviations. The three
 maps add to the correlation matrix, including its negative entries.
 
-In the optical panels, lines show the full model and blue dots mark the
-retained measurements. An excluded lens–source panel has no entries in
-the vector. A line without markers means the model was evaluated but
-every scale was cut. Vertical bars on counts, aperture moments and
-convergence bandpowers give marginal forecast uncertainties from the
-covariance diagonal. All six examples use synthetic predictions.
+Each example uses one cosmology. The notebook plotters draw the full
+optical prediction, including the scales removed by the mask. A panel
+marked `excluded` has no entry for that lens–source pair. On panels
+sharing a logarithmic axis, divide by the printed $`\alpha`$ to
+recover the quantity in the axis label. Absolute-value signs denote
+magnitudes. The archive keeps the original signed values.
+
+On the cluster plots, points mark retained measurements. Their
+vertical bars show the square root of the corresponding covariance
+diagonal, as do the bars on aperture moments and CMB bandpowers.
+All these points are forecasts at the model mean.
 
 # The synthetic ingredients shared by every script <a name="ingredients"></a>
 
@@ -337,7 +349,7 @@ discards the gE and gg rows whose geometric band center reaches
 multipole 2000. Nine (lens, source) pairs with little lensing signal
 are omitted from gE.
 
-![Eight Roman clustering spectra with the last two bands of each gray curve unmarked.](figures/roman_fourier_3x2pt_clustering.png)
+![Eight Roman clustering spectra with one panel per lens redshift bin.](figures/roman_fourier_3x2pt_clustering.png)
 
 Each panel shows a different lens bin. The last two bands have centers
 above the galaxy cutoff. All eight bins retain the same 13 bandpowers.
@@ -404,10 +416,11 @@ One joint matrix covers everything, so the covariance between the
 cluster measurements and the added shear measurements is included
 rather than assumed zero.
 
-![Ten source pairs in the DES-like six-probe analysis, with retained angles marked in blue.](figures/des_y3_6x2pt_n_xi_minus.png)
+![The ten distinct source pairs in the DES-like shear correlation.](figures/des_y3_6x2pt_n_xi_minus.png)
 
-The gray segments at small angles show the effect of the pair-dependent
-shear cuts. Here the panel labels count source bins from one.
+Read the pair labels starting at one. Each panel shows the full
+$`\theta\,\xi_-`$ curve on its own vertical scale. To see which angles
+enter the analysis, select `xi_minus` in the archive and apply `mask`.
 
 ## DES Y3-like optical and CMB lensing (`des_y3_6x2pt_cmb.py`) <a name="des_cmb"></a>
 
@@ -444,9 +457,9 @@ are masked from all galaxy observables.
 ![DES-like galaxy and shear correlations with CMB convergence and nine convergence bandpowers.](figures/des_y3_6x2pt_cmb_cmb_lensing.png)
 
 The first two panels multiply the signed correlations by the angle
-in arcminutes. Colors distinguish galaxy or source bins. Dots show
-the retained angles. The last panel uses multipoles on its horizontal
-axis and shows the noise-debiased convergence signal.
+in arcminutes. Colors distinguish redshift bins. The galaxy panel shows
+all six model curves, including bins 5 and 6 that the mask removes.
+The last panel shows the noise-debiased convergence power against multipole.
 
 ## DES-like third-order aperture mass (`des_3pcf.py`) <a name="des_3pcf"></a>
 

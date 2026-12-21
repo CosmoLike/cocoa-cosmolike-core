@@ -113,20 +113,45 @@ writes an unrepaired wheel to `dist/`, and the repair step bundles the
 shared libraries into the wheel you place in `wheelhouse/`. Run the
 commands from the root of this repository.
 
+**Step :one:** Create a fresh Python environment.
+
 ```bash
 python3.11 -m venv .venv
+```
+
+**Step :two:** Activate it in this terminal.
+
+```bash
 source .venv/bin/activate
+```
+
+**Step :three:** Install the local wheel with CAMB for the matter power spectrum and
+distances, and the plotting libraries for the notebook figures.
+
+```bash
 python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
+```
+
+**Step :four:** Check the installed dependencies.
+
+```bash
 python -m pip check
+```
+
+**Step :five:** Compute the Roman Fourier bandpowers and covariance, then draw the figures.
+
+```bash
 python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
 ```
 
 The last command saves the synthetic Roman Fourier prediction and
 covariance in `roman_fourier.npz` and writes five figures to `plots/`.
-The blue points below show the galaxy bands that survive the scale cut.
-The gray curves continue through the two excluded high-multipole bands.
+Each panel shows one redshift bin at the same cosmology. The factor
+$`\alpha`$ printed in the corner multiplies the plotted spectrum.
+The curves include all 15 bands. The covariance plot uses the 13 bands
+per galaxy bin that survive the multipole cut.
 
-![Roman Fourier galaxy clustering in eight redshift bins, with retained bandpowers marked in blue.](examples/figures/roman_fourier_3x2pt_clustering.png)
+![Roman Fourier galaxy clustering in eight redshift bins with the notebook's per-panel scale factors.](examples/figures/roman_fourier_3x2pt_clustering.png)
 
 The [examples guide](examples/README.md#plots) shows how to redraw the
 figures from a saved archive and explains the six synthetic surveys.
@@ -154,8 +179,13 @@ released survey likelihood.
 
 **Step :two:**: compile the LSST Y1 interface against this core.
 
-    unset IGNORE_COSMOLIKE_LSST_Y1_CODE
-    source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```bash
+unset IGNORE_COSMOLIKE_LSST_Y1_CODE
+```
+
+```bash
+source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```
 
 The `unset` is required: the compile script does nothing while the key
 `IGNORE_COSMOLIKE_LSST_Y1_CODE` is set, which Cocoa's installation can
@@ -165,15 +195,11 @@ leave in place.
 
 - Linux
 
-      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=close; \
-      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
-      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+      export OMP_NUM_THREADS=8 OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 - macOS (arm)
 
-      export OMP_NUM_THREADS=8; export OMP_PROC_BIND=disabled; \
-      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
-      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+      export OMP_NUM_THREADS=8 OMP_PROC_BIND=disabled OMP_PLACES=cores OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 **Step :four:**: evaluate the LSST Y1 cosmic-shear likelihood.
 
@@ -213,14 +239,23 @@ and are using Bash in `cocoa/Cocoa`.
 
 For the data-vector notebooks:
 
-    unset IGNORE_COSMOLIKE_LSST_Y1_CODE
-    source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```bash
+unset IGNORE_COSMOLIKE_LSST_Y1_CODE
+```
+
+```bash
+source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```
 
 For `EXAMPLE_EVALUATE_COVARIANCE.ipynb`, enable covariance generation:
 
-    unset IGNORE_COSMOLIKE_LSST_Y1_CODE
-    unset IGNORE_COSMOLIKE_LSST_Y1_COVARIANCE
-    source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```bash
+unset IGNORE_COSMOLIKE_LSST_Y1_CODE IGNORE_COSMOLIKE_LSST_Y1_COVARIANCE
+```
+
+```bash
+source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```
 
 **Step :three:**: start Jupyter.
 
@@ -623,15 +658,11 @@ two) and one BLAS thread.
 
 - Linux
 
-      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=close; \
-      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
-      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+      export OMP_NUM_THREADS=4 OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 - macOS (arm)
 
-      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=disabled; \
-      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
-      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+      export OMP_NUM_THREADS=4 OMP_PROC_BIND=disabled OMP_PLACES=cores OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 **Step :three:**: run the data-vector tests.
 
@@ -654,23 +685,23 @@ and have compiled LSST Y1 with the covariance sources.
 
 **Step :two:**: enable and compile covariance generation.
 
-    unset IGNORE_COSMOLIKE_LSST_Y1_CODE
-    unset IGNORE_COSMOLIKE_LSST_Y1_COVARIANCE
-    source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```bash
+unset IGNORE_COSMOLIKE_LSST_Y1_CODE IGNORE_COSMOLIKE_LSST_Y1_COVARIANCE
+```
+
+```bash
+source ./projects/lsst_y1/scripts/compile_lsst_y1.sh
+```
 
 **Step :three:**: set the OpenMP threads and one BLAS thread.
 
 - Linux
 
-      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=close; \
-      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
-      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+      export OMP_NUM_THREADS=4 OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 - macOS (arm)
 
-      export OMP_NUM_THREADS=4; export OMP_PROC_BIND=disabled; \
-      export OMP_PLACES=cores; export OMP_DYNAMIC=FALSE; \
-      export OPENBLAS_NUM_THREADS=1; export MKL_NUM_THREADS=1
+      export OMP_NUM_THREADS=4 OMP_PROC_BIND=disabled OMP_PLACES=cores OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 **Step :four:**: run the covariance tests.
 

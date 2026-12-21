@@ -13,10 +13,29 @@ Install the distribution as `cosmolike-core` and import it in Python with
 Use a fresh CPython 3.10, 3.11 or 3.12 environment. The following example
 takes an already repaired wheel in `wheelhouse/` for your Python and machine.
 
+**Step :one:** Create a fresh Python environment.
+
 ```bash
 python3.11 -m venv .venv
+```
+
+**Step :two:** Activate it in this terminal.
+
+```bash
 source .venv/bin/activate
-python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
+```
+
+**Step :three:** Install the local wheel with CAMB for the matter power spectrum and
+distances, and the plotting libraries for the notebook figures.
+
+```bash
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
+```
+
+**Step :four:** Check the installed dependencies.
+
+```bash
+python -m pip check
 ```
 
 The base installation accepts user-supplied cosmology tables. The `camb`
@@ -94,10 +113,27 @@ python examples/roman_fourier_3x2pt.py --plots figures --output roman_fourier.np
 
 The following LSST examples are installed directly with the package.
 
+**Step :one:** Evaluate shear spectra with tidal alignment and tidal torquing (TATT).
+
 ```bash
 python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode spectra --ia TATT
+```
+
+**Step :two:** Compute a Fisher forecast using Gaussian covariance.
+
+```bash
 python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode gaussian
+```
+
+**Step :three:** Repeat the forecast with all three covariance terms.
+
+```bash
 python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode full
+```
+
+**Step :four:** Compute the three-point shear example.
+
+```bash
 python -m cosmolike_core.examples.lsst_y1_cfastpt_and_3pcf
 ```
 
@@ -123,8 +159,15 @@ toolchain with OpenMP. Set `CC` and `CXX` before configuring CMake.
 The example assumes the SDK supplies headers under `include/` and libraries
 under `lib/`. Run from the root of this repository in the fresh environment.
 
+**Step :one:** Point CMake to the directory containing your native libraries.
+
 ```bash
 export CMAKE_PREFIX_PATH=/path/to/native/sdk
+```
+
+**Step :two:** Build the wheel in `dist/`.
+
+```bash
 python -m pip wheel --no-deps . --wheel-dir dist
 ```
 
@@ -145,14 +188,28 @@ builds a local checkout.
 
 ### Check a repaired wheel
 
+**Step :one:** From the checkout root, install the repaired wheel with its test and plotting dependencies.
+
 ```bash
 python -m pip install --find-links ./wheelhouse 'cosmolike-core[dev,plot]==0.1.0'
+```
+
+**Step :two:** Save the absolute path to the test suite.
+
+```bash
 suite="$PWD/tests"
-(
-  unset ROOTDIR PYTHONPATH
-  cd "$(mktemp -d)"
-  python -I -m pytest --import-mode=importlib -q "$suite"
-)
+```
+
+**Step :three:** Move to an empty directory so imports come from the installed package.
+
+```bash
+cd "$(mktemp -d)"
+```
+
+**Step :four:** Run the suite with the Cocoa paths unset for this command.
+
+```bash
+env -u ROOTDIR -u PYTHONPATH python -I -m pytest --import-mode=importlib -q "$suite"
 ```
 
 The suite checks both native import orders in separate interpreters, invalid

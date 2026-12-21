@@ -31,9 +31,9 @@ def test_masked_correlation_drops_null_rows_and_preserves_block_order():
         plt.close(fig)
 
 
-def test_catalog_bins_and_retained_markers_follow_the_angles():
+def test_catalog_bins_follow_the_angles_before_scale_cuts():
     # Native IDs 4 and 5 refer to source bins 0 and 1. The angular rows
-    # arrive in reverse order. Reorder the values and their flags together.
+    # arrive in reverse order. Even the cut angle belongs to the model curve.
     data = dict(
         probe=np.array(["xi_plus", "xi_plus"]), bins=np.array([[4, 5], [4, 5]]),
         field_type=np.array(["galaxy"] * 4 + ["source"] * 2),
@@ -41,13 +41,42 @@ def test_catalog_bins_and_retained_markers_follow_the_angles():
         theta_arcmin=np.array([10., 5.]), signal=np.array([0.3, -0.5]),
         mask=np.array([True, False]),
     )
-    scale, values, keep, measured = plots["_pack"](
+    scale, values, measured = plots["_pack"](
         data, "xi_plus", "theta_arcmin", (2, 2), symmetric=True,
     )
     np.testing.assert_array_equal(scale, [5., 10.])
     np.testing.assert_array_equal(values[:, 0, 1], [-0.5, 0.3])
-    np.testing.assert_array_equal(keep[:, 1, 0], [False, True])
+    np.testing.assert_array_equal(values[:, 1, 0], values[:, 0, 1])
     assert measured[0, 1] and not measured[0, 0]
+
+
+def test_one_cosmology_uses_the_notebook_panels_and_local_lens_ids():
+    # The two lenses have catalog IDs 2 and 3. Only the first has
+    # retained bands, but both have a full model in the archive.
+    data = dict(
+        probe=np.array(["gg"] * 6),
+        bins=np.repeat([[2, 2], [3, 3]], 3, axis=0),
+        field_type=np.array(["source", "source", "galaxy", "galaxy"]),
+        field_redshift_bin=np.array([0, 1, 0, 1]),
+        lens_nz=np.zeros((3, 3)), source_nz=np.zeros((3, 3)),
+        ell=np.tile([50., 300., 2500.], 2),
+        signal=np.array([3., 2., 1., 9., 6., 3.]) * 1.e-6,
+        mask=np.array([True, True, False, False, False, False]),
+    )
+    name, fig = next(plots["optical_figures"](data))
+    try:
+        assert name == "clustering"
+        assert len(fig.axes) == 2 and not fig.legends
+        assert fig.axes[0].get_shared_y_axes().joined(*fig.axes)
+        for ax in fig.axes:
+            line, = ax.lines
+            assert mpl.colors.to_hex(line.get_color()) == "#0072b2"
+            assert line.get_marker() == "None"
+            np.testing.assert_array_equal(line.get_xdata(), data["ell"][:3])
+            # The per-panel scale factor preserves the shape of each spectrum.
+            np.testing.assert_allclose(line.get_ydata()/line.get_ydata()[-1], [3., 2., 1.])
+    finally:
+        plt.close(fig)
 
 
 def test_aperture_forecast_uses_retained_radii_and_marginal_errors():
