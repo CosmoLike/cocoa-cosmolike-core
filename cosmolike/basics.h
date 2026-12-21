@@ -594,7 +594,7 @@ double interpol1d(
     const double b,         // grid upper bound (unused; kept for API symmetry)
     const double dx,        // uniform grid spacing
     const double x          // query point at which to interpolate
-  ) __attribute__((pure));
+  );
 
 // ---------------------------------------------------------------------------
 // Perform 2D bilinear interpolation on a uniformly spaced grid.
@@ -623,7 +623,7 @@ double interpol2d(
     double by,    // y-axis upper bound
     double dy,    // uniform y grid spacing
     double y      // y query point
-  ) __attribute__((pure));
+  );
 
 // ---------------------------------------------------------------------------
 // Zero the logical elements of a malloc2d, malloc3d or malloc4d array.

@@ -509,7 +509,7 @@ void init_redshift_distributions_from_files(
 // (test_zoverlap/ZL/ZS/N_ggl in redshift_spline.c) rebuild on next use.
 //
 // Validation: more than INT_MAX entries, an odd input length (pairs
-// required) and allocation failure are critical() + exit(1).
+// required), invalid bin indices and allocation failure stop the run.
 // ggl_exclude holds integers, so no NaN check applies.
 //
 // Parameters:
@@ -533,6 +533,20 @@ void init_ggl_exclude(arma::Col<int> ggl_exclude)
     critical("{}: ggl_exclude length = {} is odd (lens, source pairs "
              "required)", fname, nsize);
     exit(1);
+  }
+  for (int i=0; i<nsize; i+=2) {
+    const int lens = ggl_exclude(i);
+    const int source = ggl_exclude(i+1);
+    if (lens < 0 || lens >= MAX_SIZE_ARRAYS ||
+        source < 0 || source >= MAX_SIZE_ARRAYS ||
+        (redshift.clustering_nbin > 0 && lens >= redshift.clustering_nbin) ||
+        (redshift.shear_nbin > 0 && source >= redshift.shear_nbin))
+        [[unlikely]] {
+      critical("{}: invalid excluded pair ({}, {}) for {} lens and {} "
+               "source bins", fname, lens, source, redshift.clustering_nbin,
+               redshift.shear_nbin);
+      exit(1);
+    }
   }
 
   // Allocation: replace the previous list; an empty input leaves NULL,

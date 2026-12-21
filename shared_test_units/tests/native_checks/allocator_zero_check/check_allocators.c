@@ -217,13 +217,13 @@ static void check_page_stride(void)
   double** a2 = (double**) malloc2d(3, 512);
   double*** a3 = (double***) malloc3d(2, 2, 1024);
   double**** a4 = (double****) malloc4d(2, 2, 2, 2048);
-  assert((unsigned char*)a2[1]-(unsigned char*)a2[0] == 4096+128);
-  assert((unsigned char*)a3[0][1]-(unsigned char*)a3[0][0]
-         == 8192+128);
-  assert((unsigned char*)a4[0][0][1]-(unsigned char*)a4[0][0][0]
-         == 16384+128);
+  assert(4096+128 == (unsigned char*)a2[1]-(unsigned char*)a2[0]);
+  assert(8192+128 ==
+         (unsigned char*)a3[0][1]-(unsigned char*)a3[0][0]);
+  assert(16384+128 ==
+         (unsigned char*)a4[0][0][1]-(unsigned char*)a4[0][0][0]);
   for (int i=0; i<3; i++) {
-    assert((uintptr_t)a2[i] % 64 == 0);
+    assert(0 == (uintptr_t)a2[i] % 64);
     write_row(a2[i], 512*sizeof(double), i+1);
   }
   for (int i=0; i<3; i++) {

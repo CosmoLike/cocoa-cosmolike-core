@@ -86,6 +86,15 @@ arma::Col<int> pairs(py::handle input, bool cross)
       require(x[i] < x[i+1] && x[i+1] < redshift.clustering_nbin,
               "gg pairs require lens bins i < j");
     }
+  } else {
+    // Report a bad exclusion to Python before the native fatal check.
+    // Callers can supply the list before declaring either sample size.
+    for (arma::uword i = 0; i < x.n_elem; i += 2) {
+      require(redshift.clustering_nbin <= 0 || x[i] < redshift.clustering_nbin,
+              "Excluded lens index exceeds the loaded lens sample");
+      require(redshift.shear_nbin <= 0 || x[i+1] < redshift.shear_nbin,
+              "Excluded source index exceeds the loaded source sample");
+    }
   }
   return result;
 }

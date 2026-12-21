@@ -84,22 +84,23 @@ void init_include_HOD_GX(const int include_HOD_GX)
 // setters (arma::Col<double>), so each entry is checked to be finite and
 // inside the int range before the conversion to int.
 //
-// Validation: input size <= MAX_SIZE_ARRAYS; each code finite, integral
+// Validation: input size <= 6; each code finite, integral
 // and between 0 and the last model of its row; else critical() + exit(1).
 //
 // Parameters:
 //   bias_z_evol_model - evolution-model code per bias slot (layout in the
-//                       body comment); size <= MAX_SIZE_ARRAYS
+//                       body comment); size <= 6
 //
 // ---------------------------------------------------------------------------
 void init_bias(vector bias_z_evol_model)
 {
   static constexpr std::string_view fname = "init_bias"sv;
+  static constexpr int BIAS_MODEL_SLOTS = 6;
   debug("{}: {}", fname, errbegins);
-  if (bias_z_evol_model.n_elem > MAX_SIZE_ARRAYS) [[unlikely]] {
+  if (bias_z_evol_model.n_elem > BIAS_MODEL_SLOTS) [[unlikely]] {
     critical("{}: {} = {} (>{})", fname, incompatible_size,
                bias_z_evol_model.n_elem,
-             MAX_SIZE_ARRAYS);
+             BIAS_MODEL_SLOTS);
     exit(1);
   }
   const int nsz = static_cast<int>(bias_z_evol_model.n_elem);
@@ -112,7 +113,7 @@ void init_bias(vector bias_z_evol_model)
   //   [3] = b3    third-order bias
   //   [4] = bmag  magnification bias
   //   [5] = bK    nonlocal bias
-  const int last_model[MAX_SIZE_ARRAYS] = {
+  const int last_model[BIAS_MODEL_SLOTS] = {
     B1_POWER_LAW, B2_FROM_B1, BS2_FROM_B1, B3_FROM_B1, BMAG_PER_BIN, BK_PER_BIN
   };
   for (int i=0; i<nsz; i++) {
