@@ -429,6 +429,61 @@ def build_halo(
                 np.testing.assert_allclose(actual, expected,
                                            rtol=1.e-10, atol=1.e-12)
 
+        def test_ratio_tree_batch_is_bitwise_single_shell(self):
+            """Distinct shell spectra, odd pair groups and partial batches."""
+            from cosmolike_notebook_utils.covariance.survey import _tree_ratio_geometry
+
+            api = self.ci.covariance
+            batch_reader = getattr(api, "covariance_tree_averages_ratio_batch", None)
+            if batch_reader is None:
+                self.skipTest("this production binding has no batched ratio reader")
+
+            # Each shell owns a different physical scale and redshift.
+            # Both angle and mode counts exercise SIMD tails, including
+            # one-mode (one-pair) input and large Q/K ratios.
+            corner = np.array([1.e-6, 0.05, 0.25, 0.75, 1.25, 1.75, 2.0])
+            weight = np.full(corner.size, 1.0/corner.size)
+            a = np.linspace(0.35, 0.95, 8)
+            distance = np.geomspace(0.2, 1.1, len(a))
+            for nk in (1, 5, 9):
+                modes = 200.0*np.exp(1.2*np.arange(max(2, nk)))
+                log10s, geometry = _tree_ratio_geometry(modes-0.5, corner)
+                log10s = log10s[:nk].copy()
+                geometry = tuple(array[:nk].copy() for array in geometry)
+                wave = np.ascontiguousarray(modes[None, :nk]/distance[:, None])
+                linear = np.stack([
+                    api.covariance_power(a=shell, k=k, linear=True)
+                    for shell, k in zip(a, wave)
+                ])
+                first, second = np.triu_indices(nk)
+                for shift in (0.0, -0.17):
+                    shared = dict(
+                        corner=corner, weight=weight, log10s=log10s,
+                        shift=shift, ratio_geometry=geometry,
+                    )
+                    self.ci.set_omp_threads(1)
+                    expected = np.stack([
+                        api.covariance_tree_averages_ratio(
+                            a=shell,
+                            k=np.array([k[first], k[second]]),
+                            pk=np.array([p[first], p[second]]),
+                            **shared,
+                        )
+                        for shell, k, p in zip(a, wave, linear)
+                    ])
+                    for threads in (1, 4, 8):
+                        self.ci.set_omp_threads(threads)
+                        for nshell in (1, 3, 8):
+                            actual = batch_reader(
+                                a=a[:nshell], k=wave[:nshell], pk=linear[:nshell],
+                                **shared,
+                            )
+                            self.assertEqual(actual.shape, expected[:nshell].shape)
+                            np.testing.assert_array_equal(
+                                actual.view(np.uint64),
+                                expected[:nshell].view(np.uint64),
+                            )
+
         def test_ratio_tree_shift_and_group_order(self):
             """Check the compact power cells and the original pair ordering."""
             api = self.ci.covariance

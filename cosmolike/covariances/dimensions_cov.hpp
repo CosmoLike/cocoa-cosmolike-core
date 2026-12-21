@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <vector>
 #include <spdlog/spdlog.h>
 namespace cosmolike_interface {
 
@@ -147,6 +149,51 @@ inline void require_raw_mask_cov(
   if (!(monopole > 0.0 && std::fabs(mask[0]/monopole-1.0) <= 1.e-8)) {
     spdlog::critical("raw_mask_cov: raw mask C0 must equal area_sr^2/(4*pi)");
     std::exit(1);
+  }
+}
+
+// Uniform log-k mode coordinates are common to every pair sharing a
+// separation. Validate the original grid before constructing those views.
+inline std::vector < double> ratio_mode_logs_cov(
+    const double* modes, int nk, const char* caller)
+{
+  std::vector < double> mode_log10k(nk);
+  for (int mode = 0; mode < nk; mode++) {
+    mode_log10k[mode] = std::log10(modes[mode]);
+  }
+  // Check the actual repeated K,Q values and the logarithmic axis before
+  // interpreting pair j-i as a shared ratio. A rectangular or permuted
+  // array may have the same size as the triangle but different physics.
+  const double step = nk > 1 ? (mode_log10k[nk-1]-mode_log10k[0])/(nk-1) : 0.0;
+  for (int mode = 1; mode < nk; mode++) {
+    const double interval = mode_log10k[mode]-mode_log10k[mode-1];
+    const double scale = std::fmax(1.0, std::fmax(std::fabs(mode_log10k[mode]),
+                                               std::fabs(mode_log10k[mode-1])));
+    const double tolerance = 1.e-12*std::fabs(step)
+                            +8.0*std::numeric_limits < double>::epsilon()*scale;
+    if (!(interval > 0.0) || std::fabs(interval-step) > tolerance) {
+      spdlog::critical("{}: K,Q modes must increase uniformly in log k", caller);
+      std::exit(1);
+    }
+  }
+
+  return mode_log10k;
+}
+
+// Check canonical separations against one physical shell's mode axis.
+inline void validate_ratio_modes_cov(
+    const double* modes, int nk, const double* ratios, const char* caller)
+{
+  for (int mode = 0; mode < nk; mode++) {
+    const double ratio = ratios[mode];
+    const double expected = modes[mode]/modes[0];
+    if (!std::isfinite(expected) || !(ratio >= 1.0)
+        || (mode == 0 && ratio != 1.0)
+        || (mode > 0 && ratio <= ratios[mode-1])
+        || std::fabs(ratio/expected-1.0) > 1.e-11) {
+      spdlog::critical("{}: canonical ratios disagree with the uniform log grid", caller);
+      std::exit(1);
+    }
   }
 }
 

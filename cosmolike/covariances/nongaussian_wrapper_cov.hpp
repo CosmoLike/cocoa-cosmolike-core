@@ -93,6 +93,23 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
     const double shift               // common addend to every sample
   );
 
+// Owning counterpart to the relative-log production binding. When
+// use_geometry is true, ratios, coeff_a and coeff_sum carry the shared
+// separation geometry and the grouped C kernel is used.
+arma::Mat<double> covariance_tree_averages_ratio_cpp(
+    const arma::Mat<double>& k,
+    const arma::Mat<double>& pk,
+    const arma::Col<double>& corner,
+    const arma::Col<double>& weight,
+    const double a,
+    const arma::Mat<double>& log10s,
+    const double shift,
+    const bool use_geometry,
+    const arma::Col<double>& ratios,
+    const arma::Mat<double>& coeff_a,
+    const arma::Mat<double>& coeff_sum
+  );
+
 // Planar tree-level averages <P>, <B_tree>, <T_tree> (tree_averages_cov):
 // arma::Mat [3,npair] in (c/H0)^3, ^6, ^9.
 arma::Mat<double> covariance_tree_averages_cpp(

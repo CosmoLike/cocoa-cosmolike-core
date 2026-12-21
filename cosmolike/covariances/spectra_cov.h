@@ -153,6 +153,19 @@ void tree_averages_ratio_grouped_cov(
     const double* const* coeff_sum, double* const* average
   );
 
+// Batch version of the grouped ratio reader. All shells share the
+// angle and separation geometry, but each has its own linear table.
+// mode_log10k and pk are [na][nk]. average is [3*na][npair] where
+// rows 3*shell+[0,1,2] store that shell's AvgP/B/T in triangle order.
+// Call serially with initialized cosmology and validated mode axes.
+void tree_averages_ratio_batch_cov(
+    int na, int nk, int nangle, const double* a,
+    const double* const* mode_log10k, const double* const* pk,
+    const double* corner, const double* weight, const double* const* log10s,
+    double shift, const double* ratios, const double* const* coeff_a,
+    const double* const* coeff_sum, double* const* average
+  );
+
 // Evaluate every field pair on one common radial rule. This is a Limber
 // spectrum builder, not a non-Limber approximation at small multipoles.
 // Output rows use i-major triangular order: (0,0),(0,1),...,(1,1),...

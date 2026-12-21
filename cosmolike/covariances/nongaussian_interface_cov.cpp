@@ -600,34 +600,6 @@ static cov_array covariance_tree_averages(
 // shapes, the a and shift ranges, K,Q > 0 and the normalized angle rule,
 // as in the two separate entry points.
 // ---------------------------------------------------------------------------
-// Uniform log-k mode coordinates are common to every pair sharing a
-// separation. Validate the original grid before constructing those views.
-static std::vector < double> ratio_mode_logs_cov(
-    const double* modes, int nk, const char* caller)
-{
-  std::vector < double> mode_log10k(nk);
-  for (int mode = 0; mode < nk; mode++) {
-    mode_log10k[mode] = std::log10(modes[mode]);
-  }
-  // Check the actual repeated K,Q values and the logarithmic axis before
-  // interpreting pair j-i as a shared ratio. A rectangular or permuted
-  // array may have the same size as the triangle but different physics.
-  const double step = nk > 1 ? (mode_log10k[nk-1]-mode_log10k[0])/(nk-1) : 0.0;
-  for (int mode = 1; mode < nk; mode++) {
-    const double interval = mode_log10k[mode]-mode_log10k[mode-1];
-    const double scale = std::fmax(1.0, std::fmax(std::fabs(mode_log10k[mode]),
-                                               std::fabs(mode_log10k[mode-1])));
-    const double tolerance = 1.e-12*std::fabs(step)
-                            +8.0*std::numeric_limits < double>::epsilon()*scale;
-    if (!(interval > 0.0) || std::fabs(interval-step) > tolerance) {
-      critical("{}: K,Q modes must increase uniformly in log k", caller);
-      exit(1);
-    }
-  }
-
-  return mode_log10k;
-}
-
 // Geometry owners remain alive across the native call. The same canonical
 // ratios and coefficients are shared by every pair of a separation.
 static void ratio_geometry_cov(
@@ -657,17 +629,7 @@ static void ratio_geometry_cov(
     critical("{}: ratio_geometry has incorrect mode or angle dimensions", caller);
     exit(1);
   }
-  for (int mode = 0; mode < nk; mode++) {
-    const double ratio = ratios.data()[mode];
-    const double expected = modes[mode]/modes[0];
-    if (!std::isfinite(expected) || !(ratio >= 1.0)
-        || (mode == 0 && ratio != 1.0)
-        || (mode > 0 && ratio <= ratios.data()[mode-1])
-        || std::fabs(ratio/expected-1.0) > 1.e-11) {
-      critical("{}: canonical ratios disagree with the uniform log grid", caller);
-      exit(1);
-    }
-  }
+  validate_ratio_modes_cov(modes, nk, ratios.data(), caller);
 }
 
 template<bool relative>
@@ -826,6 +788,112 @@ static cov_array covariance_tree_averages_logk(
       shift, relative ? &ratio_rows : nullptr, rows.data());
   return output;
 }
+
+// Evaluate several shells on the shared ratio geometry. Unlike the
+// single-shell input, k and pk hold one value per mode, not duplicated
+// entries for every K,Q pair. The output retains the triangular order.
+static cov_array covariance_tree_averages_ratio_batch(
+    const py::object& raw_a,  // [na], scale factors
+    const py::object& raw_k,  // [na,nk], physical wavenumbers
+    const py::object& raw_pk,  // [na,nk], matching linear power
+    const py::object& raw_corner, // [nangle], stable 1+cos(theta)
+    const py::object& raw_weight,  // [nangle], normalized weights
+    const py::object& raw_log10s,  // [nk,nangle], relative log momenta
+    const double shift,  // common log10 wavenumber offset
+    const py::object& raw_ratio_geometry  // (ratio, A, A+B)
+  )
+{
+  constexpr const char* caller = "covariance_tree_averages_ratio_batch";
+  const auto a = original_array_cov<double>(raw_a);
+  const auto k = original_array_cov<double>(raw_k);
+  const auto pk = original_array_cov<double>(raw_pk);
+  const auto corner = original_array_cov<double>(raw_corner);
+  const auto weight = original_array_cov<double>(raw_weight);
+  const auto log10s = original_array_cov<double>(raw_log10s);
+  storage_cov(a, "a");
+  storage_cov(k, "k");
+  storage_cov(pk, "pk");
+  storage_cov(corner, "corner");
+  storage_cov(weight, "weight");
+  storage_cov(log10s, "log10s");
+
+  vector_cov(a, "a");
+  matrix_cov(k, "k");
+  matrix_cov(pk, "pk");
+  vector_cov(corner, "corner");
+  vector_cov(weight, "weight");
+  // The C kernel checks all logarithmic momentum entries once, so
+  // only the rank and dimensions of that array need checking here.
+  if (k.shape(0) != a.size() || pk.shape(0) != k.shape(0)
+      || pk.shape(1) != k.shape(1) || 2 != log10s.ndim()
+      || log10s.shape(0) != k.shape(1)
+      || log10s.shape(1) != corner.size()
+      || corner.size() != weight.size()) {
+    critical("{}: inconsistent shell, mode or angle dimensions", caller);
+    exit(1);
+  }
+  if (!std::isfinite(shift) || nullptr == cosmology.lnPL) {
+    critical("{}: initialize linear power and supply a finite shift", caller);
+    exit(1);
+  }
+  const int na = checked_count_cov(a.size(), "shells");
+  const int nk = checked_count_cov(k.shape(1), "modes");
+  const int nangle = checked_count_cov(corner.size(), "angles");
+  const int npair = checked_count_cov(
+      std::uint64_t(nk)*(std::uint64_t(nk)+1)/2, "k pairs");
+  if (std::uint64_t(na) > std::uint64_t(
+      std::numeric_limits < py::ssize_t>::max())/(3*sizeof(double)*std::uint64_t(npair))) {
+    critical("{}: output size overflows", caller);
+    exit(1);
+  }
+
+  // Validate every shell's physical k grid and hoist its log10(k).
+  // The relative geometry is parsed and its angular matrices scanned
+  // once, then the ratios alone are checked against the other grids.
+  std::vector < std::vector < double>> mode_logs(na);
+  std::vector < const double*> mode_rows(na);
+  cov_array ratios, coeff_a, coeff_sum;
+  for (int shell = 0; shell < na; shell++) {
+    const double scale = a.data()[shell];
+    const double* modes = k.data(shell, 0);
+    if (scale < limits.a_min || scale >= 1.0) {
+      critical("{}: use a_min<=a<1 for every shell", caller);
+      exit(1);
+    }
+    for (int mode=0; mode<nk; mode++) {
+      if (!(modes[mode] > 0.0)) {
+        critical("{}: physical wavenumbers must be positive", caller);
+        exit(1);
+      }
+    }
+    mode_logs[shell] = ratio_mode_logs_cov(modes, nk, caller);
+    mode_rows[shell] = mode_logs[shell].data();
+    if (0 == shell) {
+      ratio_geometry_cov(raw_ratio_geometry, nk, nangle, modes, caller,
+                         ratios, coeff_a, coeff_sum);
+    } else {
+      validate_ratio_modes_cov(modes, nk, ratios.data(), caller);
+    }
+  }
+
+  const auto pk_rows = input_rows_cov(pk);
+  const auto logs_rows = input_rows_cov(log10s);
+  const auto a_rows = input_rows_cov(coeff_a);
+  const auto sum_rows = input_rows_cov(coeff_sum);
+  cov_array output({a.size(), (py::ssize_t)3, (py::ssize_t)npair});
+  std::vector < double*> average_rows((std::size_t)3*na);
+  for (int shell = 0; shell < na; shell++) {
+    for (int role = 0; role < 3; role++) {
+      average_rows[(std::size_t)3*shell+role] = output.mutable_data(shell, role, 0);
+    }
+  }
+  tree_averages_ratio_batch_cov(na, nk, nangle, a.data(),
+      mode_rows.data(), pk_rows.data(), corner.data(), weight.data(),
+      logs_rows.data(), shift, ratios.data(), a_rows.data(), sum_rows.data(),
+      average_rows.data());
+  return output;
+}
+
 
 // Keep the existing absolute-log binding's call signature and arithmetic.
 static cov_array covariance_tree_averages_absolute_logk(
@@ -1029,6 +1097,15 @@ void bind_production_nongaussian_cov(py::module_& module)
       py::arg("corner").noconvert(), py::arg("weight").noconvert(),
       py::arg("a"), py::arg("log10s").noconvert(), py::arg("shift"),
       py::arg("ratio_geometry") = py::none());
+
+  module.def("covariance_tree_averages_ratio_batch",
+      &covariance_tree_averages_ratio_batch,
+      "Shared relative grid, compact shell modes and powers [na,nk]. "
+      "Return [na,3,npair] tree averages in the original upper-triangle order.",
+      py::arg("a").noconvert(), py::arg("k").noconvert(),
+      py::arg("pk").noconvert(), py::arg("corner").noconvert(),
+      py::arg("weight").noconvert(), py::arg("log10s").noconvert(),
+      py::arg("shift"), py::arg("ratio_geometry"));
 
   module.def("covariance_halo_trispectrum", &covariance_halo_trispectrum,
       "Return five halo terms [5,npoint]: 1h,2h(13),2h(22),3h,4h.",

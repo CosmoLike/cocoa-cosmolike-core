@@ -589,6 +589,115 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
   return output;
 }
 
+// Own the same relative momentum and F2 geometry as the production
+// binding. Transpose the Armadillo matrices into private contiguous
+// C rows so neither the caller's NumPy storage nor the axis order is
+// changed. Both routes invoke the same numerical kernel.
+arma::Mat<double> covariance_tree_averages_ratio_cpp(
+    const arma::Mat<double>& k,
+    const arma::Mat<double>& pk,
+    const arma::Col<double>& corner,
+    const arma::Col<double>& weight,
+    const double a,
+    const arma::Mat<double>& log10s,
+    const double shift,
+    const bool use_geometry,
+    const arma::Col<double>& ratios,
+    const arma::Mat<double>& coeff_a,
+    const arma::Mat<double>& coeff_sum
+  )
+{
+  constexpr const char* caller = "covariance_tree_averages_ratio_cpp";
+  matrix_cov(k, "k");
+  matrix_cov(pk, "pk");
+  matrix_cov(log10s, "log10s");
+  vector_cov(corner, "corner");
+  vector_cov(weight, "weight");
+  const int nk = checked_count_cov(log10s.n_rows, "ratio rows");
+  const int npair = checked_count_cov(k.n_cols, "k pairs");
+  const int nangle = checked_count_cov(corner.n_elem, "angles");
+  if (2 != k.n_rows || 2 != pk.n_rows || pk.n_cols != k.n_cols
+      || std::uint64_t(nk)*(std::uint64_t(nk)+1)/2 != std::uint64_t(npair)
+      || log10s.n_cols != corner.n_elem || corner.n_elem != weight.n_elem) {
+    critical("{}: tree input pair and angle dimensions disagree", caller);
+    exit(1);
+  }
+  if (!std::isfinite(a) || a < limits.a_min || a >= 1.0
+      || !std::isfinite(shift) || nullptr == cosmology.lnPL) {
+    critical("{}: initialize power tables and use a_min<=a<1", caller);
+    exit(1);
+  }
+  for (arma::uword point=0; point<k.n_elem; point++) {
+    if (k(point) <= 0.0) {
+      critical("{}: tree wavenumbers must be positive", caller);
+      exit(1);
+    }
+  }
+
+  // Each column of these transposes holds one original row.
+  const arma::Mat<double> k_storage = k.t();
+  const arma::Mat<double> pk_storage = pk.t();
+  const arma::Mat<double> log_storage = log10s.t();
+  const double* k_rows[2] = {k_storage.colptr(0), k_storage.colptr(1)};
+  const double* pk_rows[2] = {pk_storage.colptr(0), pk_storage.colptr(1)};
+  const double* modes = k_rows[1];
+  const auto mode_log10k = ratio_mode_logs_cov(modes, nk, caller);
+  int pair = 0;
+  for (int first=0; first<nk; first++) {
+    for (int second=first; second<nk; second++, pair++) {
+      if (k_rows[0][pair] != modes[first] || k_rows[1][pair] != modes[second]) {
+        critical("{}: K,Q must follow the complete upper-triangle order", caller);
+        exit(1);
+      }
+    }
+  }
+
+  arma::Mat<double> result(npair, 3);
+  double* average_rows[3] = {result.colptr(0), result.colptr(1), result.colptr(2)};
+  if (use_geometry) {
+    vector_cov(ratios, "ratio");
+    matrix_cov(coeff_a, "A");
+    matrix_cov(coeff_sum, "A+B");
+    if (ratios.n_elem != log10s.n_rows || coeff_a.n_rows != log10s.n_rows
+        || coeff_sum.n_rows != log10s.n_rows || coeff_a.n_cols != corner.n_elem
+        || coeff_sum.n_cols != corner.n_elem) {
+      critical("{}: ratio_geometry has incorrect mode or angle dimensions", caller);
+      exit(1);
+    }
+    validate_ratio_modes_cov(modes, nk, ratios.memptr(), caller);
+    const arma::Mat<double> a_storage = coeff_a.t();
+    const arma::Mat<double> sum_storage = coeff_sum.t();
+    std::vector<const double*> log_rows(nk), a_rows(nk), sum_rows(nk);
+    for (int sep=0; sep<nk; sep++) {
+      log_rows[sep] = log_storage.colptr(sep);
+      a_rows[sep] = a_storage.colptr(sep);
+      sum_rows[sep] = sum_storage.colptr(sep);
+    }
+    tree_averages_ratio_grouped_cov(nk, nangle, k_rows, pk_rows,
+        corner.memptr(), weight.memptr(), a, mode_log10k.data(), log_rows.data(),
+        shift, ratios.memptr(), a_rows.data(), sum_rows.data(), average_rows);
+  } else {
+    // Retain the general relative-log reader for callers who do not
+    // supply the cached F2 coefficients.
+    std::vector<const double*> log_rows(npair);
+    std::vector<double> pair_log10k(npair);
+    pair = 0;
+    for (int first=0; first<nk; first++) {
+      for (int second=first; second<nk; second++, pair++) {
+        log_rows[pair] = log_storage.colptr(second-first);
+        pair_log10k[pair] = mode_log10k[first];
+      }
+    }
+    struct tree_ratio_rows_cov ratio_rows{};
+    ratio_rows.log10k = pair_log10k.data();
+    tree_averages_scaled_logk_cov(npair, nangle, k_rows, pk_rows,
+        corner.memptr(), weight.memptr(), a, log_rows.data(), shift,
+        &ratio_rows, average_rows);
+  }
+  return arma::Mat<double>(result.t());
+}
+
+
 // ---------------------------------------------------------------------------
 // Planar tree-level averages used by the halo trispectrum.
 //
@@ -1120,6 +1229,44 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
       "Planar P/B/T averages [3,npair] from the log table plus one shift.",
       py::arg("k"), py::arg("pk"), py::arg("corner"), py::arg("weight"),
       py::arg("a"), py::arg("log10s"), py::arg("shift"));
+
+  // Compressed relative momenta use the identical grouped tree kernel
+  // as the production binding, through owning Armadillo inputs.
+  module.def("covariance_tree_averages_ratio",
+      [](const py::object& k, const py::object& pk,
+         const py::object& corner, const py::object& weight,
+         const double a, const py::object& log10s, const double shift,
+         const py::object& raw_ratio_geometry) -> py::object {
+        const bool use_geometry = !raw_ratio_geometry.is_none();
+        arma::Col<double> ratios;
+        arma::Mat<double> coeff_a, coeff_sum;
+        if (use_geometry) {
+          if (!py::isinstance<py::tuple>(raw_ratio_geometry)) {
+            critical("covariance_tree_averages_ratio: ratio_geometry must be a tuple (ratio, A, A+B)");
+            exit(1);
+          }
+          const auto geometry = py::reinterpret_borrow<py::tuple>(raw_ratio_geometry);
+          if (3 != geometry.size()) {
+            critical("covariance_tree_averages_ratio: ratio_geometry must contain three arrays");
+            exit(1);
+          }
+          ratios = notebook_input_cov<arma::Col<double>>(geometry[0], 1);
+          coeff_a = notebook_input_cov<arma::Mat<double>>(geometry[1], 2);
+          coeff_sum = notebook_input_cov<arma::Mat<double>>(geometry[2], 2);
+        }
+        return py::cast(covariance_tree_averages_ratio_cpp(
+            notebook_input_cov<arma::Mat<double>>(k, 2),
+            notebook_input_cov<arma::Mat<double>>(pk, 2),
+            notebook_input_cov<arma::Col<double>>(corner, 1),
+            notebook_input_cov<arma::Col<double>>(weight, 1),
+            a, notebook_input_cov<arma::Mat<double>>(log10s, 2), shift,
+            use_geometry, ratios, coeff_a, coeff_sum));
+      },
+      "Upper triangle of a uniform log grid. Row j-i holds relative "
+      "log10(|K+Q|/K). Optional ratio_geometry=(ratio, A, A+B).",
+      py::arg("k"), py::arg("pk"), py::arg("corner"), py::arg("weight"),
+      py::arg("a"), py::arg("log10s"), py::arg("shift"),
+      py::arg("ratio_geometry") = py::none());
 
   // k and pk [2,npair], corner and weight [nangle], ps [npair,nangle]
   // -> averages [3,npair]: <P>, <B_tree>, <T_tree>.

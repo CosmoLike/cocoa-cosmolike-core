@@ -1356,20 +1356,17 @@ void tree_averages_ratio_pair_cov(
   }
 }
 
-// Validate the geometry once before either tree calculation starts.
-// The two entry points differ only in where their internal power comes from.
-void validate_tree_rule_cov(
-    const int npair,             // external wavenumber pairs
-    const int nangle,            // shared angular nodes
-    const double* const* k,      // [2][npair], positive K and Q
-    const double* corner,        // 1 + cos(theta)
-    const double* weight,        // normalized dtheta/pi weights
-    const char* caller           // function reporting an invalid rule
+// Shared angular-rule validation for both explicit pair and compact
+// multi-shell inputs.
+void validate_tree_angle_rule_cov(
+    const int nangle,
+    const double* corner,
+    const double* weight,
+    const char* caller
   )
 {
-  if (npair < 1
-      || nangle < 1) {
-    log_fatal("%s needs positive pair and angle counts", caller);
+  if (nangle < 1 || !corner || !weight) {
+    log_fatal("%s needs positive angle count and valid rule", caller);
     exit(1);
   }
 
@@ -1392,6 +1389,26 @@ void validate_tree_rule_cov(
     log_fatal("%s needs weights summing to 1, got %g", caller, normalization);
     exit(1);
   }
+
+}
+
+// Validate the geometry once before either tree calculation starts.
+// The two entry points differ only in where their internal power comes from.
+void validate_tree_rule_cov(
+    const int npair,             // external wavenumber pairs
+    const int nangle,            // shared angular nodes
+    const double* const* k,      // [2][npair], positive K and Q
+    const double* corner,        // 1 + cos(theta)
+    const double* weight,        // normalized dtheta/pi weights
+    const char* caller           // function reporting an invalid rule
+  )
+{
+  if (npair < 1
+      || nangle < 1) {
+    log_fatal("%s needs positive pair and angle counts", caller);
+    exit(1);
+  }
+  validate_tree_angle_rule_cov(nangle, corner, weight, caller);
 
   // tree_averages_pair_cov above divides by K and Q; neither may vanish.
   for (int pair=0; pair<npair; pair++) {

@@ -976,8 +976,137 @@ static void ratio_group_cov(
   }
 }
 
-// Single-shell compact ratio path. The historical C interfaces remain
-// available for absolute logs and arbitrary relative pair geometries.
+// Own one independently interpolated linear table per shell, then
+// schedule the Cartesian product of shells and the separation groups.
+// The group kernel and its increasing angle-node sum are the same as
+// for the original single-shell ratio reader.
+static void tree_averages_ratio_shells_cov(
+    int na, int nk, int nangle,
+    const double* a,  // [na]
+    const double* const* mode_log10k,  // [na][nk]
+    const double* const* pk_first,  // [na][nk] if pk_second is NULL
+    const double* const* pk_second,  // otherwise two [na][npair] rows
+    const double* const* pair_k,  // original single-shell [2][npair], or NULL
+    const double* corner, const double* weight,
+    const double* const* log10s, double shift,
+    const double* ratios, const double* const* coeff_a,
+    const double* const* coeff_sum,
+    double* const* average,  // [3*na][npair]
+    const char* caller
+  )
+{
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("%s requires serial entry",caller);
+    exit(1);
+  }
+#endif
+  if (na < 1 || nk < 1 || (uint64_t)nk*((uint64_t)nk+1)/2 > INT_MAX
+      || !a || !mode_log10k || !pk_first || !average
+      || !ratios || !coeff_a || !coeff_sum) {
+    log_fatal("%s: invalid shell or mode dimensions",caller);
+    exit(1);
+  }
+  const int npair = (int)((uint64_t)nk*((uint64_t)nk+1)/2);
+  if (pair_k) {
+    validate_tree_rule_cov(npair, nangle, pair_k, corner, weight, caller);
+  } else {
+    validate_tree_angle_rule_cov(nangle, corner, weight, caller);
+  }
+
+  double bound;
+  if (!validate_ratio_logs_cov(nk, nangle, log10s, &bound)) {
+    log_fatal("%s: invalid relative log wavenumbers",caller);
+    exit(1);
+  }
+
+  // C++ validates the geometry matrices once. Also reject missing
+  // rows or nonfinite ratio scalars from direct C callers.
+  for (int sep = 0; sep < nk; sep++) {
+    if (!isfinite(ratios[sep]) || !(ratios[sep] >= 1.0)
+        || !coeff_a[sep] || !coeff_sum[sep]) {
+      log_fatal("%s: invalid ratio geometry",caller);
+      exit(1);
+    }
+  }
+  for (int shell = 0; shell < na; shell++) {
+    if (!mode_log10k[shell] || !pk_first[shell]
+        || (pk_second && !pk_second[shell])
+        || !average[(size_t)3*shell] || !average[(size_t)3*shell+1]
+        || !average[(size_t)3*shell+2]) {
+      log_fatal("%s: missing shell row",caller);
+      exit(1);
+    }
+  }
+
+  int ngroups = 0;
+  tree_ratio_group_cov* groups = make_ratio_groups_cov(nk, &ngroups);
+  double* f3 = malloc(2*(size_t)nk*sizeof(double));
+  tree_ratio_shell_cov* shells = calloc((size_t)na, sizeof(*shells));
+  int* valid = calloc((size_t)na, sizeof(*valid));
+  if (!groups || !f3 || !shells || !valid ||
+      (size_t)na > SIZE_MAX/(size_t)ngroups) {
+    free(groups);
+    free(f3);
+    free(shells);
+    free(valid);
+    log_fatal("%s: allocation or task count failure",caller);
+    exit(1);
+  }
+  for (int sep = 0; sep < nk; sep++) {
+    // Every shell uses the same analytic F3 coefficients.
+    f3[sep] = paired_f3_cov(1.0, ratios[sep]);
+    f3[nk+sep] = paired_f3_cov(ratios[sep], 1.0);
+  }
+
+  // For the existing one-shell API, prepare the table before starting
+  // the team, as before. Several shells can prepare concurrently.
+  int invalid = 0;
+  if (1 == na) {
+    valid[0] = prepare_ratio_shell_cov(a[0], shift, &shells[0])
+      && validate_ratio_shift_cov(nk, nangle, mode_log10k[0], log10s,
+                                  shells[0].total_shift, bound);
+    invalid = !valid[0];
+  }
+  const size_t ntasks = (size_t)na*(size_t)ngroups;
+  #pragma omp parallel reduction(|:invalid)
+  {
+    if (na > 1) {
+      #pragma omp for schedule(static)
+      for (int shell = 0; shell < na; shell++) {
+        // Prepare z-interpolated cells from this shell's actual a.
+        // Each worker owns the allocation and one validity flag.
+        valid[shell] = prepare_ratio_shell_cov(a[shell], shift, &shells[shell])
+          && validate_ratio_shift_cov(nk, nangle, mode_log10k[shell], log10s,
+                                      shells[shell].total_shift, bound);
+        invalid|=!valid[shell];
+      }
+      // The for barrier publishes all tables and flags to every worker.
+    }
+    #pragma omp for schedule(static)
+    for (size_t task = 0; task < ntasks; task++) {
+      const int shell = (int)(task/(size_t)ngroups);
+      const int group = (int)(task%(size_t)ngroups);
+      if (!valid[shell]) continue;
+      ratio_group_cov(&shells[shell], nk, nangle, groups+group,
+          mode_log10k[shell], pk_first[shell],
+          pk_second ? pk_second[shell] : NULL,
+          weight, log10s, coeff_a, coeff_sum, f3, f3+nk, average+(size_t)3*shell);
+    }
+  }
+  for (int shell = 0; shell < na; shell++) free(shells[shell].cells);
+  free(valid);
+  free(shells);
+  free(f3);
+  free(groups);
+  if (invalid) {
+    log_fatal("%s: invalid linear table, shell or shifted log wavenumbers",caller);
+    exit(1);
+  }
+}
+
+// Preserve the arbitrary per-pair powers accepted by the single-shell
+// API, including values that are not repeated on a mode axis.
 void tree_averages_ratio_grouped_cov(
     int nk, int nangle, const double* const* k, const double* const* pk,
     const double* corner, const double* weight, double a,
@@ -986,52 +1115,29 @@ void tree_averages_ratio_grouped_cov(
     const double* const* coeff_sum, double* const* average
   )
 {
-  const char* caller="tree_averages_ratio_grouped_cov";
-#ifdef _OPENMP
-  if (omp_in_parallel()) {
-    log_fatal("%s requires serial entry",caller);
+  if (!pk || !k) {
+    log_fatal("%s: missing pair inputs",__func__);
     exit(1);
   }
-#endif
-  if (nk < 1 || (size_t)nk*((size_t)nk+1)/2 > INT_MAX) {
-    log_fatal("%s: invalid mode count",caller);
-    exit(1);
-  }
-  const int npair = (int)((size_t)nk*((size_t)nk+1)/2);
-  validate_tree_rule_cov(npair, nangle, k, corner, weight, caller);
-  double bound;
-  tree_ratio_shell_cov shell = {0};
-  if (!validate_ratio_logs_cov(nk, nangle, log10s, &bound) ||
-      !prepare_ratio_shell_cov(a, shift, &shell) ||
-      !validate_ratio_shift_cov(nk, nangle, mode_log10k, log10s, shell.total_shift, bound)) {
-    free(shell.cells);
-    log_fatal("%s: invalid linear table, shell or shifted log wavenumbers",caller);
-    exit(1);
-  }
+  const double* mode_rows[1] = {mode_log10k};
+  const double* pk_first[1] = {pk[0]};
+  const double* pk_second[1] = {pk[1]};
+  tree_averages_ratio_shells_cov(1, nk, nangle, &a, mode_rows, pk_first, pk_second, k,
+      corner, weight, log10s, shift, ratios, coeff_a, coeff_sum, average, __func__);
+}
 
-  int ngroups;
-  tree_ratio_group_cov* groups = make_ratio_groups_cov(nk, &ngroups);
-  double* f3 = malloc(2*(size_t)nk*sizeof(double));
-  if (!groups || !f3) {
-    free(groups);
-    free(f3);
-    free(shell.cells);
-    log_fatal("%s: allocation failure",caller);
-    exit(1);
-  }
-  for (int sep = 0; sep < nk; sep++) {
-    // Use the exact shared ratio geometry for both analytic F3 terms.
-    f3[sep] = paired_f3_cov(1.0, ratios[sep]);
-    f3[nk+sep] = paired_f3_cov(ratios[sep], 1.0);
-  }
-  #pragma omp parallel for schedule(static)
-  for (int group = 0; group < ngroups; group++) {
-    ratio_group_cov(&shell, nk, nangle, groups+group, mode_log10k, pk[0], pk[1],
-        weight, log10s, coeff_a, coeff_sum, f3, f3+nk, average);
-  }
-  free(f3);
-  free(groups);
-  free(shell.cells);
+// Compact powers and log-mode rows for several shells, with no repeated
+// pair arrays. All outputs are assigned at their original triangle index.
+void tree_averages_ratio_batch_cov(
+    int na, int nk, int nangle, const double* a,
+    const double* const* mode_log10k, const double* const* pk,
+    const double* corner, const double* weight, const double* const* log10s,
+    double shift, const double* ratios, const double* const* coeff_a,
+    const double* const* coeff_sum, double* const* average
+  )
+{
+  tree_averages_ratio_shells_cov(na, nk, nangle, a, mode_log10k, pk, NULL, NULL,
+      corner, weight, log10s, shift, ratios, coeff_a, coeff_sum, average, __func__);
 }
 
 

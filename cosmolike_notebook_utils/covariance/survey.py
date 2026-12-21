@@ -493,6 +493,10 @@ def _matter_covariance_tables(
     # wavenumber divided by K therefore depends on j-i and angle only.
     # The full-grid reader remains available to notebook interfaces.
     ratio_reader = getattr(interface, "covariance_tree_averages_ratio", None)
+    # The production batch interface consumes compact mode axes. Older
+    # interfaces and the owning notebook backend retain the per-shell
+    # ratio or absolute-log paths.
+    ratio_batch_reader = getattr(interface, "covariance_tree_averages_ratio_batch", None)
     tree_options = {}
     if ratio_reader is None:
         tree_average = interface.covariance_tree_averages_logk
@@ -573,9 +577,31 @@ def _matter_covariance_tables(
         )
         shifted_single = shifted_single.reshape(shifted_k.shape)
 
-        # A fixed multipole samples k=(ell+1/2)/f_K, so each shell needs its
-        # own power spectrum and tree-level angular terms. Only the halo
-        # moments above are batched; the rest runs one shell at a time.
+        # The relative geometry is shared by the batch, but the linear
+        # spectrum and its redshift-interpolated table are distinct for
+        # every shell. Preserve the original physical-k power reader.
+        if ratio_reader is not None and ratio_batch_reader is not None:
+            linear_batch = np.stack([
+                interface.covariance_power(a=a, k=k, linear=True)
+                for a, k in zip(scale_factor, wave)
+            ])
+            angular_batch = ratio_batch_reader(
+                a=scale_factor,
+                k=np.ascontiguousarray(wave),
+                pk=linear_batch,
+                corner=corner,
+                weight=angle_weight,
+                log10s=log_magnitude,
+                shift=0.0,
+                **tree_options,
+            )
+        else:
+            linear_batch = angular_batch = None
+
+        # A fixed multipole samples k=(ell+1/2)/f_K. Its tree terms are
+        # ready in angular_batch when the production reader supports it.
+        # Every subsequent halo and radial projection retains its original
+        # one-shell ordering.
         for row, node in enumerate(range(begin, end)):
             a = scale_factor[row]
             distance = geometry[2, node]
@@ -584,27 +610,27 @@ def _matter_covariance_tables(
             # Tree-level terms couple the two external wavevectors through
             # P(|K+Q|). Reuse the common relative-angle geometry from above,
             # changing only its physical length scale at this distance.
-            linear = interface.covariance_power(
-                a=a,
-                k=k,
-                linear=True,
-            )
+            if linear_batch is None:
+                linear = interface.covariance_power(a=a, k=k, linear=True)
+            else:
+                linear = linear_batch[row]
             # pk is [2,npair]: P(K) and P(Q) for every upper-triangle pair.
             pk = np.array([linear[first], linear[second]])
-            # Ratio rows recover the scale from the first physical k.
-            angular = tree_average(
-                k=np.array([k[first], k[second]]),
-                pk=pk,
-                corner=corner,
-                weight=angle_weight,
-                a=a,
-                log10s=log_magnitude,
-                # Relative log10s already describes |K+Q|/K, while k[first]
-                # carries the shell's 1/f_K scale. Adding -log10(f_K)
-                # again would apply the distance twice.
-                shift=-np.log10(distance) if ratio_reader is None else 0.0,
-                **tree_options,
-            )
+            if angular_batch is None:
+                # Ratio rows recover the scale from the first physical k.
+                # Adding -log10(f_K) again would apply the distance twice.
+                angular = tree_average(
+                    k=np.array([k[first], k[second]]),
+                    pk=pk,
+                    corner=corner,
+                    weight=angle_weight,
+                    a=a,
+                    log10s=log_magnitude,
+                    shift=-np.log10(distance) if ratio_reader is None else 0.0,
+                    **tree_options,
+                )
+            else:
+                angular = angular_batch[row]
             terms = interface.covariance_halo_trispectrum(
                 pk=pk,
                 i11=np.array([single[row, first], single[row, second]]),
