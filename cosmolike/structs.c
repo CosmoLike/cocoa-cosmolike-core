@@ -128,20 +128,35 @@ void reset_like_struct(void)
 // Clearing the owner also makes a second reset safe.
 void free_sigma_fields_workspace(void)
 {
-  sigma_fields_data* const fields = &cosmology.sigma_fields;
-  if (NULL != fields->plan_forward) {
-    fftw_destroy_plan((fftw_plan)fields->plan_forward);
+  if (NULL != cosmology.sigma_fields_data_plan_forward) {
+    fftw_destroy_plan((fftw_plan) cosmology.sigma_fields_data_plan_forward);
+    cosmology.sigma_fields_data_plan_forward = NULL;
   }
-  if (NULL != fields->plan_inverse) {
-    fftw_destroy_plan((fftw_plan)fields->plan_inverse);
+  if (NULL != cosmology.sigma_fields_data_plan_inverse) {
+    fftw_destroy_plan((fftw_plan) cosmology.sigma_fields_data_plan_inverse);
+    cosmology.sigma_fields_data_plan_inverse = NULL;
   }
-  free(fields->table);
-  free(fields->fft_real);
-  free(fields->spline_work);
-  free(fields->fft_modes);
-  free(fields->kernel);
-  free(fields->mellin);
-  *fields = (sigma_fields_data){0};
+
+  free(cosmology.sigma_fields_data_table);
+  cosmology.sigma_fields_data_table = NULL;
+  free(cosmology.sigma_fields_data_mellin);
+  cosmology.sigma_fields_data_mellin = NULL;
+  free(cosmology.sigma_fields_data_fft_real);
+  cosmology.sigma_fields_data_fft_real = NULL;
+  free(cosmology.sigma_fields_data_spline_work);
+  cosmology.sigma_fields_data_spline_work = NULL;
+  free(cosmology.sigma_fields_data_fft_modes);
+  cosmology.sigma_fields_data_fft_modes = NULL;
+  free(cosmology.sigma_fields_data_kernel);
+  cosmology.sigma_fields_data_kernel = NULL;
+
+  cosmology.sigma_fields_data_nthreads_cap = 0;
+  cosmology.sigma_fields_data_lnk0 = 0.0;
+  cosmology.sigma_fields_data_dlnk = 0.0;
+  cosmology.sigma_fields_data_lnm0 = 0.0;
+  cosmology.sigma_fields_data_lnm1 = 0.0;
+  cosmology.sigma_fields_data_dlnm = 0.0;
+  cosmology.sigma_fields_data_da = 0.0;
   Ntable.sigma_fields_nmass = 0;
 }
 
@@ -149,21 +164,36 @@ void free_sigma_fields_workspace(void)
 // table. The three-point snapshots own copies and survive this reset.
 void free_sigma_gauss_workspace(void)
 {
-  sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
-  if (NULL != gauss->plan_forward) {
-    fftw_destroy_plan((fftw_plan)gauss->plan_forward);
+  if (NULL != cosmology.sigma_gauss_data_plan_forward) {
+    fftw_destroy_plan((fftw_plan) cosmology.sigma_gauss_data_plan_forward);
+    cosmology.sigma_gauss_data_plan_forward = NULL;
   }
-  if (NULL != gauss->plan_inverse) {
-    fftw_destroy_plan((fftw_plan)gauss->plan_inverse);
+  if (NULL != cosmology.sigma_gauss_data_plan_inverse) {
+    fftw_destroy_plan((fftw_plan) cosmology.sigma_gauss_data_plan_inverse);
+    cosmology.sigma_gauss_data_plan_inverse = NULL;
   }
-  free(gauss->table);
-  free(gauss->inverse);
-  free(gauss->inverse_y);
-  free(gauss->fft_real);
-  free(gauss->spline_work);
-  free(gauss->fft_modes);
-  free(gauss->kernel);
-  *gauss = (sigma_gauss_data){0};
+
+  free(cosmology.sigma_gauss_data_table);
+  cosmology.sigma_gauss_data_table = NULL;
+  free(cosmology.sigma_gauss_data_inverse);
+  cosmology.sigma_gauss_data_inverse = NULL;
+  free(cosmology.sigma_gauss_data_inverse_y);
+  cosmology.sigma_gauss_data_inverse_y = NULL;
+  free(cosmology.sigma_gauss_data_fft_real);
+  cosmology.sigma_gauss_data_fft_real = NULL;
+  free(cosmology.sigma_gauss_data_spline_work);
+  cosmology.sigma_gauss_data_spline_work = NULL;
+  free(cosmology.sigma_gauss_data_fft_modes);
+  cosmology.sigma_gauss_data_fft_modes = NULL;
+  free(cosmology.sigma_gauss_data_kernel);
+  cosmology.sigma_gauss_data_kernel = NULL;
+
+  cosmology.sigma_gauss_data_nthreads_cap = 0;
+  cosmology.sigma_gauss_data_lnk0 = 0.0;
+  cosmology.sigma_gauss_data_dlnk = 0.0;
+  cosmology.sigma_gauss_data_lnr0 = 0.0;
+  cosmology.sigma_gauss_data_dlnr = 0.0;
+  cosmology.sigma_gauss_data_da = 0.0;
 }
 
 void reset_variance_tables(void)

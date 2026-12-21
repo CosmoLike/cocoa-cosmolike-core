@@ -447,198 +447,6 @@ typedef struct
   int sigma_fields_nmass; // mass nodes including the low-mass extension
 } Ntab;
 
-// Variance tables live with the cosmology that supplies the linear power.
-// Ntable owns the node counts and limits owns the fixed bounds.
-// Derived coordinates belong to each filled table. The two windows
-// may last have been built for different k coordinates even if their
-// node counts agree. The FFT handles are opaque for C and C++.
-//
-// The mass grid includes extra low masses for the covariance integrals.
-// The field index selects total matter (0) or cold matter plus baryons (1).
-typedef struct
-{
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // FFTLOG GRID AND TOP-HAT SMOOTHING MASSES
-  // The input power has Ntable.lnPL_nk samples in k (h/Mpc).
-  // The output has Ntable.N_a rows of Ntable.sigma_fields_nmass
-  // masses, including the low-mass extension for covariance integrals.
-  // At row i and mass index j,
-  //   a_i    = limits.a_min + i * da
-  //   ln M_j = lnm0 + j * dlnm, with M in solar masses/h.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  int nthreads_cap;       // workers with allocated scratch space
-  double lnk0, dlnk;      // first ln k and spacing of the last transform
-  double lnm0, lnm1;      // first and last ln M, including the extension
-  double dlnm, da;        // spacing in ln M and in scale factor
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // TOP-HAT VARIANCE AND MASS SLOPE
-  // size = (2, 2, Ntable.N_a, Ntable.sigma_fields_nmass)
-  // table[0][f][i][j] = ln(sigma_f^2(M_j,a_i) / a_i^2)
-  // table[1][f][i][j] = d ln sigma_f / d ln M at (M_j,a_i)
-  //
-  // Field f = 0 uses total matter. Field f = 1 uses cold dark matter
-  // and baryons when the linear P_cb spectrum is supplied. Dividing
-  // by a_i^2 removes the leading growth before interpolation in a.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double**** table;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // MELLIN TRANSFORM OF THE SQUARED TOP-HAT WINDOW
-  // size = (2, nfft/2 + 1), where nfft is the padded FFT length
-  // mellin[0][m] = tapered amplitude at Fourier mode m
-  // mellin[1][m] = phase in radians at the same mode
-  //
-  // FFTLog expands the spectrum in powers of k. The Mellin transform
-  // integrates each power against the window once for the whole grid.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double** mellin;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // WORK ARRAYS FOR EACH OPENMP THREAD
-  // Thread t uses its own rows. nfft is the padded FFT length and
-  // nradial counts the radial spline nodes including the end margins.
-  //   fft_real    size = (nthreads_cap, 3, nfft)
-  //   spline_work size = (nthreads_cap, 2, nradial)
-  //   fft_modes   size = (2 * nthreads_cap, nfft/2 + 1)
-  //
-  // fft_real[t][0] holds the input. Inverse transforms fill rows 1 and
-  // 2 with the variance and its ln R derivative before resampling.
-  // spline_work[t][0] holds cubic coefficients and row 1 is temporary.
-  // fft_modes[2*t] holds the forward transform and row 2*t+1 holds
-  // its product with the integration kernel.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double*** fft_real;
-  double*** spline_work;
-  void* fft_modes;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // TOP-HAT TRANSFORM KERNELS
-  // size = (4, nfft/2 + 1)
-  // kernel[2*f][m] weights mode m for the variance of field f.
-  // kernel[2*f+1][m] weights it for d sigma_f^2 / d ln R.
-  //
-  // The field density sets R through M = 4 pi rho_f R^3 / 3. A new
-  // density shifts the phase of the kernel even on the same mass grid.
-  // The mass slope stored in table[1] is (d sigma_f^2 / d ln R)
-  // divided by 6 sigma_f^2, since M is proportional to R^3.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  void* kernel;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // FFTW PLANS
-  // All threads use the same transform instructions on their own rows.
-  // Replacing power values on a fixed grid reuses both plans.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  void* plan_forward;    // real input to Fourier modes
-  void* plan_inverse;    // filtered Fourier modes to a real radial row
-} sigma_fields_data;
-
-// The Gaussian window uses total matter only. The inverse table locates
-// the radius where sigma_G = 1 at each tabulated scale factor.
-typedef struct
-{
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // FFTLOG GRID AND GAUSSIAN SMOOTHING RADII
-  // The input power has Ntable.lnPL_nk samples in k (h/Mpc).
-  // The output has Ntable.sigma_gauss_na rows of Ntable.sigma_gauss_nr
-  // radii. At row i and radius index j,
-  //   a_i    = limits.a_min + i * da
-  //   ln R_j = lnr0 + j * dlnr, with R in Mpc/h.
-  // The endpoints of R are limits.sigma_gauss_r[RANGE_MIN/MAX].
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  int nthreads_cap;       // workers with allocated scratch space
-  double lnk0, dlnk;      // first ln k and spacing of the last transform
-  double lnr0, dlnr;      // first ln R and spacing of the output grid
-  double da;              // spacing between scale factors
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // GAUSSIAN VARIANCE AND RADIAL SLOPE
-  // size = (2, Ntable.sigma_gauss_na, Ntable.sigma_gauss_nr)
-  // table[0][i][j] = ln(sigma_G^2(R_j,a_i) / a_i^2)
-  // table[1][i][j] = d ln sigma_G^2 / d ln R at (R_j,a_i)
-  //
-  // The Gaussian window weights the linear total-matter power by
-  // exp(-(k R)^2). The slope at the nonlinear radius gives the
-  // effective spectral index n_eff = -3 - d ln sigma_G^2 / d ln R.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double*** table;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // INVERSE TABLE FOR THE NONLINEAR RADIUS
-  // inverse   size = (Ntable.sigma_gauss_na, Ntable.sigma_gauss_ninv)
-  // inverse_y size = (Ntable.sigma_gauss_na, 2)
-  //
-  // At a fixed a_i the variance decreases as R increases. Restore the
-  // factor a_i^2 from table[0] before forming y = ln sigma_G^2.
-  //   y_j = inverse_y[i][0] + j * inverse_y[i][1]
-  //   inverse[i][j] = ln R at which ln sigma_G^2(R,a_i) = y_j
-  // Reading this row at y = 0 gives ln R_NL, since sigma_G(R_NL) = 1.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double** inverse;      // ln R on a uniform grid in y
-  double** inverse_y;    // first y and spacing in y for each row
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // WORK ARRAYS FOR EACH OPENMP THREAD
-  // Thread t uses its own rows. nfft is the padded FFT length and
-  // nradial counts the radial spline nodes including the end margins.
-  //   fft_real    size = (nthreads_cap, 3, nfft)
-  //   spline_work size = (nthreads_cap, 2, nradial)
-  //   fft_modes   size = (2 * nthreads_cap, nfft/2 + 1)
-  //
-  // fft_real[t][0] holds the input. Inverse transforms fill rows 1 and
-  // 2 with the variance and its ln R derivative before resampling.
-  // spline_work[t][0] holds cubic coefficients and row 1 is temporary.
-  // fft_modes[2*t] holds the forward transform and row 2*t+1 holds
-  // its product with the integration kernel.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  double*** fft_real;
-  double*** spline_work;
-  void* fft_modes;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // GAUSSIAN TRANSFORM KERNELS
-  // size = (2, nfft/2 + 1)
-  // kernel[0][m] weights mode m for sigma_G^2.
-  // kernel[1][m] weights it for d sigma_G^2 / d ln R.
-  // The radius grid is fixed by limits and Ntable, so the same kernels
-  // serve a new cosmology on the same k grid.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  void* kernel;
-
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  // FFTW PLANS
-  // All threads use the same transform instructions on their own rows.
-  // Replacing power values on a fixed grid reuses both plans.
-  // ---------------------------------------------------
-  // ---------------------------------------------------
-  void* plan_forward;    // real input to Fourier modes
-  void* plan_inverse;    // filtered Fourier modes to a real radial row
-} sigma_gauss_data;
-
 typedef struct
 {
   // ---------------------------------------------------
@@ -762,13 +570,105 @@ typedef struct
   // TOP-HAT MASS VARIANCE
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // Smooth the linear matter and cold-matter-plus-baryon spectra
+  // Smooth the total matter and cold dark matter plus baryon spectra
   // with a spherical top hat. The halo model reads sigma^2(M,a)
   // and d ln sigma / d ln M from these tables.
   //
   // On a fixed grid, a new cosmology changes the variance and slope
   // while the FFT plans and work arrays can be reused.
-  sigma_fields_data sigma_fields;
+  // The equations below use the field names without the
+  // sigma_fields_data_ prefix.
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // FFTLOG GRID AND TOP-HAT SMOOTHING MASSES
+  // The input power has Ntable.lnPL_nk samples in k (h/Mpc).
+  // The output has Ntable.N_a rows of Ntable.sigma_fields_nmass
+  // masses, including the low-mass extension for covariance integrals.
+  // At row i and mass index j,
+  //   a_i    = limits.a_min + i * da
+  //   ln M_j = lnm0 + j * dlnm, with M in solar masses/h.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  int sigma_fields_data_nthreads_cap;     // workers with allocated scratch rows
+  double sigma_fields_data_lnk0;          // first ln k of the last transform
+  double sigma_fields_data_dlnk;          // spacing in ln k
+  double sigma_fields_data_lnm0;          // first ln M, including the extension
+  double sigma_fields_data_lnm1;          // last ln M
+  double sigma_fields_data_dlnm;          // spacing in ln M
+  double sigma_fields_data_da;            // spacing in scale factor
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // TOP-HAT VARIANCE AND MASS SLOPE
+  // size = (2, 2, Ntable.N_a, Ntable.sigma_fields_nmass)
+  // table[0][f][i][j] = ln(sigma_f^2(M_j,a_i) / a_i^2)
+  // table[1][f][i][j] = d ln sigma_f / d ln M at (M_j,a_i)
+  //
+  // Field f = 0 uses total matter. Field f = 1 uses cold dark matter
+  // and baryons when the linear P_cb spectrum is supplied. Dividing
+  // by a_i^2 removes the leading growth before interpolation in a.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  double**** sigma_fields_data_table;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // MELLIN TRANSFORM OF THE SQUARED TOP-HAT WINDOW
+  // size = (2, nfft/2 + 1), where nfft is the padded FFT length
+  // mellin[0][m] = tapered amplitude at Fourier mode m
+  // mellin[1][m] = phase in radians at the same mode
+  //
+  // FFTLog expands the spectrum in powers of k. The Mellin transform
+  // integrates each power against the window once for the whole grid.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  double** sigma_fields_data_mellin;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // TOP-HAT WORK ARRAYS FOR EACH OPENMP THREAD
+  // Thread t uses its own rows. nfft is the padded FFT length and
+  // nradial counts the radial spline nodes including the end margins.
+  //   fft_real    size = (nthreads_cap, 3, nfft)
+  //   spline_work size = (nthreads_cap, 2, nradial)
+  //   fft_modes   size = (2 * nthreads_cap, nfft/2 + 1)
+  //
+  // fft_real[t][0] holds the input. Inverse transforms fill rows 1 and
+  // 2 with the variance and its ln R derivative before resampling.
+  // spline_work[t][0] holds cubic coefficients and row 1 is temporary.
+  // fft_modes[2*t] holds the forward transform and row 2*t+1 holds
+  // its product with the integration kernel.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  double*** sigma_fields_data_fft_real;
+  double*** sigma_fields_data_spline_work;
+  void* sigma_fields_data_fft_modes;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // TOP-HAT TRANSFORM KERNELS
+  // size = (4, nfft/2 + 1)
+  // kernel[2*f][m] weights mode m for the variance of field f.
+  // kernel[2*f+1][m] weights it for d sigma_f^2 / d ln R.
+  //
+  // The field density sets R through M = 4 pi rho_f R^3 / 3. A new
+  // density shifts the phase of the kernel even on the same mass grid.
+  // The mass slope stored in table[1] is (d sigma_f^2 / d ln R)
+  // divided by 6 sigma_f^2, since M is proportional to R^3.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  void* sigma_fields_data_kernel;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // TOP-HAT FFTW PLANS
+  // All threads use the same transform instructions on their own rows.
+  // Replacing power values on a fixed grid reuses both plans.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  void* sigma_fields_data_plan_forward;   // real input to Fourier modes
+  void* sigma_fields_data_plan_inverse;   // filtered modes to a radial row
 
   // ---------------------------------------------------
   // ---------------------------------------------------
@@ -781,7 +681,98 @@ typedef struct
   //
   // Each window has its own FFT plans. A full cosmology reset frees
   // both sets of plans, tables and work arrays.
-  sigma_gauss_data sigma_gauss;
+  // The equations below use the field names without the
+  // sigma_gauss_data_ prefix.
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // FFTLOG GRID AND GAUSSIAN SMOOTHING RADII
+  // The input power has Ntable.lnPL_nk samples in k (h/Mpc).
+  // The output has Ntable.sigma_gauss_na rows of Ntable.sigma_gauss_nr
+  // radii. At row i and radius index j,
+  //   a_i    = limits.a_min + i * da
+  //   ln R_j = lnr0 + j * dlnr, with R in Mpc/h.
+  // The endpoints of R are limits.sigma_gauss_r[RANGE_MIN/MAX].
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  int sigma_gauss_data_nthreads_cap;      // workers with allocated scratch rows
+  double sigma_gauss_data_lnk0;           // first ln k of the last transform
+  double sigma_gauss_data_dlnk;           // spacing in ln k
+  double sigma_gauss_data_lnr0;           // first ln R
+  double sigma_gauss_data_dlnr;           // spacing in ln R
+  double sigma_gauss_data_da;             // spacing in scale factor
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // GAUSSIAN VARIANCE AND RADIAL SLOPE
+  // size = (2, Ntable.sigma_gauss_na, Ntable.sigma_gauss_nr)
+  // table[0][i][j] = ln(sigma_G^2(R_j,a_i) / a_i^2)
+  // table[1][i][j] = d ln sigma_G^2 / d ln R at (R_j,a_i)
+  //
+  // The Gaussian window weights the linear total-matter power by
+  // exp(-(k R)^2). The slope at the nonlinear radius gives the
+  // effective spectral index n_eff = -3 - d ln sigma_G^2 / d ln R.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  double*** sigma_gauss_data_table;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // INVERSE TABLE FOR THE NONLINEAR RADIUS
+  // inverse   size = (Ntable.sigma_gauss_na, Ntable.sigma_gauss_ninv)
+  // inverse_y size = (Ntable.sigma_gauss_na, 2)
+  //
+  // At a fixed a_i the variance decreases as R increases. Restore the
+  // factor a_i^2 from table[0] before forming y = ln sigma_G^2.
+  //   y_j = inverse_y[i][0] + j * inverse_y[i][1]
+  //   inverse[i][j] = ln R at which ln sigma_G^2(R,a_i) = y_j
+  // Reading this row at y = 0 gives ln R_NL, since sigma_G(R_NL) = 1.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  double** sigma_gauss_data_inverse;
+  double** sigma_gauss_data_inverse_y;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // GAUSSIAN WORK ARRAYS FOR EACH OPENMP THREAD
+  // Thread t uses its own rows. nfft is the padded FFT length and
+  // nradial counts the radial spline nodes including the end margins.
+  //   fft_real    size = (nthreads_cap, 3, nfft)
+  //   spline_work size = (nthreads_cap, 2, nradial)
+  //   fft_modes   size = (2 * nthreads_cap, nfft/2 + 1)
+  //
+  // fft_real[t][0] holds the input. Inverse transforms fill rows 1 and
+  // 2 with the variance and its ln R derivative before resampling.
+  // spline_work[t][0] holds cubic coefficients and row 1 is temporary.
+  // fft_modes[2*t] holds the forward transform and row 2*t+1 holds
+  // its product with the integration kernel.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  double*** sigma_gauss_data_fft_real;
+  double*** sigma_gauss_data_spline_work;
+  void* sigma_gauss_data_fft_modes;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // GAUSSIAN TRANSFORM KERNELS
+  // size = (2, nfft/2 + 1)
+  // kernel[0][m] weights mode m for sigma_G^2.
+  // kernel[1][m] weights it for d sigma_G^2 / d ln R.
+  // The radius grid is fixed by limits and Ntable, so the same kernels
+  // serve a new cosmology on the same k grid.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  void* sigma_gauss_data_kernel;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // GAUSSIAN FFTW PLANS
+  // All threads use the same transform instructions on their own rows.
+  // Replacing power values on a fixed grid reuses both plans.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  void* sigma_gauss_data_plan_forward;    // real input to Fourier modes
+  void* sigma_gauss_data_plan_inverse;    // filtered modes to a radial row
 } cosmopara;
 
 typedef struct

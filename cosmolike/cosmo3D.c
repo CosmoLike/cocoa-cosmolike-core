@@ -1393,7 +1393,7 @@ double MG_Sigma(double a __attribute__((unused))) {
 //   The variance and its logarithmic slope are dimensionless.
 //
 // The two tables and their FFT work arrays belong to
-// cosmology.sigma_fields. Each worker writes only its own scratch rows.
+// cosmology.sigma_fields_data_ Each worker writes only its own scratch rows.
 // ---------------------------------------------------------------------------
 
 
@@ -1800,7 +1800,7 @@ static inline void sigma2_restore_tails(
 //   lnPL[nk][j] = z_j; lnPL[i][j] contains ln P(k_i,z_j).
 //
 // Returns:
-//   fills cosmology.sigma_fields.table. If P_cb is absent, only the
+//   fills cosmology.sigma_fields_data_table. If P_cb is absent, only the
 //   total-matter table is filled; a cb request is rejected by the reader.
 //
 // Call once outside any consumer's OpenMP loop to build the lazy cache.
@@ -1811,15 +1811,14 @@ static void sigma2_fields_build(void)
   // Record the inputs of this window's last completed fill. The other
   // window may still hold an earlier cosmology or sampling.
   static uint64_t cache[2]; // [0] cosmology.random, [1] Ntable.random
-  sigma_fields_data* const fields = &cosmology.sigma_fields;
 
   // Parallel consumers read the table warmed by the serial caller.
   // Scratch buffers are used only during the serially initiated refill.
-  if (NULL != fields->table
+  if (NULL != cosmology.sigma_fields_data_table
       && !fdiff2(cache[0], cosmology.random)
       && !fdiff2(cache[1], Ntable.random)
       && (omp_in_parallel() ||
-          omp_get_max_threads() <= fields->nthreads_cap)) {
+          omp_get_max_threads() <= cosmology.sigma_fields_data_nthreads_cap)) {
     return;
   }
   if (omp_in_parallel()) {
@@ -1923,50 +1922,55 @@ static void sigma2_fields_build(void)
   // Ntable.random covers changes in size. At fixed size, a change
   // in h can still move the supplied k grid. Compare the coordinates
   // of this window's last transform before reusing its plans.
-  fftw_complex** fft_rows = (fftw_complex**)fields->fft_modes;
-  fftw_complex** kernels = (fftw_complex**)fields->kernel;
-  if (NULL == fields->table
+  fftw_complex** fft_rows =
+      (fftw_complex**) cosmology.sigma_fields_data_fft_modes;
+  fftw_complex** kernels =
+      (fftw_complex**) cosmology.sigma_fields_data_kernel;
+  if (NULL == cosmology.sigma_fields_data_table
       || fdiff2(cache[1], Ntable.random)
-      || fields->lnk0 != lnk0
-      || fields->dlnk != dlnk
-      || threads > fields->nthreads_cap) {
+      || cosmology.sigma_fields_data_lnk0 != lnk0
+      || cosmology.sigma_fields_data_dlnk != dlnk
+      || threads > cosmology.sigma_fields_data_nthreads_cap) {
     free_sigma_fields_workspace();
 
-    fields->table = (double****) malloc4d(2, 2, na, nmass);
-    fields->fft_real = (double***) malloc3d(threads, 3, nfft);
-    fields->spline_work = (double***) malloc3d(threads, 2, nradial);
+    cosmology.sigma_fields_data_table = (double****) malloc4d(2, 2, na, nmass);
+    cosmology.sigma_fields_data_fft_real =
+        (double***) malloc3d(threads, 3, nfft);
+    cosmology.sigma_fields_data_spline_work =
+        (double***) malloc3d(threads, 2, nradial);
     fft_rows = (fftw_complex**) malloc2d_fftwc(2*threads, nfft/2+1);
     kernels = (fftw_complex**) malloc2d_fftwc(4, nfft/2+1);
-    fields->fft_modes = fft_rows;
-    fields->kernel = kernels;
-    fields->mellin = (double**) malloc2d(2, nfft/2+1);
+    cosmology.sigma_fields_data_fft_modes = fft_rows;
+    cosmology.sigma_fields_data_kernel = kernels;
+    cosmology.sigma_fields_data_mellin = (double**) malloc2d(2, nfft/2+1);
 
     // The plans depend on the length of the FFT.
     // Plan against thread zero's aligned arrays. During execution each
     // thread supplies its own equally aligned rows to the same plan.
     // FFTW_ESTIMATE chooses the transform recipe without timing trial
     // transforms; later execute calls apply that recipe to new data.
-    fields->plan_forward = fftw_plan_dft_r2c_1d(nfft,
-        fields->fft_real[0][0], fft_rows[0],
+    cosmology.sigma_fields_data_plan_forward = fftw_plan_dft_r2c_1d(nfft,
+        cosmology.sigma_fields_data_fft_real[0][0], fft_rows[0],
         FFTW_ESTIMATE);
-    fields->plan_inverse = fftw_plan_dft_c2r_1d(nfft,
-        fft_rows[1], fields->fft_real[0][1],
+    cosmology.sigma_fields_data_plan_inverse = fftw_plan_dft_c2r_1d(nfft,
+        fft_rows[1], cosmology.sigma_fields_data_fft_real[0][1],
         FFTW_ESTIMATE);
 
-    if (NULL == fields->plan_forward || NULL == fields->plan_inverse) {
+    if (NULL == cosmology.sigma_fields_data_plan_forward ||
+        NULL == cosmology.sigma_fields_data_plan_inverse) {
       free_sigma_fields_workspace();
       log_fatal("sigma2_fields: FFTW could not create the variance plans");
       exit(1);
     }
 
-    fields->nthreads_cap = threads;
+    cosmology.sigma_fields_data_nthreads_cap = threads;
     Ntable.sigma_fields_nmass = nmass;
-    fields->lnk0 = lnk0;
-    fields->dlnk = dlnk;
-    fields->lnm0 = lnm0;
-    fields->lnm1 = lnm1;
-    fields->dlnm = (lnm1-lnm0)/(nmass-1);
-    fields->da = (1.0-limits.a_min)/(na-1);
+    cosmology.sigma_fields_data_lnk0 = lnk0;
+    cosmology.sigma_fields_data_dlnk = dlnk;
+    cosmology.sigma_fields_data_lnm0 = lnm0;
+    cosmology.sigma_fields_data_lnm1 = lnm1;
+    cosmology.sigma_fields_data_dlnm = (lnm1-lnm0)/(nmass-1);
+    cosmology.sigma_fields_data_da = (1.0-limits.a_min)/(na-1);
 
 
 
@@ -2010,15 +2014,17 @@ static void sigma2_fields_build(void)
         window = taper-sin(2.0*M_PI*taper)/(2.0*M_PI);
       }
 
-      fields->mellin[0][mode] = exp(lnamp)*window;
-      fields->mellin[1][mode] = angle;
+      cosmology.sigma_fields_data_mellin[0][mode] = exp(lnamp)*window;
+      cosmology.sigma_fields_data_mellin[1][mode] = angle;
     }
   }
 
 
 
-  const fftw_plan forward_plan = (fftw_plan)fields->plan_forward;
-  const fftw_plan inverse_plan = (fftw_plan)fields->plan_inverse;
+  const fftw_plan forward_plan =
+      (fftw_plan) cosmology.sigma_fields_data_plan_forward;
+  const fftw_plan inverse_plan =
+      (fftw_plan) cosmology.sigma_fields_data_plan_inverse;
 
   // --- 2. THIS COSMOLOGY: MASS-RADIUS MAPS AND THE TWO KERNELS ---
 
@@ -2050,9 +2056,9 @@ static void sigma2_fields_build(void)
     // with exp[-i eta (lnkin+lnR0)] multiplying Mellin(s).
     for (int mode=0; mode<=nfft/2; mode++) {
       const double eta = 2.0*M_PI*mode/(nfft*dlnk);
-      const double angle = fields->mellin[1][mode]
+      const double angle = cosmology.sigma_fields_data_mellin[1][mode]
           -eta*(lnkin+lnR0[field]);
-      const double amplitude = fields->mellin[0][mode];
+      const double amplitude = cosmology.sigma_fields_data_mellin[0][mode];
 
       // FFTW's inverse uses exp(+i eta lnR), while the integrated mode
       // varies as exp(-i eta lnR). Conjugate both the kernel here and
@@ -2104,15 +2110,22 @@ static void sigma2_fields_build(void)
       //
       // The thread index also gives each worker its own scratch rows;
       // workers share no writable data during the row calculation.
-      double* restrict input = fields->fft_real[thread][0];
-      double* restrict radial = fields->fft_real[thread][1];
-      double* restrict derivative = fields->fft_real[thread][2];
+      double* restrict input =
+          cosmology.sigma_fields_data_fft_real[thread][0];
+      double* restrict radial =
+          cosmology.sigma_fields_data_fft_real[thread][1];
+      double* restrict derivative =
+          cosmology.sigma_fields_data_fft_real[thread][2];
 
-      double* restrict coeff = fields->spline_work[thread][0];
-      double* restrict scratch = fields->spline_work[thread][1];
+      double* restrict coeff =
+          cosmology.sigma_fields_data_spline_work[thread][0];
+      double* restrict scratch =
+          cosmology.sigma_fields_data_spline_work[thread][1];
 
-      double* restrict variance = fields->table[0][field][row];
-      double* restrict slope = fields->table[1][field][row];
+      double* restrict variance =
+          cosmology.sigma_fields_data_table[0][field][row];
+      double* restrict slope =
+          cosmology.sigma_fields_data_table[1][field][row];
 
       fftw_complex* restrict forward = fft_rows[2*thread];
       fftw_complex* restrict product = fft_rows[2*thread+1];
@@ -2120,7 +2133,7 @@ static void sigma2_fields_build(void)
 
       // --- 3a. READ THE POWER SPECTRUM AT THIS SCALE FACTOR ---
 
-      const double a = limits.a_min+row*fields->da;
+      const double a = limits.a_min+row*cosmology.sigma_fields_data_da;
       const double redshift = 1.0/a-1.0;
 
       // Locate the two input redshifts surrounding this scale factor.
@@ -2277,7 +2290,8 @@ static void sigma2_fields_build(void)
         // lnR-lnR0 = padding*dlnk + (lnM-lnMmin)/3. This directly
         // locates each requested mass in the uniform radial grid.
         for (int mass=0; mass<nmass; mass++) {
-          const double position = padding+mass*fields->dlnm/(3.0*dlnk);
+          const double position =
+              padding+mass*cosmology.sigma_fields_data_dlnm/(3.0*dlnk);
           const int node = (int) floor(position);
           const double offset = (position-node)*dlnk;
 
@@ -2312,7 +2326,7 @@ static void sigma2_fields_build(void)
   free(tail_slope);
   if (INT_MAX != bad_row) {
     log_fatal("sigma2_fields: invalid FFTLog variance at a=%g",
-              limits.a_min+bad_row*fields->da);
+              limits.a_min+bad_row*cosmology.sigma_fields_data_da);
     exit(1);
   }
 
@@ -2348,7 +2362,6 @@ static double sigma2_field_read(
     const int derivative // 0: ln(sigma^2/a^2), 1: dln sigma/dlnM
   )
 {
-  const sigma_fields_data* const fields = &cosmology.sigma_fields;
   if (!isfinite(M) || M <= 0.0 || !isfinite(a) || a < limits.a_min || a > 1.0
       || (field != HALO_FIELD_MATTER && field != HALO_FIELD_CB)) {
     log_fatal("sigma2_field: M=%g a=%g field=%d; require positive M, "
@@ -2369,18 +2382,19 @@ static double sigma2_field_read(
   // mass ratio, rather than a fixed mass difference. Convert M to lnM
   // and keep out-of-range queries at the nearest tabulated endpoint.
   double lnM = log(M);
-  if (lnM < fields->lnm0) {
-    lnM = fields->lnm0;
-  } else if (lnM > fields->lnm1) {
-    lnM = fields->lnm1;
+  if (lnM < cosmology.sigma_fields_data_lnm0) {
+    lnM = cosmology.sigma_fields_data_lnm0;
+  } else if (lnM > cosmology.sigma_fields_data_lnm1) {
+    lnM = cosmology.sigma_fields_data_lnm1;
   }
 
   // Subtract the grid origin and divide by the spacing to measure the
   // location in units of table intervals. For example, position 12.25
   // lies one quarter of the way from node 12 to node 13. The same rule
   // applies to a, whose valid range was checked above.
-  const double mass_position = (lnM-fields->lnm0)/fields->dlnm;
-  const double a_position = (a-limits.a_min)/fields->da;
+  const double mass_position = (lnM-cosmology.sigma_fields_data_lnm0)
+      /cosmology.sigma_fields_data_dlnm;
+  const double a_position = (a-limits.a_min)/cosmology.sigma_fields_data_da;
 
   // Both positions are nonnegative, so conversion to int takes their
   // integer part: the node on the left of the interpolation interval.
@@ -2412,9 +2426,9 @@ static double sigma2_field_read(
   //   quantity 1: dln sigma_field/dlnM, for the mass-slope reader.
   // field 0 selects total matter; field 1 selects cold matter+baryons.
   // Only the view changes here; no table is copied or allocated.
-  double** values = fields->table[0][field];
+  double** values = cosmology.sigma_fields_data_table[0][field];
   if (derivative) {
-    values = fields->table[1][field];
+    values = cosmology.sigma_fields_data_table[1][field];
   }
 
 
@@ -2644,15 +2658,14 @@ static void sigma2_gauss_build(void)
   // Record the inputs of this window's last completed fill. The other
   // window may still hold an earlier cosmology or sampling.
   static uint64_t cache[2]; // [0] cosmology.random, [1] Ntable.random
-  sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
 
   // Parallel consumers read the table warmed by the serial caller.
   // Scratch buffers are used only during the serially initiated refill.
-  if (NULL != gauss->table
+  if (NULL != cosmology.sigma_gauss_data_table
       && !fdiff2(cache[0], cosmology.random)
       && !fdiff2(cache[1], Ntable.random)
       && (omp_in_parallel() ||
-          omp_get_max_threads() <= gauss->nthreads_cap)) {
+          omp_get_max_threads() <= cosmology.sigma_gauss_data_nthreads_cap)) {
     return;
   }
   if (omp_in_parallel()) {
@@ -2747,47 +2760,52 @@ static void sigma2_gauss_build(void)
   // Ntable.random covers changes in size. At fixed size, a change
   // in h can still move the supplied k grid. Compare the coordinates
   // of this window's last transform before reusing its plans.
-  fftw_complex** fft_rows = (fftw_complex**)gauss->fft_modes;
-  fftw_complex** kernels = (fftw_complex**)gauss->kernel;
-  if (NULL == gauss->table
+  fftw_complex** fft_rows =
+      (fftw_complex**) cosmology.sigma_gauss_data_fft_modes;
+  fftw_complex** kernels =
+      (fftw_complex**) cosmology.sigma_gauss_data_kernel;
+  if (NULL == cosmology.sigma_gauss_data_table
       || fdiff2(cache[1], Ntable.random)
-      || gauss->lnk0 != lnk0
-      || gauss->dlnk != dlnk
-      || threads > gauss->nthreads_cap) {
+      || cosmology.sigma_gauss_data_lnk0 != lnk0
+      || cosmology.sigma_gauss_data_dlnk != dlnk
+      || threads > cosmology.sigma_gauss_data_nthreads_cap) {
     free_sigma_gauss_workspace();
 
-    gauss->table = (double***) malloc3d(2, na, nr);
-    gauss->inverse = (double**) malloc2d(na, ninv);
-    gauss->inverse_y = (double**) malloc2d(na, 2);
-    gauss->fft_real = (double***) malloc3d(threads, 3, nfft);
-    gauss->spline_work = (double***) malloc3d(threads, 2, nradial);
+    cosmology.sigma_gauss_data_table = (double***) malloc3d(2, na, nr);
+    cosmology.sigma_gauss_data_inverse = (double**) malloc2d(na, ninv);
+    cosmology.sigma_gauss_data_inverse_y = (double**) malloc2d(na, 2);
+    cosmology.sigma_gauss_data_fft_real =
+        (double***) malloc3d(threads, 3, nfft);
+    cosmology.sigma_gauss_data_spline_work =
+        (double***) malloc3d(threads, 2, nradial);
     fft_rows = (fftw_complex**) malloc2d_fftwc(2*threads, nfft/2+1);
     kernels = (fftw_complex**) malloc2d_fftwc(2, nfft/2+1);
-    gauss->fft_modes = fft_rows;
-    gauss->kernel = kernels;
+    cosmology.sigma_gauss_data_fft_modes = fft_rows;
+    cosmology.sigma_gauss_data_kernel = kernels;
 
     // The plans depend on the length of the FFT.
     // Plan against thread zero's aligned arrays; during execution each
     // thread supplies its own equally aligned rows to the same plan.
-    gauss->plan_forward = fftw_plan_dft_r2c_1d(nfft,
-        gauss->fft_real[0][0], fft_rows[0],
+    cosmology.sigma_gauss_data_plan_forward = fftw_plan_dft_r2c_1d(nfft,
+        cosmology.sigma_gauss_data_fft_real[0][0], fft_rows[0],
         FFTW_ESTIMATE);
-    gauss->plan_inverse = fftw_plan_dft_c2r_1d(nfft,
-        fft_rows[1], gauss->fft_real[0][1],
+    cosmology.sigma_gauss_data_plan_inverse = fftw_plan_dft_c2r_1d(nfft,
+        fft_rows[1], cosmology.sigma_gauss_data_fft_real[0][1],
         FFTW_ESTIMATE);
 
-    if (NULL == gauss->plan_forward || NULL == gauss->plan_inverse) {
+    if (NULL == cosmology.sigma_gauss_data_plan_forward ||
+        NULL == cosmology.sigma_gauss_data_plan_inverse) {
       free_sigma_gauss_workspace();
       log_fatal("sigma2_gauss: FFTW could not create the variance plans");
       exit(1);
     }
 
-    gauss->nthreads_cap = threads;
-    gauss->lnk0 = lnk0;
-    gauss->dlnk = dlnk;
-    gauss->lnr0 = lnr0;
-    gauss->dlnr = dlnr;
-    gauss->da = (1.0-limits.a_min)/(na-1);
+    cosmology.sigma_gauss_data_nthreads_cap = threads;
+    cosmology.sigma_gauss_data_lnk0 = lnk0;
+    cosmology.sigma_gauss_data_dlnk = dlnk;
+    cosmology.sigma_gauss_data_lnr0 = lnr0;
+    cosmology.sigma_gauss_data_dlnr = dlnr;
+    cosmology.sigma_gauss_data_da = (1.0-limits.a_min)/(na-1);
 
 
 
@@ -2848,8 +2866,10 @@ static void sigma2_gauss_build(void)
 
 
 
-  const fftw_plan forward_plan = (fftw_plan)gauss->plan_forward;
-  const fftw_plan inverse_plan = (fftw_plan)gauss->plan_inverse;
+  const fftw_plan forward_plan =
+      (fftw_plan) cosmology.sigma_gauss_data_plan_forward;
+  const fftw_plan inverse_plan =
+      (fftw_plan) cosmology.sigma_gauss_data_plan_inverse;
 
   // --- 2. TRANSFORM AND INVERT EACH SCALE-FACTOR ROW INDEPENDENTLY ---
 
@@ -2879,16 +2899,24 @@ static void sigma2_gauss_build(void)
     // Local restrict pointers, as in the top-hat build: each row
     // below is a separate region of memory, and the promise lets the
     // compiler keep values in registers across the loops.
-    double* restrict input = gauss->fft_real[thread][0];
-    double* restrict radial = gauss->fft_real[thread][1];
-    double* restrict derivative = gauss->fft_real[thread][2];
+    double* restrict input =
+        cosmology.sigma_gauss_data_fft_real[thread][0];
+    double* restrict radial =
+        cosmology.sigma_gauss_data_fft_real[thread][1];
+    double* restrict derivative =
+        cosmology.sigma_gauss_data_fft_real[thread][2];
 
-    double* restrict coeff = gauss->spline_work[thread][0];
-    double* restrict scratch = gauss->spline_work[thread][1];
+    double* restrict coeff =
+        cosmology.sigma_gauss_data_spline_work[thread][0];
+    double* restrict scratch =
+        cosmology.sigma_gauss_data_spline_work[thread][1];
 
-    double* restrict variance = gauss->table[0][row];
-    double* restrict slope = gauss->table[1][row];
-    double* restrict inverse = gauss->inverse[row];
+    double* restrict variance =
+        cosmology.sigma_gauss_data_table[0][row];
+    double* restrict slope =
+        cosmology.sigma_gauss_data_table[1][row];
+    double* restrict inverse =
+        cosmology.sigma_gauss_data_inverse[row];
 
     fftw_complex* restrict forward = fft_rows[2*thread];
     fftw_complex* restrict product =
@@ -2897,7 +2925,7 @@ static void sigma2_gauss_build(void)
 
     // --- 2a. READ THE TOTAL-MATTER SPECTRUM AT THIS SCALE FACTOR ---
 
-    const double a = limits.a_min+row*gauss->da;
+    const double a = limits.a_min+row*cosmology.sigma_gauss_data_da;
     const double redshift = 1.0/a-1.0;
 
     // The z bracket and the k continuation repeat the top-hat build's
@@ -3029,7 +3057,8 @@ static void sigma2_gauss_build(void)
       // radius in the uniform FFT grid; the Horner form repeats the
       // top-hat build's stage 3d.
       for (int node=0; node<nr; node++) {
-        const double position = padding+node*gauss->dlnr/dlnk;
+        const double position =
+            padding+node*cosmology.sigma_gauss_data_dlnr/dlnk;
         const int cell = (int) floor(position);
         const double offset = (position-cell)*dlnk;
 
@@ -3066,8 +3095,8 @@ static void sigma2_gauss_build(void)
     const double ymin = variance[nr-1]+two_lna; // at the largest radius
     const double ymax = variance[0]+two_lna;    // at the smallest radius
     const double dy = (ymax-ymin)/(ninv-1);
-    gauss->inverse_y[row][0] = ymin;
-    gauss->inverse_y[row][1] = dy;
+    cosmology.sigma_gauss_data_inverse_y[row][0] = ymin;
+    cosmology.sigma_gauss_data_inverse_y[row][1] = dy;
 
     // One monotone merge pass: as the target y rises from ymin to
     // ymax, the radius falls, so the cell index only ever moves left.
@@ -3083,8 +3112,8 @@ static void sigma2_gauss_build(void)
       const double y_left = variance[cell]+two_lna;
       const double y_right = variance[cell+1]+two_lna;
       const double fraction = (y_left-target)/(y_left-y_right);
-      inverse[node] = gauss->lnr0
-                      +(cell+fraction)*gauss->dlnr;
+      inverse[node] = cosmology.sigma_gauss_data_lnr0
+                      +(cell+fraction)*cosmology.sigma_gauss_data_dlnr;
     }
   }
 
@@ -3100,7 +3129,7 @@ static void sigma2_gauss_build(void)
   free(gauss_tail_slope);
   if (INT_MAX != bad_row) {
     log_fatal("sigma2_gauss: invalid FFTLog variance at a=%g",
-              limits.a_min+bad_row*gauss->da);
+              limits.a_min+bad_row*cosmology.sigma_gauss_data_da);
     exit(1);
   }
 
@@ -3134,7 +3163,6 @@ static double sigma2_gauss_read(
     const int derivative // 0: ln(sigma_G^2/a^2), 1: dln sigma_G^2/dlnR
   )
 {
-  const sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
   if (!isfinite(R) || R <= 0.0 || !isfinite(a) || a < limits.a_min
       || a > 1.0) {
     log_fatal("sigma2_gauss: R=%g a=%g; require positive R and "
@@ -3147,9 +3175,10 @@ static double sigma2_gauss_read(
   // Clamp out-of-window radii to the nearest tabulated endpoint, the
   // top-hat reader's convention for masses.
   double lnR = log(R);
-  const double lnr1 = gauss->lnr0 + (Ntable.sigma_gauss_nr-1)*gauss->dlnr;
-  if (lnR < gauss->lnr0) {
-    lnR = gauss->lnr0;
+  const double lnr1 = cosmology.sigma_gauss_data_lnr0
+      + (Ntable.sigma_gauss_nr-1)*cosmology.sigma_gauss_data_dlnr;
+  if (lnR < cosmology.sigma_gauss_data_lnr0) {
+    lnR = cosmology.sigma_gauss_data_lnr0;
   } else if (lnR > lnr1) {
     lnR = lnr1;
   }
@@ -3157,8 +3186,9 @@ static double sigma2_gauss_read(
   // Uniform grids: subtracting the origin and dividing by the spacing
   // measures the position in table intervals (sigma2_field_read walks
   // through the same arithmetic with a worked example).
-  const double radius_position = (lnR-gauss->lnr0)/gauss->dlnr;
-  const double a_position = (a-limits.a_min)/gauss->da;
+  const double radius_position = (lnR-cosmology.sigma_gauss_data_lnr0)
+      /cosmology.sigma_gauss_data_dlnr;
+  const double a_position = (a-limits.a_min)/cosmology.sigma_gauss_data_da;
 
   int radius_node = (int) radius_position;
   int a_node = (int) a_position;
@@ -3174,9 +3204,9 @@ static double sigma2_gauss_read(
   const double radius_fraction = radius_position-radius_node;
   const double a_fraction = a_position-a_node;
 
-  double** values = gauss->table[0];
+  double** values = cosmology.sigma_gauss_data_table[0];
   if (derivative) {
-    values = gauss->table[1];
+    values = cosmology.sigma_gauss_data_table[1];
   }
 
   const double lower = values[a_node][radius_node]+radius_fraction
@@ -3238,15 +3268,14 @@ static double rnl_gauss_row(
     const int row // scale-factor row index
   )
 {
-  const sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
-  const double ymin = gauss->inverse_y[row][0];
-  const double dy = gauss->inverse_y[row][1];
+  const double ymin = cosmology.sigma_gauss_data_inverse_y[row][0];
+  const double dy = cosmology.sigma_gauss_data_inverse_y[row][1];
   const double ymax = ymin+(Ntable.sigma_gauss_ninv-1)*dy;
 
   if (!(ymin <= 0.0 && 0.0 <= ymax)) {
     log_fatal("rnl_gauss: sigma_G(R) never reaches 1 at a=%g "
               "(ln sigma_G^2 spans [%g,%g] over the tabulated radii)",
-              limits.a_min+row*gauss->da, ymin, ymax);
+              limits.a_min+row*cosmology.sigma_gauss_data_da, ymin, ymax);
     exit(1);
   }
 
@@ -3257,7 +3286,8 @@ static double rnl_gauss_row(
   }
   const double fraction = position-node;
 
-  const double* restrict inverse = gauss->inverse[row];
+  const double* restrict inverse =
+      cosmology.sigma_gauss_data_inverse[row];
   return inverse[node]+fraction*(inverse[node+1]-inverse[node]);
 }
 
@@ -3280,7 +3310,6 @@ double rnl_gauss(
     const double a // scale factor
   )
 {
-  const sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
   if (!isfinite(a) || a < limits.a_min || a > 1.0) {
     log_fatal("rnl_gauss: a=%g; require a in [%g,1]", a, limits.a_min);
     exit(1);
@@ -3288,7 +3317,7 @@ double rnl_gauss(
 
   sigma2_gauss_build();
 
-  const double a_position = (a-limits.a_min)/gauss->da;
+  const double a_position = (a-limits.a_min)/cosmology.sigma_gauss_data_da;
   int a_node = (int) a_position;
   if (a_node >= Ntable.sigma_gauss_na-1) {
     a_node = Ntable.sigma_gauss_na-2;
@@ -3318,7 +3347,6 @@ double neff_gauss(
     const double a // scale factor
   )
 {
-  const sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
   if (!isfinite(a) || a < limits.a_min || a > 1.0) {
     log_fatal("neff_gauss: a=%g; require a in [%g,1]", a, limits.a_min);
     exit(1);
@@ -3326,7 +3354,7 @@ double neff_gauss(
 
   sigma2_gauss_build();
 
-  const double a_position = (a-limits.a_min)/gauss->da;
+  const double a_position = (a-limits.a_min)/cosmology.sigma_gauss_data_da;
   int a_node = (int) a_position;
   if (a_node >= Ntable.sigma_gauss_na-1) {
     a_node = Ntable.sigma_gauss_na-2;
@@ -3341,15 +3369,16 @@ double neff_gauss(
     // The row's slope at its own nonlinear radius, read from the
     // uniform lnR grid by index arithmetic (the radius lies inside
     // the window whenever the unit crossing does).
-    const double position = (lnr_nl-gauss->lnr0)
-                            /gauss->dlnr;
+    const double position = (lnr_nl-cosmology.sigma_gauss_data_lnr0)
+                            /cosmology.sigma_gauss_data_dlnr;
     int node = (int) position;
     if (node >= Ntable.sigma_gauss_nr-1) {
       node = Ntable.sigma_gauss_nr-2;
     }
     const double fraction = position-node;
 
-    const double* restrict slope = gauss->table[1][row];
+    const double* restrict slope =
+        cosmology.sigma_gauss_data_table[1][row];
     neff[side] = -3.0-(slope[node]
                        +fraction*(slope[node+1]-slope[node]));
   }
