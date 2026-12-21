@@ -133,6 +133,30 @@ void init_fastpt_refinement(const int refinement)
   return;
 }
 
+// Diagnostic comparisons select a complete grid in one call, independent
+// of the global accuracy boost. Validate the final tuple before mutation
+// and leave the other accuracy settings and the global boost baseline
+// alone.
+void init_cfastpt_diagnostic_grid(
+    const double internal_boost,
+    const int refinement,
+    const int fpt_boost
+  )
+{
+  if (!std::isfinite(internal_boost) || internal_boost <= 0.0 ||
+      refinement < 1 || refinement > 16 || fpt_boost < 0) {
+    critical("Invalid diagnostic FAST-PT grid: internal_boost = {}, "
+             "refinement = {}, fpt_boost = {}",
+             internal_boost, refinement, fpt_boost);
+    exit(1);
+  }
+  validate_fpt_grid(internal_boost, fpt_boost, refinement);
+  Ntable.FPT_internal_accuracy_boost = internal_boost;
+  Ntable.FPT_refinement = refinement;
+  Ntable.FPTboost = fpt_boost;
+  Ntable.random = RandomNumber::get_instance().get();
+}
+
 // ---------------------------------------------------------------------------
 // Number of nodes N of the C FAST-PT output grid that the next
 // get_FPT_IA / get_FPT_bias rebuild allocates:

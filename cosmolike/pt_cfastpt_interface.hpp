@@ -18,6 +18,14 @@ void init_fastpt_refinement(
     const int refinement
   );
 
+// Diagnostic-only grid setter: validate the complete FAST-PT grid and
+// apply its literal fraction and output boost together.
+void init_cfastpt_diagnostic_grid(
+    const double internal_boost,
+    const int refinement,
+    const int fpt_boost
+  );
+
 // FAST-PT output grid size, for tests. No side effects.
 int get_fastpt_nodes();
 
