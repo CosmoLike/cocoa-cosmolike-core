@@ -217,6 +217,19 @@ def _compare_p13_kernels(ci, table):
             "relative": relative}
 
 
+def _validate_diagnostic_grid(internal_boost, refinement, fpt_boost):
+    """Check the public arguments before resetting or installing a model."""
+    # bool is a subclass of int. A True supplied as a refinement would
+    # otherwise silently select a one-fold grid.
+    if (isinstance(internal_boost, (bool, np.bool_))
+            or not np.isfinite(internal_boost) or internal_boost <= 0
+            or isinstance(refinement, bool) or not isinstance(refinement, (int, np.integer))
+            or not 1 <= refinement <= 16
+            or isinstance(fpt_boost, bool) or not isinstance(fpt_boost, (int, np.integer))
+            or fpt_boost < 0):
+        raise ValueError("Invalid FAST-PT diagnostic grid settings")
+
+
 def _set_diagnostic_grid(ci, internal_boost, refinement, fpt_boost):
     ci.init_cfastpt_diagnostic_grid(
         internal_boost=internal_boost, refinement=refinement, fpt_boost=fpt_boost,
@@ -279,10 +292,7 @@ def compare_cfastpt_vs_fastpt(
     native getters replace any Python tables previously installed into ci;
     callers that subsequently use Python FAST-PT must reinstall them.
     """
-    if (not np.isfinite(internal_boost) or internal_boost <= 0
-            or not isinstance(refinement, (int, np.integer)) or not 1 <= refinement <= 16
-            or not isinstance(fpt_boost, (int, np.integer)) or fpt_boost < 0):
-        raise ValueError("Invalid FAST-PT diagnostic grid settings")
+    _validate_diagnostic_grid(internal_boost, refinement, fpt_boost)
     if camb_params is not None:
         install_camb_cosmology(ci, camb_params)
 
@@ -465,6 +475,7 @@ def install_fiducial(ci, *, project, internal_boost=1.0, refinement=1):
     Run in a dedicated process or notebook. initial_setup clears previous
     measurements and tables in this project interface.
     """
+    _validate_diagnostic_grid(internal_boost, refinement, 0)
     params = fiducial_parameters(project)
     ci.initial_setup()
     ci.init_cfastpt_diagnostic_grid(internal_boost, refinement)
@@ -611,6 +622,14 @@ def main(project=None):
     import os
     from pathlib import Path
 
+    # Direct execution puts shared_test_units itself on the search path.
+    # Add its parent so both notebook helpers and test modules are visible.
+    if not __package__:
+        import sys
+        core = str(Path(__file__).resolve().parents[1])
+        if core not in sys.path:
+            sys.path.insert(0, core)
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     if project is None:
         parser.add_argument("--project", required=True)
@@ -633,7 +652,7 @@ def main(project=None):
         parser.error("Use a positive grid fraction, ordered positive k bounds and n-print >= 1")
     os.environ.setdefault("OMP_NUM_THREADS", os.environ.get("COCOA_TEST_OMP_THREADS", "4"))
     if args.plots:
-        from .plot_style import configure_plotting
+        from shared_test_units.plot_style import configure_plotting
         configure_plotting()
 
     ci = _load_interface(project)
@@ -684,6 +703,23 @@ def fastpt_kernel_parity_suite(project, *, name="TestFastptKernelParity"):
                 include_python=project not in ("desi", "des_3pcf"),
             )
 
+            # A diagnostic can be the first grid change after setup. A
+            # subsequent global boost should leave the two-fold output
+            # refinement intact and use the original setup fraction.
+            cls.ci.init_cfastpt_diagnostic_grid(0.75, 2)
+            cls.ci.init_accuracy_boost(accuracy_boost=1.0, integration_accuracy=0)
+            table = cls.ci.get_cfastpt_IA_table()
+            cls.after_boost = table["N"], table["N_int"]
+
+        def test_diagnostic_fraction_and_refinement(self):
+            # DESI controls FAST-PT separately from its global boost.
+            expected = 0.75 if project == "desi" else 0.5
+            nodes, internal = self.after_boost
+            self.assertEqual(nodes, 2 * self.comparison["requested"]["ia"]["c"]["N"])
+            self.assertEqual(internal, int(expected * nodes))
+            with self.assertRaises(ValueError):
+                compare_cfastpt_vs_fastpt(self.ci, refinement=True)
+
         def test_matched_spectra(self):
             # At half resolution the convolution and cubic upsampling both
             # contribute. At full resolution only the engine choices differ.
@@ -713,6 +749,7 @@ def fastpt_kernel_parity_suite(project, *, name="TestFastptKernelParity"):
             self.assertTrue(np.any(arrays[0]))
             kaiser = self.comparison["kaiser"]
             _validate_table(kaiser, KAISER_KEYS)
+            self.assertEqual(kaiser["N"], 4 * kaiser["N_int"])
             for key in KAISER_KEYS:
                 self.assertTrue(np.any(kaiser[key]), key)
 

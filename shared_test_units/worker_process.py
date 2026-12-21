@@ -448,6 +448,27 @@ class RankTimes:
         )
 
 
+def distribute_fastpt(config, items, comm):
+    """Run standalone FAST-PT checks once and keep every rank in the sweep.
+
+    Sweep methods distribute their own points. The single-point and
+    kernel checks have no collective work and only need rank zero.
+    """
+    import pytest
+
+    if comm.Get_rank() == 0:
+        return
+    standalone = ("TestFastptTatt", "TestFastptKernelParity")
+    others = [item for item in items if item.parent.name in standalone]
+    if not others:
+        return
+    config.hook.pytest_deselected(items=others)
+    items[:] = [item for item in items if item.parent.name not in standalone]
+    if not items:
+        # A parity-only selection can leave all nonzero ranks idle.
+        pytest.exit("No additional FAST-PT checks for this rank", returncode=0)
+
+
 def distribute_classes(
     config,  # pytest configuration
     items,  # selected pytest items, modified in place

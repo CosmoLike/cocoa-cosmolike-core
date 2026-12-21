@@ -40,11 +40,24 @@ _PURPLE = "#CC79A7"
 _SURVEY_RANGE = (1e-3, 1.0)
 
 
-def _check_range(k_range):
-    """Check the bounds of a log-wavenumber axis."""
+def _check_range(k_range, k):
+    """Check the log-axis limits before creating a figure."""
     lo, hi = k_range
     if not (np.isfinite(lo) and np.isfinite(hi) and 0 < lo < hi):
         raise ValueError("k_range must contain ordered finite positive bounds")
+    if not np.any((lo <= k) & (k <= hi)):
+        raise ValueError("k_range contains no sampled wavenumbers")
+
+
+def _save_figure(fig, save_path):
+    """On success the notebook owns the figure. On failure release it here."""
+    if save_path is not None:
+        from matplotlib import pyplot as plt
+        try:
+            fig.savefig(save_path, dpi=180)
+        except Exception:
+            plt.close(fig)
+            raise
 
 
 def _signed_spectrum(ax, k, power, *, color, width, marker, adjusted=False):
@@ -207,14 +220,13 @@ def plot_ia_comparison(comparison, *, k_range=(1e-4, 20.0), save_path=None):
     import matplotlib
     from shared_test_units.plot_style import set_figure_style
 
-    _check_range(k_range)
+    _check_range(k_range, comparison["requested"]["ia"]["c"]["k"])
     with matplotlib.rc_context():
         set_figure_style()
         fig, axes = _paired_grid(
             comparison["requested"]["ia"], _IA_LABELS, k_range=k_range, ncols=2,
         )
-        if save_path is not None:
-            fig.savefig(save_path, dpi=180)
+        _save_figure(fig, save_path)
     return fig, axes
 
 
@@ -236,8 +248,8 @@ def plot_bias_comparison(comparison, *, k_range=(1e-4, 20.0),
     import matplotlib
     from shared_test_units.plot_style import set_figure_style
 
-    _check_range(k_range)
     table = comparison["requested"]["bias"]
+    _check_range(k_range, table["c"]["k"])
     with matplotlib.rc_context():
         set_figure_style()
         sigma4 = table["sigma4"]
@@ -250,8 +262,7 @@ def plot_bias_comparison(comparison, *, k_range=(1e-4, 20.0),
             table, _BIAS_LABELS, k_range=k_range, ncols=3,
             subtract_sigma4=subtract_sigma4, legend_title=legend_title,
         )
-        if save_path is not None:
-            fig.savefig(save_path, dpi=180)
+        _save_figure(fig, save_path)
     return fig, axes
 
 
@@ -338,6 +349,5 @@ def plot_internal_boost_and_p13_kernels(comparison, *, save_path=None):
                 Line2D([], [], color="0.5", linestyle=":", label=r"$|\ln r| = 3$"),
             ]
         fig.legend(handles=handles, loc="outside upper center", ncols=3, frameon=False)
-        if save_path is not None:
-            fig.savefig(save_path, dpi=180)
+        _save_figure(fig, save_path)
     return fig, axes
