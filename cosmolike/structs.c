@@ -208,11 +208,11 @@ void reset_like_struct(void)
   like.lmax_shear = 0;
   
   like.bias = 0;
-  for (int i=0; i<NPROBES; i++) {
+  for (int i=0; i<10; i++) {
     like.probe[i] = 0;
   }
-  like.adopt_limber[LIMBER_GG] = 0;
-  like.adopt_limber[LIMBER_GS] = 1;
+  like.adopt_limber[0] = 0; // gg
+  like.adopt_limber[1] = 1; // gs
   // every galaxy-bias model code and every halo-model slot to 0
   for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
     like.galaxy_bias_model[i] = 0;

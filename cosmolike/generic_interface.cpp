@@ -104,7 +104,7 @@ std::span<const double> cosmology_column(
 //   yaml option      -> init_* setters         -> C struct field
 //                                              -> consumer
 //
-//   probe            -> init_probes            -> like.probe[PROBE_SS/GS/GG]
+//   probe            -> init_probes            -> like.probe[0/GS/GG]
 //                       -> selects the optical blocks in DataVectorLayout
 //
 //   n_theta, theta_* -> init_binning_real_space
@@ -167,8 +167,8 @@ std::span<const double> cosmology_column(
 //     cosmology, tomo, Ntable, like and survey) and checks the fixed limits.
 //     reset_cosmology_struct releases both variance workspaces and
 //     destroys their FFTW plans before clearing the cosmology;
-//   - sets the defaults like.adopt_limber[LIMBER_GG] = 0,
-//     like.adopt_limber[LIMBER_GS] = 1 and cosmology.pdelta_runmode =
+//   - sets the defaults like.adopt_limber[0] = 0,
+//     like.adopt_limber[1] = 1 and cosmology.pdelta_runmode =
 //     "Halofit".
 //
 // Tables and lists outside the structs:
@@ -553,8 +553,8 @@ void init_binning_real_space(
 //
 // Selects the optical probe combination by name. The name is trimmed of
 // spaces and tabs and lowercased. Each name writes the three slots
-// like.probe[PROBE_SS] (ss), like.probe[PROBE_GS] (gs) and
-// like.probe[PROBE_GG] (gg): 1 for the slots listed below, 0 otherwise.
+// like.probe[0] (ss), like.probe[1] (gs) and
+// like.probe[2] (gg): 1 for the slots listed below, 0 otherwise.
 //
 //   "xi"                     -> ss          (cosmic shear)
 //   "gammat"                 -> gs          (galaxy-galaxy lensing)
@@ -622,9 +622,9 @@ void init_probes(std::string possible_probes)
   }
   const auto& flags = it->second;
 
-  like.probe[PROBE_SS] = flags(0);
-  like.probe[PROBE_GS] = flags(1);
-  like.probe[PROBE_GG] = flags(2);
+  like.probe[0] = flags(0);
+  like.probe[1] = flags(1);
+  like.probe[2] = flags(2);
   debug(debugsel, fname, "possible_probes", names.at(probe_key));
   debug("{}: Ends", "init_probes");
   return;
@@ -1925,7 +1925,7 @@ void append_3x2pt_blocks(
 {
   const bool real = Space::real == space;
   const int64_t bins = real ? Ntable.Ntheta : like.Ncl;
-  if (!real && like.probe[PROBE_SS]) {
+  if (!real && like.probe[0]) {
     if (like.lmax_shear <= 0) {
       critical("Set a positive shear multipole limit for Fourier shear");
       exit(1);
@@ -1933,15 +1933,15 @@ void append_3x2pt_blocks(
     layout.shear_band_limit = like.lmax_shear;
   }
   layout.append("ss", (real ? 2 : 1)*bins*tomo.shear_Npowerspectra,
-    like.probe[PROBE_SS]);
-  layout.append("gs", bins*tomo.ggl_Npowerspectra, like.probe[PROBE_GS]);
-  if (like.probe[PROBE_GS]) {
+    like.probe[0]);
+  layout.append("gs", bins*tomo.ggl_Npowerspectra, like.probe[1]);
+  if (like.probe[1]) {
     for (int n=0; n<tomo.ggl_Npowerspectra; n++) {
       const std::array<int, 2> pair = {ZL(n), ZS(n)};
       layout.bin_pairs.push_back(pair);
     }
   }
-  layout.append("gg", bins*tomo.clustering_Npowerspectra, like.probe[PROBE_GG]);
+  layout.append("gg", bins*tomo.clustering_Npowerspectra, like.probe[2]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1986,10 +1986,10 @@ DataVectorLayout layout_3x2pt(Space space)
 // The galaxy blocks:
 //   - gs: w_gammat_tomo in real space; in Fourier space the Limber batch
 //     C_gs_tomo_limber_nointerp_ells or the non-Limber C_gs_tomo_ells.
-//     like.adopt_limber[LIMBER_GS] chooses in both spaces.
+//     like.adopt_limber[1] chooses in both spaces.
 //   - gg: auto-correlations only (pair nz = lens bin nz with itself);
 //     w_gg_tomo in real space; in Fourier space the Limber batch or the
-//     non-Limber C_gg_tomo_ells, chosen by like.adopt_limber[LIMBER_GG].
+//     non-Limber C_gg_tomo_ells, chosen by like.adopt_limber[0].
 //
 // A row of each Fourier batch spans the same bands. The shear reader
 // returns both modes, although the data vector stores only the E mode.
@@ -2066,7 +2066,7 @@ void fill_3x2pt_blocks(
   // and band first; in real space w_gammat_tomo runs per retained row.
   if (gs.enabled && gs.size > 0) {
     const int pairs = tomo.ggl_Npowerspectra;
-    const int limber = like.adopt_limber[LIMBER_GS];
+    const int limber = like.adopt_limber[1];
     double** signal = nullptr;
     if (!real) {
       signal = (double**) malloc2d(pairs, bins);
@@ -2093,7 +2093,7 @@ void fill_3x2pt_blocks(
   // gg: the same two paths as gs, for the auto pair (nz, nz) per lens bin
   if (gg.enabled && gg.size > 0) {
     const int pairs = tomo.clustering_Npowerspectra;
-    const int limber = like.adopt_limber[LIMBER_GG];
+    const int limber = like.adopt_limber[0];
     double** signal = nullptr;
     if (!real) {
       signal = (double**) malloc2d(pairs, bins);

@@ -143,7 +143,7 @@ py::tuple xi_pm_tomo_cpp()
 // ---------------------------------------------------------------------------
 // Galaxy-galaxy lensing gamma_t at every angular bin and ggl pair.
 //
-// Engine: w_gammat_tomo with the limber flag = like.adopt_limber[LIMBER_GS]
+// Engine: w_gammat_tomo with the limber flag = like.adopt_limber[1]
 // (1 = full Limber; 0 = non-Limber FFTLog + Limber hybrid below
 // Ntable.LMAX_NOLIMBER), so the wrapper follows the likelihood's gs
 // Limber choice. Serial loop: the first engine call computes and caches
@@ -151,7 +151,7 @@ py::tuple xi_pm_tomo_cpp()
 //
 // Parameters:
 //   none (reads Ntable.Ntheta, tomo.ggl_Npowerspectra, redshift bin
-//   counts, like.adopt_limber[LIMBER_GS])
+//   counts, like.adopt_limber[1])
 //
 // Returns:
 //   arma::Cube (Ntheta, clustering_nbin, shear_nbin): rows = angular
@@ -169,7 +169,7 @@ arma::Cube<double> w_gammat_tomo_cpp()
   for (int nz=0; nz<tomo.ggl_Npowerspectra; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
       result(i,ZL(nz),ZS(nz)) = w_gammat_tomo(i, ZL(nz), ZS(nz), 
-                                               like.adopt_limber[LIMBER_GS]);
+                                               like.adopt_limber[1]);
     }
   }
   return result;
@@ -178,7 +178,7 @@ arma::Cube<double> w_gammat_tomo_cpp()
 // ---------------------------------------------------------------------------
 // Galaxy clustering w(theta) at every angular bin (auto pairs only).
 //
-// Engine: w_gg_tomo with the limber flag = like.adopt_limber[LIMBER_GG]
+// Engine: w_gg_tomo with the limber flag = like.adopt_limber[0]
 // (1 = full Limber; 0 = non-Limber FFTLog + Limber hybrid below
 // Ntable.LMAX_NOLIMBER), so the wrapper follows the likelihood's gg
 // Limber choice. Serial loop over the auto enumeration
@@ -186,7 +186,7 @@ arma::Cube<double> w_gammat_tomo_cpp()
 //
 // Parameters:
 //   none (reads Ntable.Ntheta, tomo.clustering_Npowerspectra,
-//   redshift.clustering_nbin, like.adopt_limber[LIMBER_GG])
+//   redshift.clustering_nbin, like.adopt_limber[0])
 //
 // Returns:
 //   arma::Cube (Ntheta, clustering_nbin, clustering_nbin): rows =
@@ -203,7 +203,7 @@ arma::Cube<double> w_gg_tomo_cpp()
   // auto pairs only: the diagonal; cross entries stay zero
   for (int nz=0; nz<tomo.clustering_Npowerspectra; nz++) {
     for (int i=0; i<Ntable.Ntheta; i++) {
-      result(i, nz, nz) = w_gg_tomo(i, nz, nz, like.adopt_limber[LIMBER_GG]);
+      result(i, nz, nz) = w_gg_tomo(i, nz, nz, like.adopt_limber[0]);
     }
   }
   return result;
@@ -563,7 +563,7 @@ double C_gg_tomo_limber_cpp(
 // Galaxy-clustering C_l with the non-Limber correction, at any
 // multipoles: one C_gg_tomo_ells call. fill_3x2pt_blocks
 // (generic_interface.cpp) makes the same call for the Fourier gg block
-// when like.adopt_limber[LIMBER_GG] = 0, so at the band centers the
+// when like.adopt_limber[0] = 0, so at the band centers the
 // values then equal that block (before the mask) bit for bit.
 //
 // At a multipole l, integer or not, the result is the exact Limber value

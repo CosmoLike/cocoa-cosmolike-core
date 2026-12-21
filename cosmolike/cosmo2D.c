@@ -1396,7 +1396,7 @@ double xi_pm_tomo(
 //     Limber values), then C_gs_tomo_limber_fill for
 //     l = LMAX_NOLIMBER..LMAX-1
 //
-// The data vector selects the path with like.adopt_limber[LIMBER_GS] (yaml key
+// The data vector selects the path with like.adopt_limber[1] (yaml key
 // adopt_limber_gs; 1 by default).
 //
 // The final Hankel sum, legendre_sums (above), shares multipole blocks
@@ -1719,7 +1719,7 @@ double w_gammat_tomo(
 //     replaces C_cl_tomo, with its own cap lowrank_DD_GG_lmax in place of
 //     LMAX_NOLIMBER
 //
-// The data vector selects the path with like.adopt_limber[LIMBER_GG] (yaml key
+// The data vector selects the path with like.adopt_limber[0] (yaml key
 // adopt_limber_gg; 0 by default in the real-space projects).
 //
 // The final Hankel sum is legendre_sums (above), as in w_gammat_tomo.
@@ -5008,7 +5008,7 @@ static void C_gs_tomo_limber_work(
 // With both, one pass shares the nodes, the weights and the RSD kernel
 // between them (see C_gs_tomo_limber_work), bitwise two separate calls.
 //
-// Example: w_gammat_tomo with like.adopt_limber[LIMBER_GS] = 0 calls
+// Example: w_gammat_tomo with like.adopt_limber[1] = 0 calls
 // C_gs_tomo (nonlimber/cosmo2D_nonlimber_fkem.c), which calls this
 // function once with ells = 0, 1, ..., 149 and both outputs to get both
 // Limber terms of the non-Limber split at once.
@@ -6767,7 +6767,7 @@ void C_gg_tomo_limber_nointerp_ells(
 // l = lmin, ..., lmax-1, written at their own index: Cl[nz][l].
 // Thin wrapper around C_gg_tomo_limber_nointerp_ells.
 //
-// Example: w_gg_tomo (like.adopt_limber[LIMBER_GG] = 1) calls it with
+// Example: w_gg_tomo (like.adopt_limber[0] = 1) calls it with
 // lmin = 1 and lmax = Ntable.LMIN_tab = 20 for the multipoles below the
 // interpolation table; Cl[nz][0] is left untouched.
 //

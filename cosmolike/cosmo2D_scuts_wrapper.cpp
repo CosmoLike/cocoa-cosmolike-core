@@ -944,7 +944,7 @@ py::tuple C_gg_kwindow_white_noise_cpp(
   // computation: the engine requires the IR window; only the non-Limber
   // gg path carries the correction
   set_gg_kwindow(kmax, 1);
-  if (0 == like.adopt_limber[LIMBER_GG]) {
+  if (0 == like.adopt_limber[0]) {
     C_gg_kwindow_white_noise_ells(like.ell, nell, ca, cx);
   }
   unset_gg_kwindow();
@@ -1250,7 +1250,7 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
 // spectra for kmax <= 0.
 //
 // Engine: C_gs_kwindow_tomo_ells (cosmo2D_scuts.c), with the projection
-// the likelihood selected (like.adopt_limber[LIMBER_GS]: Limber, or FKEM
+// the likelihood selected (like.adopt_limber[1]: Limber, or FKEM
 // below LMAX_NOLIMBER). The values are the spectra before the shear
 // calibration and the mask of the data vector.
 //
@@ -1443,7 +1443,7 @@ py::dict ss_scale_cuts_tomo_cpp(
 // The UV-fraction scale cuts (arXiv:2603.13031) of the Fourier
 // galaxy-galaxy lensing spectra at the data-vector band centers
 // (like.ell), with the projection the likelihood selected
-// (like.adopt_limber[LIMBER_GS]): ss_scale_cuts_tomo_cpp above, key
+// (like.adopt_limber[1]): ss_scale_cuts_tomo_cpp above, key
 // for key, with the ggl pairs as rows. The engine is
 // gs_scale_cuts_tomo_ells_work (cosmo2D_scuts.c).
 //
@@ -1582,7 +1582,7 @@ py::dict gs_scale_cuts_tomo_cpp(
 // for kmax <= 0.
 //
 // Engine: w_gg_kwindow_tomo (cosmo2D_scuts.c), with the projection the
-// likelihood selected. With like.adopt_limber[LIMBER_GG] = 1 the full
+// likelihood selected. With like.adopt_limber[0] = 1 the full
 // w(theta) equals the data vector's w_gg_tomo bit for bit; on the
 // non-Limber engines it differs by the early-exit step of w_gg_tomo
 // (see the engine's header).

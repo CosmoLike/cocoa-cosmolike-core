@@ -155,7 +155,7 @@ double C_gg_tomo_limber_cpp(
 arma::Cube<double> C_gg_tomo_limber_cpp(const arma::Col<double> l);
 
 // Same shape, Limber plus the non-Limber correction (C_gg_tomo_ells, the
-// Fourier gg call when like.adopt_limber[LIMBER_GG] = 0).
+// Fourier gg call when like.adopt_limber[0] = 0).
 arma::Cube<double> C_gg_tomo_cpp(const arma::Col<double> l);
 
 // CMB-lensing spectra (gk, ks, kk): cmb_data_vector/cosmo2D_wrapper_cmb.hpp

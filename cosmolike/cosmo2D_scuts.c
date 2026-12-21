@@ -1919,7 +1919,7 @@ void C_gg_kwindow_tomo_ells(
   }
 
   // the low-rank non-Limber engine needs the white-noise handling below
-  const int lowrank = (0 == like.adopt_limber[LIMBER_GG] &&
+  const int lowrank = (0 == like.adopt_limber[0] &&
                        1 == get_use_lowrank_DD_GG());
   if (kmax > 0.0 && 0 == keep_ir && 1 == lowrank) {
     // The low-rank IR part receives the white-noise correction below
@@ -1957,7 +1957,7 @@ void C_gg_kwindow_tomo_ells(
   if (kmax > 0.0) {
     set_gg_kwindow(kmax, keep_ir);
   }
-  if (1 == like.adopt_limber[LIMBER_GG]) {
+  if (1 == like.adopt_limber[0]) {
     C_gg_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
   }
   else {
@@ -2251,7 +2251,7 @@ void C_ss_kwindow_tomo_ells(
 // ---------------------------------------------------------------------------
 // The Fourier galaxy-galaxy lensing spectra of every ggl pair with or
 // without the k window, along the engine the likelihood selected
-// (like.adopt_limber[LIMBER_GS]: Limber at every band center, or FKEM
+// (like.adopt_limber[1]: Limber at every band center, or FKEM
 // below LMAX_NOLIMBER), with the calls of the data-vector assembly. With
 // kmax <= 0 it returns the data vector's own spectra, before the shear
 // calibration and the mask.
@@ -2293,7 +2293,7 @@ void C_gs_kwindow_tomo_ells(
   if (kmax > 0.0) {
     set_gg_kwindow(kmax, keep_ir);
   }
-  if (1 == like.adopt_limber[LIMBER_GS]) {
+  if (1 == like.adopt_limber[1]) {
     C_gs_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
   }
   else {
@@ -2607,7 +2607,7 @@ void gs_scale_cuts_tomo_ells_work(
 // untouched.
 //
 // The fill of C_l at every integer l follows the engine the likelihood
-// selected (like.adopt_limber[LIMBER_GG], use_lowrank_DD_GG); the cut
+// selected (like.adopt_limber[0], use_lowrank_DD_GG); the cut
 // adds no switch of its own:
 //
 //   Limber (adopt_limber_gg = 1): the sequence of w_gg_tomo - the exact
@@ -2685,7 +2685,7 @@ void w_gg_kwindow_tomo(
               "changing the lens bins", NSIZE, redshift.clustering_nbin);
     exit(1);
   }
-  const int limber = like.adopt_limber[LIMBER_GG];
+  const int limber = like.adopt_limber[0];
 
   // C_0 and the kernel at l = 0 are zero, as in w_gg_tomo: the sums
   // start at l = 1

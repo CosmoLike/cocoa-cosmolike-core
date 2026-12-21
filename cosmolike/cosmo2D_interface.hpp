@@ -25,12 +25,12 @@ void init_ntable_ell_internal(const int nell_internal);
 // Ntable.dCX_dlnk_nlnk[NODES_DENSE], or 0 for exact quadrature
 void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal);
 
-// like.adopt_limber[LIMBER_GS]: 1 = Limber, 0 = non-Limber at low ell
+// like.adopt_limber[1]: 1 = Limber, 0 = non-Limber at low ell
 void init_adopt_limber_gs(
     const int adopt_limber_gs
   );
 
-// like.adopt_limber[LIMBER_GG]: 0 = non-Limber at low ell, 1 = Limber
+// like.adopt_limber[0]: 0 = non-Limber at low ell, 1 = Limber
 void init_adopt_limber_gg(
     const int adopt_limber_gg
   );

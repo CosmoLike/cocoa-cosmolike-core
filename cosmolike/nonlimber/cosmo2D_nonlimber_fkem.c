@@ -711,7 +711,7 @@ static void C_gg_tomo_fkem_pairs_ells(
 // Galaxy clustering C_l^gg (auto spectra) at arbitrary multipoles, with
 // the non-Limber correction below the active engine's cap. The
 // Fourier-space data vectors call it (generic_interface.hpp,
-// like.adopt_limber[LIMBER_GG] = 0): their multipoles like.ell are band
+// like.adopt_limber[0] = 0): their multipoles like.ell are band
 // centers, not integers. The gg counterpart of C_gs_tomo_ells.
 //
 // The function dispatches first - the low-rank twin (in
@@ -903,7 +903,7 @@ void C_gg_tomo_ells(
 //      integrator of the Limber path, one pass for both
 //      (C_gs_tomo_limber_nl_lin_nointerp_ells: P_delta and the separable
 //      linear spectrum). The P_delta term is therefore bit-identical to what
-//      w_gammat_tomo uses when like.adopt_limber[LIMBER_GS] = 1.
+//      w_gammat_tomo uses when like.adopt_limber[1] = 1.
 //   3. cfftlog_ells_p1: forward FFT of every row (independent of l, done once).
 //   4. Blocks of BLOCK = 16 multipoles: cfftlog_ells_p2 computes the Hankel
 //      transforms of every active row; k^3 P_lin(k) is tabulated per lens
@@ -1538,7 +1538,7 @@ void C_gs_tomo(
 // ---------------------------------------------------------------------------
 // Galaxy-galaxy lensing C_l^gs at arbitrary multipoles, with the non-Limber
 // correction below Ntable.LMAX_NOLIMBER. The Fourier-space data vectors call
-// it (generic_interface.hpp, like.adopt_limber[LIMBER_GS] = 0): their
+// it (generic_interface.hpp, like.adopt_limber[1] = 0): their
 // multipoles like.ell are band centers, not integers.
 //
 // At a band center l: the exact Limber value at l plus the non-Limber

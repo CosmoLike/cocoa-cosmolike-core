@@ -1567,7 +1567,7 @@ void C_gg_cross_tomo_ells(
   // The correction exists whenever the autos ran a non-Limber core this
   // evaluation (FKEM or low-rank); with Limber autos the Limber base
   // alone is the consistent prediction.
-  if (0 == like.adopt_limber[LIMBER_GG]) {
+  if (0 == like.adopt_limber[0]) {
     // The Fourier auto entry stashed these corrections in the same core
     // run (the contract at ggx_stash). A missing or out-of-date stash is
     // a call order this path does not support - stopped, never papered

@@ -151,7 +151,7 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
 
 // ---------------------------------------------------------------------------
 // Choose the galaxy-galaxy lensing C_l^gs computation, writing
-// like.adopt_limber[LIMBER_GS]:
+// like.adopt_limber[1]:
 //   - 1 = Limber at every multipole (the initial_setup default; each
 //     likelihood passes its own default);
 //   - 0 = the non-Limber C_gs_tomo below Ntable.LMAX_NOLIMBER, in gamma_t
@@ -180,14 +180,14 @@ void init_adopt_limber_gs(const int adopt_limber_gs)
     critical("{}: invalid adopt_limber_gs = {}", fname, adopt_limber_gs);
     exit(1);
   }
-  like.adopt_limber[LIMBER_GS] = adopt_limber_gs;
+  like.adopt_limber[1] = adopt_limber_gs;
   debug("{}: {}", fname, errends);
   return;
 }
 
 // ---------------------------------------------------------------------------
 // Choose the galaxy clustering C_l^gg computation, writing
-// like.adopt_limber[LIMBER_GG]:
+// like.adopt_limber[0]:
 //   - 0 = the non-Limber C_cl_tomo below Ntable.LMAX_NOLIMBER (the
 //     default here and in every likelihood), in w(theta) (w_gg_tomo) and
 //     in the Fourier-space data vectors (C_gg_tomo_ells);
@@ -216,7 +216,7 @@ void init_adopt_limber_gg(const int adopt_limber_gg)
     critical("{}: invalid adopt_limber_gg = {}", fname, adopt_limber_gg);
     exit(1);
   }
-  like.adopt_limber[LIMBER_GG] = adopt_limber_gg;
+  like.adopt_limber[0] = adopt_limber_gg;
   debug("{}: {}", fname, errends);
   return;
 }

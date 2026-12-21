@@ -936,9 +936,9 @@ void init_probes_cmb(std::string possible_probes)
     return;
   }
   const auto& [ss, gs, gg, gk, ks, kk] = selected->second;
-  like.probe[PROBE_SS] = ss;
-  like.probe[PROBE_GS] = gs;
-  like.probe[PROBE_GG] = gg;
+  like.probe[0] = ss;
+  like.probe[1] = gs;
+  like.probe[2] = gg;
   cmb.probe[CMB_PROBE_GK] = gk;
   cmb.probe[CMB_PROBE_KS] = ks;
   cmb.probe[CMB_PROBE_KK] = kk;

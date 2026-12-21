@@ -1019,22 +1019,6 @@ typedef struct
   double ia_hod[MAX_SIZE_ARRAYS];
 } nuisanceparams;
 
-// Slots of like.probe[]: 1 = the probe is part of the data vector. The
-// optical selections use the first three slots. The tSZ slot numbers
-// are unchanged so existing callers keep their indices.
-#define PROBE_SS 0           // cosmic shear (xi+-, C_ss)
-#define PROBE_GS 1           // galaxy-galaxy lensing (gamma_t, C_gs)
-#define PROBE_GG 2           // galaxy clustering (w, C_gg)
-#define PROBE_GY 6           // galaxy x tSZ
-#define PROBE_SY 7           // shear x tSZ
-#define PROBE_YY 9           // tSZ
-#define NPROBES 10
-
-// Slots of like.adopt_limber[]
-#define LIMBER_GG 0          // galaxy clustering
-#define LIMBER_GS 1          // galaxy-galaxy lensing
-#define NLIMBER 2
-
 // ---------------------------------------------------------------------------
 // LIKELIHOOD CONFIGURATION AND MODEL CHOICES (likepara, stored in like)
 //
@@ -1059,10 +1043,20 @@ typedef struct
   int lmax_shear;         // highest shear-shear multipole, written by
                           // init_binning_fourier
   int bias;               // no core file reads it
-  int probe[NPROBES];         // 1 = the probe is in the data vector;
-                              // slots PROBE_* (above likepara)
-  int adopt_limber[NLIMBER];  // 1 = Limber at every multipole, 0 = the
-                              // non-Limber low-l path; slots LIMBER_*
+
+  int probe[10];        // 1 includes this observable in the data vector
+                        // [0] cosmic shear (xi+/-, C_ss)
+                        // [1] galaxy-galaxy lensing (gamma_t, C_gs)
+                        // [2] galaxy clustering (w, C_gg)
+                        // [6] galaxy x thermal Sunyaev-Zeldovich (tSZ)
+                        // [7] shear x tSZ
+                        // [9] tSZ auto-correlation
+
+  int adopt_limber[2];  // 1 uses Limber at every multipole
+                        // 0 uses the non-Limber calculation at low l
+                        // [0] galaxy clustering (gg)
+                        // [1] galaxy-galaxy lensing (gs)
+
   int use_ggl_efficiency_zoverlap; // no core file sets or reads it
   // ---------------------------------------------------
   // ---------------------------------------------------

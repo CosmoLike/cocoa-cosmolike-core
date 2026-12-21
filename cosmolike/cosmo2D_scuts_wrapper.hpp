@@ -133,7 +133,7 @@ arma::Mat<double> C_ss_kwindow_tomo_cpp(
 
 // the Fourier galaxy-galaxy lensing spectra at the data-vector band
 // centers with the k window (Limber or FKEM, as
-// like.adopt_limber[LIMBER_GS] selects); (ggl_Npowerspectra, nell)
+// like.adopt_limber[1] selects); (ggl_Npowerspectra, nell)
 arma::Mat<double> C_gs_kwindow_tomo_cpp(
     const double kmax, // window boundary [h/Mpc] at z = 0
     const int keep_ir  // 1: below kmax; 0: above kmax
