@@ -7,21 +7,28 @@ and run without a survey checkout, data files, Cobaya or `start_cocoa.sh`.
 
 ## Install a local wheel
 
+The distribution name is `cosmolike`. Python code continues to use
+`import cosmolike_core as cl`. If you tried the earlier local wheel
+named `cosmolike-core`, start in a new environment because the two
+distributions provide the same Python files.
+
 Use a fresh CPython 3.10, 3.11 or 3.12 environment. The following example
 takes an already repaired wheel in `wheelhouse/` for your Python and machine.
 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
+python -m pip install --find-links ./wheelhouse 'cosmolike[camb]==0.1.0'
 ```
 
 The base installation accepts user-supplied cosmology tables. The `camb`
 extra adds CAMB 1.x from 1.5 onward. The `plot` extra adds Matplotlib and
 GetDist. The `dev` extra includes CAMB, h5py and pytest for the example tests.
 Python 3.13, NumPy 2 and CAMB 2 are outside the supported ranges. Review
-[pyproject.toml](pyproject.toml) for all direct pip version bounds and
-[the conda recipe](conda-recipe/recipe.yaml) for native dependency bounds.
+[pyproject.toml](https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/pyproject.toml)
+for direct pip version bounds and the
+[conda recipe](https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/conda-recipe/recipe.yaml)
+for native dependency bounds.
 
 The Linux x86-64 wheel target requires x86-64-v3 instructions, including
 AVX2 and FMA. The macOS wheel workflow targets Apple Silicon on macOS 14
@@ -78,6 +85,17 @@ borrowed-array production interfaces stay in the Cocoa projects.
 
 ### Worked examples
 
+The [six synthetic survey scripts](https://github.com/CosmoLike/cocoa-cosmolike-core/tree/lowrank_fftlog/examples)
+live in the source repository. They compute analytic redshift samples,
+signals, covariances and scale cuts. Install the `camb,plot` extras
+to draw the figures. With the checkout as the working directory, try
+
+```bash
+python examples/roman_fourier_3x2pt.py --plots figures --output roman_fourier.npz
+```
+
+The following LSST examples are installed directly with the package.
+
 ```bash
 python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode spectra --ia TATT
 python -m cosmolike_core.examples.lsst_y1_fourier_cl_and_fisher --mode gaussian
@@ -120,15 +138,17 @@ optimization. Keep it off for redistribution. For a different Linux CPU
 baseline supply `-DCOSMOLIKE_ARCH_FLAGS=...` through `CMAKE_ARGS`.
 
 An unrepaired wheel still needs its native SDK. Use the
-[wheel workflow](.github/workflows/wheels.yml) to bundle shared libraries
+[wheel workflow](https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/.github/workflows/wheels.yml)
+to bundle shared libraries
 with delocate on macOS or auditwheel on Linux. Verify third-party licenses
 before redistribution. Conda builds use the solver's shared libraries.
-The [Rattler recipe](conda-recipe/recipe.yaml) builds a local checkout.
+The [Rattler recipe](https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/conda-recipe/recipe.yaml)
+builds a local checkout.
 
 ### Check a repaired wheel
 
 ```bash
-python -m pip install --find-links ./wheelhouse 'cosmolike-core[dev]==0.1.0'
+python -m pip install --find-links ./wheelhouse 'cosmolike[dev,plot]==0.1.0'
 suite="$PWD/tests"
 (
   unset ROOTDIR PYTHONPATH

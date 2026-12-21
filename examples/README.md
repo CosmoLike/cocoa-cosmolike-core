@@ -41,7 +41,8 @@ on this page are files of the repository and run from the checkout root.
 
 # Install the package and run one script <a name="install"></a>
 
-The package supports CPython 3.10 through 3.12
+Install the distribution as `cosmolike`. In Python, the examples use
+`import cosmolike_core as cl`. The package supports CPython 3.10 through 3.12
 ([pyproject.toml](../pyproject.toml) states the exact bounds) and is not
 published on PyPI. The install below resolves a binary wheel from
 `wheelhouse/`, and a fresh clone of the repository contains no wheels.
@@ -63,7 +64,7 @@ place the compatible, repaired wheel in `wheelhouse/` before step 3.
    For numerical calculations alone you can omit `,plot`.
 
    ```bash
-   python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
+   python -m pip install --find-links ./wheelhouse 'cosmolike[camb,plot]==0.1.0'
    python -m pip check
    ```
 

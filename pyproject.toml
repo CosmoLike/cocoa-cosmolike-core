@@ -3,13 +3,27 @@ requires = ["scikit-build-core>=0.10,<1.3", "pybind11>=2.12,<3", "numpy>=1.26,<2
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "cosmolike-core"
+name = "cosmolike"
 version = "0.1.0"
 description = "CosmoLike theory, spectra, covariance and three-point statistics"
 readme = "STANDALONE.md"
 requires-python = ">=3.10,<3.13"
 license = {file = "LICENSE"}
+keywords = ["cosmology", "weak lensing", "galaxy clustering", "covariance"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 dependencies = ["numpy>=1.26,<2", "scipy>=1.10,<1.18", "PyYAML>=6,<7"]
+
+[project.urls]
+Repository = "https://github.com/CosmoLike/cocoa-cosmolike-core"
+Documentation = "https://github.com/CosmoLike/cocoa-cosmolike-core/blob/lowrank_fftlog/STANDALONE.md"
+Examples = "https://github.com/CosmoLike/cocoa-cosmolike-core/tree/lowrank_fftlog/examples"
+Issues = "https://github.com/CosmoLike/cocoa-cosmolike-core/issues"
 
 [project.optional-dependencies]
 camb = ["camb>=1.5,<2"]
@@ -22,4 +36,13 @@ cmake.version = ">=3.20,<5"
 ninja.version = ">=1.11,<2"
 cmake.build-type = "Release"
 wheel.packages = ["python/cosmolike_core"]
+# Preserve the notices for upstream code compiled into the extensions.
+# Wheel repair can add further libraries with their own requirements.
+wheel.license-files = [
+    "LICENSE",
+    "cosmolike/3pcf/LICENSE.fastnc-TreeCorr.txt",
+    "cosmolike/pk_1loop/LICENSE.cosmoprimo",
+    "cosmolike/pk_1loop/LICENSE.velocileptors",
+    "log.c/LICENSE",
+]
 sdist.exclude = [".claude", "shared_test_units", "**/*.so", "**/*.o", "**/*.d", "**/__pycache__"]

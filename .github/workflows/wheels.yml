@@ -24,7 +24,7 @@ jobs:
       CIBW_ARCHS: ${{ matrix.arch }}
       CIBW_BUILD: cp310-${{ matrix.platform }} cp311-${{ matrix.platform }} cp312-${{ matrix.platform }}
       CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
-      CIBW_TEST_EXTRAS: dev
+      CIBW_TEST_EXTRAS: dev,plot
       CIBW_TEST_COMMAND: >-
         python -c "import numpy, scipy, h5py, camb, cosmolike_core"
         && python -c "import cosmolike_core, h5py, camb, numpy, scipy"

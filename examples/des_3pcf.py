@@ -10,7 +10,7 @@ We keep the full compensated-Gaussian aperture estimator throughout, so the
 mean and covariance describe the same observable. The released DES Y3
 triangle selection is a different estimator.
 
-Run with python examples/des_3pcf.py after installing cosmolike-core[camb].
+Run with python examples/des_3pcf.py after installing cosmolike[camb].
 """
 
 from itertools import combinations_with_replacement
