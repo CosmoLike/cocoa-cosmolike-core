@@ -715,13 +715,23 @@ We thank **the DESI Collaboration** for the DR1 observations, survey
 windows, covariances, fiducial conventions and the public likelihood
 which make a numerical comparison possible.
 
+We also thank the **desilike contributors**. `desilike` is the DESI
+likelihood framework in which the DR1 full-shape analysis and its
+perturbation-theory models were implemented and validated; cite and
+credit it alongside the DESI papers.
+
 Analyses using these measurements should acknowledge DESI and cite its
-full-shape measurement and cosmological interpretation papers alongside
-the modeling and software references.
+BAO and full-shape measurement and cosmological interpretation papers
+alongside the modeling and software references.
+[DESI BAO from galaxies and quasars](https://arxiv.org/abs/2404.03000) ·
+[DESI BAO from the Lyman-alpha forest](https://arxiv.org/abs/2404.03001) ·
+[DESI cosmological constraints from BAO](https://arxiv.org/abs/2404.03002) ·
 [DESI full-shape measurements](https://arxiv.org/abs/2411.12021) · [DESI full-shape cosmological constraints](https://arxiv.org/abs/2411.12022) ·
 [DR1 data release](https://arxiv.org/abs/2503.14745) ·
 [Pinon et al. on window modeling with angular cuts](https://arxiv.org/abs/2406.04804) ·
-[Public likelihood](https://github.com/cosmodesi/desi-kp-cosmological-likelihoods/tree/7d51f4f86dc3bee6bf10f1a684913c943a89a844/dr1/cobaya)
+[Maus et al. on velocileptors for DESI 2024](https://arxiv.org/abs/2404.07312) ·
+[Public likelihood](https://github.com/cosmodesi/desi-kp-cosmological-likelihoods/tree/7d51f4f86dc3bee6bf10f1a684913c943a89a844/dr1/cobaya) ·
+[desilike](https://github.com/cosmodesi/desilike) · [desilike documentation](https://desilike.readthedocs.io/)
 
 **Redistribution notices.** The velocileptors material carries an MIT
 notice and the cosmoprimo material carries a BSD 3-Clause notice.
