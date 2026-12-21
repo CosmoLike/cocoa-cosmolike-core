@@ -161,6 +161,71 @@ port is correct. The producer records its normalization factor so a user
 can inspect it. A fit that trusts the raw power normalization would be a
 separate, tested change.
 
+### Why squeezed triangles need the power difference directly
+
+Let $s\leq k\leq l$ be the three physical wavenumbers, $u=s/k$ and
+$v=(l-k)/s$. In the three-halo term the two short–long contributions
+from the gravitational kernel contain the product
+
+$$
+\frac{(l-k)(l+k)}{4s^2}\,[P_{\rm eff}(k)-P_{\rm eff}(l)].
+$$
+
+The prefactor approaches $v/(2u)$. At $\ln u=-24$ it can exceed
+$10^{10}$. Rounding each effective power before subtracting them
+can therefore spoil several digits in the bispectrum.
+
+For $u<0.01$ the code factors the difference analytically. Write
+$q_1=k R_{\rm nl}$, $q_2=l R_{\rm nl}$, $P_i=P_{\rm lin}(k_i,0)$,
+and let $D$ denote the common linear growth factor. The fit in Eq. B6
+can be written as
+
+$$
+P_{\rm eff}(k_i)=D^2 A_i P_i+C_i,\qquad
+A_i=\frac{1+f q_i^2}{H_i},\qquad H_i=1+g q_i+h q_i^2.
+$$
+
+Here $H_i$ is a polynomial in the fit. The linear contribution uses
+
+$$
+A_1P_1-A_2P_2=A_1(P_1-P_2)+P_2(A_1-A_2),\qquad
+A_1-A_2=\frac{(k-l)R_{\rm nl}
+  [(f-h)(q_1+q_2)-g+fg q_1 q_2]}{H_1H_2}.
+$$
+
+Compute the small physical side gap before multiplication by the radius.
+The factor $D^2$ multiplies this entire difference. For the additive
+correction use
+
+$$
+C_i=\frac{S_i}{T_i},\qquad
+S_i=\frac{(p q_i)^3}{1+(p q_i)^3},\qquad
+T_i=m q_i^\mu+n q_i^\nu.
+$$
+
+Define $x=(l-k)/k$, $I_\alpha=(1+x)^\alpha-1$ and
+$\delta_X=(X_2-X_1)/X_1$. The result is
+
+$$
+\begin{aligned}
+\delta_S&=\frac{x(3+3x+x^2)}{1+(p q_2)^3},\\
+\delta_T&=\frac{m q_1^\mu I_\mu+n q_1^\nu I_\nu}{T_1},\\
+C_1-C_2&=C_1\frac{\delta_T-\delta_S}{1+\delta_T}.
+\end{aligned}
+$$
+
+Python evaluates each increment with `expm1(alpha * log1p(x))`.
+C uses a ninth-degree binomial expansion within an exponent-dependent
+remainder bound and falls back to the same elementary functions outside
+that range. The increment vanishes at $l=k$. Only the amplified term
+needs this factorization. The triangle nodes, fitted coefficients,
+one-halo model and projection settings stay fixed.
+
+The high-precision test evaluates the cyclic sum directly at 70 decimal
+digits from the supplied binary64 powers and wavenumbers. It isolates
+arithmetic in the fit. Interpolation and input-table accuracy require
+their own convergence checks.
+
 ## Uniform triangle coordinates and the C reader <a name="coordinates"></a>
 
 Sort the three wavenumber magnitudes as $`a\leq b\leq c`$. The stored
@@ -352,12 +417,10 @@ overflow or underflow below the smallest normal double, the producer
 instead supplies the three original shape planes (amplitude and two
 exponents) to the kernel, which evaluates the powers directly.
 
-The two long legs of a squeezed triangle must use consistent powers.
-When the short side is less than one percent of the middle side, the
-difference of these powers can amplify a last-bit error by more than
-a factor of 100. Both long legs evaluate their powers with the same
-scalar power function there.
-The output retains the full redshift and triangle grids.
+For squeezed triangles the kernel evaluates the
+[effective-power difference](#why-squeezed-triangles-need-the-power-difference-directly)
+before applying the large geometric factor. Both builders retain the
+full redshift and triangle grids.
 
 In a Cobaya YAML, `use_native_table: true` selects the compiled builder
 when available. An absent extension falls back to the Python calculation.

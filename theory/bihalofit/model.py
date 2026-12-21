@@ -1009,9 +1009,12 @@ class BiHalofit:
         if np.any(0.0 >= normalized):
             raise ValueError("Triangle side ratio underflows double precision.")
         growth = self._growth.read(coordinates=query_z)
-        linear = np.exp(self._linear.read(np.log(sides), endpoint_power=True))
+        linear_today = np.exp(self._linear.read(np.log(sides), endpoint_power=True))
         # One growth factor per triangle multiplies all three side powers.
-        linear *= growth[..., None] * growth[..., None]
+        # Retain P(k,0) for the factored squeezed difference below; subtract
+        # unequal unevolved powers before applying their common growth.
+        growth2 = growth * growth
+        linear = linear_today * growth2[..., None]
         if 1 == component:
             return _tree_sum(sides=normalized, power=linear)
         coefficients = self._coefficients(redshift=query_z)
@@ -1060,7 +1063,14 @@ class BiHalofit:
                 damping /= 1.0 + coefficients["e"] * wave
         # B5 adds d*q_opposite to F2 for each cyclic pair, then
         # multiplies the sum by I(k1) I(k2) I(k3).
-        three_halo = _tree_sum(sides=normalized, power=effective)
+        power_difference = _effective_power_difference(
+            sides=sides, scaled=scaled, linear_today=linear_today,
+            growth2=growth2, coefficients=coefficients, effective=effective,
+        )
+        three_halo = _tree_sum(
+            sides=normalized, power=effective,
+            power_difference=power_difference,
+        )
         for leg in range(3):
             next_leg = (leg + 1) % 3
             opposite = (leg + 2) % 3
@@ -1076,6 +1086,101 @@ class BiHalofit:
         if np.any(~np.isfinite(result)):
             raise ValueError("BiHalofit is not finite on this domain.")
         return result
+
+
+def _effective_power_difference(
+    sides,        # sorted physical triangle sides (s, k, l)
+    scaled,       # q_i = k_i * R_NL
+    linear_today, # supplied P_lin(k, 0) evaluated on each leg
+    growth2,      # common squared linear growth of the triangle
+    coefficients, # fitted coefficients at the query redshift
+    effective,    # ordinary P_eff from B6, in side order
+):
+    """Evaluate P_eff(k)-P_eff(l) robustly for the singular F2 term.
+
+    Only for s < 0.01 k, use analytic differences instead of subtracting
+    nearly equal fitted powers. The ratios and weight are computed from the
+    actual rounded physical side gap l-k. The binary64 NumPy log1p and
+    expm1 functions resolve small relative power increments without relying
+    on the native implementation's binomial approximation.
+
+    Write P_eff(q) = A(q) P_lin(k,0) D^2 + C(q), with
+    A(q)=(1+f q^2)/(1+g q+h q^2) and C(q)=S(q)/T(q),
+    S(q)=(p q)^3/[1+(p q)^3], T(q)=m q^mu+n q^nu.
+    All ordinary P_eff terms and all other triangle configurations retain
+    their existing evaluations. Exceptional scales for which the factored
+    numerical form is ill-defined retain the direct subtraction.
+    """
+    difference = np.array(effective[..., 1] - effective[..., 2], copy=True)
+    squeezed = sides[..., 0] < 0.01 * sides[..., 1]
+    if not np.any(squeezed):
+        return difference
+
+    # The coefficients and growth may be scalars or broadcast redshift
+    # arrays. Evaluate just the entries where the difference is amplified.
+    def selected(values):
+        return np.broadcast_to(values, squeezed.shape)[squeezed]
+
+    q1 = scaled[..., 1][squeezed]
+    q2 = scaled[..., 2][squeezed]
+    k = sides[..., 1][squeezed]
+    long = sides[..., 2][squeezed]
+    p1 = linear_today[..., 1][squeezed]
+    p2 = linear_today[..., 2][squeezed]
+    radius = selected(coefficients["radius"])
+    f = selected(coefficients["f"])
+    g = selected(coefficients["g"])
+    h = selected(coefficients["h"])
+    m = selected(coefficients["m"])
+    n = selected(coefficients["n"])
+    mu = selected(coefficients["mu"])
+    nu = selected(coefficients["nu"])
+    p = selected(coefficients["p"])
+
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        # The physical side gap, not two separately rounded q values,
+        # determines both the absolute and relative scaled increments.
+        gap = long - k
+        x = gap/k
+        dq = -gap*radius
+        den1 = 1.0 + g*q1 + h*q1*q1
+        den2 = 1.0 + g*q2 + h*q2*q2
+        denominators = den1*den2
+        a1 = (1.0 + f*q1*q1)/den1
+        # A1-A2 after factoring q1-q2. Expanding the cross products of
+        # the rational numerator and denominator leaves this polynomial.
+        a_difference = dq*((f-h)*(q1+q2)-g+f*g*q1*q2)/denominators
+        linear_difference = (a1*(p1-p2) + a_difference*p2)*selected(growth2)
+
+        # Relative increments dT=(T2-T1)/T1 and dS=(S2-S1)/S1.
+        # q2/q1 = 1+x algebraically, so expm1(alpha*log1p(x))
+        # gives the small relative change of q^alpha.
+        mu_term = m*np.power(q1, mu)
+        nu_term = n*np.power(q1, nu)
+        tilt = mu_term + nu_term
+        c1 = 1.0/(tilt*(1.0 + np.power(p*q1, -3.0)))
+        log_increment = np.log1p(x)
+        dT = (mu_term/tilt)*np.expm1(mu*log_increment) + (
+            nu_term/tilt)*np.expm1(nu*log_increment)
+        # For S, (1+x)^3-1 = 3x + 3x^2 + x^3; form it directly.
+        dS = x*(3.0+x*(3.0+x))/(1.0 + (p*q2)**3)
+        additive_difference = c1*(dT-dS)/(1.0+dT)
+        factored = linear_difference + additive_difference
+
+    # The algebraic form has its own intermediate denominators. The
+    # fallback retains the former direct subtraction if they leave their
+    # finite positive range, as for unusual extreme direct-call inputs.
+    valid = (
+        (q1 > 0.0) & np.isfinite(q1) & (q2 > 0.0) & np.isfinite(q2)
+        & (x >= 0.0) & np.isfinite(x) & (den1 > 0.0)
+        & np.isfinite(den1) & np.isfinite(a1)
+        & (m > 0.0) & (n > 0.0) & (p > 0.0)
+        & (tilt > 0.0) & np.isfinite(tilt) & (c1 >= 0.0) & np.isfinite(c1)
+        & (denominators >= np.finfo(np.float64).tiny) & np.isfinite(denominators)
+        & (1.0+dT > 0.0) & np.isfinite(factored)
+    )
+    difference[squeezed] = np.where(valid, factored, difference[squeezed])
+    return difference
 
 
 def _pair_cosine(
@@ -1127,8 +1232,14 @@ def _gravity(
 def _tree_sum(
     sides,  # three triangle side lengths
     power,  # matter power on the triangle sides
+    power_difference=None,  # optional factored P(k)-P(l) for B6
 ):
-    """Combine squeezed terms before subtracting their large parts."""
+    """Combine opposite large F2 terms with a small power difference.
+
+    The fitted three-halo calculation supplies an independent factored
+    squeezed power difference. Otherwise use the provided powers directly,
+    preserving the tree-only diagnostic and other callers.
+    """
     (
         small,
         first,
@@ -1150,19 +1261,20 @@ def _tree_sum(
     )
     # The two short-long F2 terms each contribute -1/4 to 5/7.
     # Their opposite large pieces combine into (l-k)(l+k)/(4 s^2)
-    # times P(k)-P(l), so subtract powers before applying the large ratio.
+    # times P(k)-P(l), so form the power difference before applying the
+    # large ratio. B6 supplies an analytically factored small difference.
     regular1 = (13.0 / 28.0 + 2.0 * cosine1 * cosine1 / 7.0
                 + 0.5 * cosine1 * (small / first))
     regular2 = (13.0 / 28.0 + 2.0 * cosine2 * cosine2 / 7.0
                 + 0.5 * cosine2 * (small / second))
     difference = np.zeros_like(small)
     unequal = first != second
+    dp = (power[..., 1] - power[..., 2] if power_difference is None
+          else power_difference)
     difference[unequal] = (0.25 * ((second[unequal] - first[unequal])
                                    / small[unequal])
                            * (((second[unequal] + first[unequal])
-                               / small[unequal])
-                              * (power[..., 1][unequal]
-                                 - power[..., 2][unequal])))
+                               / small[unequal]) * dp[unequal]))
     gravity = _gravity(
         first=first,
         second=second,

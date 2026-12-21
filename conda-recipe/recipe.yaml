@@ -89,6 +89,7 @@ tests:
       source:
         - tests/test_standalone_packaging.py
         - tests/test_bihalofit_threads.py
+        - tests/test_bihalofit_squeezed.py
     script:
       - python -c "import numpy, scipy, h5py, camb, cosmolike_core"
       - python -c "import cosmolike_core, h5py, camb, numpy, scipy"

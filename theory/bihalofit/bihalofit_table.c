@@ -62,19 +62,304 @@ static inline void triangle_weights(
   w[SUM*stride] = sum/s;
 }
 
+// Form (p*q)^(-3) as a reciprocal cube. Keep pow at the extreme
+// binary64 limits, where a rounded intermediate cube would otherwise
+// overflow or underflow before its reciprocal was taken.
+static inline double inverse_cube(double pq)
+{
+  const double magnitude = fabs(pq);
+  if (!(magnitude >= 0x1p-340 && magnitude <= 0x1p340)) {
+    return pow(pq, -3.0);
+  }
+  return 1.0/((pq*pq)*pq);
+}
+
 // Effective power P_eff(q,z) of Takahashi et al. (2019), Eq. B6.
 // Multiply the evolved linear spectrum by a scale-dependent rational
 // factor and add a nonlinear correction suppressed at small q.
-static inline double effective(
+static inline double effective_with_powers(
     double q,       // dimensionless k R_nl
     double power,   // P_lin(k,0) in (Mpc/h)^3
-    const double* c // fit coefficients at z
+    const double* c,  // fit coefficients at z
+    double qmu,  // q^mu
+    double qnu  // q^nu
   )
 {
-  // Preserve the same pow calls on both long legs in squeezed triangles.
-  const double tilt = c[BH_M]*pow(q,c[BH_MU])+c[BH_N]*pow(q,c[BH_NU]);
+  const double tilt = c[BH_M]*qmu+c[BH_N]*qnu;
   return (1.0+c[BH_F]*q*q)/(1.0+c[BH_G]*q+c[BH_H]*q*q)
-      * (power*c[BH_GROWTH2]) + 1.0/(tilt*(1.0+pow(c[BH_P]*q,-3.0)));
+      * (power*c[BH_GROWTH2]) + 1.0/(tilt*(1.0+inverse_cube(c[BH_P]*q)));
+}
+
+static inline double effective(double q, double power, const double* c)
+{
+  return effective_with_powers(q, power, c, pow(q, c[BH_MU]), pow(q, c[BH_NU]));
+}
+
+// One binomial expansion for each fitted exponent and redshift.
+// The coefficient of x^10 bounds the omitted terms together with the
+// ratio of consecutive tail terms. Do not assume the fitted exponents
+// are below five; they can be considerably larger for steep spectra.
+typedef struct {
+  double coeff[9];  // coefficients of x through x^9
+  double limit;  // maximum increment for the degree-nine expansion
+} binomial_power;
+
+typedef struct {
+  binomial_power mu, nu;
+} binomial_row;
+
+static binomial_power prepare_binomial(double exponent)
+{
+  binomial_power result = {{0.0}, 0.0};
+  if (!(exponent >= 0.0 && exponent <= 128.0)) return result;
+  double coefficient = 1.0;
+  for (int n = 1; n <= 9; n++) {
+    coefficient *= (exponent-(n-1))/n;
+    if (!isfinite(coefficient)) return result;
+    result.coeff[n-1] = coefficient;
+  }
+  const double tenth = fabs(coefficient*((exponent-9.0)/10.0));
+  if (!isfinite(tenth)) return result;
+  // At x <= limit, each omitted term after x^10 is at most one
+  // quarter of its predecessor. The first omitted term is bounded
+  // by 2^-60, so the whole tail is below 2^-59 in absolute value.
+  double limit = fmin(0.01, 2.75/(exponent+10.0));
+  if (exponent > 0.0) limit = fmin(limit, 0.5/exponent);
+  if (tenth > 0.0) limit = fmin(limit, pow(0x1p-60/tenth, 0.1));
+  result.limit = limit;
+  return result;
+}
+
+// Keep the small relative power increment itself, rather than rounding
+// 1+increment first. For arguments outside the polynomial's proven
+// interval, expm1(alpha*log1p(x)) preserves the small difference.
+static inline double power_increment(double x, double exponent,
+    const binomial_power* polynomial)
+{
+  if (polynomial->limit > 0.0 && x >= 0.0 && x <= polynomial->limit) {
+    double value = polynomial->coeff[8];
+    for (int i = 7; i >= 0; i--) value = value*x+polynomial->coeff[i];
+    return x*value;
+  }
+  return expm1(exponent*log1p(x));
+}
+
+// scalar: increment[j] = (1+x[j])^alpha - 1.
+// The degree-nine binomial polynomial returns its small increment
+// directly; scalar expm1/log1p cover the remaining lanes.
+static inline v4d power_increment4(v4d x, double exponent,
+    const binomial_power* polynomial)
+{
+  // Check that each lane is within the prepared polynomial's domain.
+  const v4d above = simde_mm256_cmp_pd(x, simde_mm256_setzero_pd(), SIMDE_CMP_GE_OQ);
+  const v4d below = simde_mm256_cmp_pd(x, simde_mm256_set1_pd(polynomial->limit),
+      SIMDE_CMP_LE_OQ);
+  if (polynomial->limit > 0.0 &&
+      simde_mm256_movemask_pd(simde_mm256_and_pd(above, below))==15) {
+    // Begin with the highest coefficient of the binomial Horner sum.
+    v4d value = simde_mm256_set1_pd(polynomial->coeff[8]);
+    for (int i = 7; i >= 0; i--) {
+      // Advance the independent powers with separate rounding.
+      const v4d product = simde_mm256_mul_pd(value, x);
+      const v4d coefficient = simde_mm256_set1_pd(polynomial->coeff[i]);
+      // Add the next coefficient.
+      value = simde_mm256_add_pd(product, coefficient);
+    }
+    // Form the departure from unity without rounding 1+x*P.
+    return simde_mm256_mul_pd(x, value);
+  }
+
+  double values[4];
+  // Read the actual relative gaps for scalar continuation.
+  simde_mm256_storeu_pd(values, x);
+  for (int i = 0; i < 4; i++) values[i] = power_increment(values[i], exponent, polynomial);
+  // Return the four independent small increments.
+  return simde_mm256_loadu_pd(values);
+}
+
+// scalar: q2^alpha = q1^alpha + q1^alpha * increment.
+// On exceptional arguments keep the original scalar pow for the
+// unamplified power itself.
+static inline v4d power_from_increment4(v4d increment, double base,
+    double exponent, const double* q_lane)
+{
+  if (base >= DBL_MIN && base <= DBL_MAX/2.0) {
+    // Broadcast the common middle-side power.
+    const v4d common = simde_mm256_set1_pd(base);
+    // Scale the small relative increments by that power.
+    const v4d correction = simde_mm256_mul_pd(common, increment);
+    // Add each increment to the common power.
+    const v4d values = simde_mm256_add_pd(common, correction);
+    // An exceptional power uses the original per-lane pow.
+    const v4d above = simde_mm256_cmp_pd(values, simde_mm256_set1_pd(DBL_MIN),
+        SIMDE_CMP_GE_OQ);
+    const v4d below = simde_mm256_cmp_pd(values, simde_mm256_set1_pd(DBL_MAX),
+        SIMDE_CMP_LE_OQ);
+    if (simde_mm256_movemask_pd(simde_mm256_and_pd(above, below))==15) {
+      return values;
+    }
+  }
+  double powers[4];
+  for (int i = 0; i < 4; i++) powers[i] = pow(q_lane[i], exponent);
+  // Restore the scalar powers in their original lane order.
+  return simde_mm256_loadu_pd(powers);
+}
+
+// Fixed quantities shared by a z,k,u row. The raw k and P_lin(k,0)
+// are retained so the amplified subtraction need not subtract two
+// already rounded, evolved effective powers.
+typedef struct {
+  double q0, q1, logq1;  // short and middle legs in units of 1/R_nl
+  double q1_mu, q1_nu;  // powers shared by all long legs at this k
+  double p0, p1;  // effective powers of short and middle legs
+  double inv01, damping;  // common one- and three-halo factors
+
+  // Factors for the long-leg difference in the paired F2 term.
+  double wave1, linear1;  // supplied k and P_lin(k,0)
+  double den1, ratio1;  // denominator and value of A(q1)
+  double additive1;  // C(q1) = S(q1)/T(q1)
+  double mu_weight, nu_weight;  // fractional contributions to T(q1)
+  int stable;  // the factored denominators are usable
+} fixed_legs;
+
+// Difference P_eff(k)-P_eff(l), evaluated without subtracting large
+// effective powers. This expression is used only in the singular
+// paired F2 term. Let q1=kR, q2=lR, x=(l-k)/k and D=1+gq+hq^2.
+//
+// A(q)=(1+f q^2)/D has
+// (A1-A2)=(q1-q2)*[(f-h)(q1+q2)-g+fg q1 q2]/(D1 D2).
+// A1 P1 - A2 P2 = A1*(P1-P2) + (A1-A2)*P2; P1,P2 are
+// the exact supplied present-day powers. Apply the growth only after
+// this small difference has been formed.
+//
+// The additive correction C=S/T has S=(p q)^3/(1+(p q)^3)
+// and T=m q^mu+n q^nu. Its relative increments are
+// dT=(m q1^mu/T1)*inc_mu+(n q1^nu/T1)*inc_nu and
+// dS=(3x+3x^2+x^3)/(1+(p q2)^3).
+// Therefore C1-C2 = C1*(dT-dS)/(1+dT).
+//
+// Both increments use the actual physical side gap, not the difference
+// of two separately rounded scaled sides.
+static inline double stable_difference(
+    const fixed_legs* f, double q2, double wave, double power, double p2,
+    const double* c, const binomial_row* binomial
+  )
+{
+  if (!f->stable) return f->p1-p2;
+  const double gap = wave-f->wave1;
+  const double x = gap/f->wave1;
+  if (!(x >= 0.0 && isfinite(x))) return f->p1-p2;
+  const double den2 = 1.0+c[BH_G]*q2+c[BH_H]*q2*q2;
+  const double denominators = f->den1*den2;
+  const double poly = (c[BH_F]-c[BH_H])*(f->q1+q2)-c[BH_G]
+      +c[BH_F]*c[BH_G]*f->q1*q2;
+  const double dq = -gap*c[BH_RADIUS];
+  const double linear = (f->ratio1*(f->linear1-power)
+      +(dq*poly/denominators)*power)*c[BH_GROWTH2];
+  const double imu = power_increment(x, c[BH_MU], &binomial->mu);
+  const double inu = power_increment(x, c[BH_NU], &binomial->nu);
+  const double dT = f->mu_weight*imu+f->nu_weight*inu;
+  const double pq = c[BH_P]*q2;
+  const double cube = (pq*pq)*pq;
+  const double dS = (x*(3.0+x*(3.0+x)))/(1.0+cube);
+  const double additive = f->additive1*(dT-dS)/(1.0+dT);
+  const double difference = linear+additive;
+  if (!(denominators >= DBL_MIN && isfinite(denominators)
+        && q2 > 0.0 && isfinite(q2)
+        && 1.0+dT > 0.0 && isfinite(difference))) return f->p1-p2;
+  return difference;
+}
+
+// scalar: difference[j] = stable_difference(f,q2[j],wave[j],power[j],p2[j],c).
+// Four long sides use separate physical gaps and binomial increments.
+static inline v4d stable_difference4(
+    const fixed_legs* f, v4d q2, v4d gap, v4d x,
+    v4d imu, v4d inu, v4d today, v4d den2,
+    v4d cube, v4d p2, const double* c, const binomial_row* binomial,
+    const double* wave, const double* power
+  )
+{
+  // Normally the supplied fit coefficients and all scaled sides
+  // are finite and positive. Otherwise retain the original subtraction.
+  if (!f->stable) {
+    return simde_mm256_sub_pd(simde_mm256_set1_pd(f->p1), p2);
+  }
+  // Subtract the original unevolved powers in each lane.
+  const v4d dp = simde_mm256_sub_pd(simde_mm256_set1_pd(f->linear1), today);
+  // Apply the common middle-leg rational multiplier.
+  const v4d first = simde_mm256_mul_pd(simde_mm256_set1_pd(f->ratio1), dp);
+  // Sum the two scaled sides.
+  const v4d sumq = simde_mm256_add_pd(simde_mm256_set1_pd(f->q1), q2);
+  // Begin the factored numerator of the rational multiplier difference.
+  const v4d term = simde_mm256_mul_pd(simde_mm256_set1_pd(c[BH_F]-c[BH_H]), sumq);
+  // Subtract the linear denominator coefficient.
+  const v4d reduced = simde_mm256_sub_pd(term, simde_mm256_set1_pd(c[BH_G]));
+  // Complete f*g*q1*q2 for each long side.
+  const v4d quadratic = simde_mm256_mul_pd(
+      simde_mm256_set1_pd(c[BH_F]*c[BH_G]*f->q1), q2);
+  // Form the remaining polynomial of the two scaled sides.
+  const v4d poly = simde_mm256_add_pd(reduced, quadratic);
+  // q1-q2 = -(l-k)*R, from the physical gap.
+  const v4d dq = simde_mm256_mul_pd(gap, simde_mm256_set1_pd(-c[BH_RADIUS]));
+  // Multiply both factors of the numerator.
+  const v4d numerator = simde_mm256_mul_pd(dq, poly);
+  // Multiply the two rational denominators.
+  const v4d denominators = simde_mm256_mul_pd(simde_mm256_set1_pd(f->den1), den2);
+  // Their ratio gives A1-A2 without subtracting A1 and A2.
+  const v4d ratio_difference = simde_mm256_div_pd(numerator, denominators);
+  // Multiply by the original long-side power.
+  const v4d second = simde_mm256_mul_pd(ratio_difference, today);
+  // Combine the two small pieces before applying the common growth.
+  const v4d unevolved = simde_mm256_add_pd(first, second);
+  const v4d linear = simde_mm256_mul_pd(unevolved, simde_mm256_set1_pd(c[BH_GROWTH2]));
+
+  // Weighted relative increments of the two powers in T.
+  const v4d mu_part = simde_mm256_mul_pd(simde_mm256_set1_pd(f->mu_weight), imu);
+  const v4d nu_part = simde_mm256_mul_pd(simde_mm256_set1_pd(f->nu_weight), inu);
+  // dT=(T2-T1)/T1 without subtracting T1 from T2.
+  const v4d dT = simde_mm256_add_pd(mu_part, nu_part);
+  // Build (1+x)^3-1 = x*(3+x*(3+x)) directly.
+  const v4d three = simde_mm256_set1_pd(3.0);
+  const v4d stage1 = simde_mm256_add_pd(three, x);
+  const v4d stage2 = simde_mm256_mul_pd(x, stage1);
+  const v4d stage3 = simde_mm256_add_pd(three, stage2);
+  const v4d cubic = simde_mm256_mul_pd(x, stage3);
+  // Divide by 1+(p*q2)^3 for the relative increment dS.
+  const v4d one = simde_mm256_set1_pd(1.0);
+  const v4d dS = simde_mm256_div_pd(cubic, simde_mm256_add_pd(one, cube));
+  // The difference of the two small relative increments.
+  const v4d delta = simde_mm256_sub_pd(dT, dS);
+  // Multiply by the common additive correction C1.
+  const v4d correction = simde_mm256_mul_pd(simde_mm256_set1_pd(f->additive1), delta);
+  // Complete C1-C2=C1*(dT-dS)/(1+dT).
+  const v4d relative_t = simde_mm256_add_pd(one, dT);
+  const v4d additive = simde_mm256_div_pd(correction, relative_t);
+  // The final small effective-power difference.
+  const v4d difference = simde_mm256_add_pd(linear, additive);
+
+  // Validate the factored denominators and the finite returned difference.
+  // Rare exceptional direct inputs retain the scalar guarded path.
+  const v4d positive = simde_mm256_cmp_pd(denominators, simde_mm256_set1_pd(DBL_MIN),
+      SIMDE_CMP_GE_OQ);
+  const v4d finite_den = simde_mm256_cmp_pd(denominators, simde_mm256_set1_pd(DBL_MAX),
+      SIMDE_CMP_LE_OQ);
+  const v4d finite_diff = simde_mm256_cmp_pd(
+      simde_mm256_andnot_pd(simde_mm256_set1_pd(-0.0), difference),
+      simde_mm256_set1_pd(DBL_MAX), SIMDE_CMP_LE_OQ);
+  const v4d positive_t = simde_mm256_cmp_pd(relative_t, simde_mm256_setzero_pd(),
+      SIMDE_CMP_GT_OQ);
+  const v4d valid = simde_mm256_and_pd(simde_mm256_and_pd(positive, finite_den),
+      simde_mm256_and_pd(finite_diff, positive_t));
+  if (simde_mm256_movemask_pd(valid)==15) return difference;
+
+  double values[4], q[4], powers[4];
+  // Restore scalar side and power inputs for exceptional groups.
+  simde_mm256_storeu_pd(q, q2);
+  simde_mm256_storeu_pd(powers, p2);
+  for (int i = 0; i < 4; i++) {
+    values[i] = stable_difference(f, q[i], wave[i], power[i], powers[i], c, binomial);
+  }
+  return simde_mm256_loadu_pd(values);
 }
 
 // scalar: for (int j=0; j<4; j++) p2[j] = effective(q[j], power[j], c);
@@ -82,9 +367,14 @@ static inline double effective(
 // of any final group smaller than four and the special isosceles point.
 static inline v4d long_power4(
     v4d q,              // four long sides times R_nl
+    v4d length,  // corresponding physical long sides
+    const double* wave,  // same physical long sides, scalar fallback
     const double* power, // P_lin(l,0) for four consecutive v nodes
     const double* c,    // fit coefficients at z
-    int squeezed        // k/s > 100 amplifies errors in P(k)-P(l)
+    int squeezed,  // k/s > 100 amplifies errors in P(k)-P(l)
+    const fixed_legs* f,  // common middle leg and cached powers
+    const binomial_row* binomial,
+    v4d* difference  // effective-power difference for the paired F2 term
   )
 {
   double q_lane[4];
@@ -92,22 +382,22 @@ static inline v4d long_power4(
   simde_mm256_storeu_pd(q_lane,q);
   // Unit numerator for the reciprocal factors.
   const v4d unit = simde_mm256_set1_pd(1.0);
-  v4d qmu, qnu, inverse;
+  v4d qmu, qnu;
+  v4d x = simde_mm256_setzero_pd();
+  v4d gap = simde_mm256_setzero_pd();
+  v4d imu = simde_mm256_setzero_pd(), inu = simde_mm256_setzero_pd();
   if (squeezed) {
-    double mu_lane[4], nu_lane[4], inverse_lane[4];
-    // Match all three scalar pow calls on the middle leg: even a small
-    // rounding shift in the powers is amplified in P(k)-P(l).
-    for (int i=0; i<4; i++) {
-      mu_lane[i] = pow(q_lane[i],c[BH_MU]);
-      nu_lane[i] = pow(q_lane[i],c[BH_NU]);
-      inverse_lane[i] = pow(c[BH_P]*q_lane[i],-3.0);
-    }
-    // The four scalar powers q^mu.
-    qmu = simde_mm256_loadu_pd(mu_lane);
-    // The four scalar powers q^nu.
-    qnu = simde_mm256_loadu_pd(nu_lane);
-    // The four scalar powers (p*q)^(-3).
-    inverse = simde_mm256_loadu_pd(inverse_lane);
+    // Retain the physical side gap before multiplying by R_nl.
+    gap = simde_mm256_sub_pd(length, simde_mm256_set1_pd(f->wave1));
+    // The relative increment x=(l-k)/k uses the actual rounded sides.
+    x = simde_mm256_div_pd(gap, simde_mm256_set1_pd(f->wave1));
+    // Read the two small power increments directly.
+    imu = power_increment4(x, c[BH_MU], &binomial->mu);
+    inu = power_increment4(x, c[BH_NU], &binomial->nu);
+    // Reuse those increments for the ordinary powers and the
+    // analytically factored difference needed by the singular term.
+    qmu = power_from_increment4(imu, f->q1_mu, c[BH_MU], q_lane);
+    qnu = power_from_increment4(inu, f->q1_nu, c[BH_NU], q_lane);
   } else {
     // Form log(l R_nl) after the product. Adding two separately rounded
     // logarithms can move the fitted powers at high wavenumber.
@@ -127,15 +417,38 @@ static inline v4d long_power4(
     qmu = cosmolike_exp4(mu_log);
     // q^nu in each triangle.
     qnu = cosmolike_exp4(nu_log);
-    // Low-q suppression scale for this redshift.
-    const v4d p = simde_mm256_set1_pd(c[BH_P]);
-    // Scale each long side by p.
-    const v4d pq = simde_mm256_mul_pd(p, q);
-    // Square p*q before forming its cube.
+  }
+
+  // scalar: inverse[j] = 1.0/((p*q[j])*(p*q[j])*(p*q[j])).
+  // Both middle and long legs now use the same sequential cube on the
+  // normal range. The guarded squeezed fallback also matches the scalar
+  // middle leg for extreme inputs.
+  // Broadcast the low-q suppression scale.
+  const v4d p = simde_mm256_set1_pd(c[BH_P]);
+  // Scale all four long sides.
+  const v4d pq = simde_mm256_mul_pd(p, q);
+  v4d inverse;
+  v4d cube = simde_mm256_set1_pd(NAN);
+  // Clear sign bits to test the cube's representable input range.
+  const v4d magnitude = simde_mm256_andnot_pd(simde_mm256_set1_pd(-0.0), pq);
+  // Check the lower and upper bounds of the safe scalar interval.
+  const v4d enough = simde_mm256_cmp_pd(magnitude, simde_mm256_set1_pd(0x1p-340),
+      SIMDE_CMP_GE_OQ);
+  const v4d small_enough = simde_mm256_cmp_pd(magnitude, simde_mm256_set1_pd(0x1p340),
+      SIMDE_CMP_LE_OQ);
+  // Fall back only for squeezed groups containing exceptional entries.
+  // Well-separated rows retain their existing reciprocal-cube behavior.
+  if (squeezed && 15 != simde_mm256_movemask_pd(
+      simde_mm256_and_pd(enough, small_enough))) {
+    double values[4];
+    for (int i = 0; i < 4; i++) values[i] = inverse_cube(c[BH_P]*q_lane[i]);
+    // Restore the four scalar reciprocal results.
+    inverse = simde_mm256_loadu_pd(values);
+  } else {
+    // Square and cube the scaled long side, rounding each product.
     const v4d square = simde_mm256_mul_pd(pq, pq);
-    // Cubic factor (p*q)^3.
-    const v4d cube = simde_mm256_mul_pd(square, pq);
-    // Only the well-separated triangles use this reciprocal.
+    cube = simde_mm256_mul_pd(square, pq);
+    // Form the reciprocal of each cube.
     inverse = simde_mm256_div_pd(unit, cube);
   }
   // Add one for the small-q denominator.
@@ -156,13 +469,13 @@ static inline v4d long_power4(
   const v4d additive = simde_mm256_div_pd(unit, denominator);
 
   // Coefficient of the numerator's quadratic term.
-  const v4d f = simde_mm256_set1_pd(c[BH_F]);
+  const v4d fcoef = simde_mm256_set1_pd(c[BH_F]);
   // Linear coefficient in the denominator.
   const v4d g = simde_mm256_set1_pd(c[BH_G]);
   // Quadratic coefficient in the denominator.
   const v4d h = simde_mm256_set1_pd(c[BH_H]);
   // First product f*q in the numerator.
-  const v4d fq = simde_mm256_mul_pd(f, q);
+  const v4d fq = simde_mm256_mul_pd(fcoef, q);
   // Complete f*q^2 in scalar order.
   const v4d fq2 = simde_mm256_mul_pd(fq, q);
   // Numerator of the linear-power multiplier.
@@ -187,15 +500,18 @@ static inline v4d long_power4(
   const v4d linear = simde_mm256_mul_pd(today, growth);
   // Apply the rational multiplier.
   const v4d scaled = simde_mm256_mul_pd(ratio, linear);
-  // The two parts give the fitted effective long-side power.
-  return simde_mm256_add_pd(scaled, additive);
+  // The two parts give the fitted effective power on the long side.
+  const v4d p2 = simde_mm256_add_pd(scaled, additive);
+  if (squeezed) {
+    *difference = stable_difference4(f, q, gap, x, imu, inu, today, den,
+        cube, p2, c, binomial, wave, power);
+  } else {
+    // Ordinary triangles retain the original rounded subtraction.
+    *difference = simde_mm256_sub_pd(simde_mm256_set1_pd(f->p1), p2);
+  }
+  return p2;
 }
 
-// Shared by every v in one (z,k,u) row. q0 and q1 are the scaled short
-// and middle sides. p0 and p1 are their effective powers at z.
-typedef struct {
-  double q0, q1, logq1, p0, p1, inv01, damping;
-} fixed_legs;
 
 // A = a[0], alpha = a[stride], beta = a[2*stride] for a single shape,
 // b = c[BH_B], c_scale = c[BH_C].
@@ -281,7 +597,7 @@ static inline v4d one_halo4(
 }
 
 // scalar: for (int j=0; j<4; j++) {
-//   delta = gap[j]*sum[j]*(p1-p2[j])/4;
+//   delta = gap[j]*sum[j]*difference[j]/4;
 //   B = 2*(p0*(r1[j]*p1 + r2[j]*p2[j] + delta) + F2[j]*p1*p2[j]);
 //   B += 2*d*(q2[j]*p0*p1 + q0*p1*p2[j] + q1*p2[j]*p0);
 //   three[j] = B*damping / (1+e*q2[j]);
@@ -291,6 +607,7 @@ static inline v4d three_halo4(
     const fixed_legs* f, // scaled short and middle sides and their powers
     v4d q2,              // scaled long sides
     v4d p2,              // effective long-side powers
+    v4d difference,  // small P(k)-P(l), factored on squeezed rows
     const double* c,     // coefficients at z
     const double* w,     // angular weights at the first v
     size_t stride        // nu*nv entries per row
@@ -306,10 +623,8 @@ static inline v4d three_halo4(
   const v4d small_gap = simde_mm256_mul_pd(quarter, gap);
   // (l+k)/s can be very large in squeezed triangles.
   const v4d sum = simde_mm256_loadu_pd(w+SUM*stride);
-  // Cancel equal powers before multiplying by that ratio.
-  const v4d diff = simde_mm256_sub_pd(p1, p2);
-  // Weight the small difference once.
-  const v4d weighted = simde_mm256_mul_pd(sum, diff);
+  // Weight the small difference before combining the regular terms.
+  const v4d weighted = simde_mm256_mul_pd(sum, difference);
   // Combined singular part of the first two F2 kernels.
   const v4d delta = simde_mm256_mul_pd(small_gap, weighted);
 
@@ -391,6 +706,7 @@ static inline double scalar_total(
     const fixed_legs* f, // short and middle legs
     double q2,          // long side times R_nl
     double p2,          // effective long-side power
+    double difference,  // small P(k)-P(l), factored on squeezed rows
     const double* c,    // coefficients at z
     const double* a,    // amplitude, alpha and beta in successive planes
     size_t stride,      // elements per fit plane
@@ -405,7 +721,7 @@ static inline double scalar_total(
     one /= (a[0]*exp(a[stride]*logq)+c[BH_B]*exp(a[2*stride]*logq))
            * (1.0+1.0/(c[BH_C]*q[leg]));
   }
-  const double delta = 0.25*w[GAP*shapes]*(w[SUM*shapes]*(f->p1-p2));
+  const double delta = 0.25*w[GAP*shapes]*(w[SUM*shapes]*difference);
   double three = 2.0*(f->p0*(w[REGULAR1*shapes]*f->p1
                        + w[REGULAR2*shapes]*p2 + delta)
                        + w[GRAVITY*shapes]*f->p1*p2);
@@ -463,6 +779,16 @@ int bihalofit_fill_baseline_table(
     }
   }
 
+  // The binomial coefficients depend only on z and are read-only
+  // throughout the OpenMP loop.
+  binomial_row* binomial = malloc((size_t)nz*sizeof(*binomial));
+  if (!binomial) return 1;
+  for (int iz = 0; iz < nz; iz++) {
+    const double* c = coefficients+(size_t)iz*BH_NCOEFF;
+    binomial[iz].mu = prepare_binomial(c[BH_MU]);
+    binomial[iz].nu = prepare_binomial(c[BH_NU]);
+  }
+
   // One worker owns an entire k slice. Its five 97 by 33 weight rows
   // occupy about 125 KiB and serve all 49 redshifts of the default grid.
   // Slices write disjoint output cells, so worker order cannot change B.
@@ -517,7 +843,24 @@ int bihalofit_fill_baseline_table(
         f.q1 = k*c[BH_RADIUS];
         f.logq1 = log(f.q1);
         // P_eff on the middle leg is shared by every u,v at this z,k.
-        f.p1 = effective(f.q1,middle[(size_t)nk+ik],c);
+        f.q1_mu = pow(f.q1, c[BH_MU]);
+        f.q1_nu = pow(f.q1, c[BH_NU]);
+        f.wave1 = k;
+        f.linear1 = middle[(size_t)nk+ik];
+        f.p1 = effective_with_powers(f.q1, f.linear1, c, f.q1_mu, f.q1_nu);
+        f.den1 = 1.0+c[BH_G]*f.q1+c[BH_H]*f.q1*f.q1;
+        f.ratio1 = (1.0+c[BH_F]*f.q1*f.q1)/f.den1;
+        const double mu_term = c[BH_M]*f.q1_mu;
+        const double nu_term = c[BH_N]*f.q1_nu;
+        const double tilt = mu_term+nu_term;
+        f.mu_weight = mu_term/tilt;
+        f.nu_weight = nu_term/tilt;
+        f.additive1 = 1.0/(tilt*(1.0+inverse_cube(c[BH_P]*f.q1)));
+        f.stable = (f.q1 > 0.0 && isfinite(f.q1) && f.den1 > 0.0 &&
+            isfinite(f.den1) && isfinite(f.ratio1) &&
+            c[BH_M]>0.0 && c[BH_N]>0.0 && c[BH_P]>0.0 &&
+            tilt > 0.0 && isfinite(tilt) && f.additive1 >= 0.0 &&
+            isfinite(f.additive1));
         const double factor1 = 1.0+1.0/(c[BH_C]*f.q1);
 
         for (int iu=0; iu<nu; iu++) {
@@ -570,10 +913,14 @@ int bihalofit_fill_baseline_table(
               // in [DBL_MIN, DBL_MAX].
               const int mask = simde_mm256_movemask_pd(normal);
               if (15 == mask) {
-                // Use matching scalar powers when k and l nearly coincide.
-                const v4d p2 = long_power4(q2,power,c,squeezed);
+                // Evaluate the ordinary long-side power and the
+                // analytically factored difference used only in the
+                // amplified paired term on squeezed rows.
+                v4d difference;
+                const v4d p2 = long_power4(q2, length, wave, power, c, squeezed,
+                    &f, binomial+iz, &difference);
                 // Combine the three F2 kernels and the damped corrections.
-                const v4d three = three_halo4(&f,q2,p2,c,w,shapes);
+                const v4d three = three_halo4(&f, q2, p2, difference, c, w, shapes);
                 // The physical bispectrum is the sum before taking logs.
                 const v4d values = simde_mm256_add_pd(one,three);
                 double total[4];
@@ -596,7 +943,10 @@ int bihalofit_fill_baseline_table(
             // Reuse the middle-leg P_eff when its side and power coincide.
             const double p2 = same ? f.p1 : effective(q2,*power,c);
             // Sequential divisions preserve the fit near its range limits.
-            const double total = scalar_total(&f,q2,p2,c,a,stride,w,shapes);
+            const double difference = squeezed
+                ? stable_difference(&f, q2, *wave, *power, p2, c, binomial+iz)
+                : f.p1-p2;
+            const double total = scalar_total(&f, q2, p2, difference, c, a, stride, w, shapes);
             if (!(total > 0.0 && isfinite(total))) {
               invalid = 1;
             } else {
@@ -609,5 +959,6 @@ int bihalofit_fill_baseline_table(
     }
     free(weights);
   }
+  free(binomial);
   return invalid;
 }
