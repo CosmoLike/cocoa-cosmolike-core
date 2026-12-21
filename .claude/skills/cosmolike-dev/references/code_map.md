@@ -38,25 +38,23 @@ physics", "Physical scale cuts", "Galaxy clustering with thin lens bins").
 
 | Kind | Names |
 |---|---|
-| Global structs (type) | `like` (`likepara`), `cosmology` (`cosmopara`), `tomo` (`tomopara`), `redshift` (`redshiftparams`), `survey` (`sur`), `nuisance` (`nuisanceparams`), `limits` (`lim`), `Ntable` (`Ntab`), `pdeltaparams` (`pdeltapara`), `FPTbias`, `FPTIA`, `FPTkaiser` (`FPT`) |
+| Global structs (type) | `like` (`likepara`), `cosmology` (`cosmopara`), `tomo` (`tomopara`), `redshift` (`redshiftparams`), `survey` (`sur`), `nuisance` (`nuisanceparams`), `limits` (`const lim`), `Ntable` (`Ntab`), `FPTbias`, `FPTIA`, `FPTkaiser` (`FPT`) |
 | Engine switches and lists | `gg_kwin` (`gg_kwinpara`), `gg_cross_npairs`, `include_HOD_GX`, `include_halo_IA`, `use_lowrank_DD_GG`, `lowrank_DD_GG_nrank`, `lowrank_DD_GG_lmax`, `use_nonlinear_kaiser_GG` |
 | Getters | `get_include_HOD_GX`, `get_include_halo_IA`, `get_use_lowrank_DD_GG`, `get_use_nonlinear_kaiser_GG`, `get_gg_cross_npairs`, `get_gg_cross_bins_i`, `get_gg_cross_bins_j` |
-| Resets | `reset_like_struct`, `reset_cosmology_struct`, `reset_tomo_struct`, `reset_redshift_struct`, `reset_survey_struct`, `reset_pdeltaparams_struct`, `reset_nuisance_struct`, `reset_Ntable_struct`, `reset_gg_cross_pairs`, `reset_gg_kwin_struct`, `reset_cosmo2D_switches` |
+| Resets | `reset_core_structs`, `reset_like_struct`, `reset_cosmology_struct`, `reset_tomo_struct`, `reset_redshift_struct`, `reset_survey_struct`, `reset_nuisance_struct`, `reset_Ntable_struct`, `reset_gg_cross_pairs`, `reset_gg_kwin_struct`, `reset_cosmo2D_switches` |
 
-`initial_setup` (Section 3) calls these resets of the shared state:
+`initial_setup` (Section 3) calls `reset_core_structs` for the shared C
+state. This resets the survey along with the other model inputs, checks
+the fixed physical bounds with `check_limits_struct` and restores the
+numerical defaults. `reset_cosmology_struct` releases the variance
+workspaces and restores `cosmology.pdelta_runmode` to `"Halofit"` and
+`cosmology.pdelta_dispatch_type` to `-1`. Changing the mode through
+`init_cosmo_runmode` clears the saved selection with `reset_pdelta_dispatch`
+and refreshes `cosmology.random`.
 
-- from the structs: `reset_redshift_struct`, `reset_nuisance_struct`,
-  `reset_cosmology_struct`, `reset_tomo_struct`, `reset_Ntable_struct`,
-  `reset_like_struct`, `reset_gg_cross_pairs`, `reset_gg_kwin_struct`
-  and `reset_cosmo2D_switches`;
-- from other files: `reset_variance_tables` and `reset_pdelta_dispatch`
-  (cosmology), `reset_bary_struct` (baryons) and `reset_FPT_from_python`
-  (FAST-PT);
-- the `reset` of the singletons `IP` and `BaryonScenario`, and an empty
-  point-mass vector for `PointMass`.
-
-It sets `pdeltaparams.runmode` itself. It calls neither
-`reset_survey_struct` nor `reset_pdeltaparams_struct`.
+`initial_setup` also calls `reset_bary_struct` and `reset_FPT_from_python`,
+resets the `IP` and `BaryonScenario` singletons and sets the `PointMass`
+vector to empty.
 
 `reset_Ntable_struct` advances `ntable_reset_epoch`. Each grid captures
 its unboosted size on first use in the new setup. The lens and source
@@ -80,7 +78,7 @@ registers these functions with pybind11. Physics and setter lists:
 | `cosmolike/basics_interface.cpp`, `.hpp` | Helpers shared by every interface | `read_table`, `RandomNumber`, `ScopedSerialAlgebra`, `set_blas_single_threaded`, `almost_equal`, `checked_grid_nodes` |
 | `cosmolike/cosmo3D_interface.cpp`, `.hpp` | Cosmology, distances, growth, power tables and Gaussian variance grids | `set_cosmological_parameters`, `set_distances`, `set_growth`, `set_linear_power_spectrum`, `set_linear_power_spectrum_cb`, `set_non_linear_power_spectrum`, `init_cosmo_runmode`, `apply_cosmo3D_accuracy_boost` |
 | `cosmolike/cosmo2D_interface.cpp`, `.hpp` | Limber choices, multipole grids and probe quadrature | `init_adopt_limber_gg`, `init_adopt_limber_gs`, `init_ntable_lmax`, `apply_cosmo2D_accuracy_boost` |
-| `cosmolike/pt_cfastpt_interface.cpp`, `.hpp` | FAST-PT grids and Python tables | `set_IA_PS`, `set_bias_PS`, `init_fastpt_refinement`, `get_fastpt_nodes`, `apply_pt_cfastpt_accuracy_boost`, `init_fpt_internal_boost` |
+| `cosmolike/pt_cfastpt_interface.cpp`, `.hpp` | FAST-PT grids and Python tables | `set_IA_PS`, `set_bias_PS`, `init_fastpt_refinement`, `get_fastpt_nodes`, `apply_pt_cfastpt_accuracy_boost`, `init_fpt_internal_boost`, `init_cfastpt_diagnostic_grid` |
 | `cosmolike/bias_interface.cpp`, `.hpp` | Bias model and nuisances | `init_bias`, `init_include_HOD_GX`, `set_nuisance_nonlinear_bias`, `set_nuisance_magnification_bias`, `set_nuisance_bias_alpha2`, `set_nuisance_bias_selection` |
 | `cosmolike/IA_interface.cpp`, `.hpp` | IA model and amplitudes | `init_IA_fastpt`, `set_nuisance_IA`, `init_include_halo_IA` |
 | `cosmolike/baryons_interface.cpp`, `.hpp` | Baryon scenarios and PCs | `BaryonScenario`, `init_baryons_contamination`, `set_pcs` |
@@ -99,8 +97,14 @@ for Python notebooks").
 |---|---|---|
 | `cosmolike/cosmo2D_wrapper.cpp`, `.hpp` | Angular spectra, correlations, bin maps | `C_ss_tomo_limber_cpp`, `C_gs_tomo_limber_cpp`, `C_gg_tomo_cpp`, `C_gg_tomo_limber_cpp`, `w_gammat_tomo_cpp`, `w_gg_tomo_cpp`, `get_binning_real_space` |
 | `cosmolike/cosmo3D_wrapper.cpp`, `.hpp` | Growth and power | `growfac_cpp`, `p_lin_cpp`, `Pdelta_cpp` |
+| `cosmolike/pt_cfastpt_wrapper.cpp`, `.hpp` | Raw P13 radial kernels, native IA, bias and Kaiser tables at z = 0, and IA templates at one scale factor | `bind_pt_cfastpt`, `get_cfastpt_IA_table_cpp`, `get_cfastpt_bias_table_cpp`, `get_cfastpt_kaiser_table_cpp`, `get_cfastpt_IA_kernels_cpp`, `FPT_IA_templates_cpp` |
 | `cosmolike/bias_wrapper.cpp`, `.hpp` | One-loop bias templates at one a | `FPT_bias_templates_cpp` |
 | `cosmolike/cosmo2D_scuts_wrapper.cpp`, `.hpp` | Response functions, IR/UV split | `RF_C_ss_tomo_limber_cpp`, `RF_xi_tomo_limber_cpp`, `C_gg_kwindow_tomo_cpp`, `C_gg_kwindow_white_noise_cpp`, `gg_scale_cuts_tomo_cpp`, `ss_scale_cuts_tomo_cpp`, `gs_scale_cuts_tomo_cpp`, `w_gg_scale_cuts_tomo_cpp` |
+
+The diagnostic in `shared_test_units/fastpt_kernels.py` compares C and
+Python FAST-PT at fixed linear power. Use an isolated session. Reading a
+native table can replace a Python-installed table, so reinstall the
+corresponding Python rows before requesting them again with `IA_code = 1`.
 
 The halo-model wrappers are in Section 5; module wrappers are in their
 module tables (Section 6).

@@ -7,7 +7,7 @@ Design record of the two thin-bin clustering extensions: the low-rank
 density-density non-Limber method (the `[SECTION] LOW-RANK` block) and the
 cross-bin gg pair machinery (the `[SECTION] CROSS-BIN` block); their files
 are in `code_map.md`. Read this before changing either, their setters
-(`set_lowrank_DD_GG`, `set_gg_cross_pairs`, `limits.LMAX_NOLIMBER`) or their
+(`set_lowrank_DD_GG`, `set_gg_cross_pairs`, `Ntable.LMAX_NOLIMBER`) or their
 bindings (`init_lowrank_nonlimber_gg`, `init_gg_cross_pairs`,
 `init_lmax_nonlimber`). The k window that both engines also apply is a
 separate feature with its own record, `scale_cuts_uv_fraction.md`.
@@ -141,7 +141,7 @@ flag in {0, 1}; 1 <= nrank <= 16; 32 <= lmax <= Ntable.LMAX; flag = 1
 refuses `include_HOD_GX = 1`. Likelihood yaml keys:
 `nonlimber_lowrank_gg`, `nonlimber_lowrank_rank`,
 `nonlimber_lowrank_lmax`. The low-rank cap is its own; it ignores
-`limits.LMAX_NOLIMBER`. No nuisance random is redrawn on a flip:
+`Ntable.LMAX_NOLIMBER`. No nuisance random is redrawn on a flip:
 `w_gg_tomo` keys its cache on the three values directly, so a round
 trip restores the FKEM data vector bitwise. `C_cl_tomo_lowrank`
 re-checks the cap against `Ntable.LMAX` at call time (Ntable may have
@@ -163,7 +163,9 @@ the data vector's gg-cross block order; the project reads them from
 its dataset files (the pair list is data, not a rule). Validation:
 0 <= bi < bj < clustering_nbin, npairs <= GG_CROSS_MAX_PAIRS = 512;
 violations fatal (a wrong list silently scrambles the layout).
-npairs = 0 restores auto-only behavior. `initial_setup` clears the
+Changing the list or its order refreshes `Ntable.random` in the C setter.
+An identical list leaves the key unchanged. Setting npairs = 0 restores
+auto-only behavior. `initial_setup` clears the
 list through `reset_gg_cross_pairs`: the list is global state outside
 the reset structs, with its own reset (pitfall 13 of `pitfalls.md`).
 
@@ -209,14 +211,16 @@ list has b_mag != 0. HOD galaxies are refused.
 corrections come out of `C_cl_tomo_lowrank_core`'s pair pass; with it
 off, out of the FKEM twin `C_cl_tomo_fkem_pairs_core` (same block
 pools, same FFTLog configs as `C_cl_tomo_core`, cap
-`limits.LMAX_NOLIMBER`). Either way the pair corrections share every
+`Ntable.LMAX_NOLIMBER`). Either way the pair corrections share every
 transform of the auto run, so the auto Fourier entry stashes the
 band-center corrections (`ggx_stash`) and `C_gg_cross_tomo_ells`
-consumes them in the same evaluation. The stash is keyed on
-(cosmology.random, Ntable.random, npairs, nell, gg_kwin.nonce,
-use_nonlinear_kaiser_GG) plus a fresh flag; any other call order is
-fatal, never silently recomputed,
-and one stash serves one evaluation. With Limber autos
+consumes them in the same evaluation. Each set of corrections serves
+one matching cross calculation. The check compares the band centers
+and their count, pair count, cosmology and sampling keys, window,
+Kaiser and low-rank settings, galaxy bias, lens photo-z, and both lens
+and source distributions. With magnification, the source minimum
+redshift can change the lens integral. Missing or stale corrections
+stop the calculation. With Limber autos
 (`adopt_limber_gg = 1`) the pairs are Limber at every multipole,
 consistent with the autos. The cross pass requires tol = 0 (no
 per-pair freeze logic exists; the cores refuse npairs > 0 with

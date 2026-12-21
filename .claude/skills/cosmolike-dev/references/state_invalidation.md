@@ -287,7 +287,7 @@ Values (clause 2):
 Resets (clause 3) and layout checks:
 
 - `9c4581c` - the `initial_setup` reset batch: the low-rank trio,
-  `limits.LMAX_NOLIMBER`, the baryon scenario, the `Pdelta` latch,
+  the FKEM cap (now `Ntable.LMAX_NOLIMBER`), the baryon scenario, the `Pdelta` latch,
   `PointMass` cleared, `IPCMB::reset`, and the nuisance/like struct
   resets of the bias codes and nonces.
 - `89553d3` - `IP::set_mask` records the probe blocks' total;

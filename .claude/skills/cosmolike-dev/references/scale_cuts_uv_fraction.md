@@ -194,9 +194,10 @@ region or hold a window across unrelated evaluations.
 ## Driver and wrappers
 
 - `C_gg_kwindow_tomo_ells`: the data-vector path
-  with or without the window — Limber when `adopt_limber[LIMBER_GG]`
-  is set, the configured non-Limber engine otherwise; autos before the
-  crosses, which consume the stash. `kmax <= 0` means no window; the
+  with or without the window. Galaxy clustering uses Limber at every
+  multipole when `like.adopt_limber[0]` is 1. Otherwise the configured
+  non-Limber engine runs first for the auto-spectra and saves the
+  corrections for the cross-spectra at the same band centers. `kmax <= 0` means no window; the
   window is always unset on return. With the low-rank engine a
   windowed IR run also receives the white-noise correction above, and
   a windowed UV run is computed as full - IR, so IR + UV = full stays

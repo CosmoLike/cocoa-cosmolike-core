@@ -189,7 +189,7 @@ Triage when chi2 wobbles:
   `PointMass`) - is reset by `initial_setup`; a cluster project's
   binding wraps `initial_setup` to call `reset_cluster`. The review
   found five more survivors: the low-rank trio of `set_lowrank_DD_GG`,
-  `limits.LMAX_NOLIMBER`, the loaded baryon scenario, the `Pdelta`
+  `Ntable.LMAX_NOLIMBER`, the loaded baryon scenario, the `Pdelta`
   run-mode latch (cosmo3D.c), and the `PointMass`/`IPCMB` singletons.
   Their resets are part of the restoration sweep; the state of that
   sweep is in `references/state_invalidation.md`.
