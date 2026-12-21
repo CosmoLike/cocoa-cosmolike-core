@@ -1,15 +1,20 @@
 #!/bin/bash
-# Source from an activated Cocoa directory. The Makefile builds the Python extension.
+# Source from Cocoa/. Like a survey build, start from clean objects even
+# when only the compiler flags or the CPU selected by -march=native changed.
 if [[ -n "${IGNORE_BIHALOFIT_CODE:-}" || -n "${IGNORE_COSMOLIKE_CODE:-}" ]]; then
   return 0
 fi
 
+if [[ -z "${ROOTDIR:-}" ]]; then
+  source ./start_cocoa.sh || return 1
+  if [[ -n "${IGNORE_BIHALOFIT_CODE:-}" || -n "${IGNORE_COSMOLIKE_CODE:-}" ]]; then
+    return 0
+  fi
+fi
+
 _bihalofit_compile() {
   local package python
-  if [[ -z "${ROOTDIR:-}" ]]; then
-    echo "BiHalofit compile needs an active Cocoa ROOTDIR" >&2
-    return 1
-  fi
+  ( source "${ROOTDIR:?}/installation_scripts/flags_check.sh" ) || return 1
   package="${ROOTDIR}/external_modules/code/${COSMOLIKE_NAME:-cosmolike_core}/theory/bihalofit"
   python="${ROOTDIR}/.local/bin/python"
   if [[ ! -d "$package" || ! -f "$package/Makefile" || ! -x "$python" ]]; then
@@ -22,8 +27,11 @@ _bihalofit_compile() {
   else
     echo "  COMPILING BIHALOFIT"
   fi
-  ( cd "$package" && make all "PYTHON=$python" ) \
-    >>"${OUT1:-/dev/stdout}" 2>>"${OUT2:-/dev/stderr}" || return 1
+  (
+    cd "$package" || exit 1
+    export LD_LIBRARY_PATH="${ROOTDIR}/.local/lib:${CONDA_PREFIX:?}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+    make clean && make -j "${MNT:-1}" all "PYTHON=$python"
+  ) >>"${OUT1:-/dev/stdout}" 2>>"${OUT2:-/dev/stderr}" || return 1
   if typeset -f pbottom >/dev/null 2>&1; then
     pbottom "COMPILING BIHALOFIT" || return 1
   else

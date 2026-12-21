@@ -54,6 +54,7 @@ all: $(MODULE)
 
 $(MODULE): $(BINDING) bihalofit_table.o
 	$(CXX) $(filter-out $(LIBDIR),$(LDFLAGS)) $(LINK) -fopenmp $(LIBDIR) -o $@ $^ -lm
+	@$(RM) $^ $(BINDING:.o=.d) bihalofit_table.d
 
 # Put the local build flags last so inherited optimization flags cannot
 # relax the C kernel's rounding rules. PyMODINIT_FUNC explicitly exports
@@ -67,4 +68,4 @@ bihalofit_table.o: bihalofit_table.c bihalofit_table.h Makefile
 -include $(BINDING:.o=.d) bihalofit_table.d
 
 clean:
-	$(RM) interface.o interface.d interface.*.o interface.*.d bihalofit_table.o bihalofit_table.d _native*.so
+	@$(RM) interface.o interface.d interface.*.o interface.*.d bihalofit_table.o bihalofit_table.d _native*.so

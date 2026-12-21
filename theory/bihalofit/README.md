@@ -312,7 +312,10 @@ choosing a large boost on four axes.
 
 Cocoa enables this module by default. Leave `IGNORE_BIHALOFIT_CODE`
 unset in `set_installation_options.sh`. The normal `compile_cocoa.sh`
-builds the extension. The start and stop scripts manage its link under
+cleans and rebuilds the extension on each invocation. After linking, the
+Makefile removes the intermediate objects and dependency files. This
+also makes a second `make all` recompile both sources. The start and
+stop scripts manage its link under
 `cobaya/cobaya/theories/`. To rebuild only the theory from an active
 `Cocoa/` directory, run
 
