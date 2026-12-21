@@ -145,6 +145,7 @@ uint64_t cosmolike_next_tag(void)
 // The lower and upper edges must be finite, positive and ordered.
 // Report the name of the range that would otherwise produce an invalid
 // integration grid. Only setup calls these checks.
+// The range has the same const volatile view as bounds below.
 // ---------------------------------------------------------------------------
 static void check_limit_range(
     const char* name,       // field in limits
@@ -161,8 +162,10 @@ static void check_limit_range(
 }
 
 // ---------------------------------------------------------------------------
-// Check the stored bounds against their common initializer. The volatile
-// view makes setup read the actual values even when the compiler knows
+// Check the stored bounds against their common initializer. In the
+// const volatile view, const means setup may only read through bounds.
+// Volatile requires the compiler to preserve the reads through that
+// view, so setup loads the stored values even when the compiler knows
 // the initializer. Physics calculations use the ordinary const object.
 // ---------------------------------------------------------------------------
 void check_limits_struct(void)

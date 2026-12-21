@@ -138,12 +138,20 @@ static int omp_get_thread_num(void) { return 0; }
 // 128-bit register, and the simde_mm_* calls are the portable SIMDe
 // versions of the x86 SSE2 instructions.
 //
+// In C, volatile marks accesses to an object as observable side
+// effects that the compiler must preserve. A hardware register, whose
+// value may change independently of the program, is a common example.
+// Here each volatile double is a private local temporary used to
+// control floating-point rounding. Volatile alone supplies no thread
+// synchronization.
+//
 // Equal bits in vector and scalar paths. A compiler may contract
-// a*b + c into one fused multiply-add (FMA), which rounds once instead
-// of twice. The vector loops here round each product and each sum
-// separately. Their scalar tails store each product in a volatile
-// double, which the compiler must write and read as written, so the
-// product cannot fuse with the addition.
+// sum += a*b into one fused multiply-add (FMA), which rounds once.
+// The separate SIMD multiply and add here round twice: first the
+// product, then the sum. Storing a*b in a volatile double and reading
+// it back for the addition forces the product to round separately,
+// preventing contraction across that store and read. This lets the
+// scalar remainder round in the same way as the vector lanes.
 
 struct physics_grid_3pcf {
   physics_grid_settings_3pcf settings; // complete construction-time copy

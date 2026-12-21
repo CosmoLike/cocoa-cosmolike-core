@@ -48,6 +48,21 @@
 // In this file the lanes hold separate outputs or separate quadrature
 // nodes; they never reorder a sum. Unaligned loads and stores (loadu,
 // storeu) accept ordinary buffers, which make no alignment promise.
+//
+// In C, volatile marks accesses to an object as observable side
+// effects that the compiler must preserve. A hardware register, whose
+// value may change independently of the program, is a common example.
+// Here each volatile double is a private local temporary used to
+// control floating-point rounding. Volatile alone supplies no thread
+// synchronization.
+//
+// Equal bits in vector and scalar paths. A compiler may contract
+// sum += a*b into one fused multiply-add (FMA), which rounds once.
+// The separate SIMD multiply and add here round twice: first the
+// product, then the sum. Storing a*b in a volatile double and reading
+// it back for the addition forces the product to round separately,
+// preventing contraction across that store and read. This lets the
+// scalar remainder round in the same way as the vector lanes.
 // ---------------------------------------------------------------------------
 
 // Critical density at z = 0 in (Msun/h)/(Mpc/h)^3.
@@ -234,6 +249,8 @@ void filtered_pair_3pcf(
         // An odd radial count leaves one value with the identical scalar
         // expression. It is updated at this same multipole node.
         if (radial < nradial) {
+          // Volatile prevents FMA contraction here, preserving the lane's
+          // separate product and sum rounding (see the SIMD note above).
           volatile double contribution = coefficient*bessel_row[radial];
           correlation[radial] += contribution;
         }
@@ -353,6 +370,8 @@ void connected_gram_3pcf(
       const double* restrict response_j = responses + (size_t)j*nnode;
       double sum = 0.0;
       for (int node=0; node<nnode; node++) {
+        // Volatile rounds each product and prevents FMA contraction with
+        // the sum, as in the vector loop (see the SIMD note above).
         volatile double weighted_left = weights[node]*response_i[node];
         volatile double contribution = weighted_left*response_j[node];
         sum += contribution;
@@ -558,6 +577,8 @@ void gaussian_aperture_covariance_3pcf(
 
       // An odd grid has one last sample. Evaluate its pairings in the same
       // order as the two-lane loop, then add its weighted contribution.
+      // The volatile products prevent FMA contraction with the sums,
+      // preserving the lanes' rounding (see the SIMD note above).
       if (ir < nradial) {
         double density = 0.0;
         for (int permutation=0; permutation<6; permutation++) {
@@ -768,9 +789,9 @@ static inline double covariance_dot_3pcf(
   if (node < count) {
     // The last node of an odd count runs in scalar code. The strict
     // compile flags still allow fused multiply-add contraction, which
-    // would skip the separate rounding of first*second that each SIMD
-    // lane performs. Writing the product through a volatile forces that
-    // rounding before the final addition.
+    // would skip the separate rounding of the weighted product that each
+    // SIMD lane performs. Volatile forces that rounding before the final
+    // addition (see the SIMD note above).
     volatile double weighted = weights[node]*(first[node]*second[node]);
     sum += weighted;
   }
@@ -2557,9 +2578,9 @@ static inline double covariance_profile_response_3pcf(
     const int minus_cell = plan->minus_cell[sample_offset];
     const int plus_cell = plan->plus_cell[sample_offset];
     // Each SIMD interpolation above rounds its multiply and its add
-    // separately. The volatiles force the same rounding boundaries on
-    // this single scalar endpoint, where compiler contraction would
-    // otherwise fuse scalar-only FMAs and change the result bits.
+    // separately. The volatile temporaries force the same rounding
+    // boundaries on this single scalar endpoint and prevent FMA
+    // contraction from changing the result bits (see the SIMD note above).
     volatile double minus_step = plan->minus_fraction[sample_offset]
       *(plan->values[minus_cell + 1] - plan->values[minus_cell]);
     volatile double plus_step = plan->plus_fraction[sample_offset]

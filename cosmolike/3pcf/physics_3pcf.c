@@ -131,16 +131,20 @@ static int reference_interval_3pcf(
 // 128-bit register, and the simde_mm_* calls are the portable SIMDe
 // versions of the x86 SSE2 instructions.
 //
-// Equal bits in vector and scalar paths. A compiler may contract
-// a*b + c into one fused multiply-add (FMA), which rounds once instead
-// of twice. The vector loops here round each product and each sum
-// separately, so scalar code that must match a vector lane does too.
+// In C, volatile marks accesses to an object as observable side
+// effects that the compiler must preserve. A hardware register, whose
+// value may change independently of the program, is a common example.
+// Here each volatile double is a private local temporary used to
+// control floating-point rounding. Volatile alone supplies no thread
+// synchronization.
 //
-// That scalar code stores each product in a volatile double. The
-// compiler must perform every write and read of a volatile variable as
-// written, so the product is rounded to a double and cannot fuse with
-// the addition. A value then keeps its bits whether it falls in a
-// vector pair or in the odd scalar remainder of a pair loop.
+// Equal bits in vector and scalar paths. A compiler may contract
+// sum += a*b into one fused multiply-add (FMA), which rounds once.
+// The separate SIMD multiply and add here round twice: first the
+// product, then the sum. Storing a*b in a volatile double and reading
+// it back for the addition forces the product to round separately,
+// preventing contraction across that store and read. A value then
+// keeps its bits whether it falls in a vector lane or the scalar tail.
 
 // The same segment metadata used by the core power and background tables.
 // Segment boundaries preserve a producer's finer low-redshift sampling.
@@ -3493,6 +3497,8 @@ static int residual_puv_3pcf(
     // Finish the remaining zero to three triplets in the same order.
     for (; i<n; i++) {
       for (int term=0; term<3; term++) {
+        // Round the product before +=, as in the non-FMA vector loop
+        // above (volatile; see the note at v2d).
         volatile double contribution = w[term*n+i]*value[term];
         out[i] += contribution;
       }

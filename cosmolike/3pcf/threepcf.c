@@ -3069,12 +3069,14 @@ void xi_kernel_plan_evaluate_3pcf(
     }
 
     if (l < nell) {
-      // An odd nell leaves this last node. An FMA (fused multiply-add)
-      // computes a*b + c with one rounding, while the SIMD lanes above
-      // round the product and the sum separately. volatile makes the
-      // compiler store the rounded product in memory before the
-      // addition, so it cannot fuse the two into an FMA, and this node
-      // rounds exactly like the lanes.
+      // An odd nell leaves this last node. In C, volatile marks accesses
+      // as observable side effects that the compiler must preserve. This
+      // temporary is private to the worker and provides no synchronization.
+      // An FMA (fused multiply-add) computes a*b + c with one rounding,
+      // while the SIMD lanes above round the product and the sum
+      // separately. Storing the weighted product in the volatile double
+      // and then reading it for += prevents contraction across those
+      // accesses, preserving the lanes' separate rounding.
       volatile double weighted = kernel[l]*(ce[l] + sign[row]*cb[l]);
       sum += weighted;
     }
