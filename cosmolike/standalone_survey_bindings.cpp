@@ -2,6 +2,7 @@
 #include "standalone_inputs.hpp"
 #include "standalone_checks.hpp"
 #include "cosmolike/basics.h"
+#include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #include "cosmolike/cmb_data_vector/generic_interface_cmb.hpp"
 #include "cosmolike/cmb_data_vector/cosmo2D_wrapper_cmb.hpp"
 #include "cosmolike/cmb_data_vector/cosmo2D_scuts_wrapper_cmb.hpp"
@@ -53,15 +54,20 @@ void cmb_projection()
   }
 }
 
+void check_cmb_filter()
+{
+  check_theta();
+  if (cmb.lk_wxk[RANGE_MAX] <= 0) {
+    throw std::runtime_error("Initialize the CMB cross-correlation filters first");
+  }
+}
+
 void cmb_shear(bool realspace = false)
 {
   cmb_projection();
   standalone::source();
   if (realspace) {
-    check_theta();
-    if (cmb.lk_wxk[RANGE_MAX] <= 0) {
-      throw std::runtime_error("Initialize the CMB cross-correlation filters first");
-    }
+    check_cmb_filter();
   }
 }
 
@@ -247,6 +253,37 @@ void bind_standalone_surveys(py::module_& m)
     cmb_projection();
     return C_kk_limber_cpp(cmb_multipoles(l));
   }, py::arg("l"));
+  // Keep the same direct-to-interpolated transition as the measured
+  // convergence bandpowers. C_kk_limber remains the direct quadrature.
+  m.def("C_kk_limber_table", [](py::object l) {
+    cmb_projection();
+    const auto ell = cmb_multipoles(l);
+    if (ell.max() > Ntable.LMAX) {
+      throw py::value_error("Requested multipole exceeds the configured table");
+    }
+    py::array_t<double> result(ell.n_elem);
+    double* power = result.mutable_data();
+    for (arma::uword i = 0; i < ell.n_elem; ++i) {
+      const double x = ell(i);
+      power[i] = x <= Ntable.LMIN_tab ? C_kk_limber_nointerp(x, 0) : C_kk_limber(x);
+    }
+    return result;
+  }, py::arg("l"), "CMB convergence auto-power using the likelihood interpolation.");
+  m.def("w_gk_tomo", []() {
+    cmb_projection();
+    standalone::lens();
+    check_cmb_filter();
+    if (get_include_HOD_GX()) {
+      throw py::value_error("Galaxy-CMB convergence requires perturbative galaxy bias");
+    }
+    arma::mat result(Ntable.Ntheta, redshift.clustering_nbin);
+    for (int lens = 0; lens < redshift.clustering_nbin; ++lens) {
+      for (int bin = 0; bin < Ntable.Ntheta; ++bin) {
+        result(bin, lens) = w_gk_tomo(bin, lens, 1);
+      }
+    }
+    return result;
+  }, "Binned galaxy-CMB convergence correlation [theta, lens bin].");
   m.def("w_ks_tomo", []() {
     cmb_shear(true);
     return w_ks_tomo_cpp();

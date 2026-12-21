@@ -132,6 +132,14 @@ void bind_sampling(py::module_& m)
     init_nonlimber_zmax(z);
   }, arg("zmax") = 4.);
   m.def("get_nonlimber_zmax", []() { return Ntable.NL_zmax; });
+  // Real-space transforms need the project's full multipole range.
+  // Reject an incompatible cutoff before the native setter can exit.
+  m.def("init_ntable_lmax", [](int lmax) {
+    require(lmax > Ntable.LMIN_tab && lmax >= Ntable.LMAX_NOLIMBER &&
+            (!get_use_lowrank_DD_GG() || lmax >= get_lowrank_DD_GG_lmax()) &&
+            lmax < INT_MAX, "Invalid real-space multipole limit");
+    init_ntable_lmax(lmax);
+  }, arg("lmax"), "Set the highest multipole for real-space projections.");
   m.def("init_lmax_nonlimber", [](int lmax) {
     require(lmax >= 32 && lmax <= Ntable.LMAX, "Invalid non-Limber cap");
     init_lmax_nonlimber(lmax);

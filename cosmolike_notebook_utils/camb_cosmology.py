@@ -125,6 +125,7 @@ def get_camb_cosmology(
     pk_z_refinement=1,  # positive integer multiplying only the power-table z grid
     accuracy_record=None,  # optional dictionary for the applied CAMB controls
     lAccuracyBoost=1.0,  # angular hierarchy multiplier, separate from the grid
+    tau=0.06,  # reionization optical depth
 ):
     """Run CAMB once and package the cosmology for ci.set_cosmology.
 
@@ -150,6 +151,7 @@ def get_camb_cosmology(
       w                 = dark-energy equation of state today.
       w0pwa             = w0 + wa; wa is reconstructed as w0pwa - w.
       mnu               = sum of neutrino masses in eV (one massive state).
+      tau               = optical depth to reionization.
 
       non_linear_emul   = 1 replaces the z < 10 nonlinear spectrum with the
                           EuclidEmulator2 boost on top of the linear one; 2
@@ -230,6 +232,7 @@ def get_camb_cosmology(
         ("w", w),
         ("w0pwa", w0pwa),
         ("mnu", mnu),
+        ("tau", tau),
     ):
         if (isinstance(value, bool) or not isinstance(value, Real)
                 or not np.isfinite(value)):
@@ -248,6 +251,8 @@ def get_camb_cosmology(
                 f"Invalid {label}={value!r}; require a positive value. "
                 "Correct the cosmology input."
             )
+    if tau < 0:
+        raise ValueError("The optical depth tau must be nonnegative.")
     if mnu < 0:
         raise ValueError(
             f"Invalid mnu={mnu!r}; require nonnegative neutrino mass. "
@@ -451,7 +456,7 @@ def get_camb_cosmology(
         omch2=omegach2,
         mnu=mnu,
         omk=0,
-        tau=0.06,
+        tau=tau,
         As=As,
         ns=ns,
         halofit_version=halofit_version,
