@@ -41,7 +41,7 @@ simplification for massive-neutrino cosmologies.
 | `legendre_sums` | Group output rows to reuse kernel reads; keep each ell sum within one worker. |
 | `cfftlog_ells_p1`, `cfftlog_ells_p2` | Plan serially, reuse transforms and plans, own thread scratch separately. Covariance pair coverage cannot use data-vector exclusions or per-bin early exits. |
 | `sigma2_fields_build` | Separate workspace geometry from cosmology values; group arrays with the same lifetime; warm lazy tables before parallel work. |
-| `nfw_fmadd4` and the halo mass-node loops | Hoist row invariants, use explicit SIMDe, and preserve fused-operation rounding. Measure how vector values move through registers. |
+| `cosmo_fmadd4` and the halo mass-node loops | Hoist row invariants, use explicit SIMDe, and preserve the helper's rounding behavior on each platform. Measure how vector values move through registers. |
 
 These patterns explain why workspaces and physical values have separate
 lifetimes, and why all-pairs spectra must be prepared before projection.

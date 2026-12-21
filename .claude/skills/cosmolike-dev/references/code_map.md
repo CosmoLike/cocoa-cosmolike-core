@@ -33,6 +33,7 @@ physics", "Physical scale cuts", "Galaxy clustering with thin lens bins").
 | `cosmolike/pt_cfastpt.c`, `.h` | C-FAST-PT tables of one-loop bias, IA and Kaiser templates | `get_FPT_bias`, `get_FPT_IA`, `get_FPT_kaiser`, `set_FPT_bias_from_python`, `set_FPT_IA_from_python`, `FPT_bias_tables`, `FPT_IA_tables` |
 | `cosmolike/baryons.c`, `.h` | Baryonic power-ratio tables | `init_baryons`, `init_baryons_from_hdf5_file`, `reset_bary_struct` |
 | `cosmolike/basics.c`, `.h` | Allocators, interpolation, house splines, FFT sizes | `malloc1d` ... `malloc4d`, `malloc3d_ptr`, `calloc1d`, `zero2d`, `spline_coeffs_uniform`, `spline2d_upsample_uniform`, `akima_upsample_uniform`, `interpol1d`, `interpol2d`, `piecewise_index`, `next_fft_size`, `hankel_kernel_FT` |
+| `cosmolike/simd4.h` | Shared four-lane multiply-add, multiply-subtract and horizontal sum helpers | `cosmo_fmadd4`, `cosmo_fnmadd4`, `cosmo_fmsub4`, `cosmo_hsum4` |
 
 ## 2. Shared state (`cosmolike/structs.c`, `.h`)
 
@@ -119,7 +120,7 @@ and halo physics").
 | `cosmolike/halo_model/halo_interface.cpp`, `.hpp` | Halo grids and satellite alignment multipoles | `init_ntable_nm_internal`, `init_ntable_halo_ia_lmax`, `apply_halo_accuracy_boost` |
 | `cosmolike/halo_model/halo.c`, `.h` | Mass function, halo bias, concentration, HOD tables, galaxy spectra, warm-up; the option macros of the mass function, bias, concentration and halo field (header) | `fnu`, `hb1nu`, `hb1nu_core`, `bias_norm`, `tinker_alpha`, `conc`, `u_nfw_c`, `dlognudlogm`, `set_HOD`, `ngal`, `bgal`, `hod_tables`, `hod_bgal_direct`, `p_gm`, `p_gg`, `halo_warmup`, `ln_k_spline_upsample`, `nfw_table`, `HMF_TINKER_2010`, `HMF_TINKER_2008`, `HALO_BIAS_TINKER_2010`, `HALO_BIAS_SHETH_MO_TORMEN_2001`, `CONCENTRATION_BHATTACHARYA_2013`, `CONCENTRATION_DUFFY_2008`, `HALO_FIELD_MATTER`, `HALO_FIELD_CB` |
 | `cosmolike/halo_model/halo_ia.c`, `.h` | Halo-model IA (Fortuna et al.) | `ia_f_red_central`, `ia_window_2h`, `ia_p1h_II`, `ia_p1h_dI`, `ia_tables` |
-| `cosmolike/halo_model/halo_profile.c`, `.h` | Truncated-NFW f/G table and its SIMDe readers (the header holds them) | `nfw_profile_prepare`, `nfw_profile_reset`, `nfw_u`, `nfw_um`, `nfw_pos`, `nfw_fg_read`, `nfw_fmadd4`, `NFW_TMIN`, `NFW_TASY` |
+| `cosmolike/halo_model/halo_profile.c`, `.h` | Truncated-NFW f/G table and its SIMDe readers (the header holds them) | `nfw_profile_prepare`, `nfw_profile_reset`, `nfw_u`, `nfw_um`, `nfw_pos`, `nfw_fg_read`, `nfw_sincos4`, `NFW_TMIN`, `NFW_TASY` |
 | `cosmolike/halo_model/halo_shared.h` | Declarations shared only by `halo.c` and `halo_ia.c` | `fnu_core`, `fnu_params_at`, `fnu_shape`, `tinker_alpha`, `halo_warmup`, `nfw_table`, `ln_k_spline_upsample` |
 | `cosmolike/halo_model/halo_wrapper.cpp`, `.hpp` | Notebook halo quantities | `p_gm_cpp`, `p_gg_cpp`, `set_HOD_cpp` |
 | `cosmolike/halo_model/halo_ia_wrapper.cpp`, `.hpp` | Notebook halo-model IA | `ia_f_red_central_cpp`, `ia_window_2h_cpp`, `ia_p1h_II_cpp`, `ia_p1h_dI_cpp`, `set_nuisance_ia_halo_cpp` |
