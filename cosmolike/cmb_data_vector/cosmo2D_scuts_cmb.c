@@ -455,9 +455,9 @@ double dC_ks_dlnk_tomo_limber(
 // Cache invalidation:
 // - recomputes when any of these change: cosmology.random,
 //   nuisance.random_photoz_shear, nuisance.random_ia,
-//   redshift.random_shear, Ntable.random
+//   redshift.random_shear, Ntable.random, cmb.integration_accuracy_ks
 // - cmb.random is not a key: the CMB beam enters only downstream, in
-//   the w_ks projection
+//   the w_ks projection. The quadrature factor is keyed directly.
 // - allocation and grid limits rebuild on Ntable.random, or on a change
 //   of redshift.shear_nbin, which also forces a refill
 //
@@ -476,6 +476,9 @@ double dlnC_ks_dlnk_tomo_limber(
   )
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // The normalization uses the ks quadrature factor, which may change
+  // independently of Ntable.random.
+  static double cached_boost = NAN;
   static double*** table;
   // table grid: ln l (lnl_min, lnl_max, dlnl), ln k (lnk_min, lnk_max, dlnk)
   static scuts_log_grid grid;
@@ -574,6 +577,7 @@ double dlnC_ks_dlnk_tomo_limber(
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
       fdiff2(cache[4], Ntable.random) ||
+      cached_boost != cmb.integration_accuracy_ks ||
       cache[5] != (uint64_t) redshift.shear_nbin)
   {
     if (nkc < nlnk || nlc < nell) {
@@ -608,6 +612,7 @@ double dlnC_ks_dlnk_tomo_limber(
     cache[2] = nuisance.random_ia;
     cache[3] = redshift.random_shear;
     cache[4] = Ntable.random;
+    cached_boost = cmb.integration_accuracy_ks;
     cache[5] = (uint64_t) redshift.shear_nbin;
   }
   if (ni < 0 || ni > redshift.shear_nbin - 1) {
@@ -1049,7 +1054,8 @@ double* dlnw_ks_dlnk_tomo_nointerp(
 // Cache invalidation:
 // - recomputes when any of these change: cosmology.random,
 //   nuisance.random_photoz_shear, nuisance.random_ia,
-//   redshift.random_shear, Ntable.random, cmb.random
+//   redshift.random_shear, Ntable.random, cmb.random,
+//   cmb.integration_accuracy_ks
 // - cmb.random is a key here, unlike the Fourier-space dC tables,
 //   because the CMB beam enters the w_ks projection
 // - allocation and grid limits rebuild on Ntable.random, or on a change
@@ -1070,6 +1076,9 @@ double dlnw_ks_dlnk_tomo(
   )
 {
   static uint64_t cache[MAX_SIZE_ARRAYS];
+  // The normalization uses the ks quadrature factor, which may change
+  // independently of Ntable.random.
+  static double cached_boost = NAN;
   static double** table = NULL;
   // grid = ln k grid: (lnk_min, lnk_max, dlnk)
   static scuts_lnk_grid grid;
@@ -1151,6 +1160,7 @@ double dlnw_ks_dlnk_tomo(
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
       fdiff2(cache[4], Ntable.random) ||
+      cached_boost != cmb.integration_accuracy_ks ||
       fdiff2(cache[5], cmb.random) ||
       cache[6] != (uint64_t) NSIZE)
   {
@@ -1211,6 +1221,7 @@ double dlnw_ks_dlnk_tomo(
     cache[2] = nuisance.random_ia;
     cache[3] = redshift.random_shear;
     cache[4] = Ntable.random;
+    cached_boost = cmb.integration_accuracy_ks;
     cache[5] = cmb.random;
     cache[6] = (uint64_t) NSIZE;
   }

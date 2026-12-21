@@ -92,6 +92,8 @@ double int_for_C_kk_limber(
     double a,     // scale factor, 0 < a < 1
     void* params  // GSL input, first double is the multipole
   );
+// Call C_gk_tomo_limber serially with the current model and sampling
+// settings before this read-only batch fill.
 void C_gk_tomo_limber_fill(
     const int nz,          // lens redshift bin
     const int lmin,        // first multipole, included
@@ -99,6 +101,8 @@ void C_gk_tomo_limber_fill(
     const double* ln_ell,  // ln(ell) at each integer multipole
     double* out            // spectrum indexed by multipole
   );
+// Call C_ks_tomo_limber serially with the current model and sampling
+// settings before this read-only batch fill.
 void C_ks_tomo_limber_fill(
     const int nz,          // source redshift bin
     const int lmin,        // first multipole, included

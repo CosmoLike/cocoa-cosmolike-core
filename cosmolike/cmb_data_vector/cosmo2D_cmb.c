@@ -1618,8 +1618,10 @@ double C_gk_tomo_limber(
 // per iteration: the AVX2 i32gather_pd on x86, portable equivalents on
 // other CPUs (NEON on Apple Silicon), with GCC or Clang.
 //
-// Requires C_gk_tomo_limber to have been called first to populate gk_.tab;
-// otherwise it exits (log_fatal). The output carries no CMB beam or pixel
+// Requires a serial C_gk_tomo_limber call under the current cosmology,
+// nuisance, redshift, CMB accuracy and Ntable settings to refresh gk_.tab
+// before the batch fill, including after any sampling change. This reader
+// does not refresh the table. The output carries no CMB beam or pixel
 // window (w_gk_tomo applies it).
 //
 // Returns:
@@ -2670,8 +2672,10 @@ double C_ks_tomo_limber(
 // Hankel transform C_l -> w_ks(theta); the SIMDe gather path of
 // limber_fill_interp (cosmo2D.c) is described at C_gk_tomo_limber_fill.
 //
-// Requires C_ks_tomo_limber to have been called first to populate ks_.tab;
-// otherwise it exits (log_fatal). The output carries no CMB beam or pixel
+// Requires a serial C_ks_tomo_limber call under the current cosmology,
+// nuisance, redshift, CMB accuracy and Ntable settings to refresh ks_.tab
+// before the batch fill, including after any sampling change. This reader
+// does not refresh the table. The output carries no CMB beam or pixel
 // window (w_ks_tomo applies it).
 //
 // Returns:

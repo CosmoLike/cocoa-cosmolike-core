@@ -3,6 +3,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+// Warm with a > 1/1091 outside OpenMP after cosmology.random or
+// Ntable.random changes, before reading the source-plane cache in parallel.
 double g_cmb(double a);
 #ifdef __cplusplus
 }

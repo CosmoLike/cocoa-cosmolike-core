@@ -6,6 +6,9 @@
 #include "log.c/src/log.h"
 #include <stdint.h>
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <stdlib.h>
 
 
@@ -32,8 +35,9 @@
 // Cache invalidation:
 // chi_cmb and f_K(chi_cmb) are computed on the first call (fchi_cmb is
 // still 0, even when cosmology.random is still 0) and recomputed when
-// cosmology.random changes. The first call after a cosmology change must
-// happen outside OpenMP regions.
+// cosmology.random or Ntable.random changes (chi depends on the distance
+// grid). The first call above the source-plane scale factor after either
+// tag changes must happen outside OpenMP regions.
 //
 // Parameters:
 //   a - scale factor (0 < a < 1 in every caller)
@@ -48,14 +52,22 @@ double g_cmb(double a)
     exit(1);
   }
   static uint64_t cache_cosmo_params;
+  static uint64_t cache_ntable;
   static double chi_cmb = 0.;
   static double fchi_cmb = 0.;
 
   if (!(a > 1./1091.)) {
     return 0.0;
   }
-  if (0.0 == fchi_cmb || fdiff2(cache_cosmo_params, cosmology.random))
+  if (0.0 == fchi_cmb || fdiff2(cache_cosmo_params, cosmology.random) ||
+      fdiff2(cache_ntable, Ntable.random))
   {
+#ifdef _OPENMP
+    if (omp_in_parallel()) {
+      log_fatal("g_cmb: stale cache must be refreshed outside OpenMP regions");
+      exit(1);
+    }
+#endif
     chi_cmb = chi(1./1091.);
     fchi_cmb = f_K(chi_cmb);
     if (!(fchi_cmb > 0.0) || !isfinite(fchi_cmb)) {
@@ -63,6 +75,7 @@ double g_cmb(double a)
       exit(1);
     }
     cache_cosmo_params = cosmology.random;
+    cache_ntable = Ntable.random;
   }
 
   return f_K(chi_cmb - chi(a))/fchi_cmb;
