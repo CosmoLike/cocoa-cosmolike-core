@@ -573,7 +573,13 @@ def _publish_with_claim(
 ):
     """Publish a completed archive atomically on a filesystem without hard links."""
     claim = Path(str(path) + ".claim")
-    descriptor = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        descriptor = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as error:
+        raise FileExistsError(
+            f"Cache claim {claim} already exists; check whether another writer "
+            "is active, then remove this claim only if that writer has stopped"
+        ) from error
     os.close(descriptor)
     try:
         if os.path.lexists(path):
@@ -892,8 +898,9 @@ def read_or_build(
             }
             if not tiers or any(value != tier for value in tiers.values()):
                 raise ValueError(
-                    f"{path} has the tier entries {tiers}; this notebook "
-                    f"runs the {tier!r} tier"
+                    f"Cannot build cache {name!r} at {path}: requested tier "
+                    f"{tier!r} conflicts with settings tier entries {tiers}; "
+                    "choose matching settings or a different cache name"
                 )
         print(f"{name}: no cache at {path}; computing it", flush=True)
         result = build()

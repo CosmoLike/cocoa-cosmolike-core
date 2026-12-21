@@ -2422,7 +2422,10 @@ raise SystemExit(freeze_main(u=project, script_file="generator.py", usage="", ve
     # Use a disposable survey so a regression cannot reach real references.
     core = Path(__file__).resolve().parents[2]
     env = dict(os.environ)
+    inherited = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(core)
+    if inherited:
+        env["PYTHONPATH"] += os.pathsep + inherited
     for option, script in (
         ("--plot-nmodels=sample", "plot_nmodels_accuracy.py"),
         ("--replay-focused-draws", "check_frozen_inputs.py"),
@@ -4967,6 +4970,13 @@ def test_notebook_cache_types_and_exclusive_publication(tmp_path):
         caches._publish_with_claim(partial=partial, path=path)
     assert before == Path(path).read_bytes()
     other = tmp_path / "other.npz"
+    claim = Path(str(other) + ".claim")
+    claim.write_text("another writer")
+    with pytest.raises(FileExistsError, match=r"other[.]npz[.]claim"):
+        caches._publish_with_claim(partial=partial, path=other)
+    assert claim.read_text() == "another writer"
+    assert not other.exists()
+    claim.unlink()
     caches._publish_with_claim(partial=partial, path=other)
     assert b"second" == other.read_bytes()
 
@@ -5000,6 +5010,28 @@ def test_curve_limits_preserve_sign_and_ignore_log_zeros(rescale):
                 assert 0 < low
         finally:
             plt.close(figure)
+
+
+def test_cluster_data_can_use_fewer_angular_bins_than_theory():
+    """Measured angles have their own axis, with matching errors and bin IDs."""
+    from cosmolike_notebook_utils.plot_datavectors_cluster import _check_unsliced_shapes
+
+    theory = np.ones((5, 2, 1, 3))
+    angles = np.array([3., 7.])
+    data = theory[:2].copy()
+    assert _check_unsliced_shapes(entries=[theory], data=(angles, data, data))
+    assert not _check_unsliced_shapes(entries=[theory], data=(angles, data, theory))
+    assert not _check_unsliced_shapes(entries=[theory], data=(angles, data[:, :1], None))
+
+
+def test_signed_panel_scale_tracks_the_largest_magnitude():
+    """The scale and upper limit use the same amplitude on a log axis."""
+    from cosmolike_notebook_utils.plot_datavectors import _scaled_panel
+
+    curves = [np.array([-20., 1., 2.])]
+    np.testing.assert_allclose(_scaled_panel(curves=curves), (-1., 0.1, 2.))
+    np.testing.assert_allclose(_scaled_panel(curves=curves, linear=True),
+                               (-1., -2., 0.2))
 
 
 def test_invalid_curve_styles_leave_no_figures():

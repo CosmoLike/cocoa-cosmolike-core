@@ -200,7 +200,7 @@ def _scaled_panel(
     if linear:
         low, high = np.min(values), np.max(values)
     else:
-        low, high = _positive_minimum(values), np.max(values)
+        low, high = _positive_minimum(values), maximum
         if not np.isfinite(low):
             return 0., None, None
     factor = 10.0**exponent

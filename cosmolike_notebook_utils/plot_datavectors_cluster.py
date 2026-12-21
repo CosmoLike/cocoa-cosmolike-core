@@ -118,9 +118,15 @@ def _check_unsliced_shapes(
         print(f"Bad Input (reference: shape {np.shape(reference)}; expected {shape})")
         return False
     if data is not None:
-        if (3 != len(data) or np.shape(data[1]) != shape
-                or (data[2] is not None and np.shape(data[2]) != shape)):
-            print(f"Bad Input (data: values and errors must match shape {shape})")
+        if 3 != len(data) or 1 != np.ndim(data[0]):
+            print("Bad Input (data need one angular grid, values and optional errors)")
+            return False
+        # A measurement may have fewer angles than the smooth model.
+        # The richness and redshift axes must still agree before slicing.
+        data_shape = (len(data[0]),) + shape[1:]
+        if (np.shape(data[1]) != data_shape
+                or (data[2] is not None and np.shape(data[2]) != data_shape)):
+            print(f"Bad Input (data: values and errors must match shape {data_shape})")
             return False
     return True
 
