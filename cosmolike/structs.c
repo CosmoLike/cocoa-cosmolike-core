@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #ifdef _OPENMP
@@ -79,7 +80,7 @@ sur survey;             // survey footprint, object densities and shape noise
   .sigma_k = {1.e-7, 1.e25}               \
 }
 
-lim limits = DEFAULT_LIMITS;
+const lim limits = DEFAULT_LIMITS;
 
 // Keep the same multipole defaults before and after initial_setup:
 // use direct Limber quadrature below LMIN_tab and switch from the
@@ -126,17 +127,52 @@ uint64_t cosmolike_next_tag(void)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Restore every physical bound in limits to DEFAULT_LIMITS.
-//
-// limits has no separate cache tag. Tables whose domains depend on these
-// bounds watch Ntable.random, which receives a new tag here.
-// Call serially outside OpenMP regions.
+// The lower and upper edges must be finite, positive and ordered.
+// Report the name of the range that would otherwise produce an invalid
+// integration grid. Only setup calls these checks.
 // ---------------------------------------------------------------------------
-void reset_limits_struct(void)
+static void check_limit_range(
+    const char* name,       // field in limits
+    const volatile double* range, // stored lower and upper bounds
+    const double* expected) // bounds from DEFAULT_LIMITS
 {
-  limits = (lim) DEFAULT_LIMITS;
-  // Tables that depend on limits share the Ntable cache key.
-  Ntable.random = cosmolike_next_tag();
+  const double lo = range[RANGE_MIN];
+  const double hi = range[RANGE_MAX];
+  if (!isfinite(lo) || !isfinite(hi) || !(0.0 < lo && lo < hi) ||
+      lo != expected[RANGE_MIN] || hi != expected[RANGE_MAX]) {
+    log_fatal("Invalid limits.%s = [%.17g, %.17g]", name, lo, hi);
+    exit(1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Check the stored bounds against their common initializer. The volatile
+// view makes setup read the actual values even when the compiler knows
+// the initializer. Physics calculations use the ordinary const object.
+// ---------------------------------------------------------------------------
+void check_limits_struct(void)
+{
+  static const lim expected = DEFAULT_LIMITS;
+  const volatile lim* bounds = &limits;
+  const double a = bounds->a_min;
+  if (!isfinite(a) || !(0.0 < a && a < 1.0) || a != expected.a_min) {
+    log_fatal("Invalid limits.a_min = %.17g", a);
+    exit(1);
+  }
+  check_limit_range("k_cH0", bounds->k_cH0, expected.k_cH0);
+  check_limit_range("halo_m", bounds->halo_m, expected.halo_m);
+  check_limit_range("halo_uks_c", bounds->halo_uks_c, expected.halo_uks_c);
+  check_limit_range("sigma_gauss_r", bounds->sigma_gauss_r,
+                    expected.sigma_gauss_r);
+  check_limit_range("sigma_k", bounds->sigma_k, expected.sigma_k);
+
+  // The variance extension reaches masses below the ordinary halo grid.
+  const double floor_mass = bounds->halo_sigma_min;
+  if (!isfinite(floor_mass) || floor_mass != expected.halo_sigma_min ||
+      !(0.0 < floor_mass && floor_mass < bounds->halo_m[RANGE_MIN])) {
+    log_fatal("Invalid limits.halo_sigma_min = %.17g", floor_mass);
+    exit(1);
+  }
 }
 #undef DEFAULT_LIMITS
 
@@ -899,7 +935,7 @@ void reset_cosmo2D_switches(void)
 //
 // Standalone C drivers and tests use this sequence, matching the shared
 // state reset in initial_setup (generic_interface.cpp). Release installed
-// redshift and cosmological inputs before restoring the physical bounds
+// redshift and cosmological inputs before checking the fixed bounds
 // and the requested sampling defaults. The resets refresh their cache
 // tags, and reset_Ntable_struct advances ntable_reset_epoch. A subsequent
 // model setup can then install new tables, probes and nuisance parameters.
@@ -913,7 +949,7 @@ void reset_core_structs(void)
   reset_nuisance_struct();
   reset_cosmology_struct();
   reset_tomo_struct();
-  reset_limits_struct();
+  check_limits_struct();
   reset_Ntable_struct();
   reset_like_struct();
   reset_survey_struct();

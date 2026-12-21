@@ -164,7 +164,7 @@ std::span<const double> cosmology_column(
 //   - zeroes every like.probe[] slot (ss, gs, gg and the tSZ slots) and
 //     the Fourier binning (like.Ncl, like.lrange);
 //   - runs the reset_*_struct family of structs.c (redshift, nuisance,
-//     cosmology, tomo, limits, Ntable, like, and survey).
+//     cosmology, tomo, Ntable, like and survey) and checks the fixed limits.
 //     reset_cosmology_struct releases both variance workspaces and
 //     destroys their FFTW plans before clearing the cosmology;
 //   - sets the defaults like.adopt_limber[LIMBER_GG] = 0,

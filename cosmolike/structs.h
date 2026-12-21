@@ -224,9 +224,9 @@ void reset_cosmo2D_switches(void);
 //
 // These ranges set the physical extent of the scale-factor, wavenumber,
 // halo-mass and smoothing-radius tables. Numerical resolutions live in
-// Ntable and cosmological parameters live in cosmology. Restoring the
-// bounds with reset_limits_struct refreshes Ntable.random, which tables
-// that depend on limits also watch.
+// Ntable and cosmological parameters live in cosmology. The bounds are
+// constant for the lifetime of this process. Setup checks their values
+// and ordering before the tables are built.
 // ---------------------------------------------------------------------------
 typedef struct 
 {
@@ -1211,7 +1211,7 @@ extern tomopara tomo;             // bin-pair counts and exclusions
 extern redshiftparams redshift;   // supplied source and lens n(z) tables
 extern sur survey;                // footprint, galaxy density and noise
 extern nuisanceparams nuisance;   // astrophysical and measurement parameters
-extern lim limits;                // physical table boundaries
+extern const lim limits;                // physical table boundaries
 
 // Fill the five default variance-grid dimensions of the supplied grid.
 // Other fields, global cache keys and the setup epoch are left alone.
@@ -1280,8 +1280,10 @@ uint64_t cosmolike_next_tag(void);
 // have their own resets.
 void reset_core_structs(void);
 
-// Restore the physical boundary defaults and refresh Ntable.random.
-void reset_limits_struct(void);
+// Verify the fixed physical ranges once per setup, before any tables
+// use them. Report the offending field and stop on invalid bounds.
+// The check changes no state or cache keys.
+void check_limits_struct(void);
 
 // Release the Fourier band-center array, clear the likelihood layout,
 // and restore projection and halo-model selections. No dedicated tag.
