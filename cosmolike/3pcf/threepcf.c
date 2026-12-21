@@ -409,6 +409,7 @@ static struct {
     double* omega_m_z; // matter fraction on the core background z
     double sigma8; // compatibility scalar, part of the change test
     uint64_t cosmology_key; // power/background state supplied with this B
+    threepcf_variance_sampling variance_sampling; // certified variance grids
     int stale; // set when a background scalar changes; B must be resupplied
   } baseline;
   int power_mode;     // physics_ia_3pcf.power_mode
@@ -777,8 +778,9 @@ void threepcf_bridge_set_feedback(
 
 // Install the theory-supplied absolute matter bispectrum B and the
 // matter fraction Omega_m(z), and certify them against the current
-// power/background state (cosmology.random). A NULL baseline clears the
-// stored table, and the model then refuses to build.
+// power/background state (cosmology.random) and the shared variance grid
+// counts. A NULL baseline clears the stored table, and the model then
+// refuses to build.
 //
 // Every scalar, size and array enters the exact change test, so a caller
 // that resends identical tables keeps the cached model while still
@@ -872,9 +874,10 @@ void threepcf_bridge_set_baseline_bispectrum(
     supplied.nonce = cosmolike_next_tag();
   }
   // Certification runs even on an exact resend: the stored table now
-  // belongs to the current power/background state, and the
-  // out-of-date flag a scalar change raised is cleared.
+  // belongs to the current power/background and variance sampling state,
+  // and the out-of-date flag a scalar change raised is cleared.
   supplied.baseline.cosmology_key = cosmology.random;
+  supplied.baseline.variance_sampling = threepcf_core_variance_sampling();
   supplied.baseline.stale = 0;
 }
 
@@ -1154,20 +1157,29 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
 {
   // A new power/background state needs a matching theory-supplied
   // matter bispectrum B. Shape or source changes can reuse the stored
-  // one; a cosmology update cannot silently retain the old matter
-  // prescription. Resending an identical table certifies it against
-  // the new state without forcing a new table allocation.
+  // one; a cosmology or variance resolution change cannot silently
+  // retain the old matter prescription. External tables may depend on
+  // shared variance snapshots, so their producer must certify them
+  // again after a variance grid change. Resending an identical table
+  // certifies it against the new state without a new table allocation.
   if (0 == supplied.baseline.input.nz) {
     log_fatal(
       "threepcf bridge: install a theory-supplied matter bispectrum before "
       "building the model");
     exit(1);
   }
+  const threepcf_variance_sampling sampling =
+      supplied.baseline.variance_sampling;
   if (supplied.baseline.stale
-      || supplied.baseline.cosmology_key != cosmology.random) {
+      || supplied.baseline.cosmology_key != cosmology.random
+      || sampling.mass_nodes != Ntable.N_M[NODES_DENSE]
+      || sampling.scale_factor_nodes != Ntable.N_a
+      || sampling.gaussian_radius_nodes != Ntable.sigma_gauss_nr
+      || sampling.gaussian_scale_factor_nodes != Ntable.sigma_gauss_na
+      || sampling.gaussian_inverse_nodes != Ntable.sigma_gauss_ninv) {
     log_fatal(
       "threepcf bridge: supplied matter bispectrum is out of date; resupply "
-      "it after changing power or cosmology");
+      "it after changing power, cosmology or variance sampling");
     exit(1);
   }
   int counts[BRIDGE_NCOUNT];
@@ -1506,8 +1518,8 @@ void reset_threepcf_core_bridge(void)
 //     bridge walks the stored z axis directly;
 //   - set_growth leaves the growth-rate row f at zero (f_growth in
 //     cosmo3D.c reads that row; no bridge path calls it);
-//   - set_source_sample runs no nz_source_photoz warm-up and keeps no
-//     spline-convention caches (redshift_spline.c);
+//   - set_source_sample runs no nz_source_photoz warm-up
+//     (redshift_spline.c);
 //   - no OpenMP fill loops: these tables install once per model, and
 //     the serial fill keeps the bridge free of parallel regions.
 
@@ -1867,44 +1879,70 @@ void threepcf_core_set_source_sample(
   }
   bridge_require_finite(table, nzbins*ncol, "source n(z) table");
 
-  int cache_update = 0;
+  // The sample bounds may have been reconstructed by the core's spline
+  // readers since this installer last ran. Restore the file-based bounds
+  // when the reconstruction, setup or other source installer changes.
+  // Direct C callers may also select Akima, evaluate a curve and restore
+  // midpoint between installs. On an Ntable change with midpoint selected,
+  // recompute the raw bounds even if the flags have returned to their old
+  // values. Unlike the C++ installer this path never warms the splines.
+  static uint64_t seen_epoch = 0;
+  static uint64_t ntable_cache = 0;
+  static uint64_t source_cache = 0;
+  static int reconstruction_cache = -1;
+  static int preparation_factor_cache = -1;
+  static int interpolation_cache = -1;
+  static int zmid_cache = -1;
+  const int cache_update = seen_epoch != ntable_reset_epoch ||
+      source_cache != redshift.random_shear ||
+      reconstruction_cache != Ntable.photoz_histogram_akima ||
+      preparation_factor_cache != Ntable.photoz_histogram_akima_factor ||
+      interpolation_cache != Ntable.photoz_interpolation_type ||
+      zmid_cache != Ntable.photoz_zmid_convention;
+  int table_update = 0;
   if (Ntable.shear_nzbins != nzbins ||
       redshift.shear_zdist_table_nbin != Ntomo ||
       NULL == redshift.shear_zdist_table) {
-    cache_update = 1;
+    table_update = 1;
   }
   else {
     double** tab = redshift.shear_zdist_table;
     double* z_v = redshift.shear_zdist_table[Ntomo];
-    for (int i=0; i<nzbins && !cache_update; i++) {
+    for (int i=0; i<nzbins && !table_update; i++) {
       if (fdiff(z_v[i], table[(size_t) i*ncol])) {
-        cache_update = 1;
+        table_update = 1;
         break;
       }
       for (int k=0; k<Ntomo; k++) {
         if (fdiff(tab[k][i], table[(size_t) i*ncol + k + 1])) {
-          cache_update = 1;
+          table_update = 1;
           break;
         }
       }
     }
   }
-  if (0 == cache_update) {
+  if (0 == cache_update && 0 == table_update &&
+      (ntable_cache == Ntable.random || Ntable.photoz_histogram_akima)) {
+    ntable_cache = Ntable.random;
     return;
   }
 
-  set_redshift_grid_size(&Ntable.shear_nzbins, nzbins);
-  redshift.shear_zdist_table_nbin = Ntomo;
-  free(redshift.shear_zdist_table);
-  redshift.shear_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);
-  double** tab = redshift.shear_zdist_table;
-  double* z_v = redshift.shear_zdist_table[Ntomo];
-  for (int i=0; i<nzbins; i++) {
-    z_v[i] = table[(size_t) i*ncol];
-    for (int k=0; k<Ntomo; k++) {
-      tab[k][i] = table[(size_t) i*ncol + k + 1];
+  if (table_update) {
+    set_redshift_grid_size(&Ntable.shear_nzbins, nzbins);
+    redshift.shear_zdist_table_nbin = Ntomo;
+    free(redshift.shear_zdist_table);
+    redshift.shear_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);
+    double** tab = redshift.shear_zdist_table;
+    double* z_v = tab[Ntomo];
+    for (int i=0; i<nzbins; i++) {
+      z_v[i] = table[(size_t) i*ncol];
+      for (int k=0; k<Ntomo; k++) {
+        tab[k][i] = table[(size_t) i*ncol + k + 1];
+      }
     }
   }
+  double** tab = redshift.shear_zdist_table;
+  double* z_v = redshift.shear_zdist_table[Ntomo];
 
   // The overall support mirrors the full core's set_source_sample:
   // the lower edge is floored at 1e-5 to keep redshift strictly
@@ -1954,7 +1992,18 @@ void threepcf_core_set_source_sample(
   }
   // no nz_source_photoz warm-up: the bridge never reads the spline
   // caches of redshift_spline.c
-  redshift.random_shear = cosmolike_next_tag();
+  // A change solely to Ntable already invalidated the dependent spline
+  // caches. Keep the sample stamp on that path, including unrelated grids.
+  if (cache_update || table_update) {
+    redshift.random_shear = cosmolike_next_tag();
+  }
+  seen_epoch = ntable_reset_epoch;
+  ntable_cache = Ntable.random;
+  source_cache = redshift.random_shear;
+  reconstruction_cache = Ntable.photoz_histogram_akima;
+  preparation_factor_cache = Ntable.photoz_histogram_akima_factor;
+  interpolation_cache = Ntable.photoz_interpolation_type;
+  zmid_cache = Ntable.photoz_zmid_convention;
 }
 
 // set_nuisance_shear_photoz equivalent: per-bin source photo-z

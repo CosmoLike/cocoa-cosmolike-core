@@ -174,6 +174,11 @@ void threepcf_bridge_set_feedback(
 // fraction Omega_m(z) on the core nonlinear-power redshift axis. Every
 // input is copied. A NULL baseline clears B and leaves the bridge
 // incomplete.
+// The table is certified against the current cosmology and the five
+// shared variance grid counts. After changing either, the caller must
+// resupply a matching B (even identical B values are accepted), since
+// an external bispectrum producer may use the shared variance tables.
+// Changes to unrelated numerical grids do not require recertification.
 //
 // Compatibility: sigma8 fills the sigma8 field of physics_input_3pcf,
 // which never rescales P (physics_3pcf.h); the bridge also compares it
@@ -379,6 +384,9 @@ void threepcf_core_set_source_sample_size(
 //
 // The recorded count describes only tables this installer wrote; any
 // other route that fills the table must record its own allocation count.
+// Reinstalling the same table refreshes its file-based support bounds
+// when the setup, source dimensions, source installer or photo-z
+// conventions have changed. This installer does not warm the splines.
 void threepcf_core_set_source_sample(
   const double* table, // row-major n(z) table [nzbins][ntomo+1]
   int nzbins,          // redshift rows
