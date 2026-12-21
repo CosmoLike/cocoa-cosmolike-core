@@ -931,7 +931,12 @@ void gaussian_matrix_cov(
     double** weighted = weighted_work[worker];
     double** block = block_work[worker]; // one projected block
 
+    // Shear blocks may need two Wick spectra. Give each block to one worker.
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    #pragma omp for schedule(guided)
+#else
     #pragma omp for schedule(static)
+#endif
     for (int index=0; index<ntask; index++) {
       const int first = tasks[2*index]; // left observable
       const int second = tasks[2*index+1]; // right observable

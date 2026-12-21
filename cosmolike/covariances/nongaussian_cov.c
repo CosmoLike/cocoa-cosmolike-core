@@ -609,7 +609,12 @@ void halo_moments_cov(
   // least as many rows as workers, nchunk is one and each task instead
   // evaluates one complete mass row. No mass sum is split here; the later
   // moment integrals keep their order.
+  // Zero modes skip the NFW lookup. Assign disjoint mass chunks on demand.
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  #pragma omp parallel for collapse(3) schedule(guided)
+#else
   #pragma omp parallel for collapse(3) schedule(static)
+#endif
   for (int row=0; row<na; row++) {
     // Each k uses this scale factor's shared mass/concentration samples.
     for (int index=0; index<nk; index++) {

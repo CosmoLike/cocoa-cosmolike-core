@@ -1083,7 +1083,12 @@ static void tree_averages_ratio_shells_cov(
       }
       // The for barrier publishes all tables and flags to every worker.
     }
+    // A worker owns a full shell and separation group, including all angles.
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    #pragma omp for schedule(guided)
+#else
     #pragma omp for schedule(static)
+#endif
     for (size_t task = 0; task < ntasks; task++) {
       const int shell = (int)(task/(size_t)ngroups);
       const int group = (int)(task%(size_t)ngroups);
