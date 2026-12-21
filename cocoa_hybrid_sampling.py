@@ -169,7 +169,6 @@ def _mpi_world():
         "PMI_RANK",
         "PMIX_RANK",
         "MV2_COMM_WORLD_RANK",
-        "SLURM_PROCID",
     )
     advertised_size = 1
     for key in size_keys:
@@ -177,11 +176,19 @@ def _mpi_world():
         if value is not None and int(value) > 1:
             advertised_size = int(value)
             break
-    if advertised_size == 1:
-        step_size = os.environ.get("SLURM_STEP_NUM_TASKS")
-        if step_size is not None:
-            advertised_size = int(step_size)
+    # A single srun step can use only one task of a larger allocation.
+    # SLURM_PROCID=0 then describes a serial process. The allocation size
+    # alone says nothing about a plain Python process inside that job.
+    step_size = os.environ.get("SLURM_STEP_NUM_TASKS")
+    slurm_rank = os.environ.get("SLURM_PROCID")
+    if step_size is None and slurm_rank is not None:
+        step_size = os.environ.get("SLURM_NTASKS")
+    if advertised_size == 1 and step_size is not None:
+        advertised_size = int(step_size)
     in_mpi = advertised_size > 1
+    if not in_mpi and slurm_rank is not None:
+        # Keep probing if the launcher supplied a rank but no task count.
+        in_mpi = step_size is None or int(slurm_rank) != 0
     if not in_mpi:
         for key in rank_keys:
             if key in os.environ:

@@ -136,6 +136,14 @@ from shared_test_units.worker_process import validate
 # last test); the child's assertion message names the broken rule.
 
 
+def _core_pythonpath(core, environment):
+    """Let a child import this checkout first and keep its other package paths."""
+    inherited = environment.get("PYTHONPATH")
+    if inherited:
+        return str(core) + os.pathsep + inherited
+    return str(core)
+
+
 def test_complete_configuration_measurements(tmp_path):
     """Check root-failure delivery, case order, and the incomplete-timing refusal.
 
@@ -154,7 +162,7 @@ def test_complete_configuration_measurements(tmp_path):
     core = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment['ROOTDIR'] = str(tmp_path)
-    environment['PYTHONPATH'] = str(core)
+    environment["PYTHONPATH"] = _core_pythonpath(core, environment)
     program = '''
 from shared_test_units.accuracy_and_grid import _check_root_error, _measure_cases
 import numpy as np
@@ -230,7 +238,7 @@ def test_settings_candidates(tmp_path):
     core = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment['ROOTDIR'] = str(tmp_path)
-    environment['PYTHONPATH'] = str(core)
+    environment["PYTHONPATH"] = _core_pythonpath(core, environment)
     program = '''
 import copy
 import sys
@@ -475,7 +483,7 @@ def test_paired_rank_assignment_and_target_only_measurement(tmp_path):
     core = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment['ROOTDIR'] = str(tmp_path)
-    environment['PYTHONPATH'] = str(core)
+    environment["PYTHONPATH"] = _core_pythonpath(core, environment)
     program = '''
 from collections import defaultdict
 from shared_test_units.accuracy_and_grid import _measure_cases
@@ -1754,7 +1762,7 @@ class TestValidationThreads(unittest.TestCase):
         if value is not None:
             environment["OMP_NUM_THREADS"] = value
         core = Path(__file__).resolve().parents[2]
-        environment["PYTHONPATH"] = str(core)
+        environment["PYTHONPATH"] = _core_pythonpath(core, environment)
         return run_worker(
             args=[
                 sys.executable,
@@ -2220,6 +2228,15 @@ one = {rank[0]}
 mask_code = "import json, os; print(json.dumps(sorted(os.sched_getaffinity(0))))"
 command = [sys.executable, "-c", mask_code]
 
+# A reduced child environment cannot hide that the parent is a test rank.
+os.environ["COCOA_TEST_RUN"] = "affinity-test"
+try:
+    run_worker(args=command, env={"OMP_NUM_THREADS": "3"})
+except RuntimeError as error:
+    assert "Requested 3 OpenMP threads" in str(error)
+else:
+    raise AssertionError("Three threads were admitted on a two-CPU rank")
+
 fixed = run_worker(args=command, capture_output=True, text=True, check=True)
 assert rank == json.loads(fixed.stdout)
 assert one == os.sched_getaffinity(0)
@@ -2343,6 +2360,10 @@ def repeated_implementations(folders):
     bindings and configuration tables are deliberately outside this check.
     A project name in a path or compiled import should not hide a copy.
     """
+    # Replace all survey names, including those left in a verbatim copy.
+    # Match longer names first because lssty1xdesi itself contains desi.
+    names = {folder.parents[1].name for folder in folders}
+    surveys = sorted(names, key=len, reverse=True)
     seen = {}
     duplicates = []
     for folder in folders:
@@ -2358,13 +2379,35 @@ def repeated_implementations(folders):
                 statements = sum(isinstance(part, ast.stmt) for part in ast.walk(node)) - 1
                 if statements < 30:
                     continue
-                source = ast.unparse(node).replace(folder.parents[1].name, "SURVEY")
+                source = ast.unparse(node)
+                for name in surveys:
+                    source = source.replace(name, "SURVEY")
                 earlier = seen.get(source)
                 if earlier is None:
                     seen[source] = path
-                elif earlier.parent != folder:
+                elif earlier.parents[2] != folder.parents[1]:
                     duplicates.append(f"{node.name} in {earlier} and {path}")
     return duplicates
+
+
+def test_shared_drivers_compare_surveys_not_probe_folders(tmp_path):
+    """Allow reuse within one survey and detect renamed or verbatim copies."""
+    first = tmp_path / "roman_real/tests/data_vector"
+    sibling = tmp_path / "roman_real/tests/covariance"
+    second = tmp_path / "roman_kl/tests/data_vector"
+    for folder in (first, sibling, second):
+        folder.mkdir(parents=True)
+
+    # Reach the guard's 30-statement threshold with a survey-specific import.
+    source = "def check():\n    import cosmolike_roman_real_interface\n"
+    source += "    calculate()\n"*29
+    for folder in (first, sibling):
+        (folder / "run.py").write_text(source)
+    assert [] == repeated_implementations(folders=[first, sibling])
+
+    for copy in (source, source.replace("roman_real", "roman_kl")):
+        (second / "run.py").write_text(copy)
+        assert 1 == len(repeated_implementations(folders=[first, second]))
 
 
 def test_shared_survey_drivers(pytestconfig):
@@ -2617,13 +2660,16 @@ def violations(source):
             for name in node.names:
                 direct[name.asname or name.name] = name.name
 
-    # Include calls inside Python code passed as a string to a worker.
-    pattern = re.compile(r"\b(?:subprocess\s*\.\s*run|Popen)\s*\(")
+    # Search inside string literals for embedded worker programs. Check
+    # ordinary calls below so the explicit git exception still applies.
+    pattern = re.compile(
+        r"\b(?:subprocess\s*\.\s*(?:run|Popen|call|check_call|check_output)|Popen)\s*\("
+    )
     bad = []
-    for number, line in enumerate(source.splitlines(), start=1):
-        if pattern.search(line):
-            bad.append(number)
     for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if pattern.search(node.value):
+                bad.append(node.lineno)
         if not isinstance(node, ast.Call):
             continue
         fn = node.func
@@ -2684,11 +2730,12 @@ def test_launch_detection():
     assert [1] == violations("subprocess." + "run(cmd)")
     assert [2] == violations("import subprocess as sp\nsp." + "Po" + "pen(cmd)")
     assert [2] == violations("from subprocess import run as start\nstart(cmd)")
-    assert [] == violations("subprocess.check_output(['git', 'rev-parse', 'HEAD'])")
-    assert [1] == violations("subprocess.check_output(['python', 'test.py'])")
-    assert [1] == violations("code = 'subprocess." + "run(command)'")
+    assert [] == violations("subprocess." + "check_output(['git', 'rev-parse', 'HEAD'])")
+    assert [1] == violations("subprocess." + "check_output(['python', 'test.py'])")
+    for method in ("run", "Popen", "call", "check_call", "check_output"):
+        assert [1] == violations(f"code = 'subprocess.{method}(command)'")
     assert [] == violations("os.fork()\nrun_worker(args=command)")
 
 
 if "__main__" == __name__:
-    unittest.main()
+    raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))

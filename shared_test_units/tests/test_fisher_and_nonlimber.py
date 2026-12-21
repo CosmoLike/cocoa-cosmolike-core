@@ -33,6 +33,7 @@ import csv
 import hashlib
 import json
 import os
+import sys
 import unittest
 from collections import Counter
 from contextlib import contextmanager
@@ -2765,4 +2766,4 @@ def test_prior_widths_and_bias_units():
 
 
 if "__main__" == __name__:
-    unittest.main()
+    raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))

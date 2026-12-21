@@ -461,8 +461,14 @@ def test_hybrid_minfile_requires_identity_and_finite_score():
             )
 
 
-def test_hybrid_mpi_world_is_serial_without_launcher():
-    """A plain Python process does not initialize mpi4py."""
+@pytest.mark.parametrize("slurm", [
+    {},
+    {"SLURM_NTASKS": "8"},
+    {"SLURM_PROCID": "0", "SLURM_NTASKS": "1"},
+    {"SLURM_PROCID": "0", "SLURM_NTASKS": "8", "SLURM_STEP_NUM_TASKS": "1"},
+])
+def test_hybrid_mpi_world_is_serial_without_launcher(slurm):
+    """Serial Python and a one-task Slurm step must not initialize MPI."""
     core = Path(__file__).resolve().parents[2]
     code = (
         "import sys\n"
@@ -474,9 +480,10 @@ def test_hybrid_mpi_world_is_serial_without_launcher():
     for key in (
         "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
         "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
-        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS",
+        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS", "SLURM_NTASKS",
     ):
         environment.pop(key, None)
+    environment.update(slurm)
     completed = run_worker(
         args=[sys.executable, "-c", code],
         cwd=core,
@@ -494,6 +501,7 @@ def test_hybrid_mpi_world_is_serial_without_launcher():
     "PMIX_SIZE",
     "MV2_COMM_WORLD_SIZE",
     "SLURM_STEP_NUM_TASKS",
+    "SLURM_NTASKS",
 ])
 def test_hybrid_mpi_world_refuses_mismatched_launcher(size_key):
     """A multi-rank environment cannot launch independent serial masters."""
@@ -506,10 +514,12 @@ def test_hybrid_mpi_world_refuses_mismatched_launcher(size_key):
     for key in (
         "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
         "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
-        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS",
+        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS", "SLURM_NTASKS",
     ):
         environment.pop(key, None)
     environment[size_key] = "4"
+    if size_key == "SLURM_NTASKS":
+        environment["SLURM_PROCID"] = "0"
     completed = run_worker(
         args=[sys.executable, "-c", code],
         cwd=core,
@@ -1732,7 +1742,8 @@ class Survey(Likelihood):
 """
 
 
-def test_nmodels_current_info_keeps_example_settings(tmp_path):
+@pytest.mark.parametrize("angular_boost", [None, 1., 5.])
+def test_nmodels_current_info_keeps_example_settings(tmp_path, angular_boost):
     """The ordinary N-models side is the example's own CAMB and IA model.
 
     The toy example is a TATT case (IA_model 1) with CAMB settings no
@@ -1752,13 +1763,14 @@ def test_nmodels_current_info_keeps_example_settings(tmp_path):
     (project / "nmodels_toy_likelihood.py").write_text(TOY_LIKELIHOOD_MODULE)
     example_camb = {
         "AccuracyBoost": 1.1,
-        "lAccuracyBoost": 1.0,
         "k_per_logint": 50,
         "kmax": 60.0,
         "halofit_version": "mead2020",
         "nnu": 3.046,
         "standard_neutrino_neff": 3.046,
     }
+    if angular_boost is not None:
+        example_camb["lAccuracyBoost"] = angular_boost
     (project / "EXAMPLE_EVALUATE2.yaml").write_text(
         yaml_dump(
             {
@@ -1804,7 +1816,7 @@ def test_nmodels_current_info_keeps_example_settings(tmp_path):
     camb = pushed["theory"]["camb"]["extra_args"]
     expected = dict(HIGH_ACCURACY_CAMB_EXTRA_ARGS)
     expected["kmax"] = 60.0
-    expected["lAccuracyBoost"] = 4.0
+    expected["lAccuracyBoost"] = max(4., angular_boost or 1.)
     for key, value in expected.items():
         assert camb[key] == value, f"pushed CAMB {key} = {camb[key]}, expected {value}"
     options = pushed["likelihood"]["toy.survey"]
@@ -3052,6 +3064,39 @@ def test_native_broad_summary_uses_eligible_points(capsys):
     assert output.count("FAIL") == 1
 
 
+def test_cmb_pixel_window_reads_second_column(tmp_path):
+    """Check the native DES x Planck loader with two distinct input columns.
+
+    The window is indexed by row number. The first column is a label.
+    A separate Python process keeps this initialization out of other tests.
+    """
+    root = Path(__file__).resolve().parents[5]
+    interface = root / "projects/desy1xplanck/interface"
+    if not (interface / "cosmolike_desy1xplanck_interface.so").is_file():
+        pytest.skip("Compile desy1xplanck to exercise the CMB window loader")
+
+    # Supply labels that cannot be mistaken for window amplitudes.
+    path = tmp_path / "window.txt"
+    path.write_text("50 1.0\n51 0.75\n52 0.25\n")
+    program = """
+import ctypes
+import sys
+import cosmolike_desy1xplanck_interface as ci
+
+ci.init_cmb_cross_correlation(lmin=0, lmax=2, fwhm=0., healpixwin_filename=sys.argv[1])
+# The C reader in this same loaded library returns the weight for one ell.
+pixel = ctypes.CDLL(ci.__file__).w_pixel
+pixel.argtypes = [ctypes.c_int]
+pixel.restype = ctypes.c_double
+assert [pixel(ell) for ell in range(-1, 4)] == [0., 1., 0.75, 0.25, 0.]
+"""
+    run_worker(
+        args=[sys.executable, "-c", program, str(path)],
+        cwd=interface,
+        check=True,
+    )
+
+
 # ---------------------------------------------------------------------------
 # projection memory
 # ---------------------------------------------------------------------------
@@ -3987,4 +4032,4 @@ def test_invalid_postprocessing_boost(boost):
 
 
 if "__main__" == __name__:
-    unittest.main()
+    raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))

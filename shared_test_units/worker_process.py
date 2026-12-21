@@ -286,7 +286,8 @@ def run_worker(
     if child_env is None:
         child_env = os.environ
     requested = child_env.get("OMP_NUM_THREADS", "")
-    if (child_env.get("COCOA_TEST_RUN") and requested.isdecimal()
+    if ((child_env.get("COCOA_TEST_RUN") or os.environ.get("COCOA_TEST_RUN"))
+            and requested.isdecimal()
             and int(requested) > len(RANK_CPUS)):
         raise RuntimeError(
             f"Requested {requested} OpenMP threads but the test rank started "
