@@ -23,7 +23,7 @@
 //     interpolation segments and refinement settings. Ntable.random tags
 //     the numerical configuration. ntable_reset_epoch identifies a new
 //     setup, whose accuracy boosts start again from the unboosted sizes.
-//   - cosmology, redshift, nuisance, tomo, like, survey, pdeltaparams and
+//   - cosmology, redshift, nuisance, tomo, like, survey and
 //     gg_kwin hold model inputs and survey configuration, with separate
 //     cache keys for the relevant domains. The power and distance values
 //     live with cosmology; their grid dimensions live with Ntable.
@@ -45,7 +45,9 @@ FPT FPTkaiser; // nonlinear redshift-space distortion (Kaiser) terms
 cosmopara cosmology =
 {
   .coverH0 = 2997.92458,  // c/H0 in Mpc/h (c = 299792.458 km/s, H0 = 100 h)
-  .rho_crit = 7.4775e+21  // 3 H0^2/(8 pi G) in M_sun/h per (c/H0)^3
+  .rho_crit = 7.4775e+21, // 3 H0^2/(8 pi G) in M_sun/h per (c/H0)^3
+  .pdelta_runmode = "Halofit",
+  .pdelta_dispatch_type = -1
 };
 tomopara tomo;           // tomographic pair counts and exclusions
 redshiftparams redshift; // source and lens redshift distributions n(z)
@@ -53,14 +55,6 @@ redshiftparams redshift; // source and lens redshift distributions n(z)
 nuisanceparams nuisance; // astrophysical and observational parameters
 likepara like;          // data-vector binning, probes and model choices
 sur survey;             // survey footprint, object densities and shape noise
-
-// Matter power dispatch: nonlinear (Halofit) or linear power.
-pdeltapara pdeltaparams =
-{
-  .runmode = "Halofit",
-  .dispatch_type = -1
-};
-
 
 // The same physical bounds apply at process start and on every full reset:
 //   a_min         - 1/(1+40), so line-of-sight integrals including CMB
@@ -456,7 +450,7 @@ void set_redshift_grid_segments(
 // if a grid was installed.
 //
 // Finally clear cosmology, preserve the process-wide conversion constants
-// coverH0 and rho_crit, and issue a fresh cosmology.random tag. A normal
+// coverH0 and rho_crit, restore Halofit and renew cosmology.random. A normal
 // MCMC update instead replaces cosmological inputs without tearing down
 // the reusable FFTW plans. Call serially outside OpenMP.
 // ---------------------------------------------------------------------------
@@ -489,6 +483,8 @@ void reset_cosmology_struct(void)
   cosmology = (cosmopara) {
     .coverH0 = cosmology.coverH0,
     .rho_crit = cosmology.rho_crit,
+    .pdelta_runmode = "Halofit",
+    .pdelta_dispatch_type = -1,
     .random = cosmolike_next_tag()
   };
 }
@@ -583,23 +579,6 @@ void reset_survey_struct(void)
   survey.n_lens = 0.0;
   survey.m_lim = 0.0;
   survey.name[0] = '\0';
-}
-
-// ---------------------------------------------------------------------------
-// Restore the default nonlinear matter-power dispatch (Halofit).
-//
-// Reset the dispatch latch so Pdelta selects the configured spectrum.
-// Refresh cosmology.random because switching from linear to nonlinear
-// power invalidates dependent physics tables even with the same input
-// power tables. Call serially outside OpenMP.
-// ---------------------------------------------------------------------------
-void reset_pdeltaparams_struct(void)
-{
-  snprintf(pdeltaparams.runmode, sizeof pdeltaparams.runmode, "%s", "Halofit");
-  pdeltaparams.dispatch_type = -1;
-  // A direct reset can switch from linear to nonlinear power even when
-  // the input spectrum itself has not changed.
-  cosmology.random = cosmolike_next_tag();
 }
 
 // ---------------------------------------------------------------------------
@@ -938,7 +917,6 @@ void reset_core_structs(void)
   reset_Ntable_struct();
   reset_like_struct();
   reset_survey_struct();
-  reset_pdeltaparams_struct();
   reset_gg_cross_pairs();
   reset_gg_kwin_struct();
   reset_cosmo2D_switches();

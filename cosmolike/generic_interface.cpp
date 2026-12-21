@@ -164,11 +164,11 @@ std::span<const double> cosmology_column(
 //   - zeroes every like.probe[] slot (ss, gs, gg and the tSZ slots) and
 //     the Fourier binning (like.Ncl, like.lrange);
 //   - runs the reset_*_struct family of structs.c (redshift, nuisance,
-//     cosmology, tomo, limits, Ntable, like, survey and pdeltaparams).
+//     cosmology, tomo, limits, Ntable, like, and survey).
 //     reset_cosmology_struct releases both variance workspaces and
 //     destroys their FFTW plans before clearing the cosmology;
 //   - sets the defaults like.adopt_limber[LIMBER_GG] = 0,
-//     like.adopt_limber[LIMBER_GS] = 1 and pdeltaparams.runmode =
+//     like.adopt_limber[LIMBER_GS] = 1 and cosmology.pdelta_runmode =
 //     "Halofit".
 //
 // Tables and lists outside the structs:

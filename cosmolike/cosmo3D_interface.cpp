@@ -96,7 +96,7 @@ static PowerGridScan scan_power_grid(
 
 // ---------------------------------------------------------------------------
 // Select the matter power spectrum consumed downstream:
-// pdeltaparams.runmode = "linear" or "Halofit" (string parsed in cosmo3D.c).
+// cosmology.pdelta_runmode = "linear" or "Halofit" (string parsed in cosmo3D.c).
 //
 // Cache invalidation:
 // a changed run mode resets Pdelta's latch (reset_pdelta_dispatch) and
@@ -113,13 +113,13 @@ void init_cosmo_runmode(const bool is_linear)
   std::string mode = is_linear ? "linear" : "Halofit";
   const size_t size = mode.size();
   // a new run mode must reach Pdelta's latch and every P(k)-based table
-  if (0 != strcmp(pdeltaparams.runmode, mode.c_str())) {
+  if (0 != strcmp(cosmology.pdelta_runmode, mode.c_str())) {
     reset_pdelta_dispatch();
     cosmology.random = RandomNumber::get_instance().get();
   }
   // size + 1 also copies the terminating null byte; both mode strings fit
-  // in pdeltaparams.runmode (CHAR_MAX_SIZE bytes, structs.h)
-  memcpy(pdeltaparams.runmode, mode.c_str(), size + 1);
+  // in cosmology.pdelta_runmode (CHAR_MAX_SIZE bytes, structs.h)
+  memcpy(cosmology.pdelta_runmode, mode.c_str(), size + 1);
   debug(debugsel, fname, "runmode", mode);
   debug("{}: {}", fname, errends);
   return;

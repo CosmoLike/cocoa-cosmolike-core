@@ -18,7 +18,7 @@ extern "C" {
 // sampling sizes, quadrature settings and segment layouts. cosmology holds
 // the cosmological parameters, supplied power and background tables, and
 // the variance workspaces built from them. redshift, tomo, nuisance, like,
-// survey, pdeltaparams and gg_kwin describe the samples, model choices and
+// survey and gg_kwin describe the samples, model choices and
 // observable calculations. Probe-specific state is declared in baryons.h,
 // cmb_data_vector/structs_cmb.h and cluster_data_vector/structs_cluster.h.
 //
@@ -551,6 +551,19 @@ typedef struct
                    // reads them
   double sigma_8;  // RMS linear matter fluctuation in spheres of radius
                    // 8 Mpc/h at z = 0; no core file sets or reads it
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // MATTER POWER SPECTRUM DISPATCH MODE
+  //
+  // Pdelta and Pdelta_at_a share this choice. "linear" selects lnPL.
+  // Otherwise they read lnP, whose default mode label is "Halofit".
+  // The first linear evaluation records 3 so later reads can skip the
+  // string comparison. A mode change or a cosmology reset restores -1.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  char pdelta_runmode[CHAR_MAX_SIZE]; // requested matter power spectrum
+  int pdelta_dispatch_type;           // -1 = check mode, 3 = linear
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // The number of samples on each input axis lives in Ntable. A change
@@ -1090,20 +1103,6 @@ typedef struct
 } sur;
 
 // ---------------------------------------------------------------------------
-// MATTER POWER SPECTRUM DISPATCH MODE (pdeltapara, stored in pdeltaparams)
-//
-// Pdelta and Pdelta_at_a select the supplied linear spectrum in run mode
-// "linear", or the supplied nonlinear spectrum otherwise ("Halofit" is
-// the default label). The first linear evaluation sets the dispatch
-// latch to 3; reset or a mode change returns it to -1.
-// ---------------------------------------------------------------------------
-typedef struct
-{
-  char runmode[CHAR_MAX_SIZE]; // requested power-spectrum mode
-  int dispatch_type; // -1 = nonlinear default, 3 = linear (Pdelta latch)
-} pdeltapara;
-
-// ---------------------------------------------------------------------------
 // TOMOGRAPHIC PAIR COUNTS AND GGL EXCLUSIONS (tomopara, stored in tomo)
 //
 // Tomographic measurements correlate galaxies in redshift bins. The
@@ -1211,7 +1210,6 @@ extern cosmopara cosmology;       // cosmology, background and variance tables
 extern tomopara tomo;             // bin-pair counts and exclusions
 extern redshiftparams redshift;   // supplied source and lens n(z) tables
 extern sur survey;                // footprint, galaxy density and noise
-extern pdeltapara pdeltaparams;    // linear or nonlinear power selection
 extern nuisanceparams nuisance;   // astrophysical and measurement parameters
 extern lim limits;                // physical table boundaries
 
@@ -1293,9 +1291,6 @@ void reset_like_struct(void);
 // number-density conversion factors. No dedicated tag.
 void reset_survey_struct(void);
 
-// Restore nonlinear matter-power dispatch and refresh cosmology.random.
-void reset_pdeltaparams_struct(void);
-
 // Refresh the nuisance-domain cache keys, clear the nuisance parameters,
 // and restore the unit photo-z stretches and intrinsic-alignment defaults.
 void reset_nuisance_struct(void);
@@ -1320,8 +1315,9 @@ void free_sigma_gauss_workspace(void);
 void reset_variance_tables(void);
 
 // Release both variance workspaces and all supplied power, growth and
-// distance tables. Preserve coverH0 and rho_crit. Refresh cosmology.random
-// and clear their axis layouts, refreshing Ntable.random if necessary.
+// distance tables. Preserve coverH0 and rho_crit, restore Halofit and
+// refresh cosmology.random. Clear the installed axis layouts and refresh
+// Ntable.random if necessary.
 void reset_cosmology_struct(void);
 
 // Clear the spectrum-pair counts, free the lens-source exclusions and

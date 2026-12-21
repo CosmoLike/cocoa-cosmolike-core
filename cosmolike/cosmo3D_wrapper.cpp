@@ -92,7 +92,7 @@ double p_lin_cpp(
 //
 // Validation, each failure spdlog::critical + exit(1): the k and a
 // checks of p_lin_cpp, and the table of the run mode installed: the
-// linear P(k) when pdeltaparams.runmode is "linear", else the nonlinear
+// linear P(k) when cosmology.pdelta_runmode is "linear", else the nonlinear
 // one (set_non_linear_power_spectrum).
 //
 // Parameters:
@@ -112,7 +112,7 @@ double Pdelta_cpp(
     spdlog::critical("Pdelta_cpp: invalid k = {} or a = {}", k, a);
     exit(1);
   }
-  const bool linear = 0 == std::strcmp(pdeltaparams.runmode, "linear");
+  const bool linear = 0 == std::strcmp(cosmology.pdelta_runmode, "linear");
   if (linear ? !cosmology.lnPL : !cosmology.lnP) {
     spdlog::critical("Pdelta_cpp requires a power table for the run mode");
     exit(1);

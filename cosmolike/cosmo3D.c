@@ -1032,14 +1032,14 @@ void p_nonlin_at_a(
 
 // ---------------------------------------------------------------------------
 // The dispatch of Pdelta, shared with Pdelta_at_a so the two can never
-// disagree. pdeltaparams.dispatch_type is the run-mode latch: -1 selects
+// disagree. cosmology.pdelta_dispatch_type is the run-mode latch: -1 selects
 // p_nonlin, 3 selects p_lin.
 //
-// The first call of Pdelta or Pdelta_at_a that finds pdeltaparams.runmode
+// The first call of Pdelta or Pdelta_at_a that finds cosmology.pdelta_runmode
 // equal to "linear" sets the latch to 3. While the run mode is anything else,
 // no call writes it: each call compares the string again and returns -1.
 //
-// The latch returns to -1 through reset_pdeltaparams_struct or
+// The latch returns to -1 through reset_cosmology_struct or
 // reset_pdelta_dispatch, which init_cosmo_runmode (cosmo3D_interface.cpp)
 // calls on a mode change.
 //
@@ -1054,41 +1054,41 @@ void p_nonlin_at_a(
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Reset the run-mode latch to -1: the next Pdelta reads pdeltaparams.runmode.
+// Reset the run-mode latch to -1: the next Pdelta reads cosmology.pdelta_runmode.
 //
 // Thread safety: writes the latch; call it serially, outside
-// OpenMP regions (init_cosmo_runmode and initial_setup do).
+// OpenMP regions when changing the requested mode.
 // ---------------------------------------------------------------------------
 void reset_pdelta_dispatch(void)
 {
-  pdeltaparams.dispatch_type = -1;
+  cosmology.pdelta_dispatch_type = -1;
 }
 
 // ---------------------------------------------------------------------------
 // Dispatch code of Pdelta and Pdelta_at_a: 3 selects p_lin, else p_nonlin.
 //
 // Side effects: the first call that finds the run mode "linear" writes
-// pdeltaparams.dispatch_type = 3. That first call must be serial (see
+// cosmology.pdelta_dispatch_type = 3. That first call must be serial (see
 // the warm-up note above); later calls only read the latch.
 //
 // Returns:
-//   pdeltaparams.dispatch_type, 3 or -1
+//   cosmology.pdelta_dispatch_type, 3 or -1
 // ---------------------------------------------------------------------------
 static inline int pdelta_dispatch(void)
 {
-  if (-1 == pdeltaparams.dispatch_type)
+  if (-1 == cosmology.pdelta_dispatch_type)
   {
-    if (0 == strcmp(pdeltaparams.runmode,"linear"))
+    if (0 == strcmp(cosmology.pdelta_runmode, "linear"))
     {
-      pdeltaparams.dispatch_type = 3;
+      cosmology.pdelta_dispatch_type = 3;
     }
   }
-  return pdeltaparams.dispatch_type;
+  return cosmology.pdelta_dispatch_type;
 }
 
 // ---------------------------------------------------------------------------
-// Matter power spectrum dispatch: p_lin when pdeltaparams.runmode is
-// "linear", p_nonlin otherwise. The linear choice is latched in pdeltaparams
+// Matter power spectrum dispatch: p_lin when cosmology.pdelta_runmode is
+// "linear", p_nonlin otherwise. The linear choice is stored in cosmology
 // (pdelta_dispatch, shared with Pdelta_at_a) the first time the run mode
 // reads "linear" and reused until the run mode changes
 // (reset_pdelta_dispatch).
