@@ -164,14 +164,14 @@ std::span<const double> cosmology_column(
 //   - zeroes every like.probe[] slot (ss, gs, gg and the tSZ slots) and
 //     the Fourier binning (like.Ncl, like.lrange);
 //   - runs the reset_*_struct family of structs.c (redshift, nuisance,
-//     cosmology, tomo, Ntable, like);
+//     cosmology, tomo, limits, Ntable, like, survey and pdeltaparams).
+//     reset_cosmology_struct releases both variance workspaces and
+//     destroys their FFTW plans before clearing the cosmology;
 //   - sets the defaults like.adopt_limber[LIMBER_GG] = 0,
 //     like.adopt_limber[LIMBER_GS] = 1 and pdeltaparams.runmode =
 //     "Halofit".
 //
 // Tables and lists outside the structs:
-//   - the two variance workspaces of cosmo3D.c and their FFTW plans
-//     (reset_variance_tables);
 //   - the n(z) file-selection caches of redshift_spline_interface.cpp:
 //     reset_Ntable_struct advances ntable_reset_epoch, so the next
 //     sample install reloads;
@@ -181,10 +181,8 @@ std::span<const double> cosmology_column(
 // Selections and flags outside the structs:
 //   - the baryon scenario (reset_bary_struct, baryons.c) and the
 //     projection switches (reset_cosmo2D_switches, structs.c);
-//   - the FKEM cap, restored by reset_Ntable_struct;
 //   - the Python FAST-PT table flags (reset_FPT_from_python,
-//     pt_cfastpt.c) and the run-mode latch of Pdelta
-//     (reset_pdelta_dispatch, cosmo3D.c).
+//     pt_cfastpt.c). reset_core_structs restores the Pdelta mode and latch.
 //
 // C++ singletons:
 //   - the loaded measurement (IP::reset: mask, data vector, covariance
@@ -209,33 +207,11 @@ void initial_setup()
   spdlog::cfg::load_env_levels();
   debug("{}: {}", fname, errbegins);
 
-  // every probe off; init_probes turns the optical probes on
-  for (int i=0; i<NPROBES; i++) {
-    like.probe[i] = 0;
-  }
-
-  like.Ncl = 0;
-  like.lrange[RANGE_MIN] = 0;
-  like.lrange[RANGE_MAX] = 0;
-
-  // the C structs, back to the defaults of structs.c
-  reset_redshift_struct();
-  reset_nuisance_struct();
-  reset_cosmology_struct();
-  reset_tomo_struct();
-  reset_Ntable_struct();
-  reset_variance_tables();
-  reset_like_struct();
-  reset_survey_struct();
-  // the baryon scenario multiplies P(k) and lives outside the structs
+  // Both interfaces start from the same limits, grids, power mode,
+  // tomographic pairs and projection switches.
+  reset_core_structs();
   reset_bary_struct();
 
-  // A new model can have different lens bins. Clear the pair list,
-  // free the window and restore the projection switches in structs.c
-  // before another measurement uses them.
-  reset_gg_cross_pairs();
-  reset_gg_kwin_struct();
-  reset_cosmo2D_switches();
   // The measurement (IP: mask, data vector, covariance) and the baryon
   // principal components (PCs: the eigenvectors of BaryonScenario) live
   // in singletons that outlive the structs. Clearing them makes a second
@@ -250,12 +226,6 @@ void initial_setup()
   // model's Python tables as its own
   reset_FPT_from_python();
 
-  like.adopt_limber[LIMBER_GG] = 0;
-  like.adopt_limber[LIMBER_GS] = 1;
-
-  std::string mode = "Halofit";
-  memcpy(pdeltaparams.runmode, mode.c_str(), mode.size() + 1);
-  reset_pdelta_dispatch();
   debug("{}: {}", fname, errends);
   return;
 }

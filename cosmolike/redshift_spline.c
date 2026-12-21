@@ -41,8 +41,8 @@
 //
 // The exceptions carry no stamp: the pair maps Z1/Z2/N_shear and
 // ZCL1/ZCL2/N_CL depend only on the bin counts and rebuild when their
-// bin count changes; the reference distances of test_kmax are built
-// once.
+// bin count changes. test_kmax fixes its distance across cosmology
+// updates but refreshes it for new sampling or a new lens sample.
 // ---------------------------------------------------------------------------
 
 #include <assert.h>
@@ -52,6 +52,9 @@
 #include <gsl/gsl_sf.h>
 #include <gsl/gsl_spline.h>
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +67,22 @@
 #include "structs.h"
 
 #include "log.c/src/log.h"
+
+// Replacing arrays or filling a shared spline inside a worker team
+// would let other threads read a partially rebuilt table.
+static void require_serial_redshift_build(const char* name)
+{
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("Warm %s before entering a parallel region", name);
+    exit(1);
+  }
+#else
+  (void) name;
+#endif
+}
+
+static void refresh_lens_means(void);
 
 static size_t redshift_moment_gl_order(const int level)
 {
@@ -99,6 +118,10 @@ static size_t redshift_moment_gl_order(const int level)
 // ---------------------------------------------------------------------------
 double zmax_source_photoz(void)
 {
+  // A change in histogram reconstruction can move both source edges.
+  if (redshift.shear_nbin > 0 && NULL != redshift.shear_zdist_table) {
+    (void) nz_source_photoz(0., 0);
+  }
   double max_shift = 0.0;
   for (int j=0; j<redshift.shear_nbin; j++) {
     max_shift =
@@ -187,7 +210,6 @@ double zmax_ss_limber(void)
     exit(1);
   }
 
-  (void) nz_source_photoz(0., 0);
   const int last = Ntable.shear_nzbins - 1;
   double edge = 0.;
   double support = 0.;
@@ -289,6 +311,7 @@ int shear_cutoffs(
 // ---------------------------------------------------------------------------
 double zmax_lens_photoz(void)
 {
+  if (redshift.clustering_nbin > 0) refresh_lens_means();
   const double zmax_all = redshift.clustering_zdist_zall[RANGE_MAX];
   double zmax = zmax_all;
   for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -348,6 +371,9 @@ double amin_source(int ni)
 // ---------------------------------------------------------------------------
 double amax_source(int i __attribute__((unused))) 
 {
+  if (redshift.shear_nbin > 0 && NULL != redshift.shear_zdist_table) {
+    (void) nz_source_photoz(0., 0);
+  }
   return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
 }
 
@@ -368,7 +394,7 @@ double amax_source_IA(int ni)
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   }
-  return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
+  return amax_source(ni);
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +426,7 @@ double amin_lens(int ni)
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   }
+  refresh_lens_means();
   const double zmax = 
     (redshift.clustering_zdist_z[RANGE_MAX][ni] 
       - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
@@ -442,6 +469,7 @@ double amax_lens(int ni)
     exit(1);
   }
 
+  refresh_lens_means();
   const double zmin = 
     (redshift.clustering_zdist_z[RANGE_MIN][ni] 
       - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
@@ -449,7 +477,7 @@ double amax_lens(int ni)
       + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
 
   if (0 != gbmag(0.0, ni)) {
-    return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
+    return amax_source(ni);
   }
   return 1. / (
       1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]),
@@ -479,7 +507,8 @@ double amax_lens(int ni)
 //
 // Cache invalidation:
 // Keep the reference distance fixed as cosmology varies. A new setup
-// or a new lens sample needs a new reference. Warm up outside OpenMP.
+// or a change in sampling or lens sample needs a new reference.
+// Warm up outside OpenMP.
 //
 // Parameters:
 //   l  - multipole
@@ -494,23 +523,28 @@ int test_kmax(
   )
 {
   static double chiref[MAX_SIZE_ARRAYS];
-  static uint64_t epoch, sample;
+  static uint64_t cache[2];
   static int bins;
   if (ni < 0 || ni >= redshift.clustering_nbin ||
       redshift.clustering_nbin > MAX_SIZE_ARRAYS) {
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   }
-  if (bins != redshift.clustering_nbin || epoch != ntable_reset_epoch ||
-      sample != redshift.random_clustering) {
+  if (bins != redshift.clustering_nbin ||
+      fdiff2(cache[0], Ntable.random) ||
+      fdiff2(cache[1], redshift.random_clustering)) {
+    require_serial_redshift_build("test_kmax");
+    // The reference is fixed during ordinary cosmology draws. Rebuild
+    // the support before sampling a new redshift or distance grid.
+    refresh_lens_means();
     for (int i=0; i<redshift.clustering_nbin; i++) {
       chiref[i] =
           chi(1.0/(1. + 0.5 * (
               redshift.clustering_zdist_z[RANGE_MIN][i] +
               redshift.clustering_zdist_z[RANGE_MAX][i])));
     }
-    epoch = ntable_reset_epoch;
-    sample = redshift.random_clustering;
+    cache[0] = Ntable.random;
+    cache[1] = redshift.random_clustering;
     bins = redshift.clustering_nbin;
   }
   if (!(chiref[ni] > 0.0)) {
@@ -1117,6 +1151,54 @@ double zdistr_histo_n(
 }
 
 // ---------------------------------------------------------------------------
+// Store the midpoint support from the input histogram. The Akima
+// reconstruction uses cell edges, so changing back to midpoint must
+// recover the file bounds even when the same array stays installed.
+//
+// The common upper bound extends one spacing past the last sample.
+// Per-bin support includes the first and last samples above the same
+// relative threshold used by the survey loaders.
+// ---------------------------------------------------------------------------
+void set_midpoint_bounds(const int sample)
+{
+  const int source = sample == PHOTOZ_SOURCE;
+  const int ntomo = source ? redshift.shear_nbin : redshift.clustering_nbin;
+  const int nz = source ? Ntable.shear_nzbins : Ntable.clustering_nzbins;
+  double** tab = source ? redshift.shear_zdist_table
+                        : redshift.clustering_zdist_table;
+  double* bounds = source ? redshift.shear_zdist_zall
+                          : redshift.clustering_zdist_zall;
+  double (*ranges)[MAX_SIZE_ARRAYS] = source ? redshift.shear_zdist_z
+                                            : redshift.clustering_zdist_z;
+  if (NULL == tab || nz < 2 || ntomo <= 0 || ntomo > MAX_SIZE_ARRAYS ||
+      ntomo != (source ? redshift.shear_zdist_table_nbin
+                       : redshift.clustering_zdist_table_nbin)) {
+    log_fatal("Invalid redshift table dimensions");
+    exit(1);
+  }
+  const double* z = tab[ntomo];
+  bounds[RANGE_MIN] = fmax(z[0], 1.e-5);
+  bounds[RANGE_MAX] = z[nz-1] + (z[nz-1] - z[0]) / (nz - 1.);
+  for (int bin=0; bin<ntomo; bin++) {
+    double peak = tab[bin][0];
+    for (int i=1; i<nz; i++) peak = fmax(peak, tab[bin][i]);
+    int first = -1, last = -1;
+    for (int i=0; i<nz; i++) {
+      if (tab[bin][i] > 0.999e-8 * peak) {
+        if (first < 0) first = i;
+        last = i;
+      }
+    }
+    if (first < 0) {
+      log_fatal("n(z) of bin %d has no positive entry", bin);
+      exit(1);
+    }
+    ranges[RANGE_MIN][bin] = source ? fmax(z[first], 1.001e-5) : z[first];
+    ranges[RANGE_MAX][bin] = z[last];
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Optional histogram/Akima density for a source (sample=0) or lens (sample=1).
 //
 // INPUT HISTOGRAM:
@@ -1180,13 +1262,14 @@ double zdistr_histo_n(
 static double nz_histogram_akima(
     double zz,        // query redshift, before photo-z shifts/stretch
     const int nj,     // tomographic bin
-    const int sample  // 0: source, 1: lens
+    const int sample, // 0: source, 1: lens
+    const int fiducial // 1 ignores the photo-z shift and stretch
   )
 {
   // Source and lens samples are rebuilt independently. Each record owns
   // its arrays and GSL workspaces; only serial cache preparation writes it.
   struct nz_akima_cache {
-    uint64_t cache[4];    // histogram, convention, lookup and preparation
+    uint64_t cache[5];    // sample, convention, lookup, preparation, Ntable
     double** table;      // ntomo density rows + z row, each of length nfine
     double* edges;       // nzbins + 1 original histogram edges
     double*** coeff;     // [tomographic bin][polynomial power - 1][interval]
@@ -1249,9 +1332,12 @@ static double nz_histogram_akima(
   // --- 1. REBUILD ONLY WHEN THE RECONSTRUCTION CHANGES ---
   if (NULL == t->table ||
       fdiff2(t->cache[0], stamp) ||
+      fdiff2(t->cache[4], Ntable.random) ||
+      t->nzbins_cache != nzbins || t->ntomo_cache != ntomo ||
       t->cache[1] != (uint64_t) (1 + Ntable.photoz_zmid_convention) ||
       t->cache[2] != (uint64_t) factor ||
       t->cache[3] != (uint64_t) prep_factor) {
+    require_serial_redshift_build("Akima n(z)");
     if (nzbins < 2 || NULL == input) {
       log_fatal("n(z) needs at least two histogram cells");
       exit(1);
@@ -1476,6 +1562,7 @@ static double nz_histogram_akima(
     t->cache[1] = (uint64_t) (1 + Ntable.photoz_zmid_convention);
     t->cache[2] = (uint64_t) factor;
     t->cache[3] = (uint64_t) prep_factor;
+    t->cache[4] = Ntable.random;
   }
 
   if (nj < 0 || nj >= ntomo) {
@@ -1484,12 +1571,13 @@ static double nz_histogram_akima(
   }
 
   // --- 4. ANSWER A QUERY WITHOUT REFITTING OR SEARCHING ---
-  zz -= nuisance.photoz[sample][0][nj];
+  if (!fiducial) zz -= nuisance.photoz[sample][0][nj];
 
   // Only lenses have a stretch. Skipping the identity transform avoids
   // rounding a point across an endpoint by subtracting/restoring its mean.
   const double stretch =
-      (0 == sample) ? 1.0 : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
+      (fiducial || 0 == sample) ? 1.0
+          : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
   if (!isfinite(stretch) || stretch <= 0.0) {
     log_fatal("Invalid lens photo-z stretch");
     exit(1);
@@ -1629,7 +1717,7 @@ double nz_source_photoz(
   // path below places each tabulated density at its sample point (the
   // cell center, or the z value itself under Z_MID) and interpolates.
   if (1 == Ntable.photoz_histogram_akima) {
-    return nz_histogram_akima(zz, nj, 0);
+    return nz_histogram_akima(zz, nj, PHOTOZ_SOURCE, 0);
   }
 
   static uint64_t cache[MAX_SIZE_ARRAYS];
@@ -1653,9 +1741,8 @@ double nz_source_photoz(
   // Types 0..7 cannot overlap the convention's contribution. The added one
   // also distinguishes a valid key from the initially zero static cache.
   //
-  // The fine-grid factor has its own key; unrelated Ntable changes do not
-  // require rebuilding n(z). The bin count protects a reused table even
-  // when a size setter did not redraw the histogram stamp.
+  // The sampling key also covers post-load accuracy changes. Check
+  // the live dimensions before indexing any earlier allocation.
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_shear) ||
       cache[1] != (uint64_t)
@@ -1663,7 +1750,11 @@ double nz_source_photoz(
           ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[5] != (uint64_t) Ntable.shear_nzbins ||
       cache[3] != (uint64_t) redshift.shear_nbin) {
+    require_serial_redshift_build("source n(z)");
+    set_midpoint_bounds(PHOTOZ_SOURCE);
     const int nzbins = Ntable.shear_nzbins;
     // Z_MID reads the stored rows directly (step 3) instead of calling
     // zdistr_histo_n, so the checks of that lookup are repeated here: a
@@ -1868,6 +1959,8 @@ double nz_source_photoz(
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
     cache[3] = (uint64_t) redshift.shear_nbin;
+    cache[4] = Ntable.random;
+    cache[5] = (uint64_t) Ntable.shear_nzbins;
   }
 
   // --- 5. EVALUATE THE PREPARED CURVE AT A PHOTO-Z-SHIFTED REDSHIFT ---
@@ -2189,9 +2282,10 @@ double pf_histo_n(
 //   distribution (normalized-histogram input; the reconstructed area is
 //   not renormalized). Returns 0 outside the tabulated range.
 // ---------------------------------------------------------------------------
-double nz_lens_photoz(
-    double zz, // redshift at which to evaluate (before photo-z transformation)
-    int nj     // lens tomographic bin index (0 .. clustering_nbin - 1)
+static double lens_photoz_value(
+    double zz,         // query redshift
+    int nj,            // lens bin
+    const int fiducial // 1 evaluates the unshifted, unstretched spline
   )
 {
   if (!isfinite(zz)) {
@@ -2209,7 +2303,7 @@ double nz_lens_photoz(
   // path below places each tabulated density at its sample point (the
   // cell center, or the z value itself under Z_MID) and interpolates.
   if (1 == Ntable.photoz_histogram_akima) {
-    return nz_histogram_akima(zz, nj, 1);
+    return nz_histogram_akima(zz, nj, PHOTOZ_LENS, fiducial);
   }
 
   static uint64_t cache[MAX_SIZE_ARRAYS];
@@ -2233,9 +2327,8 @@ double nz_lens_photoz(
   // Types 0..7 cannot overlap the convention's contribution. The added one
   // also distinguishes a valid key from the initially zero static cache.
   //
-  // The fine-grid factor has its own key; unrelated Ntable changes do not
-  // require rebuilding n(z). The bin count protects a reused table even
-  // when a size setter did not redraw the histogram stamp.
+  // The sampling key also covers post-load accuracy changes. Check
+  // the live dimensions before indexing any earlier allocation.
   if (NULL == table ||
       fdiff2(cache[0], redshift.random_clustering) ||
       cache[1] != (uint64_t)
@@ -2243,8 +2336,12 @@ double nz_lens_photoz(
           ? 2 : Ntable.photoz_interpolation_type)
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor ||
+      fdiff2(cache[4], Ntable.random) ||
+      cache[5] != (uint64_t) Ntable.clustering_nzbins ||
       cache[3] != (uint64_t) redshift.clustering_nbin)
   {
+    require_serial_redshift_build("lens n(z)");
+    set_midpoint_bounds(PHOTOZ_LENS);
     const int nzbins = Ntable.clustering_nzbins;
     // Z_MID reads the stored rows directly (step 3), so the checks of
     // pf_histo_n are repeated here, as in nz_source_photoz.
@@ -2434,6 +2531,8 @@ double nz_lens_photoz(
                              + 8*Ntable.photoz_zmid_convention);
     cache[2] = (uint64_t) Ntable.nz_fine_sampling_factor;
     cache[3] = (uint64_t) redshift.clustering_nbin;
+    cache[4] = Ntable.random;
+    cache[5] = (uint64_t) Ntable.clustering_nzbins;
   }
 
   // --- 5. EVALUATE THE PREPARED CURVE AT A PHOTO-Z-SHIFTED REDSHIFT ---
@@ -2447,15 +2546,17 @@ double nz_lens_photoz(
   // Undo the shift and stretch to query the unmodified stored curve.
   // The final division by stretch below is the Jacobian: widening dz
   // requires lowering the density by the same factor to preserve n(z) dz.
-  if (!(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj] > 0.0) ||
-      !isfinite(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj])) {
+  const double stretch = fiducial ? 1.0
+      : nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
+  if (!isfinite(stretch) || stretch <= 0.0) {
     log_fatal("Invalid lens photo-z stretch");
     exit(1);
   }
-  zz = (zz - nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj]
-           - redshift.clustering_zdist_z[ZDIST_MEAN][nj])
-           / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj]
-       + redshift.clustering_zdist_z[ZDIST_MEAN][nj];
+  if (!fiducial) {
+    const double mean = redshift.clustering_zdist_z[ZDIST_MEAN][nj];
+    zz = (zz - nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][nj] - mean)
+        / stretch + mean;
+  }
 
   // -----------------------------------------------------------------------
   // Hot-path cubic spline evaluation on the uniform fine grid.
@@ -2504,8 +2605,19 @@ double nz_lens_photoz(
   const double b = (dy * inv_dz_fine) - dx * (c_i1 + 2.0 * c_i) / 3.0;
   const double d = (c_i1 - c_i) / (3.0 * dx);
   double res = fine[0][nj+1][index] + delx * (b + delx * (c_i + delx * d));
-  res = res / nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][nj];
+  res = res / stretch;
   return res;
+}
+
+// ---------------------------------------------------------------------------
+// Apply current shifts and stretches only after the pivot is available.
+// The pivot itself is integrated through lens_photoz_value(..., 1), so
+// no global nuisance values are changed during the quadrature.
+// ---------------------------------------------------------------------------
+double nz_lens_photoz(double zz, int nj)
+{
+  refresh_lens_means();
+  return lens_photoz_value(zz, nj, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -2558,33 +2670,25 @@ double norm_for_zmean(
 }
 
 // ---------------------------------------------------------------------------
-// Mean true redshift of the lens n(z) of every bin, at the current lens
-// photo-z nuisance:
-//
-//   out[i] = int z * n_i(z) dz / int n_i(z) dz
-//
-// over the bin's tabulated range [zdist_zmin[i], zdist_zmax[i]], with
-// n_i = nz_lens_photoz.
-//
-// Unlike zmean_source, this divides by the norm: the 1/sigma of
-// nz_lens_photoz preserves the curve's total area during a stretch. A
-// shift or stretch can move part of n_i outside the bin's tabulated
-// range, and the division makes the result the mean of n_i over that
-// range.
-//
-// The fixed Gauss-Legendre rule is refined by
-// |Ntable.high_def_integration|, independently of the n(z) reconstruction.
-//
-// No cache: set_lens_sample calls it once per n(z) load, with the lens
-// photo-z nuisance at the identity, to fill the fiducial means
-// redshift.clustering_zdist_z[ZDIST_MEAN] that zmean() returns. A cached copy
-// keyed on the n(z) alone would hand a later caller the value of
-// whatever shifts were current at its last rebuild.
-//
-// Parameters:
-//   out - clustering_nbin doubles, written
+// The two integrands for the unshifted lens mean use the same
+// reconstructed curve as nz_lens_photoz, without its nuisance transform.
 // ---------------------------------------------------------------------------
-void zmean_all(double* out)
+static double fiducial_lens_density(double z, void* params)
+{
+  return lens_photoz_value(z, (int) *(double*) params, 1);
+}
+
+static double fiducial_lens_moment(double z, void* params)
+{
+  return z * fiducial_lens_density(z, params);
+}
+
+// A shifted or stretched sample can lose probability at an integration
+// boundary. Integrate the numerator and the norm over the same interval.
+static void integrate_lens_means(
+    double* out,       // mean true redshift of each lens bin
+    const int fiducial // 1 for the stretch pivot, 0 for the current sample
+  )
 {
   const int hdi = abs(Ntable.high_def_integration);
   // Refine the moment rule up to the shared maximum. Sharper reconstructed
@@ -2593,7 +2697,7 @@ void zmean_all(double* out)
   const size_t szint = redshift_moment_gl_order(hdi);
   gsl_integration_glfixed_table* w = malloc_gslint_glfixed(szint);
 
-  (void) nz_lens_photoz(0., 0); // init static vars
+  (void) lens_photoz_value(0., 0, fiducial); // warm before threading
   int bad_bin = redshift.clustering_nbin;
   #pragma omp parallel for schedule(static) reduction(min:bad_bin)
   for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -2601,11 +2705,11 @@ void zmean_all(double* out)
     gsl_function F;
     F.params = ar;
 
-    F.function = int_for_zmean;
+    F.function = fiducial ? fiducial_lens_moment : int_for_zmean;
     const double num = gsl_integration_glfixed(&F,
                 redshift.clustering_zdist_z[RANGE_MIN][i],
                 redshift.clustering_zdist_z[RANGE_MAX][i], w);
-    F.function = norm_for_zmean;
+    F.function = fiducial ? fiducial_lens_density : norm_for_zmean;
     const double den = gsl_integration_glfixed(&F,
                 redshift.clustering_zdist_z[RANGE_MIN][i],
                 redshift.clustering_zdist_z[RANGE_MAX][i], w);
@@ -2625,10 +2729,37 @@ void zmean_all(double* out)
 }
 
 // ---------------------------------------------------------------------------
-// Fiducial mean true redshift of lens bin ni: the mean of the loaded lens
-// n(z) with no photo-z shift and no stretch, computed once per n(z) load
-// by set_lens_sample (zmean_all) and stored in
-// redshift.clustering_zdist_z[ZDIST_MEAN].
+// A change in the fine spline or the quadrature order can move the
+// fiducial mean even when the original histogram did not change.
+// Install all pivots together after the serial warm-up and parallel
+// integrals have completed. Shifts and stretches never enter this key.
+// ---------------------------------------------------------------------------
+static void refresh_lens_means(void)
+{
+  static uint64_t cache[4];
+  if (fdiff2(cache[0], Ntable.random) ||
+      fdiff2(cache[1], redshift.random_clustering) ||
+      cache[2] != (uint64_t) redshift.clustering_nbin ||
+      cache[3] != (uint64_t) Ntable.clustering_nzbins) {
+    require_serial_redshift_build("fiducial lens means");
+    integrate_lens_means(redshift.clustering_zdist_z[ZDIST_MEAN], 1);
+    cache[0] = Ntable.random;
+    cache[1] = redshift.random_clustering;
+    cache[2] = (uint64_t) redshift.clustering_nbin;
+    cache[3] = (uint64_t) Ntable.clustering_nzbins;
+  }
+}
+
+// Compute means for the current nuisance values without replacing the
+// fiducial means used to define the stretch.
+void zmean_all(double* out)
+{
+  refresh_lens_means();
+  integrate_lens_means(out, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Fiducial lens mean with zero shift and unit stretch.
 //
 // Its users treat it as a fixed reference redshift of the bin:
 //   - the pivot of the separable linear term of the non-Limber w_gg
@@ -2654,8 +2785,7 @@ double zmean(const int ni)
     log_fatal("invalid bin input ni = %d", ni);
     exit(1);
   }
-  // a mean redshift is positive once a lens n(z) is loaded; the stored
-  // value is zero before set_lens_sample runs
+  refresh_lens_means();
   if (!(redshift.clustering_zdist_z[ZDIST_MEAN][ni] > 0.0)) {
     log_fatal("lens bin %d has no fiducial mean redshift (lens n(z) not "
               "loaded)", ni);
@@ -2746,16 +2876,12 @@ double g_tomo(
     exit(1);
   }
   const int Na = x * (Ntable.N_a - 1) + 1;
-  // start of the shifted source support (zmax_source_photoz)
-  const double amin = 1.0/(zmax_source_photoz() + 1.0);
+  // The lookup must use the same interval as the last completed fill.
+  static double amin, dac;
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q
   // integrand divides by chi(a')
   const double amax = 0.999999;
-  if (!(amin < amax)) {
-    log_fatal("lensing-efficiency support needs amin < amax");
-    exit(1);
-  }
-  
+
   // one row per source bin: cache[4] holds the bin count of the tables
   // Ntable.random covers the coarse and fine grid sizes.
   const int rebuild = NULL == table || fdiff2(cache[0], Ntable.random) ||
@@ -2782,7 +2908,13 @@ double g_tomo(
       fdiff2(cache[2], nuisance.random_photoz_shear) ||
       fdiff2(cache[3], redshift.random_shear))
   {
-    (void) nz_source_photoz(0.0, 0); // init static variables
+    // Akima sets the support while reconstructing the histogram.
+    amin = 1.0 / (zmax_source_photoz() + 1.0);
+    if (!(amin < amax)) {
+      log_fatal("lensing-efficiency support needs amin < amax");
+      exit(1);
+    }
+    dac = (amax - amin) / ((double) Ntable.N_a - 1.0);
     const double da = (amax - amin) / ((double) Na - 1.0); // fine
 
     // Step 1: one (bin, fine node) sample per iteration; collapse(2)
@@ -2847,7 +2979,6 @@ double g_tomo(
   // which lies 1e-6 above the second-to-last node: the whole last coarse
   // cell (z below about dac) returns 0, as does a > amax. The kernels
   // multiply g by f_K(chi(a)), which vanishes as a -> 1.
-  const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); //coarse
   return (ainput <= amin || ainput > amax || ainput > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, ainput);
 }
@@ -2942,15 +3073,11 @@ double g2_tomo(
     exit(1);
   }
   const int Na = x * (Ntable.N_a - 1) + 1;
-  // start of the shifted source support (zmax_source_photoz)
-  const double amin = 1.0 / (zmax_source_photoz() + 1.0);
+  // The lookup must use the same interval as the last completed fill.
+  static double amin, dac;
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q and R
   // integrands divide by chi(a')
   const double amax = 0.999999;
-  if (!(amin < amax)) {
-    log_fatal("lensing-efficiency support needs amin < amax");
-    exit(1);
-  }
 
   // one row per source bin: cache[4] holds the bin count of the tables
   // Ntable.random covers the coarse and fine grid sizes.
@@ -2983,9 +3110,15 @@ double g2_tomo(
       fdiff2(cache[2], nuisance.random_photoz_shear) ||
       fdiff2(cache[3], redshift.random_shear))
   {
+    // Akima sets the support while reconstructing the histogram.
+    amin = 1.0 / (zmax_source_photoz() + 1.0);
+    if (!(amin < amax)) {
+      log_fatal("lensing-efficiency support needs amin < amax");
+      exit(1);
+    }
+    dac = (amax - amin) / ((double) Ntable.N_a - 1.0);
     const double da = (amax - amin) / ((double) Na - 1.0); // fine
 
-    (void) nz_source_photoz(0.0, 0); // warm cache before threading
 
     // chi at every fine node, serially; Q and R both divide by it
     double* chia = (double*) malloc1d(Na);
@@ -3043,7 +3176,6 @@ double g2_tomo(
     exit(1);
   }
   // Step 3, with the cut at 1 - dac of g_tomo
-  const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); // coarse
   return (a <= amin || a > amax || a > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, a);
 }
@@ -3139,15 +3271,11 @@ double g_lens(
     exit(1);
   }
   const int Na = x * (Ntable.N_a - 1) + 1;
-  // start of the shifted and stretched lens support (zmax_lens_photoz)
-  const double amin = 1.0 / (zmax_lens_photoz() + 1.0);
+  // The lookup must use the same interval as the last completed fill.
+  static double amin, dac;
   // amax stops just short of a = 1 (today): chi(1) = 0 and the Q
   // integrand divides by chi(a')
   const double amax = 0.999999;
-  if (!(amin < amax)) {
-    log_fatal("lensing-efficiency support needs amin < amax");
-    exit(1);
-  }
 
   // one row per lens bin: cache[4] holds the bin count of the tables
   // Ntable.random covers the coarse and fine grid sizes.
@@ -3175,7 +3303,14 @@ double g_lens(
       fdiff2(cache[2], nuisance.random_photoz_clustering) ||
       fdiff2(cache[3], redshift.random_clustering))
   {
+    // Akima sets the support while reconstructing the histogram.
     (void) nz_lens_photoz(0.0, 0);
+    amin = 1.0 / (zmax_lens_photoz() + 1.0);
+    if (!(amin < amax)) {
+      log_fatal("lensing-efficiency support needs amin < amax");
+      exit(1);
+    }
+    dac = (amax - amin) / ((double) Ntable.N_a - 1.0);
     const double da = (amax - amin) / ((double) Na - 1.0);
 
     // Step 1: one (bin, fine node) sample per iteration, spread evenly
@@ -3235,7 +3370,6 @@ double g_lens(
   }
 
   // Step 3, with the cut at 1 - dac of g_tomo
-  const double dac = (amax - amin) / ((double) Ntable.N_a - 1.0); // coarse
   return (a <= amin || a > amax || a > 1.0 - dac) ? 0.0 :
     interpol1d(table[ni], Ntable.N_a, amin, amax, dac, a);
 }

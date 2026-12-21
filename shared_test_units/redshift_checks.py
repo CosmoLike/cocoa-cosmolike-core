@@ -1237,7 +1237,7 @@ def _state(library):
     """Everything one n(z) selection owns: curves plus fiducial means.
 
     The dense samples watch the reconstructed curves; the means watch
-    the derived state only the sample loaders compute.
+    how each change in sampling propagates into the moments.
     """
     query = np.linspace(start=.025, stop=1.0, num=2001)
     values = []
@@ -1265,6 +1265,41 @@ def build_nz_cache_tests(ci):
         test_interpolant_round_trip = _suite["interpolant"]
         test_histogram_reader_refinement = _suite["histogram_refinement"]
     """
+
+    @pytest.mark.parametrize("akima", (0, 1))
+    def test_post_load_boost(akima, tmp_path):
+        """The lens stretch pivot must agree with a freshly refined grid."""
+        library = _compiled_readers(ci)
+        filename = _write_histogram(tmp_path, irregular=True)
+
+        def load(boost, level):
+            ci.initial_setup()
+            ci.init_accuracy_boost(accuracy_boost=boost, integration_accuracy=level)
+            ci.init_photoz_histogram_akima(enabled=akima, preparation_factor=3)
+            _load_sample(ci, filename)
+
+        def pivots():
+            return np.array([library.zmean(i) for i in range(2)])
+
+        try:
+            load(1, 0)
+            coarse = pivots()
+            ci.init_accuracy_boost(accuracy_boost=2, integration_accuracy=2)
+            # Ask for the pivot first. Reading the curve or sending the
+            # sample again could otherwise hide a stale value in zmean.
+            refined = pivots()
+            state = _state(library)
+            _load_sample(ci, filename)
+            np.testing.assert_array_equal(_state(library), state)
+
+            load(2, 2)
+            np.testing.assert_array_equal(pivots(), refined)
+            np.testing.assert_array_equal(_state(library), state)
+            if akima:
+                # This histogram has a measurable quadrature correction.
+                assert not np.array_equal(refined, coarse)
+        finally:
+            ci.initial_setup()
 
     @pytest.mark.parametrize("mode,factor", ((0, 3), (1, 3), (1, 7)))
     @pytest.mark.parametrize("irregular", (False, True))
@@ -1661,6 +1696,7 @@ def build_nz_cache_tests(ci):
             ci.initial_setup()
 
     return {
+        "post_load_boost": test_post_load_boost,
         "zmid_convention": test_zmid_convention_round_trip,
         "histogram_refinement": test_histogram_reader_refinement,
         "sample_nodes": test_density_at_sample_nodes,

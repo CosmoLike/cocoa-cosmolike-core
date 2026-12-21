@@ -2110,15 +2110,17 @@ void free_cosmo_nodes(cosmo_nodes* cn) {
 }
 
 // The order of the last shear rule, for numerical diagnostics.
-// reset_Ntable_struct advances ntable_reset_epoch, which hides the order
-// of the previous setup. Zero also marks an unresolved cutoff, so it
-// cannot certify a convergence comparison.
+// Report zero until the current sampling has produced a resolved rule.
+// The epoch distinguishes new setups and the tag catches changes within one.
 static int resolved_shear_order;
 static uint64_t shear_rule_epoch;
+static uint64_t shear_rule_ntable;
 
 int get_shear_quadrature_nodes(void)
 {
-  return shear_rule_epoch == ntable_reset_epoch ? resolved_shear_order : 0;
+  if (shear_rule_epoch != ntable_reset_epoch ||
+      fdiff2(shear_rule_ntable, Ntable.random)) return 0;
+  return resolved_shear_order;
 }
 
 // ---------------------------------------------------------------------------
@@ -2231,6 +2233,7 @@ static cosmo_nodes shear_nodes(
              "estimate without certifying convergence.", cn.npts);
   }
   shear_rule_epoch = ntable_reset_epoch;
+  shear_rule_ntable = Ntable.random;
   resolved_shear_order = unresolved ? 0 : cn.npts;
   return cn;
 }
@@ -2266,11 +2269,9 @@ static double amax_lens_nz(const int ni)
   // redshift floor of amax_lens: it keeps a < 1, where the kernels are defined
   const double z_floor = 0.001;
 
-  const double zmin =
-    (redshift.clustering_zdist_z[RANGE_MIN][ni]
-      - redshift.clustering_zdist_z[ZDIST_MEAN][ni])
-      *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni]
-      + redshift.clustering_zdist_z[ZDIST_MEAN][ni];
+  const double pivot = zmean(ni);
+  const double zmin = (redshift.clustering_zdist_z[RANGE_MIN][ni] - pivot)
+      *nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] + pivot;
   return 1. / (
       1 + fmax(zmin -2.*fabs(nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]),
                z_floor));
@@ -3045,6 +3046,8 @@ void C_ss_tomo_limber_nointerp_ells(
     cache[0] = Ntable.random;
   }
 
+  // Akima establishes the source support during the serial warm-up.
+  (void) nz_source_photoz(0., 0);
   const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
 
   cosmo_nodes cn = shear_nodes(amax, w);
@@ -3195,6 +3198,7 @@ void dC_ss_dlnk_tomo_limber_work(
     exit(1);
   }
   halo_IA_unsupported("dC_ss_dlnk_tomo_limber_work");
+  (void) nz_source_photoz(0., 0); // establish the support first
   const double amin = 1./(zmax_source_photoz() + 1.); // shifted support
   const double amax =
       1./(1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6));
@@ -3814,6 +3818,8 @@ double C_ss_tomo_limber(
       cache[7] != (uint64_t) tomo.shear_Npowerspectra ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
+    // Akima establishes the source support during the serial warm-up.
+    (void) nz_source_photoz(0., 0);
     const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
 
     cosmo_nodes cn = shear_nodes(amax, w);
@@ -3948,7 +3954,8 @@ double C_ss_tomo_limber(
 // The EE and BB tables are interpolated simultaneously, sharing the index
 // arithmetic (log-space position, clamping, fractional offset) across both.
 //
-// Requires C_ss_tomo_limber to have been called first to populate ss_.tab.
+// Call C_ss_tomo_limber first after any input or sampling change.
+// It refreshes ss_.tab before parallel workers read this view.
 //
 // Parameters:
 //   nz     - tomographic pair index (0..shear_Npowerspectra-1)
@@ -5580,7 +5587,8 @@ double C_gs_tomo_limber(
 // C_l -> gamma_t(theta). Uses limber_fill_interp which processes 4 ells per
 // iteration via AVX2 gather instructions (i32gather_pd).
 //
-// Requires C_gs_tomo_limber to have been called first to populate gs_.tab.
+// Call C_gs_tomo_limber first after any input or sampling change.
+// It refreshes gs_.tab before parallel workers read this view.
 //
 // Returns:
 //   nothing; the interpolated C_l are written into out at indices
@@ -6955,7 +6963,8 @@ double C_gg_tomo_limber(
 // transform C_l -> w(theta). Uses limber_fill_interp which processes 4 ells
 // per iteration via AVX2 gather instructions (i32gather_pd).
 //
-// Requires C_gg_tomo_limber to have been called first to populate gg_.tab.
+// Call C_gg_tomo_limber first after any input or sampling change.
+// It refreshes gg_.tab before parallel workers read this view.
 //
 // Returns:
 //   nothing; the interpolated C_l are written into out at indices

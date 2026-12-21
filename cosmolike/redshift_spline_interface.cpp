@@ -661,9 +661,8 @@ void set_lens_sample_size(const int Ntomo)
 // nz_lens_photoz(0.1, 0) so the static interpolant rebuilds here,
 // single-threaded.
 //
-// It then stores clustering_zdist_z[ZDIST_MEAN][k], the mean of bin k
-// with no photo-z shift and no stretch (zmean_all): the fiducial means
-// zmean() returns and the photo-z stretch rescales around.
+// This also prepares the fiducial mean of every bin with zero shift and
+// unit stretch. zmean() returns that pivot for the current sampling.
 //
 // Validation: redshift.clustering_nbin already set and within
 // MAX_SIZE_ARRAYS, and the table checks of validate_redshift_table, else
@@ -698,12 +697,15 @@ void set_lens_sample(arma::Mat<double> input_table)
   // it belonged to. The first install after reset_Ntable_struct finds a
   // new ntable_reset_epoch and always reloads; -1 never matches a
   // selection, so the first install of the process reloads too.
+  static uint64_t prepared_grid = 0;
+  static uint64_t loaded_sample = 0;
   static uint64_t seen_epoch = 0;
   static int reconstruction_cache = -1;
   static int preparation_factor_cache = -1;
   static int interpolation_cache = -1;
   static int zmid_cache = -1;
   int cache_update = (seen_epoch != ntable_reset_epoch) ||
+      fdiff2(loaded_sample, redshift.random_clustering) ||
       (reconstruction_cache != Ntable.photoz_histogram_akima) ||
       (preparation_factor_cache != Ntable.photoz_histogram_akima_factor) ||
       (interpolation_cache != Ntable.photoz_interpolation_type) ||
@@ -760,78 +762,24 @@ void set_lens_sample(arma::Mat<double> input_table)
       }
     }
 
-    redshift.clustering_zdist_zall[RANGE_MIN] = fmax(z_v[0], 1.e-5);
+    set_midpoint_bounds(PHOTOZ_LENS);
 
-    redshift.clustering_zdist_zall[RANGE_MAX] = z_v[nzbins-1] +
-      (z_v[nzbins-1] - z_v[0]) / ((double) nzbins - 1.);
-
-    for (int k=0; k<Ntomo; k++) { // Set tomography bin boundaries
-      // The bin support is where n(z) exceeds 0.999e-8 of its maximum.
-      // Plain loops find it: the equivalent arma::find(nofz >
-      // c*nofz.max()) expression can return an empty index list for a
-      // valid n(z) column under fast-math compiler flags.
-      double nzmax = input_table(0, k+1);
-      for (int i=1; i<nzbins; i++) {
-        nzmax = fmax(nzmax, input_table(i, k+1));
-      }
-
-      // first and last entries above the threshold
-      int first = -1;
-      int last  = -1;
-      for (int i=0; i<nzbins; i++) {
-        if (input_table(i, k+1) > 0.999e-8*nzmax) {
-          if (first < 0) {
-            first = i;
-          }
-          last = i;
-        }
-      }
-      if (first < 0) [[unlikely]] {
-        critical("{}: n(z) of bin {} has no positive entry", fname, k);
-        exit(1);
-      }
-      redshift.clustering_zdist_z[RANGE_MIN][k] = z_v[first];
-      redshift.clustering_zdist_z[RANGE_MAX][k] = z_v[last];
-    }
     // READ THE N(Z) FILE ENDS ------------
     redshift.random_clustering = RandomNumber::get_instance().get();
 
     nz_lens_photoz(0.1, 0); // init static variables
 
-    // The fiducial means: the n(z) with no photo-z shift and no stretch,
-    // whatever the nuisance holds right now (a notebook may have set it
-    // before loading the n(z)).
-    //
-    // The nuisance is written directly and restored, so its cache key
-    // does not move; zmean_all is uncached, so nothing keeps the identity
-    // values.
-    //
-    // The means are computed into zm first and copied after, so every
-    // bin's stretch center inside nz_lens_photoz is the stored value from
-    // before this load.
-    //
-    // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k] is the shift and
-    // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k] the stretch of lens
-    // bin k (index order [sample][param][bin]).
-    double zm[MAX_SIZE_ARRAYS];
-    double shift[MAX_SIZE_ARRAYS];
-    double stretch[MAX_SIZE_ARRAYS];
+    // The warm-up integrates the unshifted curve for the stretch pivot.
     for (int k=0; k<Ntomo; k++) {
-      shift[k] = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k];
-      stretch[k] = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k];
-      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k] = 0.0;
-      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k] = 1.0;
+      debug("{}: bin {} - {} = {}.", fname, k, "<z_l>", zmean(k));
     }
-    zmean_all(zm);
-
-    // restore the nuisance and store the fiducial means
-    for (int k=0; k<Ntomo; k++) {
-      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][k] = shift[k];
-      nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][k] = stretch[k];
-      redshift.clustering_zdist_z[ZDIST_MEAN][k] = zm[k];
-      debug("{}: bin {} - {} = {}.", fname, k, "<z_l>", zm[k]);
-    }
+  } else if (fdiff2(prepared_grid, Ntable.random)) {
+    // The histogram is unchanged. Warm its new sampling without
+    // replacing the input or issuing a new sample key.
+    (void) nz_lens_photoz(0.0, 0);
   }
+  prepared_grid = Ntable.random;
+  loaded_sample = redshift.random_clustering;
 
   // record the setup and the selection this install used
   seen_epoch = ntable_reset_epoch;
@@ -921,12 +869,15 @@ void set_source_sample(arma::Mat<double> input_table)
   //
   // The first install of a setup always reloads (the statics as in
   // set_lens_sample).
+  static uint64_t prepared_grid = 0;
+  static uint64_t loaded_sample = 0;
   static uint64_t seen_epoch = 0;
   static int reconstruction_cache = -1;
   static int preparation_factor_cache = -1;
   static int interpolation_cache = -1;
   static int zmid_cache = -1;
   int cache_update = (seen_epoch != ntable_reset_epoch) ||
+      fdiff2(loaded_sample, redshift.random_shear) ||
       (reconstruction_cache != Ntable.photoz_histogram_akima) ||
       (preparation_factor_cache != Ntable.photoz_histogram_akima_factor) ||
       (interpolation_cache != Ntable.photoz_interpolation_type) ||
@@ -981,36 +932,7 @@ void set_source_sample(arma::Mat<double> input_table)
       }
     }
 
-    redshift.shear_zdist_zall[RANGE_MIN] = fmax(z_v[0], 1.e-5);
-    redshift.shear_zdist_zall[RANGE_MAX] = z_v[nzbins-1] +
-      (z_v[nzbins-1] - z_v[0]) / ((double) nzbins - 1.);
-
-    for (int k=0; k<Ntomo; k++)  { // Set tomography bin boundaries
-      // The bin support is where n(z) exceeds 0.999e-8 of its maximum,
-      // found with plain loops as in set_lens_sample.
-      double nzmax = input_table(0, k+1);
-      for (int i=1; i<nzbins; i++) {
-        nzmax = fmax(nzmax, input_table(i, k+1));
-      }
-
-      // first and last entries above the threshold
-      int first = -1;
-      int last  = -1;
-      for (int i=0; i<nzbins; i++) {
-        if (input_table(i, k+1) > 0.999e-8*nzmax) {
-          if (first < 0) {
-            first = i;
-          }
-          last = i;
-        }
-      }
-      if (first < 0) [[unlikely]] {
-        critical("{}: n(z) of bin {} has no positive entry", fname, k);
-        exit(1);
-      }
-      redshift.shear_zdist_z[RANGE_MIN][k] = fmax(z_v[first], 1.001e-5);
-      redshift.shear_zdist_z[RANGE_MAX][k] = z_v[last];
-    }
+    set_midpoint_bounds(PHOTOZ_SOURCE);
 
     // READ THE N(Z) FILE ENDS ------------
     // the bin supports must lie inside the table's redshift range
@@ -1034,7 +956,13 @@ void set_source_sample(arma::Mat<double> input_table)
     for (int k=0; k<Ntomo; k++) {
       debug("{}: bin {} - {} = {}.", fname, k, "<z_s>", zmean_source(k));
     }
+  } else if (fdiff2(prepared_grid, Ntable.random)) {
+    // The histogram is unchanged. Warm its new sampling without
+    // replacing the input or issuing a new sample key.
+    (void) nz_source_photoz(0.0, 0);
   }
+  prepared_grid = Ntable.random;
+  loaded_sample = redshift.random_shear;
 
   // record the setup and the selection this install used
   seen_epoch = ntable_reset_epoch;

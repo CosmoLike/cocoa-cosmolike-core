@@ -10,6 +10,9 @@ extern "C" {
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 
+// Restore file-based n(z) limits after a reconstruction change.
+void set_midpoint_bounds(int sample);
+
 // upper edge (in z) of the shifted source support and of the shifted and
 // stretched lens support: the start of every line-of-sight integral
 double zmax_source_photoz(void);
@@ -127,11 +130,11 @@ double nz_lens_photoz(
   );
 
 // fiducial mean true redshift of lens bin ni (no photo-z shift or
-// stretch), stored by set_lens_sample: a fixed reference redshift
+// stretch), refreshed when the sampling or lens histogram changes
 double zmean(int ni);
 
 // mean true redshift of every lens bin at the current photo-z nuisance
-// (uncached); set_lens_sample fills the fiducial means with it
+// (uncached). These means do not replace the stretch pivots.
 void zmean_all(double* out);
 
 // ----------------------------------------------------------------------------
