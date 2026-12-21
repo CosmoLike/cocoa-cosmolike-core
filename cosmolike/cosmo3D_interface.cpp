@@ -218,7 +218,7 @@ void set_cosmological_parameters(
 // Install the comoving-distance table chi(z) from Cobaya.
 //
 // When the size or any entry changed (fdiff scan): writes cosmology.chi
-// (row 0 = z, row 1 = chi) and cosmology.chi_nz, and precomputes the
+// (row 0 = z, row 1 = chi) and Ntable.chi_nz, and precomputes the
 // direct-index segment metadata (detect_uniform_segments).
 //
 // It rebuilds a_chi's bucket index
@@ -263,12 +263,12 @@ void set_distances(
   // Change detection: compare the size, then every entry (fdiff). An
   // unchanged table keeps cosmology.random, so no downstream cache rebuilds.
   int cache_update = 0;
-  if (cosmology.chi_nz != static_cast<int>(io_z.size()) ||
+  if (Ntable.chi_nz != static_cast<int>(io_z.size()) ||
       NULL == cosmology.chi) {
     cache_update = 1;
   }
   else {
-    for (int i=0; i<cosmology.chi_nz; i++) {
+    for (int i=0; i<Ntable.chi_nz; i++) {
       if (fdiff(cosmology.chi[0][i], io_z[i]) ||
           fdiff(cosmology.chi[1][i], io_chi[i])) {
         cache_update = 1;
@@ -279,21 +279,20 @@ void set_distances(
   if (1 == cache_update || 1 == force_cache_update_test) {
     // Allocation, then the uniform segments of the z axis that chi_all
     // uses for its direct-index lookup.
-    cosmology.chi_nz = static_cast<int>(io_z.size());
+    set_redshift_grid_size(&Ntable.chi_nz, static_cast<int>(io_z.size()));
     if (NULL != cosmology.chi) {
       free(cosmology.chi);
     }
-    cosmology.chi = (double**) malloc2d(2, cosmology.chi_nz);
+    cosmology.chi = (double**) malloc2d(2, Ntable.chi_nz);
 
-    cosmology.chi_z_nseg = detect_uniform_segments(
-        io_z.data(), cosmology.chi_nz, GRID_SEGMENT_TOLERANCE,
-        MAX_GRID_SEGMENTS,
-        cosmology.chi_z_seg_start, cosmology.chi_z_seg_len,
+    set_redshift_grid_segments(
+        io_z.data(), Ntable.chi_nz, &Ntable.chi_z_nseg,
+        Ntable.chi_z_seg_start, Ntable.chi_z_seg_len,
         cosmology.chi_z_seg_xmin,  cosmology.chi_z_seg_inv_dx,
         "chi z");
 
     #pragma omp parallel for schedule(static)
-    for (int i=0; i<cosmology.chi_nz; i++) {
+    for (int i=0; i<Ntable.chi_nz; i++) {
       cosmology.chi[0][i] = io_z[i];
       cosmology.chi[1][i] = io_chi[i];
     }
@@ -309,7 +308,7 @@ void set_distances(
 //
 // When the size or any entry changed (fdiff scan): writes cosmology.G
 // (row 0 = z, row 1 = G, row 2 = the growth rate f at each node, from a
-// five-point stencil of G; see the fill below) and cosmology.G_nz.
+// five-point stencil of G; see the fill below) and Ntable.G_nz.
 //
 // It precomputes the direct-index segment metadata (consumed by
 // f_growth/growfac and friends), checks finiteness before the fill, and
@@ -355,12 +354,12 @@ void set_growth(
   }
 
   int cache_update = 0;
-  if (cosmology.G_nz != static_cast<int>(io_z.size()) ||
+  if (Ntable.G_nz != static_cast<int>(io_z.size()) ||
       NULL == cosmology.G) {
     cache_update = 1;
   }
   else {
-    for (int i=0; i<cosmology.G_nz; i++) {
+    for (int i=0; i<Ntable.G_nz; i++) {
       if (fdiff(cosmology.G[0][i], io_z[i]) ||
           fdiff(cosmology.G[1][i], io_G[i])) {
         cache_update = 1;
@@ -370,28 +369,27 @@ void set_growth(
   }
   if (1 == cache_update || 1 == force_cache_update_test)
   {
-    cosmology.G_nz = static_cast<int>(io_z.size());
+    set_redshift_grid_size(&Ntable.G_nz, static_cast<int>(io_z.size()));
 
     // -----------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
     // f_growth, growfac, norm_growfac, norm_growfac_all use these
     // fields to skip the per-call binary search on z.
     // -----------------------------------------------------------------
-    cosmology.G_z_nseg = detect_uniform_segments(
-        io_z.data(), cosmology.G_nz, GRID_SEGMENT_TOLERANCE,
-        MAX_GRID_SEGMENTS,
-        cosmology.G_z_seg_start, cosmology.G_z_seg_len,
+    set_redshift_grid_segments(
+        io_z.data(), Ntable.G_nz, &Ntable.G_z_nseg,
+        Ntable.G_z_seg_start, Ntable.G_z_seg_len,
         cosmology.G_z_seg_xmin,  cosmology.G_z_seg_inv_dx,
         "G z");
 
     if (NULL != cosmology.G) {
       free(cosmology.G);
     }
-    cosmology.G = (double**) malloc2d(3, cosmology.G_nz);
+    cosmology.G = (double**) malloc2d(3, Ntable.G_nz);
 
     int invalid_index = INT_MAX;
     #pragma omp parallel for schedule(static) reduction(min:invalid_index)
-    for (int i=0; i<cosmology.G_nz; i++) {
+    for (int i=0; i<Ntable.G_nz; i++) {
       if (std::isnan(io_z[i]) || std::isnan(io_G[i])) {
         invalid_index = std::min(invalid_index, i);
       }
@@ -452,15 +450,15 @@ void set_growth(
     const double* zgrid = cosmology.G[0];
     const double* ggrid = cosmology.G[1];
     #pragma omp parallel for schedule(static)
-    for (int i=0; i<cosmology.G_nz; i++) {
+    for (int i=0; i<Ntable.G_nz; i++) {
       // first node of the window: two nodes below i when possible,
       // slid inward at the two ends of the table
       int first = i - 2;
       if (first < 0) {
         first = 0;
       }
-      if (first > cosmology.G_nz - stencil_width) {
-        first = cosmology.G_nz - stencil_width;
+      if (first > Ntable.G_nz - stencil_width) {
+        first = Ntable.G_nz - stencil_width;
       }
       const double zi = zgrid[i];
 
@@ -513,7 +511,7 @@ void set_growth(
 // log10k axis in column nz and the z axis in row nk.
 //
 // When sizes, values or either axis changed (fdiff scans): reallocates
-// cosmology.lnPL, writes lnPL_nk/lnPL_nz, fills the validated table in
+// cosmology.lnPL, writes Ntable.lnPL_nk/lnPL_nz, fills the validated table in
 // parallel, and bumps cosmology.random.
 //
 // It also drops the P_cb table of the replaced P_lin (cosmology.lnPL_cb:
@@ -555,7 +553,7 @@ void set_linear_power_spectrum(
 
   const PowerGridScan scan = scan_power_grid(
       io_log10k, io_z, io_lnP, cosmology.lnPL,
-      cosmology.lnPL_nk, cosmology.lnPL_nz, true);
+      Ntable.lnPL_nk, Ntable.lnPL_nz, true);
   if (!scan.finite) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
@@ -563,8 +561,8 @@ void set_linear_power_spectrum(
 
   if (scan.changed || 1 == force_cache_update_test)
   {
-    cosmology.lnPL_nk = static_cast<int>(io_log10k.size());
-    cosmology.lnPL_nz = static_cast<int>(io_z.size());
+    set_power_grid_size(1, static_cast<int>(io_log10k.size()),
+                        static_cast<int>(io_z.size()));
     // -------------------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
     // p_lin uses these fields to skip the per-call binary search on log10k & z
@@ -574,7 +572,7 @@ void set_linear_power_spectrum(
       int    s_start[MAX_GRID_SEGMENTS], s_len[MAX_GRID_SEGMENTS];
       double s_xmin[MAX_GRID_SEGMENTS],  s_inv_dx[MAX_GRID_SEGMENTS];
       int nseg = detect_uniform_segments(io_log10k.data(),
-                                         cosmology.lnPL_nk,
+                                         Ntable.lnPL_nk,
                                          GRID_SEGMENT_TOLERANCE,
                                          MAX_GRID_SEGMENTS,
                                          s_start, s_len, s_xmin, s_inv_dx,
@@ -589,38 +587,37 @@ void set_linear_power_spectrum(
     }
     {
       // z axis: piecewise-uniform allowed (1..MAX_GRID_SEGMENTS segments).
-      cosmology.lnPL_z_nseg = detect_uniform_segments(
-          io_z.data(), cosmology.lnPL_nz, GRID_SEGMENT_TOLERANCE,
-          MAX_GRID_SEGMENTS,
-          cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
+      set_redshift_grid_segments(
+          io_z.data(), Ntable.lnPL_nz, &Ntable.lnPL_z_nseg,
+          Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
           cosmology.lnPL_z_seg_xmin,  cosmology.lnPL_z_seg_inv_dx,
           "lnPL z");
     }
     if (NULL != cosmology.lnPL) {
       free(cosmology.lnPL);
     }
-    cosmology.lnPL = (double**) malloc2d(cosmology.lnPL_nk + 1,
-                                        cosmology.lnPL_nz + 1);
+    cosmology.lnPL = (double**) malloc2d(Ntable.lnPL_nk + 1,
+                                        Ntable.lnPL_nz + 1);
 
     // The scan rejected nonfinite inputs before any table replacement.
     // These loops write disjoint axes and values, so no barrier is needed.
     #pragma omp parallel
     {
       #pragma omp for schedule(static) nowait
-      for (int i = 0; i < cosmology.lnPL_nk; i++) {
-        cosmology.lnPL[i][cosmology.lnPL_nz] = io_log10k[i];
+      for (int i = 0; i < Ntable.lnPL_nk; i++) {
+        cosmology.lnPL[i][Ntable.lnPL_nz] = io_log10k[i];
       }
       #pragma omp for schedule(static) nowait
-      for (int j = 0; j < cosmology.lnPL_nz; j++) {
-        cosmology.lnPL[cosmology.lnPL_nk][j] = io_z[j];
+      for (int j = 0; j < Ntable.lnPL_nz; j++) {
+        cosmology.lnPL[Ntable.lnPL_nk][j] = io_z[j];
       }
 
       // the values: io_lnP is flattened with the z index fastest
       #pragma omp for collapse(2) schedule(static) nowait
-      for (int i = 0; i < cosmology.lnPL_nk; i++) {
-        for (int j = 0; j < cosmology.lnPL_nz; j++) {
+      for (int i = 0; i < Ntable.lnPL_nk; i++) {
+        for (int j = 0; j < Ntable.lnPL_nz; j++) {
           cosmology.lnPL[i][j] =
-              io_lnP[static_cast<size_t>(i)*cosmology.lnPL_nz+j];
+              io_lnP[static_cast<size_t>(i)*Ntable.lnPL_nz+j];
         }
       }
     }
@@ -694,7 +691,7 @@ void set_linear_power_spectrum_cb(
   const PowerGridScan scan = scan_power_grid(
       io_log10k, io_z, io_lnP,
       (NULL != cosmology.lnPL) ? cosmology.lnPL_cb : NULL,
-      cosmology.lnPL_nk, cosmology.lnPL_nz, false);
+      Ntable.lnPL_nk, Ntable.lnPL_nz, false);
   if (!scan.finite) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
@@ -706,8 +703,8 @@ void set_linear_power_spectrum_cb(
   }
 
   // the same sizes as lnPL, then the same nodes on each axis
-  const int nk = cosmology.lnPL_nk;
-  const int nz = cosmology.lnPL_nz;
+  const int nk = Ntable.lnPL_nk;
+  const int nz = Ntable.lnPL_nz;
   if (nk != static_cast<int>(io_log10k.size()) ||
       nz != static_cast<int>(io_z.size())) [[unlikely]] {
     critical("{}: P_cb grid {} x {} (log10k x z) differs from the linear "
@@ -753,7 +750,7 @@ void set_linear_power_spectrum_cb(
 // Install ln P_nonlin(log10k, z) from Cobaya.
 //
 // Same machinery as set_linear_power_spectrum, applied to cosmology.lnP /
-// lnP_nk / lnP_nz: a combined finite and fdiff scan, uniform-grid
+// Ntable.lnP_nk / Ntable.lnP_nz: a combined finite and fdiff scan, uniform-grid
 // metadata for direct indexing (consumed by p_nonlin), a parallel fill,
 // and a cosmology.random bump on update.
 //
@@ -787,7 +784,7 @@ void set_non_linear_power_spectrum(
 
   const PowerGridScan scan = scan_power_grid(
       io_log10k, io_z, io_lnP, cosmology.lnP,
-      cosmology.lnP_nk, cosmology.lnP_nz, true);
+      Ntable.lnP_nk, Ntable.lnP_nz, true);
   if (!scan.finite) [[unlikely]] {
     critical("{}: power grid and values must be finite", fname);
     exit(1);
@@ -795,8 +792,8 @@ void set_non_linear_power_spectrum(
 
   if (scan.changed || 1 == force_cache_update_test)
   {
-    cosmology.lnP_nk = static_cast<int>(io_log10k.size());
-    cosmology.lnP_nz = static_cast<int>(io_z.size());
+    set_power_grid_size(0, static_cast<int>(io_log10k.size()),
+                        static_cast<int>(io_z.size()));
     // -----------------------------------------------------------------------
     // Validate grid uniformity and precompute direct-index metadata.
     // p_nonlin reads these fields to skip a binary search on log10k and z
@@ -806,7 +803,7 @@ void set_non_linear_power_spectrum(
       int    s_start[MAX_GRID_SEGMENTS], s_len[MAX_GRID_SEGMENTS];
       double s_xmin[MAX_GRID_SEGMENTS],  s_inv_dx[MAX_GRID_SEGMENTS];
       int nseg = detect_uniform_segments(io_log10k.data(),
-                                         cosmology.lnP_nk,
+                                         Ntable.lnP_nk,
                                          GRID_SEGMENT_TOLERANCE,
                                          MAX_GRID_SEGMENTS,
                                          s_start, s_len, s_xmin, s_inv_dx,
@@ -821,36 +818,35 @@ void set_non_linear_power_spectrum(
     }
     {
       // z axis: piecewise-uniform allowed (1..MAX_GRID_SEGMENTS segments).
-      cosmology.lnP_z_nseg = detect_uniform_segments(
-          io_z.data(), cosmology.lnP_nz, GRID_SEGMENT_TOLERANCE,
-          MAX_GRID_SEGMENTS,
-          cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
+      set_redshift_grid_segments(
+          io_z.data(), Ntable.lnP_nz, &Ntable.lnP_z_nseg,
+          Ntable.lnP_z_seg_start, Ntable.lnP_z_seg_len,
           cosmology.lnP_z_seg_xmin,  cosmology.lnP_z_seg_inv_dx,
           "lnP z");
     }
     if (NULL != cosmology.lnP) {
       free(cosmology.lnP);
     }
-    cosmology.lnP = (double**) malloc2d(cosmology.lnP_nk+1,cosmology.lnP_nz+1);
+    cosmology.lnP = (double**) malloc2d(Ntable.lnP_nk+1,Ntable.lnP_nz+1);
 
     // The scan rejected nonfinite inputs before any table replacement.
     // These loops write disjoint axes and values without a barrier.
     #pragma omp parallel
     {
       #pragma omp for schedule(static) nowait
-      for (int i = 0; i < cosmology.lnP_nk; i++) {
-        cosmology.lnP[i][cosmology.lnP_nz] = io_log10k[i];
+      for (int i = 0; i < Ntable.lnP_nk; i++) {
+        cosmology.lnP[i][Ntable.lnP_nz] = io_log10k[i];
       }
       #pragma omp for schedule(static) nowait
-      for (int j = 0; j < cosmology.lnP_nz; j++) {
-        cosmology.lnP[cosmology.lnP_nk][j] = io_z[j];
+      for (int j = 0; j < Ntable.lnP_nz; j++) {
+        cosmology.lnP[Ntable.lnP_nk][j] = io_z[j];
       }
 
       #pragma omp for collapse(2) schedule(static) nowait
-      for (int i = 0; i < cosmology.lnP_nk; i++) {
-        for (int j = 0; j < cosmology.lnP_nz; j++) {
+      for (int i = 0; i < Ntable.lnP_nk; i++) {
+        for (int j = 0; j < Ntable.lnP_nz; j++) {
           cosmology.lnP[i][j] =
-              io_lnP[static_cast<size_t>(i)*cosmology.lnP_nz+j];
+              io_lnP[static_cast<size_t>(i)*Ntable.lnP_nz+j];
         }
       }
     }

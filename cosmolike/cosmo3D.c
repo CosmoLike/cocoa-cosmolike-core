@@ -140,12 +140,12 @@ struct chis chi_all(const double a)
   // Direct-index lookup on the piecewise-uniform z grid (cosmology.chi_z_*
   // metadata, populated by whichever function fills cosmology.chi).
   const int j = piecewise_index(z, 
-                                cosmology.chi_z_nseg,
-                                cosmology.chi_z_seg_start, 
-                                cosmology.chi_z_seg_len,
+                                Ntable.chi_z_nseg,
+                                Ntable.chi_z_seg_start,
+                                Ntable.chi_z_seg_len,
                                 cosmology.chi_z_seg_xmin,  
                                 cosmology.chi_z_seg_inv_dx,
-                                cosmology.chi_nz);
+                                Ntable.chi_nz);
 
   // Pre-load the grid points and chi values used by both the chi(z)
   // interpolation and the dchi/dz finite-difference derivative.
@@ -155,7 +155,7 @@ struct chis chi_all(const double a)
   // last interval, [z_{nz-2}, z_{nz-1}], jc is the previous bracket nz-3:
   // there dy >= 1, so chi and dchi/dz are linear extrapolations from that
   // bracket rather than interpolations.
-  const int jc = (j > cosmology.chi_nz - 3) ? cosmology.chi_nz - 3 : j;
+  const int jc = (j > Ntable.chi_nz - 3) ? Ntable.chi_nz - 3 : j;
 
   // the jc-1 reads below are unused when jc == 0
   const double zjm1 = (jc > 0) ? cosmology.chi[0][jc-1] : 0.0;
@@ -264,17 +264,17 @@ double hoverh0v2(
 // serially, from Python, before any parallel region reads a_chi).
 //
 // Returns:
-//   nothing; fills the chi_bucket fields of cosmology
+//   fills cosmology.chi_bucket and records its length in Ntable
 // ---------------------------------------------------------------------------
 void set_chi_bucket_index(void)
 {
   // drop the index of the replaced table
   free(cosmology.chi_bucket);
   cosmology.chi_bucket = NULL;
-  cosmology.chi_nbucket = 0;
+  Ntable.chi_nbucket = 0;
 
   // validation: chi must increase strictly for the brackets to be unique
-  const int nz = cosmology.chi_nz;
+  const int nz = Ntable.chi_nz;
   if (nz < 2 || nz > INT_MAX/2 || NULL == cosmology.chi) {
     log_fatal("invalid distance table size %d", nz);
     exit(1);
@@ -310,7 +310,7 @@ void set_chi_bucket_index(void)
   cosmology.chi_bucket = idx;
   cosmology.chi_bucket_min = x[0];
   cosmology.chi_bucket_inv_dx = 1.0/dx;
-  cosmology.chi_nbucket = nb;
+  Ntable.chi_nbucket = nb;
 }
 
 // ---------------------------------------------------------------------------
@@ -348,14 +348,14 @@ double a_chi(const double io_chi)
   const double chi = io_chi*cosmology.coverH0;
 
   const double* restrict x = cosmology.chi[1];
-  const int nz = cosmology.chi_nz;
+  const int nz = Ntable.chi_nz;
   int j = 0;
   if (chi >= x[0] && chi < x[nz-1]) // false for NaN
   {
     int b = (int) ((chi - cosmology.chi_bucket_min)*
                    cosmology.chi_bucket_inv_dx);
-    if (b > cosmology.chi_nbucket - 1) {
-      b = cosmology.chi_nbucket - 1;
+    if (b > Ntable.chi_nbucket - 1) {
+      b = Ntable.chi_nbucket - 1;
     }
     j = cosmology.chi_bucket[b];
     // b can be one bucket off where chi sits on a bucket edge (the
@@ -412,7 +412,7 @@ double growfac(const double a)
 //
 // G(0) comes from bracket j = 0 because the grid starts at z = 0.
 // The query-z bracket comes from a direct-index lookup on the
-// piecewise-uniform z grid (cosmology.G_z_* metadata).
+// piecewise-uniform z grid (grid metadata).
 //
 // Cache invalidation:
 // no static state. The cosmology.G table and its
@@ -443,17 +443,17 @@ double norm_growfac(
 
   // ---------------------------------------------------------------
   // Second lookup: G at the query redshift. Direct-index lookup on
-  // the piecewise-uniform z grid (cosmology.G_z_* metadata).
+  // the piecewise-uniform z grid (grid metadata).
   // ---------------------------------------------------------------
   const double z = 1.0/a - 1.0;
 
   const int j = piecewise_index(z, 
-                                cosmology.G_z_nseg,
-                                cosmology.G_z_seg_start,
-                                cosmology.G_z_seg_len,
+                                Ntable.G_z_nseg,
+                                Ntable.G_z_seg_start,
+                                Ntable.G_z_seg_len,
                                 cosmology.G_z_seg_xmin,  
                                 cosmology.G_z_seg_inv_dx,
-                                cosmology.G_nz);
+                                Ntable.G_nz);
 
   const double dy = (z                   - cosmology.G[0][j])/
                     (cosmology.G[0][j+1] - cosmology.G[0][j]);
@@ -489,11 +489,11 @@ double f_growth(const double z)
 {
   // Direct-index lookup on the piecewise-uniform z grid; metadata
   // populated by whichever function fills cosmology.G.
-  const int j = piecewise_index(z, cosmology.G_z_nseg,
-                                cosmology.G_z_seg_start, cosmology.G_z_seg_len,
+  const int j = piecewise_index(z, Ntable.G_z_nseg,
+                                Ntable.G_z_seg_start, Ntable.G_z_seg_len,
                                 cosmology.G_z_seg_xmin,
                                  cosmology.G_z_seg_inv_dx,
-                                cosmology.G_nz);
+                                Ntable.G_nz);
 
   const double zj  = cosmology.G[0][j];
   const double zj1 = cosmology.G[0][j+1];
@@ -544,11 +544,11 @@ struct growths norm_growfac_all(
   // ---------------------------------------------------------------
   const double z = 1.0/a - 1.0;
 
-  const int j = piecewise_index(z, cosmology.G_z_nseg,
-                                cosmology.G_z_seg_start, cosmology.G_z_seg_len,
+  const int j = piecewise_index(z, Ntable.G_z_nseg,
+                                Ntable.G_z_seg_start, Ntable.G_z_seg_len,
                                 cosmology.G_z_seg_xmin,
                                  cosmology.G_z_seg_inv_dx,
-                                cosmology.G_nz);
+                                Ntable.G_nz);
 
   const double zj  = cosmology.G[0][j  ];
   const double zj1 = cosmology.G[0][j+1];
@@ -619,7 +619,7 @@ static inline int power_cell(
 // linearly extrapolated from that bracket.
 //
 // Bracket selection uses direct indexing: one uniform segment in
-// log10 k and piecewise-uniform z segments, via cosmology.lnPL_* metadata.
+// log10 k and piecewise-uniform z segments, via grid metadata.
 //
 // Cache invalidation:
 // no static state. The cosmology.lnPL table and its
@@ -639,8 +639,8 @@ double p_lin(
   const double log10k = log10(k / cosmology.coverH0);
   const double z      = 1.0 / a - 1.0;
 
-  // logk = cosmology.lnPL[0:nk, cosmology.lnPL_nz]
-  // z    = cosmology.lnPL[cosmology.lnPL_nk, 0:nz]
+  // logk = cosmology.lnPL[0:nk, Ntable.lnPL_nz]
+  // z    = cosmology.lnPL[Ntable.lnPL_nk, 0:nz]
 
   // -----------------------------------------------------------------
   // Direct-index lookup on log10k axis (single uniform segment) and
@@ -653,19 +653,19 @@ double p_lin(
   // is extrapolated linearly (dx or dy outside [0, 1]).
   // -----------------------------------------------------------------
   const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
-                           cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
+                           cosmology.lnPL_log10k_inv_dx, Ntable.lnPL_nk);
 
-  int j = piecewise_index(z, cosmology.lnPL_z_nseg,
-                          cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
+  int j = piecewise_index(z, Ntable.lnPL_z_nseg,
+                          Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
                           cosmology.lnPL_z_seg_xmin,
                            cosmology.lnPL_z_seg_inv_dx,
-                          cosmology.lnPL_nz);
+                          Ntable.lnPL_nz);
 
   // Compute interpolation fractions from the grid points stored in the table
-  const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
-  const double xi1 = cosmology.lnPL[i+1][cosmology.lnPL_nz];
-  const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
-  const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
+  const double xi  = cosmology.lnPL[i  ][Ntable.lnPL_nz];
+  const double xi1 = cosmology.lnPL[i+1][Ntable.lnPL_nz];
+  const double zj  = cosmology.lnPL[Ntable.lnPL_nk][j  ];
+  const double zj1 = cosmology.lnPL[Ntable.lnPL_nk][j+1];
 
   const double dx = (log10k - xi) / (xi1 - xi);
   const double dy = (z      - zj) / (zj1 - zj);
@@ -720,19 +720,19 @@ double p_lin_cb(
 
   // brackets by direct index on lnPL's axes (see p_lin)
   const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
-                           cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
+                           cosmology.lnPL_log10k_inv_dx, Ntable.lnPL_nk);
 
-  int j = piecewise_index(z, cosmology.lnPL_z_nseg,
-                          cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
+  int j = piecewise_index(z, Ntable.lnPL_z_nseg,
+                          Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
                           cosmology.lnPL_z_seg_xmin,
                            cosmology.lnPL_z_seg_inv_dx,
-                          cosmology.lnPL_nz);
+                          Ntable.lnPL_nz);
 
   // interpolation fractions from lnPL's grid points
-  const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
-  const double xi1 = cosmology.lnPL[i+1][cosmology.lnPL_nz];
-  const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
-  const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
+  const double xi  = cosmology.lnPL[i  ][Ntable.lnPL_nz];
+  const double xi1 = cosmology.lnPL[i+1][Ntable.lnPL_nz];
+  const double zj  = cosmology.lnPL[Ntable.lnPL_nk][j  ];
+  const double zj1 = cosmology.lnPL[Ntable.lnPL_nk][j+1];
 
   const double dx = (log10k - xi) / (xi1 - xi);
   const double dy = (z      - zj) / (zj1 - zj);
@@ -807,8 +807,8 @@ double p_nonlin(
   const double log10k = log10(k / coverH0);
   const double z      = 1.0 / a - 1.0;
 
-  // logk = cosmology.lnP[0:nk, cosmology.lnP_nz]
-  // z    = cosmology.lnP[cosmology.lnP_nk, 0:nz]
+  // logk = cosmology.lnP[0:nk, Ntable.lnP_nz]
+  // z    = cosmology.lnP[Ntable.lnP_nk, 0:nz]
 
   // -----------------------------------------------------------------
   // Direct-index lookup, as in p_lin: single uniform segment in
@@ -817,17 +817,17 @@ double p_nonlin(
   // lnP_* metadata fields are set in set_non_linear_power_spectrum.
   // -----------------------------------------------------------------
   const int i = power_cell((log10k - cosmology.lnP_log10k_min) *
-                           cosmology.lnP_log10k_inv_dx, cosmology.lnP_nk);
+                           cosmology.lnP_log10k_inv_dx, Ntable.lnP_nk);
 
-  int j = piecewise_index(z, cosmology.lnP_z_nseg,
-                          cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
+  int j = piecewise_index(z, Ntable.lnP_z_nseg,
+                          Ntable.lnP_z_seg_start, Ntable.lnP_z_seg_len,
                           cosmology.lnP_z_seg_xmin,  cosmology.lnP_z_seg_inv_dx,
-                          cosmology.lnP_nz);
+                          Ntable.lnP_nz);
 
-  const double xi  = cosmology.lnP[i  ][cosmology.lnP_nz];
-  const double xi1 = cosmology.lnP[i+1][cosmology.lnP_nz];
-  const double zj  = cosmology.lnP[cosmology.lnP_nk][j  ];
-  const double zj1 = cosmology.lnP[cosmology.lnP_nk][j+1];
+  const double xi  = cosmology.lnP[i  ][Ntable.lnP_nz];
+  const double xi1 = cosmology.lnP[i+1][Ntable.lnP_nz];
+  const double zj  = cosmology.lnP[Ntable.lnP_nk][j  ];
+  const double zj1 = cosmology.lnP[Ntable.lnP_nk][j+1];
 
   const double dx = (log10k - xi) / (xi1 - xi);
   const double dy = (z      - zj) / (zj1 - zj);
@@ -903,14 +903,14 @@ static inline void p_lin_at_a_grid(
 {
   // z half, once per call: the z bracket j and its weight dy
   const double z = 1.0 / a - 1.0;
-  const int j = piecewise_index(z, cosmology.lnPL_z_nseg,
-                                cosmology.lnPL_z_seg_start,
-                                cosmology.lnPL_z_seg_len,
+  const int j = piecewise_index(z, Ntable.lnPL_z_nseg,
+                                Ntable.lnPL_z_seg_start,
+                                Ntable.lnPL_z_seg_len,
                                 cosmology.lnPL_z_seg_xmin,
                                  cosmology.lnPL_z_seg_inv_dx,
-                                cosmology.lnPL_nz);
-  const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
-  const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
+                                Ntable.lnPL_nz);
+  const double zj  = cosmology.lnPL[Ntable.lnPL_nk][j  ];
+  const double zj1 = cosmology.lnPL[Ntable.lnPL_nk][j+1];
   const double dy = (z      - zj) / (zj1 - zj);
 
   // For k=(ell+1/2)/f_K, split the logarithm exactly in real arithmetic:
@@ -924,9 +924,9 @@ static inline void p_lin_at_a_grid(
     // Locate the uniform log-k cell, clamping its left index to
     // [0,nk-2] so i and i+1 remain valid at either extrapolation edge.
     const int i = power_cell((log10k - cosmology.lnPL_log10k_min) *
-                             cosmology.lnPL_log10k_inv_dx, cosmology.lnPL_nk);
-    const double xi  = cosmology.lnPL[i  ][cosmology.lnPL_nz];
-    const double xi1 = cosmology.lnPL[i+1][cosmology.lnPL_nz];
+                             cosmology.lnPL_log10k_inv_dx, Ntable.lnPL_nk);
+    const double xi  = cosmology.lnPL[i  ][Ntable.lnPL_nz];
+    const double xi1 = cosmology.lnPL[i+1][Ntable.lnPL_nz];
     const double dx = (log10k - xi) / (xi1 - xi);
 
     // bilinear ln P on the [i, i+1] x [j, j+1] cell, then (c/H0)^3 units
@@ -978,14 +978,14 @@ static inline void p_nonlin_at_a_grid(
   // z half, once per call: the z bracket j and its weight dy
   const double coverH0 = cosmology.coverH0;
   const double z      = 1.0 / a - 1.0;
-  const int j = piecewise_index(z, cosmology.lnP_z_nseg,
-                                cosmology.lnP_z_seg_start,
-                                cosmology.lnP_z_seg_len,
+  const int j = piecewise_index(z, Ntable.lnP_z_nseg,
+                                Ntable.lnP_z_seg_start,
+                                Ntable.lnP_z_seg_len,
                                 cosmology.lnP_z_seg_xmin,
                                  cosmology.lnP_z_seg_inv_dx,
-                                cosmology.lnP_nz);
-  const double zj  = cosmology.lnP[cosmology.lnP_nk][j  ];
-  const double zj1 = cosmology.lnP[cosmology.lnP_nk][j+1];
+                                Ntable.lnP_nz);
+  const double zj  = cosmology.lnP[Ntable.lnP_nk][j  ];
+  const double zj1 = cosmology.lnP[Ntable.lnP_nk][j+1];
   const double dy = (z      - zj) / (zj1 - zj);
 
   // Use the same split logarithm as the linear reader when logell is
@@ -998,9 +998,9 @@ static inline void p_nonlin_at_a_grid(
     // Locate the uniform log-k cell, clamping its left index to
     // [0,nk-2] so i and i+1 remain valid at either extrapolation edge.
     const int i = power_cell((log10k - cosmology.lnP_log10k_min) *
-                             cosmology.lnP_log10k_inv_dx, cosmology.lnP_nk);
-    const double xi  = cosmology.lnP[i  ][cosmology.lnP_nz];
-    const double xi1 = cosmology.lnP[i+1][cosmology.lnP_nz];
+                             cosmology.lnP_log10k_inv_dx, Ntable.lnP_nk);
+    const double xi  = cosmology.lnP[i  ][Ntable.lnP_nz];
+    const double xi1 = cosmology.lnP[i+1][Ntable.lnP_nz];
     const double dx = (log10k - xi) / (xi1 - xi);
 
     // bilinear ln P on the cell, (c/H0)^3 units, then the baryonic ratio
@@ -1808,12 +1808,16 @@ static inline void sigma2_restore_tails(
 // ---------------------------------------------------------------------------
 static void sigma2_fields_build(void)
 {
+  // Record the inputs of this window's last completed fill. The other
+  // window may still hold an earlier cosmology or sampling.
+  static uint64_t cache[2]; // [0] cosmology.random, [1] Ntable.random
   sigma_fields_data* const fields = &cosmology.sigma_fields;
+
   // Parallel consumers read the table warmed by the serial caller.
   // Scratch buffers are used only during the serially initiated refill.
   if (NULL != fields->table
-      && !fdiff2(fields->cosmology_tag, cosmology.random)
-      && !fdiff2(fields->ntable_tag, Ntable.random)
+      && !fdiff2(cache[0], cosmology.random)
+      && !fdiff2(cache[1], Ntable.random)
       && (omp_in_parallel() ||
           omp_get_max_threads() <= fields->nthreads_cap)) {
     return;
@@ -1838,8 +1842,8 @@ static void sigma2_fields_build(void)
   const double kmin = limits.sigma_k[RANGE_MIN];
   const double kmax = limits.sigma_k[RANGE_MAX];
   const int padding = 16;        // radial spline boundary margin
-  const int nk = cosmology.lnPL_nk;
-  const int nz = cosmology.lnPL_nz;
+  const int nk = Ntable.lnPL_nk;
+  const int nz = Ntable.lnPL_nz;
   const int threads = omp_get_max_threads();
 
   if (NULL == cosmology.lnPL || nk < 2 || nz < 2) {
@@ -1916,12 +1920,13 @@ static void sigma2_fields_build(void)
 
   // --- 1b. REUSE THE WORKSPACE, OR REBUILD IT IF ITS SHAPE CHANGED ---
 
-  // Interpret the opaque FFT storage only here, where FFTW types are known.
+  // Ntable.random covers changes in size. At fixed size, a change
+  // in h can still move the supplied k grid. Compare the coordinates
+  // of this window's last transform before reusing its plans.
   fftw_complex** fft_rows = (fftw_complex**)fields->fft_modes;
   fftw_complex** kernels = (fftw_complex**)fields->kernel;
   if (NULL == fields->table
-      || fdiff2(fields->ntable_tag, Ntable.random)
-      || fields->nk != nk
+      || fdiff2(cache[1], Ntable.random)
       || fields->lnk0 != lnk0
       || fields->dlnk != dlnk
       || threads > fields->nthreads_cap) {
@@ -1936,7 +1941,7 @@ static void sigma2_fields_build(void)
     fields->kernel = kernels;
     fields->mellin = (double**) malloc2d(2, nfft/2+1);
 
-    // The plans describe transforms of length nfft, not a cosmology.
+    // The plans depend on the length of the FFT.
     // Plan against thread zero's aligned arrays. During execution each
     // thread supplies its own equally aligned rows to the same plan.
     // FFTW_ESTIMATE chooses the transform recipe without timing trial
@@ -1955,8 +1960,7 @@ static void sigma2_fields_build(void)
     }
 
     fields->nthreads_cap = threads;
-    fields->nmass = nmass;
-    fields->nk = nk;
+    Ntable.sigma_fields_nmass = nmass;
     fields->lnk0 = lnk0;
     fields->dlnk = dlnk;
     fields->lnm0 = lnm0;
@@ -2126,8 +2130,8 @@ static void sigma2_fields_build(void)
       // piecewise_index adds the segment's starting index and keeps
       // the result in [0,nz-2], so both lower and lower+1 exist.
       // Both fields share this grid and its metadata, as in p_lin_cb.
-      const int lower = piecewise_index(redshift, cosmology.lnPL_z_nseg,
-          cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
+      const int lower = piecewise_index(redshift, Ntable.lnPL_z_nseg,
+          Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
           cosmology.lnPL_z_seg_xmin, cosmology.lnPL_z_seg_inv_dx, nz);
 
       // Keep the edge bracket for z outside the supplied range. The
@@ -2313,8 +2317,8 @@ static void sigma2_fields_build(void)
   }
 
   // Publish the cache tags only after every parallel row is complete.
-  fields->cosmology_tag = cosmology.random;
-  fields->ntable_tag = Ntable.random;
+  cache[0] = cosmology.random;
+  cache[1] = Ntable.random;
 }
 
 
@@ -2387,8 +2391,8 @@ static double sigma2_field_read(
   // final node, position N-1 must use interval [N-2,N-1]; there is no
   // node N to read. Moving the left index back makes the fraction below
   // equal to 1, which returns the final node's value exactly.
-  if (mass_node >= fields->nmass-1) {
-    mass_node = fields->nmass-2;
+  if (mass_node >= Ntable.sigma_fields_nmass-1) {
+    mass_node = Ntable.sigma_fields_nmass-2;
   }
   if (a_node >= Ntable.N_a-1) {
     a_node = Ntable.N_a-2;
@@ -2637,12 +2641,16 @@ double sigma2_matter(
 // ---------------------------------------------------------------------------
 static void sigma2_gauss_build(void)
 {
+  // Record the inputs of this window's last completed fill. The other
+  // window may still hold an earlier cosmology or sampling.
+  static uint64_t cache[2]; // [0] cosmology.random, [1] Ntable.random
   sigma_gauss_data* const gauss = &cosmology.sigma_gauss;
+
   // Parallel consumers read the table warmed by the serial caller.
   // Scratch buffers are used only during the serially initiated refill.
   if (NULL != gauss->table
-      && !fdiff2(gauss->cosmology_tag, cosmology.random)
-      && !fdiff2(gauss->ntable_tag, Ntable.random)
+      && !fdiff2(cache[0], cosmology.random)
+      && !fdiff2(cache[1], Ntable.random)
       && (omp_in_parallel() ||
           omp_get_max_threads() <= gauss->nthreads_cap)) {
     return;
@@ -2677,8 +2685,8 @@ static void sigma2_gauss_build(void)
   const double rmin = limits.sigma_gauss_r[RANGE_MIN];
   const double rmax = limits.sigma_gauss_r[RANGE_MAX];
 
-  const int nk = cosmology.lnPL_nk;
-  const int nz = cosmology.lnPL_nz;
+  const int nk = Ntable.lnPL_nk;
+  const int nz = Ntable.lnPL_nz;
   const int threads = omp_get_max_threads();
 
   if (NULL == cosmology.lnPL || nk < 2 || nz < 2) {
@@ -2736,12 +2744,13 @@ static void sigma2_gauss_build(void)
 
   // --- 1b. REUSE THE WORKSPACE, OR REBUILD IT IF ITS SHAPE CHANGED ---
 
-  // Interpret the opaque FFT storage only here, where FFTW types are known.
+  // Ntable.random covers changes in size. At fixed size, a change
+  // in h can still move the supplied k grid. Compare the coordinates
+  // of this window's last transform before reusing its plans.
   fftw_complex** fft_rows = (fftw_complex**)gauss->fft_modes;
   fftw_complex** kernels = (fftw_complex**)gauss->kernel;
   if (NULL == gauss->table
-      || fdiff2(gauss->ntable_tag, Ntable.random)
-      || gauss->nk != nk
+      || fdiff2(cache[1], Ntable.random)
       || gauss->lnk0 != lnk0
       || gauss->dlnk != dlnk
       || threads > gauss->nthreads_cap) {
@@ -2757,7 +2766,7 @@ static void sigma2_gauss_build(void)
     gauss->fft_modes = fft_rows;
     gauss->kernel = kernels;
 
-    // The plans describe transforms of length nfft, not a cosmology.
+    // The plans depend on the length of the FFT.
     // Plan against thread zero's aligned arrays; during execution each
     // thread supplies its own equally aligned rows to the same plan.
     gauss->plan_forward = fftw_plan_dft_r2c_1d(nfft,
@@ -2774,7 +2783,6 @@ static void sigma2_gauss_build(void)
     }
 
     gauss->nthreads_cap = threads;
-    gauss->nk = nk;
     gauss->lnk0 = lnk0;
     gauss->dlnk = dlnk;
     gauss->lnr0 = lnr0;
@@ -2896,8 +2904,8 @@ static void sigma2_gauss_build(void)
     // stage 3a (its comments explain the edge-bracket rule and the
     // power-law continuation); only the cb branch is absent, because
     // the BiHalofit convention reads total matter alone.
-    const int lower = piecewise_index(redshift, cosmology.lnPL_z_nseg,
-        cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
+    const int lower = piecewise_index(redshift, Ntable.lnPL_z_nseg,
+        Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
         cosmology.lnPL_z_seg_xmin, cosmology.lnPL_z_seg_inv_dx, nz);
 
     const double fraction_z = (redshift-cosmology.lnPL[nk][lower])
@@ -3097,8 +3105,8 @@ static void sigma2_gauss_build(void)
   }
 
   // Publish the cache tags only after every parallel row is complete.
-  gauss->cosmology_tag = cosmology.random;
-  gauss->ntable_tag = Ntable.random;
+  cache[0] = cosmology.random;
+  cache[1] = Ntable.random;
 }
 
 

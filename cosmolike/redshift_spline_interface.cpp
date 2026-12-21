@@ -53,8 +53,8 @@ static void reload_loaded_redshift_samples()
     //          ntomo holds the z column shared by every bin.
     const int ntomo = (0 == sample) ? redshift.shear_nbin
                                   : redshift.clustering_nbin;
-    const int nzbins = (0 == sample) ? redshift.shear_nzbins
-                                   : redshift.clustering_nzbins;
+    const int nzbins = (0 == sample) ? Ntable.shear_nzbins
+                                   : Ntable.clustering_nzbins;
     double** hist = (0 == sample) ? redshift.shear_zdist_table
                                 : redshift.clustering_zdist_table;
 
@@ -656,7 +656,8 @@ void set_lens_sample_size(const int Ntomo)
 // A column with no entry above the threshold is critical() + exit(1).
 //
 // Cache invalidation:
-// bumps redshift.random_clustering first, then calls
+// A row-count change refreshes Ntable.random. Replacing the values
+// refreshes redshift.random_clustering before calling
 // nz_lens_photoz(0.1, 0) so the static interpolant rebuilds here,
 // single-threaded.
 //
@@ -708,7 +709,7 @@ void set_lens_sample(arma::Mat<double> input_table)
       (interpolation_cache != Ntable.photoz_interpolation_type) ||
       (zmid_cache != Ntable.photoz_zmid_convention);
   // a table saved with another bin count is not compared entry by entry
-  if (redshift.clustering_nzbins != static_cast<int>(input_table.n_rows) ||
+  if (Ntable.clustering_nzbins != static_cast<int>(input_table.n_rows) ||
       redshift.clustering_zdist_table_nbin != Ntomo ||
       NULL == redshift.clustering_zdist_table) {
     cache_update = 1;
@@ -716,7 +717,7 @@ void set_lens_sample(arma::Mat<double> input_table)
   else
   {
     // same sizes: compare the z column and every density (fdiff)
-    for (int i=0; i<redshift.clustering_nzbins; i++) {
+    for (int i=0; i<Ntable.clustering_nzbins; i++) {
       double** tab = redshift.clustering_zdist_table;        // alias
       double* z_v = redshift.clustering_zdist_table[Ntomo];  // alias
 
@@ -737,9 +738,10 @@ void set_lens_sample(arma::Mat<double> input_table)
 
   if (1 == cache_update || 1 == force_cache_update_test)
   {
-    redshift.clustering_nzbins = input_table.n_rows;
+    set_redshift_grid_size(&Ntable.clustering_nzbins,
+                           static_cast<int>(input_table.n_rows));
     redshift.clustering_zdist_table_nbin = Ntomo;
-    const int nzbins = redshift.clustering_nzbins;    // alias
+    const int nzbins = Ntable.clustering_nzbins;    // alias
 
     if (NULL != redshift.clustering_zdist_table) {
       free(redshift.clustering_zdist_table);
@@ -930,7 +932,7 @@ void set_source_sample(arma::Mat<double> input_table)
       (interpolation_cache != Ntable.photoz_interpolation_type) ||
       (zmid_cache != Ntable.photoz_zmid_convention);
   // a table saved with another bin count is not compared entry by entry
-  if (redshift.shear_nzbins != static_cast<int>(input_table.n_rows) ||
+  if (Ntable.shear_nzbins != static_cast<int>(input_table.n_rows) ||
       redshift.shear_zdist_table_nbin != Ntomo ||
       NULL == redshift.shear_zdist_table) {
     cache_update = 1;
@@ -940,7 +942,7 @@ void set_source_sample(arma::Mat<double> input_table)
     // same sizes: compare the z column and every density (fdiff)
     double** tab = redshift.shear_zdist_table;         // alias
     double* z_v  = redshift.shear_zdist_table[Ntomo];  // alias
-    for (int i=0; i<redshift.shear_nzbins; i++)  {
+    for (int i=0; i<Ntable.shear_nzbins; i++)  {
       if (fdiff(z_v[i], input_table(i,0))) {
         cache_update = 1;
         goto jump;
@@ -958,9 +960,10 @@ void set_source_sample(arma::Mat<double> input_table)
 
   if (1 == cache_update || 1 == force_cache_update_test)
   {
-    redshift.shear_nzbins = input_table.n_rows;
+    set_redshift_grid_size(&Ntable.shear_nzbins,
+                           static_cast<int>(input_table.n_rows));
     redshift.shear_zdist_table_nbin = Ntomo;
-    const int nzbins = redshift.shear_nzbins; // alias
+    const int nzbins = Ntable.shear_nzbins; // alias
 
     if (NULL != redshift.shear_zdist_table) {
       free(redshift.shear_zdist_table);

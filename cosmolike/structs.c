@@ -139,6 +139,7 @@ void free_sigma_fields_workspace(void)
   free(fields->kernel);
   free(fields->mellin);
   *fields = (sigma_fields_data){0};
+  Ntable.sigma_fields_nmass = 0;
 }
 
 // The Gaussian window owns an inverse grid in addition to the forward
@@ -175,6 +176,65 @@ void reset_variance_tables(void)
   free_sigma_gauss_workspace();
 }
 
+// A new grid size invalidates allocations. The caller separately
+// refreshes cosmology.random when replacing the tabulated values.
+void set_power_grid_size(
+    int linear, // 1 for the linear spectrum, 0 for nonlinear
+    int nk,     // wavenumber nodes
+    int nz      // redshift nodes
+  )
+{
+  int* const k_count = linear ? &Ntable.lnPL_nk : &Ntable.lnP_nk;
+  int* const z_count = linear ? &Ntable.lnPL_nz : &Ntable.lnP_nz;
+  if (*k_count != nk || *z_count != nz) {
+    *k_count = nk;
+    *z_count = nz;
+    Ntable.random = cosmolike_next_tag();
+  }
+}
+
+void set_redshift_grid_size(
+    int* count, // installed row count in Ntable
+    int nz      // redshift nodes
+  )
+{
+  if (*count != nz) {
+    *count = nz;
+    Ntable.random = cosmolike_next_tag();
+  }
+}
+
+// Keep the layout in Ntable and the coordinates with the input values.
+// A change in the break between two uniform pieces matters even when
+// the total number of redshifts has stayed the same.
+void set_redshift_grid_segments(
+    const double* z, // supplied redshift axis
+    int nz,          // number of redshift nodes
+    int* nseg,       // segment count in Ntable
+    int* start,      // first node of each segment
+    int* length,     // node count of each segment
+    double* zmin,    // first redshift of each segment
+    double* inv_dz,  // inverse spacing of each segment
+    const char* name // table name for diagnostics
+  )
+{
+  int first[MAX_GRID_SEGMENTS], nodes[MAX_GRID_SEGMENTS];
+  const int count = detect_uniform_segments(
+      z, nz, 1.e-9, MAX_GRID_SEGMENTS, first, nodes, zmin, inv_dz, name);
+  int changed = count != *nseg;
+  for (int i=0; i<count; i++) {
+    if (first[i] != start[i] || nodes[i] != length[i]) {
+      changed = 1;
+    }
+    start[i] = first[i];
+    length[i] = nodes[i];
+  }
+  *nseg = count;
+  if (changed) {
+    Ntable.random = cosmolike_next_tag();
+  }
+}
+
 void reset_cosmology_struct(void)
 {
   // Release both FFT workspaces before overwriting their owner. Normal
@@ -189,8 +249,18 @@ void reset_cosmology_struct(void)
   free(cosmology.chi_bucket);
   free(cosmology.G);
 
-  // Clear the grid sizes, segment boundaries and inverse spacings with
-  // their tables. The two unit conversions belong to the whole process.
+  // The installed input dimensions cease to exist with their arrays.
+  // An empty axis has no live segments. Its next setter writes every
+  // start and length up to the new segment count.
+  if (Ntable.lnP_nk || Ntable.lnPL_nk || Ntable.chi_nz || Ntable.G_nz) {
+    Ntable.random = cosmolike_next_tag();
+  }
+  Ntable.lnP_nk = Ntable.lnP_nz = Ntable.lnP_z_nseg = 0;
+  Ntable.lnPL_nk = Ntable.lnPL_nz = Ntable.lnPL_z_nseg = 0;
+  Ntable.chi_nz = Ntable.chi_nbucket = Ntable.chi_z_nseg = 0;
+  Ntable.G_nz = Ntable.G_z_nseg = 0;
+
+  // The two unit conversions belong to the whole process.
   cosmology = (cosmopara) {
     .coverH0 = cosmology.coverH0,
     .rho_crit = cosmology.rho_crit,
@@ -223,12 +293,12 @@ void reset_redshift_struct(void)
     redshift.shear_zdist_table = NULL;
   }
   redshift.shear_zdist_table_nbin = 0;
-  redshift.shear_nzbins = 0;
+  set_redshift_grid_size(&Ntable.shear_nzbins, 0);
   redshift.shear_zdist_zall[RANGE_MIN] = 0.0;
   redshift.shear_zdist_zall[RANGE_MAX] = 0.0;
 
   redshift.clustering_nbin = 0;
-  redshift.clustering_nzbins = 0;
+  set_redshift_grid_size(&Ntable.clustering_nzbins, 0);
   if (NULL != redshift.clustering_zdist_table) {
     free(redshift.clustering_zdist_table);
     redshift.clustering_zdist_table = NULL;
@@ -334,9 +404,9 @@ void set_default_variance_grids(Ntab* grid)
 
 
 // ---------------------------------------------------------------------------
-// Starts a new setup of the table sizes: every Ntable field back to its
-// default (sizes, refinements, accuracy boosts, non-Limber and photo-z
-// options), with a fresh table cache key Ntable.random.
+// Restore requested sampling, refinements and switches, then invalidate
+// the tables. Installed power, distance and growth counts describe live
+// arrays until a setter replaces them or reset_cosmology_struct frees them.
 //
 // Callers: initial_setup (generic_interface.cpp) and its standalone
 // counterpart threepcf_core_initial_setup (3pcf/threepcf.c), at the

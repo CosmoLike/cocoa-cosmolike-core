@@ -150,8 +150,8 @@ double threepcf_core_variance_snapshot(
   if (!isfinite(reference_rho)
       || 0.0 > reference_rho
       || NULL == cosmology.lnPL
-      || 2 > cosmology.lnPL_nk
-      || 2 > cosmology.lnPL_nz) {
+      || 2 > Ntable.lnPL_nk
+      || 2 > Ntable.lnPL_nz) {
     log_fatal(
       "threepcf variance snapshot needs finite nonnegative reference_rho "
       "and an installed linear power table");
@@ -1064,14 +1064,14 @@ static void guard_current(
   uint64_t keys[BRIDGE_NKEY] // out: refill-tier cache keys and the nonce
 )
 {
-  counts[0] = cosmology.lnP_nk;
-  counts[1] = cosmology.lnP_nz;
-  counts[2] = cosmology.lnPL_nk;
-  counts[3] = cosmology.lnPL_nz;
-  counts[4] = cosmology.chi_nz;
-  counts[5] = cosmology.G_nz;
+  counts[0] = Ntable.lnP_nk;
+  counts[1] = Ntable.lnP_nz;
+  counts[2] = Ntable.lnPL_nk;
+  counts[3] = Ntable.lnPL_nz;
+  counts[4] = Ntable.chi_nz;
+  counts[5] = Ntable.G_nz;
   counts[6] = redshift.shear_nbin;
-  counts[7] = redshift.shear_nzbins;
+  counts[7] = Ntable.shear_nzbins;
   counts[8] = supplied.nlos;
   counts[9] = supplied.nbin;
   counts[10] = supplied.nsource;
@@ -1215,8 +1215,8 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
     exit(1);
   }
 
-  const int nk = cosmology.lnP_nk;
-  const int nz = cosmology.lnP_nz;
+  const int nk = Ntable.lnP_nk;
+  const int nz = Ntable.lnP_nz;
   if (0 >= nz || 0 >= nk || nz > INT_MAX/nk) {
     log_fatal(
         "threepcf bridge: power table dimensions overflow the core allocator count");
@@ -1229,16 +1229,16 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   // from the same arrays, and exact comparison cannot absorb a rounded
   // tolerance.
   const double* zrow = cosmology.lnP[nk]; // z axis of the lnP table
-  if (cosmology.chi_nz != nz) {
+  if (Ntable.chi_nz != nz) {
     log_fatal("threepcf bridge: chi table has %d nodes but the "
               "nonlinear power has %d redshift nodes; install both on "
-              "one grid", cosmology.chi_nz, nz);
+              "one grid", Ntable.chi_nz, nz);
     exit(1);
   }
-  if (cosmology.G_nz != nz) {
+  if (Ntable.G_nz != nz) {
     log_fatal("threepcf bridge: growth table has %d nodes but the "
               "nonlinear power has %d redshift nodes; install both on "
-              "one grid", cosmology.G_nz, nz);
+              "one grid", Ntable.G_nz, nz);
     exit(1);
   }
   for (int j=0; j<nz; j++) {
@@ -1259,14 +1259,14 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
   // The linear table shares the wave-number axis and contributes its
   // z = 0 row only (the model evolves the linear power with D^2
   // itself).
-  if (cosmology.lnPL_nk != nk) {
+  if (Ntable.lnPL_nk != nk) {
     log_fatal("threepcf bridge: linear and nonlinear power tables "
               "have different wave-number counts (%d vs %d)",
-              cosmology.lnPL_nk, nk);
+              Ntable.lnPL_nk, nk);
     exit(1);
   }
   for (int i=0; i<nk; i++) {
-    if (cosmology.lnPL[i][cosmology.lnPL_nz] !=
+    if (cosmology.lnPL[i][Ntable.lnPL_nz] !=
         cosmology.lnP[i][nz]) {
       log_fatal("threepcf bridge: linear and nonlinear log10 k axes "
                 "disagree at node %d", i);
@@ -1274,8 +1274,8 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
     }
   }
   int j0 = -1;
-  for (int j=0; j<cosmology.lnPL_nz; j++) {
-    if (0.0 == cosmology.lnPL[cosmology.lnPL_nk][j]) {
+  for (int j=0; j<Ntable.lnPL_nz; j++) {
+    if (0.0 == cosmology.lnPL[Ntable.lnPL_nk][j]) {
       j0 = j;
       break;
     }
@@ -1309,11 +1309,11 @@ const physics_input_3pcf* threepcf_bridge_refresh(void)
                 "sample installed (set_source_sample)");
       exit(1);
     }
-    if (redshift.shear_nzbins != nz) {
+    if (Ntable.shear_nzbins != nz) {
       log_fatal("threepcf bridge: the source table has %d redshift "
                 "rows but the background grid has %d; supply shifted "
                 "sources through the bridge setter instead",
-                redshift.shear_nzbins, nz);
+                Ntable.shear_nzbins, nz);
       exit(1);
     }
     const double* zv = redshift.shear_zdist_table[redshift.shear_nbin];
@@ -1581,7 +1581,7 @@ void threepcf_core_set_distances(
     }
   }
   int cache_update = 0;
-  if (cosmology.chi_nz != n || NULL == cosmology.chi) {
+  if (Ntable.chi_nz != n || NULL == cosmology.chi) {
     cache_update = 1;
   }
   else {
@@ -1594,12 +1594,12 @@ void threepcf_core_set_distances(
     }
   }
   if (1 == cache_update) {
-    cosmology.chi_nz = n;
+    set_redshift_grid_size(&Ntable.chi_nz, n);
     free(cosmology.chi);
     cosmology.chi = (double**) malloc2d(2, n);
-    cosmology.chi_z_nseg = detect_uniform_segments(
-        z, n, 1e-9, MAX_GRID_SEGMENTS,
-        cosmology.chi_z_seg_start, cosmology.chi_z_seg_len,
+    set_redshift_grid_segments(
+        z, n, &Ntable.chi_z_nseg,
+        Ntable.chi_z_seg_start, Ntable.chi_z_seg_len,
         cosmology.chi_z_seg_xmin, cosmology.chi_z_seg_inv_dx,
         "chi z");
     for (int i=0; i<n; i++) {
@@ -1631,7 +1631,7 @@ void threepcf_core_set_growth(
     }
   }
   int cache_update = 0;
-  if (cosmology.G_nz != n || NULL == cosmology.G) {
+  if (Ntable.G_nz != n || NULL == cosmology.G) {
     cache_update = 1;
   }
   else {
@@ -1644,10 +1644,10 @@ void threepcf_core_set_growth(
     }
   }
   if (1 == cache_update) {
-    cosmology.G_nz = n;
-    cosmology.G_z_nseg = detect_uniform_segments(
-        z, n, 1e-9, MAX_GRID_SEGMENTS,
-        cosmology.G_z_seg_start, cosmology.G_z_seg_len,
+    set_redshift_grid_size(&Ntable.G_nz, n);
+    set_redshift_grid_segments(
+        z, n, &Ntable.G_z_nseg,
+        Ntable.G_z_seg_start, Ntable.G_z_seg_len,
         cosmology.G_z_seg_xmin, cosmology.G_z_seg_inv_dx,
         "G z");
     free(cosmology.G);
@@ -1695,8 +1695,8 @@ static void bridge_install_power(
   bridge_require_finite(z, nz, "power z");
   bridge_require_finite(lnP, nk*nz, "power ln P");
   double** stored = is_linear ? cosmology.lnPL : cosmology.lnP;
-  const int stored_nk = is_linear ? cosmology.lnPL_nk : cosmology.lnP_nk;
-  const int stored_nz = is_linear ? cosmology.lnPL_nz : cosmology.lnP_nz;
+  const int stored_nk = is_linear ? Ntable.lnPL_nk : Ntable.lnP_nk;
+  const int stored_nz = is_linear ? Ntable.lnPL_nz : Ntable.lnP_nz;
 
   int cache_update = 0;
   if (stored_nk != nk || stored_nz != nz || NULL == stored) {
@@ -1753,16 +1753,16 @@ static void bridge_install_power(
     }
   }
   if (is_linear) {
-    cosmology.lnPL_z_nseg = detect_uniform_segments(
-        z, nz, 1e-9, MAX_GRID_SEGMENTS,
-        cosmology.lnPL_z_seg_start, cosmology.lnPL_z_seg_len,
+    set_redshift_grid_segments(
+        z, nz, &Ntable.lnPL_z_nseg,
+        Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
         cosmology.lnPL_z_seg_xmin, cosmology.lnPL_z_seg_inv_dx,
         "lnPL z");
   }
   else {
-    cosmology.lnP_z_nseg = detect_uniform_segments(
-        z, nz, 1e-9, MAX_GRID_SEGMENTS,
-        cosmology.lnP_z_seg_start, cosmology.lnP_z_seg_len,
+    set_redshift_grid_segments(
+        z, nz, &Ntable.lnP_z_nseg,
+        Ntable.lnP_z_seg_start, Ntable.lnP_z_seg_len,
         cosmology.lnP_z_seg_xmin, cosmology.lnP_z_seg_inv_dx,
         "lnP z");
   }
@@ -1782,8 +1782,7 @@ static void bridge_install_power(
   }
   if (is_linear) {
     cosmology.lnPL = table;
-    cosmology.lnPL_nk = nk;
-    cosmology.lnPL_nz = nz;
+    set_power_grid_size(1, nk, nz);
     // the P_cb companion of the replaced spectrum goes with it
     // (structs.h: the two are installed as a pair)
     free(cosmology.lnPL_cb);
@@ -1791,8 +1790,7 @@ static void bridge_install_power(
   }
   else {
     cosmology.lnP = table;
-    cosmology.lnP_nk = nk;
-    cosmology.lnP_nz = nz;
+    set_power_grid_size(0, nk, nz);
   }
   cosmology.random = cosmolike_next_tag();
 }
@@ -1870,7 +1868,7 @@ void threepcf_core_set_source_sample(
   bridge_require_finite(table, nzbins*ncol, "source n(z) table");
 
   int cache_update = 0;
-  if (redshift.shear_nzbins != nzbins ||
+  if (Ntable.shear_nzbins != nzbins ||
       redshift.shear_zdist_table_nbin != Ntomo ||
       NULL == redshift.shear_zdist_table) {
     cache_update = 1;
@@ -1895,7 +1893,7 @@ void threepcf_core_set_source_sample(
     return;
   }
 
-  redshift.shear_nzbins = nzbins;
+  set_redshift_grid_size(&Ntable.shear_nzbins, nzbins);
   redshift.shear_zdist_table_nbin = Ntomo;
   free(redshift.shear_zdist_table);
   redshift.shear_zdist_table = (double**) malloc2d(Ntomo + 1, nzbins);

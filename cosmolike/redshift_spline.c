@@ -188,7 +188,7 @@ double zmax_ss_limber(void)
   }
 
   (void) nz_source_photoz(0., 0);
-  const int last = redshift.shear_nzbins - 1;
+  const int last = Ntable.shear_nzbins - 1;
   double edge = 0.;
   double support = 0.;
   for (int j = 0; j < redshift.shear_nbin; j++) {
@@ -232,7 +232,7 @@ int shear_cutoffs(
   }
   int count = 0;
   int nonzero = 0;
-  const int last = redshift.shear_nzbins - 1;
+  const int last = Ntable.shear_nzbins - 1;
   for (int bin=0; bin<redshift.shear_nbin; bin++) {
     if (0.0 == redshift.shear_zdist_table[bin][last]) {
       continue;
@@ -1100,7 +1100,7 @@ double zdistr_histo_n(
       (z<redshift.shear_zdist_zall[RANGE_MAX]))
   {
     const int ntomo = redshift.shear_nbin;
-    const int nzbins = redshift.shear_nzbins;
+    const int nzbins = Ntable.shear_nzbins;
     double** tab = redshift.shear_zdist_table;
     double* z_v  = redshift.shear_zdist_table[ntomo];
 
@@ -1207,8 +1207,8 @@ static double nz_histogram_akima(
   // histograms and projection bounds. Select those arrays before rebuilding.
   const int ntomo = (0 == sample) ? redshift.shear_nbin
                                 : redshift.clustering_nbin;
-  const int nzbins = (0 == sample) ? redshift.shear_nzbins
-                                 : redshift.clustering_nzbins;
+  const int nzbins = (0 == sample) ? Ntable.shear_nzbins
+                                 : Ntable.clustering_nzbins;
 
   double** input = (0 == sample) ? redshift.shear_zdist_table
                                : redshift.clustering_zdist_table;
@@ -1664,7 +1664,7 @@ double nz_source_photoz(
                                 + 8*Ntable.photoz_zmid_convention) ||
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor ||
       cache[3] != (uint64_t) redshift.shear_nbin) {
-    const int nzbins = redshift.shear_nzbins;
+    const int nzbins = Ntable.shear_nzbins;
     // Z_MID reads the stored rows directly (step 3) instead of calling
     // zdistr_histo_n, so the checks of that lookup are repeated here: a
     // table installed, with the declared bin count.
@@ -2081,7 +2081,7 @@ double pf_histo_n(
   {
     
     const int ntomo = redshift.clustering_nbin;             // alias
-    const int nzbins = redshift.clustering_nzbins;          // alias
+    const int nzbins = Ntable.clustering_nzbins;          // alias
     double** tab = redshift.clustering_zdist_table;         // alias
     double* z_v = redshift.clustering_zdist_table[ntomo];   // alias
     
@@ -2245,7 +2245,7 @@ double nz_lens_photoz(
       cache[2] != (uint64_t) Ntable.nz_fine_sampling_factor ||
       cache[3] != (uint64_t) redshift.clustering_nbin)
   {
-    const int nzbins = redshift.clustering_nzbins;
+    const int nzbins = Ntable.clustering_nzbins;
     // Z_MID reads the stored rows directly (step 3), so the checks of
     // pf_histo_n are repeated here, as in nz_source_photoz.
     const int z_mid = (1 == Ntable.photoz_zmid_convention);

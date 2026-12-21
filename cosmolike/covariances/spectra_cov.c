@@ -230,9 +230,9 @@ static double* build_logk_slice_cov(
     exit(1);
   }
 #endif
-  if (NULL == cosmology.lnPL || cosmology.lnPL_nk < 2 ||
-      cosmology.lnPL_nk > INT_MAX/2 || cosmology.lnPL_nz < 2 ||
-      cosmology.lnPL_z_nseg < 1 ||
+  if (NULL == cosmology.lnPL || Ntable.lnPL_nk < 2 ||
+      Ntable.lnPL_nk > INT_MAX/2 || Ntable.lnPL_nz < 2 ||
+      Ntable.lnPL_z_nseg < 1 ||
       !isfinite(cosmology.lnPL_log10k_min) ||
       !isfinite(cosmology.lnPL_log10k_inv_dx) ||
       !(cosmology.lnPL_log10k_inv_dx > 0.0) ||
@@ -250,19 +250,19 @@ static double* build_logk_slice_cov(
   // The z half of the bilinear read depends only on a: one bracket and
   // one weight serve every sample, exactly as in p_lin_at_a.
   const double z = 1.0 / a - 1.0;
-  const int j = piecewise_index(z, cosmology.lnPL_z_nseg,
-                                cosmology.lnPL_z_seg_start,
-                                cosmology.lnPL_z_seg_len,
+  const int j = piecewise_index(z, Ntable.lnPL_z_nseg,
+                                Ntable.lnPL_z_seg_start,
+                                Ntable.lnPL_z_seg_len,
                                 cosmology.lnPL_z_seg_xmin,
                                 cosmology.lnPL_z_seg_inv_dx,
-                                cosmology.lnPL_nz);
-  const double zj  = cosmology.lnPL[cosmology.lnPL_nk][j  ];
-  const double zj1 = cosmology.lnPL[cosmology.lnPL_nk][j+1];
+                                Ntable.lnPL_nz);
+  const double zj  = cosmology.lnPL[Ntable.lnPL_nk][j  ];
+  const double zj1 = cosmology.lnPL[Ntable.lnPL_nk][j+1];
   const double dy = (z - zj) / (zj1 - zj);
 
-  double* slice = (double*) malloc1d(2*cosmology.lnPL_nk);
-  for (int i=0; i<cosmology.lnPL_nk; i++) {
-    slice[2*i]   = cosmology.lnPL[i][cosmology.lnPL_nz];
+  double* slice = (double*) malloc1d(2*Ntable.lnPL_nk);
+  for (int i=0; i<Ntable.lnPL_nk; i++) {
+    slice[2*i]   = cosmology.lnPL[i][Ntable.lnPL_nz];
     slice[2*i+1] = (1.0-dy) * cosmology.lnPL[i][j]
                  +      dy  * cosmology.lnPL[i][j+1];
   }
@@ -301,7 +301,7 @@ static inline int eval_logk_slice_row_cov(
       const double index = (lg - cosmology.lnPL_log10k_min)
                            * cosmology.lnPL_log10k_inv_dx;
       const int i = index <= 0.0 ? 0
-                  : index >= cosmology.lnPL_nk - 2 ? cosmology.lnPL_nk - 2
+                  : index >= Ntable.lnPL_nk - 2 ? Ntable.lnPL_nk - 2
                   : (int) index;
       // node[0], node[2]: the bracketing axis values; node[1], node[3]:
       // their z-interpolated lnP. The 1D form of the bilinear read.
@@ -367,7 +367,7 @@ static inline int eval_logk_slope_row_cov(
       const double index = (lg-cosmology.lnPL_log10k_min)
                            * cosmology.lnPL_log10k_inv_dx;
       const int i = index <= 0.0 ? 0
-                  : index >= cosmology.lnPL_nk-2 ? cosmology.lnPL_nk-2
+                  : index >= Ntable.lnPL_nk-2 ? Ntable.lnPL_nk-2
                   : (int) index;
       const double* node = slice+2*i;
       const double out_lnP = node[1]+(lg-node[0])*slope[i];
@@ -536,8 +536,8 @@ void tree_averages_scaled_logk_cov(
   double* slope = NULL;
   double inverse_volume = 0.0;
   if (NULL != ratio_rows) {
-    slope = (double*) malloc1d(cosmology.lnPL_nk-1);
-    for (int i=0; i<cosmology.lnPL_nk-1; i++) {
+    slope = (double*) malloc1d(Ntable.lnPL_nk-1);
+    for (int i=0; i<Ntable.lnPL_nk-1; i++) {
       const double* node = slice+2*i;
       slope[i] = (node[3]-node[1])/(node[2]-node[0]);
     }
@@ -1509,7 +1509,7 @@ void limber_spectra_cov(
 
   // Largest tabulated distance, converted from Mpc/h to c/H0. The shifted
   // RSD shell below must stay inside the table.
-  const double chi_max = cosmology.chi[1][cosmology.chi_nz-1]
+  const double chi_max = cosmology.chi[1][Ntable.chi_nz-1]
                          /cosmology.coverH0;
 
   // --- 2. READ POWER ONCE PER NODE AND FORM COMPLETE FIELD WINDOWS ---

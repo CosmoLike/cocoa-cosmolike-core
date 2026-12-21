@@ -343,8 +343,8 @@ ReptAnchor prepare_rept_interface(
   )
 {
   // Validation of the inputs; each failure throws.
-  if (!cosmology.lnPL || !cosmology.lnPL_cb || cosmology.lnPL_nk < 4
-      || cosmology.lnPL_nz < 2) {
+  if (!cosmology.lnPL || !cosmology.lnPL_cb || Ntable.lnPL_nk < 4
+      || Ntable.lnPL_nz < 2) {
     throw std::logic_error(
         "Install the shared total and cb spectra before REPT");
   }
@@ -416,8 +416,8 @@ ReptAnchor prepare_rept_interface(
   // and only the first tracer supplies the one-loop anchor.
   const double cutoff_h_mpc = 20.;  // Gaussian regulator [h/Mpc]
   const double bao_mpc_h = 110.;    // displacement separation [Mpc/h]
-  const int density_count = cosmology.lnPL_nk;
-  const int nzgrid = cosmology.lnPL_nz;
+  const int density_count = Ntable.lnPL_nk;
+  const int nzgrid = Ntable.lnPL_nz;
   const double* zgrid = cosmology.lnPL[density_count];
   if (redshifts[0] < zgrid[0] || redshifts[nz - 1] > zgrid[nzgrid - 1]) {
     throw std::invalid_argument(
