@@ -2813,7 +2813,7 @@ def compare(
         expected = list(pair) if profiles is None else pair
         if (receipt["derivatives"] != fixed["sha256"] or receipt["plan"] != fixed["run"]
                 or receipt["trial"] != expected or receipt["sha256"] != _hash(path)):
-            raise ValueError(f"Stale or damaged covariance archive for {name}")
+            raise ValueError(f"Outdated or damaged covariance archive for {name}")
         seconds[name] = receipt["seconds"]
         with np.load(path, allow_pickle=False) as saved:
             actual = json.loads(str(saved["settings_json"]))

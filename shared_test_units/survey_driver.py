@@ -659,7 +659,7 @@ def verify_draws(project, cases, run):
         )
         path = run / "tests/data_vector/survey_accuracy" / label / "points.json"
         if not path.is_file() or json.loads(path.read_text()) != expected:
-            raise ValueError(f"{path} is missing or stale; start a new run.")
+            raise ValueError(f"Start a new run. {path} is missing or out of date.")
         print(f"  {label}   joint Fisher points verified")
 
 
@@ -3172,7 +3172,7 @@ def study_points(
                       "25 focused points (13 inner, 12 shell)    25 broad-prior points",
                       flush=True)
             elif saved != json.loads(path.read_text()):
-                raise ValueError(f"Stale free-bias points in {path}. Repeat --fisher.")
+                raise ValueError(f"Free-bias points in {path} changed. Repeat --fisher.")
         except Exception as error:
             problem = f"{type(error).__name__}: {error}"
     check_root_phase(comm=comm, problem=problem)

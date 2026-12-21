@@ -64,7 +64,7 @@ double g_cmb(double a)
   {
 #ifdef _OPENMP
     if (omp_in_parallel()) {
-      log_fatal("g_cmb: stale cache must be refreshed outside OpenMP regions");
+      log_fatal("g_cmb: refresh the cache outside the OpenMP region");
       exit(1);
     }
 #endif

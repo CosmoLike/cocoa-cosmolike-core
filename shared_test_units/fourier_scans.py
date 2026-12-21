@@ -886,7 +886,7 @@ def _checked_matrix(
             or receipt["plan"] != fixed["run"]
             or receipt["trial"] != expected
             or receipt["sha256"] != covariance_checks._hash(path)):
-        raise ValueError("Stale or damaged MCMC covariance archive")
+        raise ValueError("Outdated or damaged MCMC covariance archive")
     with np.load(path, allow_pickle=False) as archive:
         actual = json.loads(str(archive["settings_json"]))
         covariance_checks.check_camb(settings=actual)

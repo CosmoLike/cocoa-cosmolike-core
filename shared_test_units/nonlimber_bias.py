@@ -857,7 +857,7 @@ class BiasStudy:
                                 np.testing.assert_array_equal(saved["cut"], cut)
                                 np.testing.assert_array_equal(saved["full"], full)
                                 if saved["config_sha256"].item() != digest:
-                                    raise ValueError(f"Stale window inputs in {snapshot}.")
+                                    raise ValueError(f"Window inputs changed since {snapshot} was saved.")
                                 ir = list(saved["ir"])
                                 uv = list(saved["uv"])
                             if len(ir) != len(uv) or len(ir) > len(cut):

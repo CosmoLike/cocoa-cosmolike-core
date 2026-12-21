@@ -678,7 +678,7 @@ def test_compare_rejects_changed_prior_and_stale_digest(tmp_path):
     record = json.loads(receipt.read_text())
     record["sha256"] = "0" * 64
     _write_json(receipt, record)
-    with pytest.raises(ValueError, match="Stale or damaged"):
+    with pytest.raises(ValueError, match="Outdated or damaged"):
         compare(run)
 
 
@@ -694,7 +694,7 @@ def test_compare_rejects_incomplete_or_mixed_output(tmp_path):
     record = json.loads(receipt.read_text())
     record["plan"] = "0" * 64
     _write_json(receipt, record)
-    with pytest.raises(ValueError, match="Stale or damaged"):
+    with pytest.raises(ValueError, match="Outdated or damaged"):
         compare(run)
 
 
@@ -1924,7 +1924,7 @@ def test_mcmc_archive_requires_matching_receipt_and_contents(tmp_path):
         contents = {key: saved[key] for key in saved.files}
     contents["gaussian"] = contents["gaussian"] * 1.01
     np.savez(path, **contents)
-    with pytest.raises(ValueError, match="Stale or damaged"):
+    with pytest.raises(ValueError, match="Outdated or damaged"):
         _checked_matrix(
             run=tmp_path,
             fixed=fixed,
@@ -1943,7 +1943,7 @@ def test_mcmc_archive_rejects_changed_controls(tmp_path):
     receipt = json.loads(path.with_suffix(".json").read_text())
     receipt["trial"]["nonlimber_lmax"] = 2
     path.with_suffix(".json").write_text(json.dumps(receipt))
-    with pytest.raises(ValueError, match="Stale or damaged"):
+    with pytest.raises(ValueError, match="Outdated or damaged"):
         _checked_matrix(
             run=tmp_path,
             fixed=fixed,

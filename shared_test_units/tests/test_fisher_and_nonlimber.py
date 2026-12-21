@@ -1532,7 +1532,7 @@ assert sys.argv[1:] == [
     '--check-record', '--output-dir', str(run / 'tests/data_vector/figures')
 ]
 if (run / 'stale').exists():
-    raise SystemExit('stale joint inputs')
+    raise SystemExit('joint inputs changed')
 """,
         encoding="utf-8",
     )
@@ -1557,7 +1557,7 @@ def test_publish_guard_checks_progress_and_subprocess_failure(tmp_path):
     require_current_record(project=project, run=run)
 
     (run / "stale").touch()
-    with pytest.raises(ValueError, match="Cannot publish: stale joint inputs"):
+    with pytest.raises(ValueError, match="Cannot publish: joint inputs changed"):
         require_current_record(project=project, run=run)
 
 
