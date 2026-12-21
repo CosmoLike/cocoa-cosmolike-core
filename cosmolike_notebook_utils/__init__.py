@@ -165,28 +165,49 @@ def set_notebook_accuracy(
     internal_accuracyboost,
     **probe_multipliers,
 ):
-    """Apply the global boost, requested FAST-PT fraction and probe factors.
+    """Apply global, probe and supported FAST-PT boosts in one native call.
 
-    Pass the integration_accuracy_* multipliers of this project explicitly.
-    Omitted multipliers take the project's usual default of one. The native
-    binding validates the requested FAST-PT grid in the same call as the
-    other grids, preserving the setup fraction for later global boosts.
-    DESI applies its global controls independently of the FAST-PT diagnostic.
+    The native setter validates the FAST-PT grid with the other grids before
+    changing numerical state. An interface without this parameter, such as
+    DESI, accepts only ``None`` for the FAST-PT request.
+
+    Arguments:
+      interface = the project's compiled module with init_accuracy_boost.
+      accuracy_boost = positive finite global sampling factor.
+      integration_accuracy = native integration order level.
+      internal_accuracyboost = positive finite FAST-PT fraction, or None
+        when the interface has no FAST-PT grid control.
+      **probe_multipliers = positive finite integration_accuracy_* factors.
+
+    Raises:
+      ValueError if a factor is invalid.
+      TypeError if the binding does not accept a requested control. Pass
+      internal_accuracyboost=None for a binding without a FAST-PT setting.
+
+    The call changes the interface's process-global numerical settings.
     """
     from math import isfinite
 
     boost = float(accuracy_boost)
-    fraction = float(internal_accuracyboost)
-    if not (boost > 0 and fraction > 0 and isfinite(boost * fraction)):
-        raise ValueError("The global and FAST-PT boosts must be finite and positive")
+    if not (boost > 0 and isfinite(boost)):
+        raise ValueError(f"accuracy_boost={accuracy_boost!r} must be finite and positive")
+    if internal_accuracyboost is not None:
+        fraction = float(internal_accuracyboost)
+        if not (fraction > 0 and isfinite(fraction) and isfinite(boost * fraction)):
+            raise ValueError(
+                f"internal_accuracyboost={internal_accuracyboost!r} must be finite "
+                "and positive with a finite boosted value"
+            )
     for name, value in probe_multipliers.items():
         factor = float(value)
         if not (factor > 0 and isfinite(factor)):
-            raise ValueError(f"{name} must be finite and positive")
+            raise ValueError(f"{name}={value!r} must be finite and positive")
         probe_multipliers[name] = factor
 
-    if hasattr(interface, "init_fpt_internal_boost"):
+    if internal_accuracyboost is not None:
         probe_multipliers["internal_accuracyboost"] = fraction
+    # The combined setter is the authority on accepted keywords. The
+    # standalone interface supports this fraction without a second setter.
     interface.init_accuracy_boost(
         accuracy_boost=boost,
         integration_accuracy=integration_accuracy,

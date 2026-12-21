@@ -8,6 +8,8 @@ calculation is needed to draw them.
 
 import numpy as np
 
+from .plot_style import set_figure_style
+
 
 _IA_LABELS = {
     "tt_E": r"$P_{\rm tt,E}$",
@@ -218,7 +220,6 @@ def plot_ia_comparison(comparison, *, k_range=(1e-4, 20.0), save_path=None):
     (5, 2, 2), the last axis indexing spectrum and residual panels.
     """
     import matplotlib
-    from shared_test_units.plot_style import set_figure_style
 
     _check_range(k_range, comparison["requested"]["ia"]["c"]["k"])
     with matplotlib.rc_context():
@@ -246,7 +247,6 @@ def plot_bias_comparison(comparison, *, k_range=(1e-4, 20.0),
     residual in the last dimension.
     """
     import matplotlib
-    from shared_test_units.plot_style import set_figure_style
 
     table = comparison["requested"]["bias"]
     _check_range(k_range, table["c"]["k"])
@@ -284,7 +284,6 @@ def plot_internal_boost_and_p13_kernels(comparison, *, save_path=None):
     import matplotlib
     from matplotlib import pyplot as plt
     from matplotlib.lines import Line2D
-    from shared_test_units.plot_style import set_figure_style
 
     p13 = comparison["p13_kernels"]
     nrows = 3 if p13 is not None else 2

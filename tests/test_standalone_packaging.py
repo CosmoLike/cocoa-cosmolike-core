@@ -57,6 +57,89 @@ def test_independent_imports(tmp_path, first):
     subprocess.run([sys.executable, "-I", "-c", script], env=env, cwd=tmp_path, check=True)
 
 
+def test_installed_fastpt_plots_do_not_import_test_helpers(tmp_path):
+    """Draw all three figures outside the checkout, without shared_test_units."""
+    pytest.importorskip("matplotlib")
+    script = """
+import sys
+import numpy as np
+from matplotlib import pyplot as plt
+from cosmolike_notebook_utils import plot_fastpt as plots
+
+# The curves only need to exercise the axes, styles and residual panels.
+k = np.geomspace(1.e-4, 20., 16)
+power = {"k": k, "k_cutoff": 10.}
+residuals = {}
+for name in (*plots._IA_LABELS, *plots._BIAS_LABELS, "P_d2d2_subtracted"):
+    power[name] = k**0.5
+    residuals[name] = {"relative": k*0., "peak_normalized": k*0.}
+table = dict(c=power, python=power, residuals=residuals,
+             sigma4=dict(c=1., python=1., relative=0.))
+comparison = dict(requested=dict(ia=table, bias=table, internal_boost=1.),
+                  exact_internal=None, p13_kernels=None)
+for plot, options, shape in (
+    (plots.plot_ia_comparison, {}, (5, 2, 2)),
+    (plots.plot_bias_comparison, {"subtract_sigma4": False}, (2, 3, 2)),
+    (plots.plot_internal_boost_and_p13_kernels, {}, (2, 2)),
+):
+    figure, axes = plot(comparison, **options)
+    assert axes.shape == shape
+    plt.close(figure)
+assert "shared_test_units" not in sys.modules
+"""
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("ROOTDIR", "PYTHONPATH")}
+    env["MPLBACKEND"] = "Agg"
+    subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        env=env, cwd=tmp_path, check=True,
+    )
+
+
+def test_notebook_accuracy_forwards_internal_boost():
+    """The native grid validator must see the notebook's FAST-PT fraction."""
+    from cosmolike_notebook_utils import set_notebook_accuracy
+
+    cl.initialize(1)
+    # A positive fraction can still give fewer than three internal nodes.
+    # Only the native grid check knows the output grid size. Dropping this
+    # argument would silently install the default and accept the request.
+    with pytest.raises(ValueError, match="Invalid internal FAST-PT resolution"):
+        set_notebook_accuracy(
+            raw, accuracy_boost=1., integration_accuracy=0,
+            internal_accuracyboost=1.e-15,
+        )
+    set_notebook_accuracy(
+        raw, accuracy_boost=1., integration_accuracy=0,
+        internal_accuracyboost=1., integration_accuracy_ss=2.,
+    )
+
+
+def test_notebook_accuracy_rejects_unsupported_boost_before_setter():
+    """DESI-like interfaces accept None and refuse a requested FAST-PT grid."""
+    from cosmolike_notebook_utils import set_notebook_accuracy
+
+    class Interface:
+        def __init__(self):
+            self.calls = []
+
+        def init_accuracy_boost(self, *, accuracy_boost, integration_accuracy):
+            self.calls.append((accuracy_boost, integration_accuracy))
+
+    interface = Interface()
+    with pytest.raises(TypeError, match="internal_accuracyboost"):
+        set_notebook_accuracy(
+            interface, accuracy_boost=1.0, integration_accuracy=0,
+            internal_accuracyboost=1.0,
+        )
+    assert interface.calls == []
+    set_notebook_accuracy(
+        interface, accuracy_boost=1.0, integration_accuracy=0,
+        internal_accuracyboost=None,
+    )
+    assert interface.calls == [(1.0, 0)]
+
+
 def test_errors_leave_the_notebook_usable():
     cl.initialize(1)
     with pytest.raises(RuntimeError):
@@ -79,6 +162,20 @@ def test_errors_leave_the_notebook_usable():
         cl.initialize(1, integration_accuracy_ms=1)
     raw.init_binning_fourier_ells([10., 80., 130.], 1000)
     np.testing.assert_array_equal(raw.get_binning_fourier_space(), [10., 80., 130.])
+
+
+def test_excluded_pairs_respect_the_two_sample_sizes():
+    """A bad lens or source bin must raise before the native state changes."""
+    cl.initialize(1)
+    raw.init_lens_sample_size(2)
+    raw.init_source_sample_size(3)
+    raw.init_ggl_exclude([1, 2])
+    for pair in ([-1, 0], [0, -1], [2, 0], [0, 3]):
+        with pytest.raises(ValueError):
+            raw.init_ggl_exclude(pair)
+    raw.init_ggl_exclude([])
+    with pytest.raises(ValueError, match="Too many bias"):
+        raw.init_bias([0]*7)
 
 
 def test_samples_and_owning_arrays():
@@ -136,6 +233,16 @@ def test_native_spectra_and_reset():
     raw.init_binning(8, 2., 250.)
     for result in (*raw.xi_pm_tomo(), raw.w_gg_tomo(), raw.w_gammat_tomo()):
         assert np.all(np.isfinite(result))
+    # With 65536 modes the upper triangle no longer fits a signed 32-bit
+    # count. I11 uses only the individual modes, so it remains computable.
+    k = np.tile([[0., 110.]], (1, 32768))
+    i11, pairs = raw.covariance_halo_moments(
+        a=np.array([0.75]), k=k, lnm_edges=np.log([1.e8, 1.e15]),
+        nquad=64, pair_moments=False,
+    )
+    assert pairs is None and i11.shape == k.shape and np.all(np.isfinite(i11))
+    np.testing.assert_array_equal(i11, np.tile(i11[:, :2], (1, 32768)))
+
     original = ee.copy()
     # The 3PCF binding reads the same OpenMP runtime as the spectra.
     # Check the requested count too. Identical signals alone would

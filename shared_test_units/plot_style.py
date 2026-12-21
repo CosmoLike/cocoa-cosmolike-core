@@ -15,6 +15,8 @@ so matplotlib restores the caller's settings when it finishes.
 
 from functools import wraps
 
+from cosmolike_notebook_utils.plot_style import set_figure_style
+
 
 def close_created_figures(function):
     """Close only figures opened by one plot call, even when drawing fails.
@@ -37,31 +39,6 @@ def close_created_figures(function):
                 if number not in already_open:
                     plt.close(number)
     return wrapped
-
-
-def set_figure_style():
-    """Set the common typeface, axes, ticks, legend and output defaults."""
-    # Set the shared figure conventions at draw time so imports do not alter notebooks.
-    import matplotlib
-
-    matplotlib.rcParams['mathtext.fontset'] = 'stix'
-    matplotlib.rcParams['font.family'] = 'STIXGeneral'
-    matplotlib.rcParams['mathtext.rm'] = 'Bitstream Vera Sans'
-    matplotlib.rcParams['mathtext.it'] = 'Bitstream Vera Sans:italic'
-    matplotlib.rcParams['mathtext.bf'] = 'Bitstream Vera Sans:bold'
-    matplotlib.rcParams['xtick.bottom'] = True
-    matplotlib.rcParams['xtick.top'] = False
-    matplotlib.rcParams['ytick.right'] = False
-    matplotlib.rcParams['axes.edgecolor'] = 'black'
-    matplotlib.rcParams['axes.linewidth'] = '1.0'
-    matplotlib.rcParams['axes.labelsize'] = 'medium'
-    matplotlib.rcParams['axes.grid'] = True
-    matplotlib.rcParams['grid.linewidth'] = '0.0'
-    matplotlib.rcParams['grid.alpha'] = '0.18'
-    matplotlib.rcParams['grid.color'] = 'lightgray'
-    matplotlib.rcParams['legend.labelspacing'] = 0.77
-    matplotlib.rcParams['savefig.bbox'] = 'tight'
-    matplotlib.rcParams['savefig.format'] = 'pdf'
 
 
 def use_agg():
