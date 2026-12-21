@@ -55,7 +55,7 @@ def cfastpt_and_halo():
     }
 
 
-def make_threepcf_model(source_nz, camb_tables):
+def make_threepcf_model(source_nz, camb_tables, n_threads=None):
     """Build a native BiHalofit baseline and an owning notebook model."""
     k = 10.0 ** camb_tables["log10k_2D"]
     z_power = np.asarray(camb_tables["z_2D"])
@@ -82,7 +82,9 @@ def make_threepcf_model(source_nz, camb_tables):
         raw.bihalofit_background(1.0 / (1.0 + redshift)) for redshift in fit_z
     ])
     sigma8 = fit_values[0, 2]
-    producer = BiHalofitProducer(**bispectrum_axes(z[-1]), use_native_table=True)
+    producer = BiHalofitProducer(
+        **bispectrum_axes(z[-1]), use_native_table=True, omp_threads=n_threads,
+    )
     baseline = producer.prepare(
         tables={
             "k": k, "p_linear0": linear0, "z": z, "growth": growth,
@@ -122,7 +124,7 @@ def run_lsst_y1_threepcf(n_threads=4):
                  "nfw", "p_gm", "p_gg", "baryon_ratio"):
         print(f"{name}: {diagnostics[name][0]:.8g}", flush=True)
 
-    model = make_threepcf_model(source_nz, camb_tables)
+    model = make_threepcf_model(source_nz, camb_tables, n_threads=n_threads)
     ia = {"a1": 0.5}
     bins = np.array([4, 4, 4], dtype=np.int32)
     matter = model.matter_notebook(np.array([[0.1, 0.1, 0.1]]), np.array([0.5]))

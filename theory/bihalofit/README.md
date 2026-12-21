@@ -326,6 +326,21 @@ python -c 'from cobaya.theories.bihalofit import _native; print(_native.__file__
 
 No DES 3PCF extension is needed to build or import the table builder.
 OpenMP distributes middle sides among workers within each MPI rank.
+Set `theory.bihalofit.omp_threads` in YAML or pass `omp_threads` to
+`BiHalofitProducer` to select a team for the native table fill. With
+no explicit value, the producer reads the first level of
+`OMP_NUM_THREADS` at setup and uses one worker if it is unset.
+For example, `OMP_NUM_THREADS=8,1` requests eight workers. This choice
+is independent of the likelihood's `omp_threads` setting.
+
+The table fill requests the team locally because an earlier import,
+such as a PyTorch emulator on Linux, can change the runtime default.
+The request leaves other libraries' defaults intact. OpenMP limits
+still apply, and the number of middle-side samples caps the useful
+worker count. The private native entry point accepts
+`return_team_size=True` for diagnostics and returns the array together
+with the number of workers observed inside this fill.
+
 The native builder processes four triangle shapes at a time on both
 Apple silicon and x86. For each shape and redshift it prepares the short-
 and long-side factors of the one-halo term once. The middle leg then

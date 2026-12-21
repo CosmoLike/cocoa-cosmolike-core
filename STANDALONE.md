@@ -91,7 +91,11 @@ non-Gaussian terms. Its halo terms use matter with linear galaxy bias and
 zero intrinsic alignment. The Gaussian signal includes intrinsic alignments.
 The 3PCF example computes a native BiHalofit table and evaluates the four
 natural shear components and a finite-bin aperture moment. Its single
-triplet makes this a demonstration of the transform.
+triplet makes this a demonstration of the transform. Its `--threads`
+argument applies to both the projection and the native BiHalofit table
+builder. When constructing a `BiHalofitProducer` directly, set
+`omp_threads` or let the producer read the first `OMP_NUM_THREADS` level
+at construction. An unset variable selects one worker.
 
 ## Build from source
 
@@ -125,7 +129,7 @@ The [Rattler recipe](conda-recipe/recipe.yaml) builds a local checkout.
 
 ```bash
 python -m pip install --find-links ./wheelhouse 'cosmolike-core[dev]==0.1.0'
-suite="$PWD/tests/test_standalone_packaging.py"
+suite="$PWD/tests"
 (
   unset ROOTDIR PYTHONPATH
   cd "$(mktemp -d)"

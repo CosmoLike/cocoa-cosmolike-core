@@ -33,6 +33,7 @@ THE SOFTWARE.
 
 import hashlib
 import json
+import os
 from importlib import import_module
 
 import numpy as np
@@ -1270,6 +1271,22 @@ def bispectrum_axes(
     return axes
 
 
+def _resolve_omp_threads(configured):
+    """Use an explicit worker count or the first level of OMP_NUM_THREADS."""
+    if configured is not None:
+        if type(configured) is not int or not 1 <= configured <= 2**31 - 1:
+            raise ValueError("omp_threads must be a positive integer.")
+        return configured
+
+    setting = os.environ.get("OMP_NUM_THREADS", "").strip()
+    if not setting:
+        return 1
+    levels = [token.strip() for token in setting.split(",")]
+    if not all(t.isascii() and t.isdigit() and 1 <= int(t) <= 2**31 - 1 for t in levels):
+        raise ValueError("OMP_NUM_THREADS needs positive integer counts.")
+    return int(levels[0])
+
+
 class BiHalofitProducer:
     """Retain output geometry and the latest table for an exact input state.
 
@@ -1292,6 +1309,7 @@ class BiHalofitProducer:
         domain="error",  # "error" raises on out-of-range triangles, "clamp" clips them
         block_size=65536,  # Python reference triangles per block
         use_native_table=False,  # permit the installed OpenMP grid builder
+        omp_threads=None,  # native workers, or the first OMP_NUM_THREADS count
     ):
         """Validate the uniform output axes and store the evaluation policy.
 
@@ -1321,6 +1339,9 @@ class BiHalofitProducer:
         if not isinstance(use_native_table, (bool, np.bool_)):
             raise ValueError("use_native_table must be a boolean.")
         self.use_native_table = bool(use_native_table)
+        # Thread count affects only the assignment of independent k slices.
+        # It is deliberately absent from the physical table cache key.
+        self.omp_threads = _resolve_omp_threads(omp_threads)
         self._latest_cache = None
         self._geometry = None
         self._power_cells = None
@@ -1528,7 +1549,7 @@ class BiHalofitProducer:
             shape = shape[:3]
         return fill(
             middle=middle, small=small, large=large,
-            shape=shape, coefficients=coeff,
+            shape=shape, coefficients=coeff, omp_threads=self.omp_threads,
         )
 
     def prepare(

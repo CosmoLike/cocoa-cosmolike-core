@@ -8,6 +8,7 @@
 // a triangle at a different v and the same z, k, u.
 #include <float.h>
 #include <math.h>
+#include <omp.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include "bihalofit_table.h"
@@ -425,10 +426,12 @@ int bihalofit_fill_baseline_table(
     const double* shape,        // [planes,nz,nu,nv], fixed across k
     int planes,                 // original 3 or factored 7
     const double* coefficients, // [nz,BH_NCOEFF]
+    int nthreads,               // requested team, 0 uses the OpenMP default
+    int* team_size,             // optional, actual workers in the fill region
     double* output              // [nz,nk,nu,nv], ln B
   )
 {
-  if (nz < 4 || nk < 4 || nu < 4 || nv < 4 || (planes != 3 && planes != 7) ||
+  if (nthreads < 0 || nz < 4 || nk < 4 || nu < 4 || nv < 4 || (planes != 3 && planes != 7) ||
       !middle || !small || !large || !shape || !coefficients || !output ||
       SIZE_MAX/sizeof(double)/nz/nk/nu < (size_t)nv ||
       SIZE_MAX/sizeof(double)/nz/planes/nu < (size_t)nv) {
@@ -464,8 +467,17 @@ int bihalofit_fill_baseline_table(
   // occupy about 125 KiB and serve all 49 redshifts of the default grid.
   // Slices write disjoint output cells, so worker order cannot change B.
   int invalid = 0;
-  #pragma omp parallel reduction(|:invalid)
+  // A library loaded earlier can have set this runtime's default team
+  // to one. Request workers here without changing that library's setting.
+  if (nthreads == 0) nthreads = omp_get_max_threads();
+  if (nthreads > nk) nthreads = nk;
+  #pragma omp parallel num_threads(nthreads) if(nthreads > 1) reduction(|:invalid)
   {
+    // Only the primary worker reports the team. The caller reads it
+    // after the parallel region has completed.
+    if (team_size && omp_get_thread_num() == 0) {
+      *team_size = omp_get_num_threads();
+    }
     double* weights = malloc(NWEIGHT*shapes*sizeof(double));
     if (!weights) invalid = 1;
     #pragma omp for schedule(static)

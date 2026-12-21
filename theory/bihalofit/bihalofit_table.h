@@ -44,6 +44,8 @@ int bihalofit_fill_baseline_table(
     const double* shape,        // [3 or 7,nz,nu,nv], see model.py
     int planes,                 // three fit parameters, optionally four factors
     const double* coefficients, // [nz,BH_NCOEFF]
+    int nthreads,               // requested team, 0 uses the OpenMP default
+    int* team_size,             // optional, actual workers in the fill region
     double* output              // [nz,nk,nu,nv] ln B, B in (Mpc/h)^6
   );
 

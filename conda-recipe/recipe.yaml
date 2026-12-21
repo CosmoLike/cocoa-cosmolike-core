@@ -88,10 +88,11 @@ tests:
     files:
       source:
         - tests/test_standalone_packaging.py
+        - tests/test_bihalofit_threads.py
     script:
       - python -c "import numpy, scipy, h5py, camb, cosmolike_core"
       - python -c "import cosmolike_core, h5py, camb, numpy, scipy"
-      - python -m pytest -q --import-mode=importlib tests/test_standalone_packaging.py
+      - python -m pytest -q --import-mode=importlib tests
 
 about:
   homepage: https://github.com/SBU-COSMOLIKE/cocoa-cosmolike-core

@@ -28,7 +28,7 @@ jobs:
       CIBW_TEST_COMMAND: >-
         python -c "import numpy, scipy, h5py, camb, cosmolike_core"
         && python -c "import cosmolike_core, h5py, camb, numpy, scipy"
-        && python -m pytest -q --import-mode=importlib {project}/tests/test_standalone_packaging.py
+        && python -m pytest -q --import-mode=importlib {project}/tests
       # Build inside the AlmaLinux 8 manylinux image. Use its native C/Fortran
       # libraries to preserve the manylinux glibc/libstdc++ symbol constraints.
       # Armadillo and spdlog are built from upstream releases with the image's

@@ -76,6 +76,9 @@ class bihalofit(Theory):
     native_input_hash = False
     # False requests the Python equations for independent comparison.
     use_native_table = True
+    # Only the native table fill uses these workers. None selects the
+    # first OMP_NUM_THREADS level, or one worker when it is unset.
+    omp_threads = None
     kmax_boltzmann = 5.0
     variance_source = "local"
     variance_module = None
@@ -166,6 +169,7 @@ class bihalofit(Theory):
             domain=self.baseline_domain,
             block_size=self.block_size,
             use_native_table=self.use_native_table,
+            omp_threads=self.omp_threads,
         )
         redshift = self.background_z
         if redshift is None:

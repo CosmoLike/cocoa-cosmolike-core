@@ -13,6 +13,43 @@ namespace py = pybind11;
 // before borrowing the array, preserving the .noconvert() input contract.
 using input_array = py::array_t<double, py::array::c_style>;
 
+// A producer passes its resolved integer. A direct extension call can
+// also request the first level of a nested OpenMP environment setting.
+static int requested_workers(const py::object& count)
+{
+  const auto positive_int = [](py::handle value) {
+    int overflow = 0;
+    const long n = PyLong_AsLongAndOverflow(value.ptr(), &overflow);
+    if (PyErr_Occurred()) throw py::error_already_set();
+    if (overflow || n < 1 || n > INT_MAX) {
+      throw py::value_error("Expected a positive OpenMP count fitting a C int");
+    }
+    return static_cast<int>(n);
+  };
+
+  if (!count.is_none()) {
+    if (!PyLong_CheckExact(count.ptr())) {
+      throw py::value_error("omp_threads must be a positive integer");
+    }
+    return positive_int(count);
+  }
+
+  const auto env = py::module_::import("os").attr("environ");
+  const auto text = env.attr("get")("OMP_NUM_THREADS", "").attr("strip")();
+  if (py::len(text) == 0) return 1;
+  int first = 0;
+  for (auto part : text.attr("split")(",")) {
+    const auto token = part.attr("strip")();
+    if (!token.attr("isascii")().cast<bool>() ||
+        !token.attr("isdigit")().cast<bool>()) {
+      throw py::value_error("OMP_NUM_THREADS needs positive integer counts");
+    }
+    const int n = positive_int(py::int_(token));
+    if (first == 0) first = n;
+  }
+  return first;
+}
+
 static void bind_table(
     py::module_& module // Python module receiving the table builder
   )
@@ -25,8 +62,11 @@ static void bind_table(
       const py::object& small_input,  // [2,nk,nu] short side and its power
       const py::object& large_input,  // [2,nk,nu,nv] long side and its power
       const py::object& shape_input,  // [3 or 7,nz,nu,nv] triangle fit
-      const py::object& coefficients_input // [nz,BH_NCOEFF] fit at each z
-    ) {
+      const py::object& coefficients_input, // [nz,BH_NCOEFF] fit at each z
+      const py::object& omp_threads,       // local OpenMP team for this call
+      bool return_team_size                // diagnostic for thread placement
+    ) -> py::object {
+    const int workers = requested_workers(omp_threads);
     // Reject masks on the original objects before NumPy can strip the
     // array subclass. Borrow validated arrays without copying their data.
     const py::object masked =
@@ -104,22 +144,28 @@ static void bind_table(
     aligned(shape, "shape");
     aligned(coefficients, "coefficients");
     py::array_t<double> output({nz, nk, nu, nv});
+    int team_size = 0;
     const int status = bihalofit_fill_baseline_table(
         static_cast<int>(nz), static_cast<int>(nk),
         static_cast<int>(nu), static_cast<int>(nv),
         middle.data(), small.data(), large.data(), shape.data(),
         static_cast<int>(shape.shape(0)), coefficients.data(),
-        output.mutable_data());
+        workers, &team_size, output.mutable_data());
     if (status != 0) {
       throw py::value_error(
           "BiHalofit table kernel rejected invalid or nonfinite inputs");
     }
+    if (return_team_size) {
+      return py::make_tuple(std::move(output), team_size);
+    }
     return output;
   }, py::arg("middle").noconvert(), py::arg("small").noconvert(),
      py::arg("large").noconvert(), py::arg("shape").noconvert(),
-     py::arg("coefficients").noconvert(),
+     py::arg("coefficients").noconvert(), py::kw_only(),
+     py::arg("omp_threads") = py::none(), py::arg("return_team_size") = false,
      "Build a Python-owned C-order ln B table [nz,nk,nu,nv] "
-     "without copying inputs.");
+     "without copying inputs. Set return_team_size to also return the "
+     "worker count observed inside the fill (at most nk).");
 }
 
 // The same library is visible as theory.bihalofit._native and as
