@@ -478,7 +478,12 @@ static double* upsample_uniform_grid(
       exit(1);
     }
 
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    // Each dense cell is assigned exactly once by the line scatter.
+    double* output = malloc1d((int)(before*after*new_count));
+#else
     double* output = calloc1d((int)(before*after*new_count));
+#endif
 
     // The natural-cubic matrix and subcell coordinates depend only on
     // this axis's count and boost. Share their exact original values
@@ -1278,28 +1283,57 @@ static void prepare_multipole_grid(
   grid->multipoles = calloc1d((int)(nplanes*per_chart));
   double* weights = source_legendre_weights(grid);
 
-  // Interleave the weights of adjacent Legendre degrees so one vector
-  // load below fills both lanes: entry [pair,node,0] holds degree
-  // 2*pair and entry [pair,node,1] degree 2*pair + 1. The mu sequence
-  // and every coefficient stay unchanged; only the storage order
-  // differs. The unpaired rows serve the scalar tail degree when
-  // lmax + 1 is odd, including the lmax = 0 case with no pairs at all.
-  const int npair = (lmax + 1)/2;
-  double* paired_weights = NULL;
-  if (npair > 0) {
-    if (!(grid_product(npair, count, 2) <= INT_MAX)) {
-      log_fatal("physics_grid_3pcf: paired Legendre weights exceed the "
+  // Interleave adjacent Legendre degrees per node, in groups of four
+  // on native AVX2 and pairs on 128-bit SIMD hosts. The mu order and
+  // each weight stay unchanged. The scalar tail reads the original
+  // weights when there is an incomplete group, including lmax = 0.
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  enum { width = 4 };
+#else
+  enum { width = 2 };
+#endif
+  const int ngroup = (lmax + 1)/width;
+  double* grouped_weights = NULL;
+  if (ngroup > 0) {
+    if (!(grid_product(ngroup, count, width) <= INT_MAX)) {
+      log_fatal("physics_grid_3pcf: grouped Legendre weights exceed the "
         "core allocator count");
       exit(1);
     }
-    paired_weights = calloc1d((int)grid_product(npair, count, 2));
-    for (int pair=0; pair<npair; pair++) {
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    grouped_weights = malloc1d((int)grid_product(ngroup, count, width));
+#else
+    grouped_weights = calloc1d((int)grid_product(ngroup, count, width));
+#endif
+    for (int group=0; group<ngroup; group++) {
       for (int node=0; node<count; node++) {
-        const size_t target = ((size_t)pair*count + node)*2;
-        paired_weights[target] = weights[(size_t)(2*pair)*count + node];
-        paired_weights[target + 1]
-          = weights[(size_t)(2*pair + 1)*count + node];
+        const size_t target = ((size_t)group*count + node)*width;
+        for (int lane=0; lane<width; lane++) {
+          grouped_weights[target + lane]
+            = weights[(size_t)(width*group + lane)*count + node];
+        }
       }
+    }
+  }
+
+  // Each chart uses the original trigonometric expressions of its
+  // one-dimensional PSI axis. Compute them before the tensor product
+  // with the ELL axis, without reflecting or rearranging the angles.
+  const int ncharts = grid->has_residual ? 2 : 1;
+  double* magnitude = malloc1d(nell);
+  double* cosine = malloc1d(ncharts*npsi);
+  double* sine = malloc1d(ncharts*npsi);
+  for (int scale=0; scale<nell; scale++) {
+    magnitude[scale] = exp(grid->log_ell[scale]);
+  }
+  for (int angle=0; angle<npsi; angle++) {
+    const double small = exp(grid->log_psi[angle]);
+    cosine[angle] = cos(small);
+    sine[angle] = sin(small);
+    if (2 == ncharts) {
+      const double psi = M_PI_2 - small;
+      cosine[npsi + angle] = cos(psi);
+      sine[npsi + angle] = sin(psi);
     }
   }
 
@@ -1322,24 +1356,14 @@ static void prepare_multipole_grid(
     // plane, so the loop needs no synchronization beyond its own
     // schedule.
     //
-    // The vector lanes inside pair adjacent Legendre degrees L and L+1:
-    // both degrees reuse the same sampled B(mu), so one pass over the
-    // nodes accumulates two independent Legendre sums side by side.
+    // The vector lanes hold adjacent Legendre degrees. They reuse
+    // the same B(mu) samples and accumulate independently.
     #pragma omp for collapse(2) schedule(static)
     for (int scale=0; scale<nell; scale++) {
       for (int angle=0; angle<npsi; angle++) {
-        const double magnitude = exp(grid->log_ell[scale]);
-        const double small = exp(grid->log_psi[angle]);
-        for (int chart=0; chart<2; chart++) {
-          if (1 == chart && !grid->has_residual) {
-            continue;
-          }
-          // Chart 1 holds the mirrored opening angle
-          // PSI = pi/2 - small_angle.
-          const double psi = 0 == chart ? small
-            : M_PI_2 - small;
-          const double first = magnitude*cos(psi);
-          const double second = magnitude*sin(psi);
+        for (int chart=0; chart<ncharts; chart++) {
+          const double first = magnitude[scale]*cosine[chart*npsi + angle];
+          const double second = magnitude[scale]*sine[chart*npsi + angle];
 
           for (int node=0; node<count; node++) {
             // The closing side follows the law of cosines, rearranged as
@@ -1379,59 +1403,61 @@ static void prepare_multipole_grid(
             const double* values = 0 == component ? baseline : residual;
             int order = 0;
 
-            // scalar: for one even
-            // degree L and its neighbor:
+            // scalar: for each degree L independently:
             //
-            //   double sum_L = 0.0, sum_L1 = 0.0;
-            //   for (int node=0; node<count; node++) {
-            //     sum_L  += weights[L*count + node]*values[node];
-            //     sum_L1 += weights[(L+1)*count + node]*values[node];
-            //   }
+            //   double sum = 0.0;
+            //   for (int node=0; node<count; node++)
+            //     sum += weights[L*count + node]*values[node];
             //
-            // Each sum is the contracted Legendre integral b_L of the
-            // weights header. The vector loop runs both accumulations
-            // at once: lane 0 (low) holds degree L and lane 1 (high)
-            // holds L+1, and the lanes never mix because the two
-            // Legendre sums stay independent until each lands in its
-            // own output plane.
-            for (; order + 1<=lmax; order += 2) {
-              // Set both lanes of the running sums to zero: the two
-              // neighboring degrees accumulate independently.
-              v2d sum = simde_mm_setzero_pd();
-              const double* restrict pair_weights
-                = paired_weights + (size_t)order*count;
+            // Lane j holds degree L+j, with four lanes on native AVX2
+            // and two lanes otherwise. Every sum follows the original
+            // increasing mu-node accumulation order.
+            for (; order + width - 1<=lmax; order += width) {
+              const double* restrict group_weights
+                = grouped_weights + (size_t)order*count;
+              double result[width];
+#if defined(SIMDE_X86_AVX2_NATIVE)
+              // Initialize four independent running sums.
+              v4d sum = simde_mm256_setzero_pd();
               for (int node=0; node<count; node++) {
-                // Load the interleaved pair from pair_weights[2*node]
-                // and [2*node + 1] in one unaligned load (loadu needs
-                // no vector-aligned address): the low lane takes index
-                // 2*node, degree L, and the high lane takes
-                // 2*node + 1, degree L+1.
-                const v2d weight = simde_mm_loadu_pd(pair_weights
+                // Load the four degrees' stored weights for this node.
+                const v4d weight = simde_mm256_loadu_pd(group_weights
+                  + (size_t)node*4);
+                // Broadcast B(mu[node]) into all four lanes.
+                const v4d value = simde_mm256_set1_pd(values[node]);
+                // Multiply each degree's weight by the shared sample.
+                const v4d term = simde_mm256_mul_pd(weight, value);
+                // Add the product to the degree's own running sum.
+                sum = simde_mm256_add_pd(sum, term);
+              }
+              // Store the four completed sums in degree order.
+              simde_mm256_storeu_pd(result, sum);
+#else
+              // Preserve the two-lane accumulation on NEON and SSE2.
+              // Initialize the two independent running sums.
+              v2d sum = simde_mm_setzero_pd();
+              for (int node=0; node<count; node++) {
+                // Load the adjacent degrees' weights for this node.
+                const v2d weight = simde_mm_loadu_pd(group_weights
                   + (size_t)node*2);
-                // Broadcast the sampled B(mu[node]) into both lanes:
-                // the two degrees weight the same physical sample.
+                // Broadcast B(mu[node]) into both lanes.
                 const v2d value = simde_mm_set1_pd(values[node]);
-                // Multiply lane by lane: each lane now holds the
-                // scalar product weights[L,node]*values[node] for its
-                // own degree.
+                // Multiply each degree's weight by the shared sample.
                 const v2d term = simde_mm_mul_pd(weight, value);
-                // Add the term into the running sums, keeping the
-                // increasing mu-node order within each lane.
+                // Add the product to the degree's own running sum.
                 sum = simde_mm_add_pd(sum, term);
               }
-
-              double result[2];
-              // Spill both lanes to memory - result[0] is the low
-              // lane, degree L, and result[1] the high lane, L+1 -
-              // before scattering them into their own planes.
+              // Store the two completed sums in degree order.
               simde_mm_storeu_pd(result, sum);
-              grid->multipoles[multipole_grid_index(grid, component,
-                chart, order, scale, angle)] = result[0];
-              grid->multipoles[multipole_grid_index(grid, component,
-                chart, order + 1, scale, angle)] = result[1];
+#endif
+              // Scatter the independent sums into their degree planes.
+              for (int lane=0; lane<width; lane++) {
+                grid->multipoles[multipole_grid_index(grid, component,
+                  chart, order + lane, scale, angle)] = result[lane];
+              }
             }
 
-            if (order <= lmax) {
+            for (; order<=lmax; order++) {
               double sum = 0.0;
               for (int node=0; node<count; node++) {
                 // Round the product before the addition, as the vector
@@ -1453,8 +1479,11 @@ static void prepare_multipole_grid(
   }
 
   free(scratch);
-  free(paired_weights);
+  free(grouped_weights);
   free(weights);
+  free(magnitude);
+  free(cosine);
+  free(sine);
 }
 
 

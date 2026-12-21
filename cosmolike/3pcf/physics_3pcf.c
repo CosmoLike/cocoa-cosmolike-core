@@ -10,6 +10,9 @@
 #include "simde/x86/avx2.h"
 #include "physics_3pcf.h"
 #include "cosmolike/basics.h"
+#if defined(SIMDE_X86_AVX2_NATIVE)
+#include "cosmolike/exp4.h"
+#endif
 #include "cosmolike/structs.h"
 #include "log.c/src/log.h"
 #ifdef _OPENMP
@@ -265,6 +268,9 @@ struct physics_model_3pcf {
   double* kernel_shape; // NLA kernel over chi(1+z) [nbin,kernel_nz]
   double* los_z;        // LOS node redshifts, increasing [nlos]
   double* los_chi;      // LOS node comoving distances [nlos]
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  double* log_los_chi;  // natural log of the same immutable distances
+#endif
   double* los_dchi;     // Gauss-Legendre weights in chi [nlos]
   double* los_lens;     // kernel_lens resampled on LOS nodes
                         // [nbin,nlos] (same divided convention)
@@ -868,6 +874,9 @@ static void prepare_radial(physics_model_3pcf* model)
   model->los_shape = calloc1d((int)((size_t)model->nbin*nlos));
   model->los_z = calloc1d(nlos);
   model->los_chi = calloc1d(nlos);
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  model->log_los_chi = calloc1d(nlos);
+#endif
   model->los_dchi = calloc1d(nlos);
   // Sample the background once on the uniform kernel grid: redshift,
   // comoving distance and growth at every node.
@@ -913,6 +922,9 @@ static void prepare_radial(physics_model_3pcf* model)
         "positive");
       exit(1);
     }
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    model->log_los_chi[node] = log(model->los_chi[node]);
+#endif
   }
   gsl_integration_glfixed_table_free(rule);
   increasing_physics(model->los_z, nlos, 1);
@@ -1418,6 +1430,9 @@ void physics_destroy_3pcf(physics_model_3pcf* model)
   free(model->kernel_shape);
   free(model->los_z);
   free(model->los_chi);
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  free(model->log_los_chi);
+#endif
   free(model->los_dchi);
   free(model->los_lens);
   free(model->los_shape);
@@ -1546,6 +1561,25 @@ static physics_power_row prepare_power_row(
 }
 
 
+// Interpolate the two dense uniform log-power rows. The caller has
+// already checked that logk lies on their common grid. Locate its cell
+// once and reuse the index and fraction in both rows.
+static inline double uniform_power_row_log(
+    const physics_power_row* row, const double logk
+  )
+{
+  const physics_spline* lower = row->lower;
+  const physics_spline* upper = row->upper;
+  const double position = (logk - lower->x[0])*lower->inverse_spacing;
+  const int index = (int)floor(fmax(0.0,
+    fmin(lower->n - 2.0, position)));
+  const double fraction = position - index;
+  const double first = LERP(lower->y, index, fraction);
+  const double second = LERP(upper->y, index, fraction);
+  return first + row->fraction*(second - first);
+}
+
+
 // ---------------------------------------------------------------------------
 // read_power_row_log: evaluate one prepared power row at log k. A
 // single-table row multiplies its reader by the squared growth; a
@@ -1564,15 +1598,8 @@ static double read_power_row_log(
   const physics_spline* upper = row->upper;
   if (lower->inverse_spacing > 0.0 && logk >= lower->x[0]
       && logk <= lower->x[lower->n - 1]) {
-    // Both redshift rows have the same uniform log-k grid. Locate its
-    // cell once and reuse that integer and fraction for the two rows.
-    const double position = (logk - lower->x[0])*lower->inverse_spacing;
-    const int index = (int)floor(fmax(0.0,
-      fmin(lower->n - 2.0, position)));
-    const double fraction = position - index;
-    const double first = LERP(lower->y, index, fraction);
-    const double second = LERP(upper->y, index, fraction);
-    return exp(first + row->fraction*(second - first));
+    // Both redshift rows share the same uniform log-k grid.
+    return exp(uniform_power_row_log(row, logk));
   }
 
   // The source-comparison mode and the out-of-range endpoint power
@@ -3420,6 +3447,102 @@ void physics_projected_batch_3pcf(
 }
 
 
+#if defined(SIMDE_X86_AVX2_NATIVE)
+// On native AVX2 the production residual reader prepares groups of
+// four powers for cosmolike_exp4. The Mac and other hosts keep their
+// original scalar power reader, including its floating-point rounding.
+// The grouped reader can subtract logarithms instead of
+// dividing and taking a logarithm at each line-of-sight node. Retain the
+// original reader for source-comparison splines, other power conventions,
+// extreme quotients and endpoint power-law continuation. A small margin
+// at each edge also keeps roundoff in the log difference from changing
+// which side of an endpoint the original quotient would use.
+static inline int residual_uniform_logk(
+    const physics_model_3pcf* model,
+    const physics_power_row* row,
+    const int node,
+    const double log_ell3,
+    double* logk
+  )
+{
+  if (model->source_readers || NULL == row->upper) {
+    return 0;
+  }
+  const double value = log_ell3 - model->log_los_chi[node];
+  const physics_spline* lower = row->lower;
+  const double margin = 0x1p-38;
+  if (!(value > -700.0 && value < 700.0
+        && lower->inverse_spacing > 0.0
+        && value > lower->x[0] + margin
+        && value < lower->x[lower->n - 1] - margin)) {
+    return 0;
+  }
+  *logk = value;
+  return 1;
+}
+
+
+// Prepare four independent closing-side powers. Inactive nodes do not
+// read any tables. Ineligible lanes keep the original quotient, log
+// and scalar endpoint/source reader. The following residual loop still
+// integrates the completed powers in increasing node order.
+static inline void residual_puv_power_block(
+    const physics_projection_3pcf* projection,
+    const physics_power_row* rows,
+    const int first,
+    const double ell3,
+    const double log_ell3,
+    double* power
+  )
+{
+  const physics_model_3pcf* model = projection->model;
+  const int count = model->nlos - first < 4 ? model->nlos - first : 4;
+  double log_power[4] = {0.0, 0.0, 0.0, 0.0};
+  unsigned fast = 0;
+  for (int lane=0; lane<count; lane++) {
+    const int node = first + lane;
+    const physics_ia_coefficients* c = projection->coefficients + node;
+    if (0.0 == c->quadratic && 0.0 == c->density && 0.0 == c->velocity) {
+      continue;
+    }
+    double logk;
+    if (residual_uniform_logk(model, rows+node, node, log_ell3, &logk)) {
+      log_power[lane] = uniform_power_row_log(rows+node, logk);
+      fast |= 1U << lane;
+    } else {
+      power[lane] = read_power_row(rows+node, ell3/model->los_chi[node]);
+    }
+  }
+  if (0 == fast) {
+    return;
+  }
+  if (4 == count) {
+    // scalar: power[lane] = exp(log_power[lane]) for each fast lane.
+    // Inactive and scalar lanes carry harmless zero stand-ins.
+    // Read four independent interpolated log powers.
+    const v4d logs = simde_mm256_loadu_pd(log_power);
+    // Exponentiate each lane with the shared portable helper.
+    const v4d values = cosmolike_exp4(logs);
+    // Recover the independent powers in their original node order.
+    double result[4];
+    simde_mm256_storeu_pd(result, values);
+    for (int lane=0; lane<count; lane++) {
+      if (fast & (1U << lane)) {
+        power[lane] = result[lane];
+      }
+    }
+  } else {
+    // A final incomplete group uses scalar exp in each eligible lane.
+    for (int lane=0; lane<count; lane++) {
+      if (fast & (1U << lane)) {
+        power[lane] = exp(log_power[lane]);
+      }
+    }
+  }
+}
+#endif
+
+
 // Project a TATT residual on the PUV grid, where the two input legs
 // already have tabulated powers. Return 0 to repeat the triangle with
 // the original seven-term corner rules if the inputs could overflow.
@@ -3453,12 +3576,25 @@ static int residual_puv_3pcf(
   const int n = batch->nprojection;
   const physics_power_row* rows = model->los_power
     + (size_t)first->ia.power_mode*model->nlos;
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  const double log_ell3 = log(ell3);
+  double power_block[4];
+#endif
   for (int node=0; node<model->nlos; node++) {
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    if (0 == node%4) {
+      residual_puv_power_block(first, rows, node, ell3, log_ell3, power_block);
+    }
+#endif
     const physics_ia_coefficients* c = first->coefficients + node;
     if (0.0 == c->quadratic && 0.0 == c->density && 0.0 == c->velocity) {
       continue;
     }
+#if defined(SIMDE_X86_AVX2_NATIVE)
+    const double p3 = power_block[node%4];
+#else
     const double p3 = read_power_row(rows + node, ell3/model->los_chi[node]);
+#endif
     if (!(fabs(p1[node]) < 0x1p100 && fabs(p2[node]) < 0x1p100
         && fabs(p3) < 0x1p100)) {
       return 0;
