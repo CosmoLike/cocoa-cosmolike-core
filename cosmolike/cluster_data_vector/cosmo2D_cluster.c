@@ -1392,6 +1392,11 @@ static void validate_cs_state(void)
       redshift.shear_nbin);
     exit(1);
   }
+  // Matching halo-model IA is unsupported by the cluster-lensing kernel.
+  if (CLUSTER_IA_MATCH == cluster.include_ia && 1 == get_include_halo_IA()) {
+    log_fatal("include_halo_IA = 1 is not implemented in cluster lensing");
+    exit(1);
+  }
   // The source alignment of cluster lensing is the NLA A_1 term alone.
   // A TATT model with nonzero A_2 or b_TA would lose those terms. The
   // power-law mode holds both amplitudes at bin 0, while the binned mode

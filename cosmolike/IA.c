@@ -5,6 +5,7 @@
 #include "basics.h"
 #include "IA.h"
 #include "cosmo3D.h"
+#include "redshift_spline.h"
 #include "structs.h"
 
 #include "log.c/src/log.h"
@@ -277,6 +278,7 @@ int check_LF(void)
   const double LF_Q = nuisance.ia[IA_ROW_A1][6];
   const double LF_red_Q = nuisance.ia[IA_ROW_A1][9];
 
+  (void) nz_source_photoz(0.0, 0);
   double a = 1./(1. + redshift.shear_zdist_zall[RANGE_MAX]) + 0.005;
   
   const double M_lim = M_abs(survey.m_lim, a);

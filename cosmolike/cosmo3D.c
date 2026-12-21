@@ -291,12 +291,16 @@ void set_chi_bucket_index(void)
   // two buckets per node; one pass over the buckets, with j only moving
   // forward, finds every lower-edge bracket
   const int nb = 2*nz;
+  const double dx = (x[nz-1] - x[0])/((double) nb);
+  if (!(dx > 0.0) || !isfinite(dx) || !isfinite(1.0/dx)) {
+    log_fatal("invalid distance bucket width %g", dx);
+    exit(1);
+  }
   int* idx = (int*) malloc(nb*sizeof(int));
   if (NULL == idx) {
     log_fatal("array allocation failed");
     exit(1);
   }
-  const double dx = (x[nz-1] - x[0])/((double) nb);
   int j = 0;
   for (int b=0; b<nb; b++) {
     const double lo = x[0] + b*dx;
@@ -354,6 +358,9 @@ double a_chi(const double io_chi)
   {
     int b = (int) ((chi - cosmology.chi_bucket_min)*
                    cosmology.chi_bucket_inv_dx);
+    if (b < 0) {
+      b = 0;
+    }
     if (b > Ntable.chi_nbucket - 1) {
       b = Ntable.chi_nbucket - 1;
     }

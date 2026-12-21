@@ -1424,6 +1424,9 @@ static void hod_tables(void)
     // the last row amin + (na - 1) step of p_gm and p_gg can round a few
     // ulps past amax_lens (the first row is amin exactly, so the bottom
     // needs none).
+    // Refresh the range of the current histogram reconstruction before
+    // reading it, including after a direct change to Ntable.
+    (void) nz_lens_photoz(0.0, 0);
     const double a_table_min =
         1.0/(redshift.clustering_zdist_zall[RANGE_MAX] + 1.0);
     const double a_table_max =
