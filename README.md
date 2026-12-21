@@ -115,15 +115,22 @@ commands from the root of this repository.
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
 python -m pip check
-python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
+python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
 ```
 
-The last command predicts a synthetic Roman-like 3x2pt data vector with
-its covariance and saves both. The [examples guide](examples/README.md)
-walks through this script and the other synthetic surveys in
-`examples/`. [CosmoLike Core for Python](STANDALONE.md) is the
+The last command saves the synthetic Roman Fourier prediction and
+covariance in `roman_fourier.npz` and writes five figures to `plots/`.
+The blue points below show the galaxy bands that survive the scale cut.
+The gray curves continue through the two excluded high-multipole bands.
+
+![Roman Fourier galaxy clustering in eight redshift bins, with retained bandpowers marked in blue.](examples/figures/roman_fourier_3x2pt_clustering.png)
+
+The [examples guide](examples/README.md#plots) shows how to redraw the
+figures from a saved archive and explains the six synthetic surveys.
+For calculations alone, omit `--plots plots` and install only the
+`camb` extra. [CosmoLike Core for Python](STANDALONE.md) is the
 detailed reference: building wheels, dependency bounds, the CAMB
 adapter, units and state rules, and the examples installed inside the
 package.

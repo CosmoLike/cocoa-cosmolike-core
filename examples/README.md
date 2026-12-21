@@ -6,6 +6,7 @@
 2. [Install the package and run one script](#install)
 3. [The scripts and their helpers](#scripts)
 4. [A complete walk-through](#walkthrough)
+   1. [Plot a forecast or redraw it from disk](#plots)
 5. [The synthetic ingredients shared by every script](#ingredients)
 6. [Notes on each survey](#notes)
    1. [Roman-like real space](#roman_real)
@@ -57,25 +58,24 @@ place the compatible, repaired wheel in `wheelhouse/` before step 3.
    source .venv/bin/activate
    ```
 
-3. Install the package with its CAMB extra. CAMB supplies the matter
-   power spectrum and background distances every example starts from.
-   `pip check` confirms the resolved dependencies are consistent.
+3. Install the CAMB and plotting extras. CAMB supplies the matter power
+   spectrum and distances. The notebook functions use Matplotlib.
+   For numerical calculations alone you can omit `,plot`.
 
    ```bash
-   python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
+   python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb,plot]==0.1.0'
    python -m pip check
    ```
 
-4. Run one script:
+4. Calculate the bandpowers, covariance and figures in one run.
 
    ```bash
-   python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
+   python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz --plots plots
    ```
 
 Every script accepts `--threads`, the number of OpenMP workers (default
-4), and an optional `--output` naming a new `.npz` file. An existing
-file is refused rather than overwritten; without `--output` the script
-prints its summary and saves nothing.
+4), an optional `--output` naming a new `.npz` file and an optional
+`--plots` directory. Omit both output options for a numerical summary.
 
 # The scripts and their helpers <a name="scripts"></a>
 
@@ -90,12 +90,12 @@ prints its summary and saves nothing.
 | `des_y3_6x2pt_cmb.py` | DES Y3-like galaxy and shear samples joined with CMB lensing convergence. |
 | `des_3pcf.py` | DES-like third-order aperture-mass moments with a matched Gaussian covariance. |
 
-Three helper modules hold what the scripts share. `_common.py` defines
+Four helper modules hold what the scripts share. `_common.py` defines
 the cosmology, the command line, the final checks and the archive
 format. `_roman.py` and `_clusters.py` hold the survey inputs, the
 forecast execution and the archive packing their two related scripts
-share. Read the survey script first; the docstring of `_common.py` says
-when to come back to it.
+share. [`_plots.py`](_plots.py) converts the flat data vectors to the
+tomographic arrays used by [the notebook plotters](../cosmolike_notebook_utils/README.md).
 
 # A complete walk-through <a name="walkthrough"></a>
 
@@ -193,6 +193,35 @@ the retained rows, and the factorization confirms the submatrix stays
 positive definite. No observed survey data or estimated likelihood is
 implied by this variation.
 
+## Plot a forecast or redraw it from disk <a name="plots"></a>
+
+Use the same script that generated the archive. After the quick start
+you can make a PDF version of the five Roman Fourier figures.
+
+```bash
+python examples/roman_fourier_3x2pt.py --from-npz roman_fourier.npz \
+  --plots plots --plot-format pdf
+```
+
+`--from-npz` loads the stored prediction, covariance and cuts. It skips
+CAMB and the survey calculation. Use it in place of `--output`.
+Each file starts with the script name, so the six surveys can share one
+directory. Choose a fresh directory to repeat an existing set in the same
+format. PNG is the default. Both formats work without a display.
+
+The correlation matrix uses the retained measurements in their original
+order. For the aperture example its blocks group triplets by their first
+source bin. The Roman and cluster scripts also show the Gaussian, SSC
+and cNG terms divided by the same total standard deviations. The three
+maps add to the correlation matrix, including its negative entries.
+
+In the optical panels, lines show the full model and blue dots mark the
+retained measurements. An excluded lens–source panel has no entries in
+the vector. A line without markers means the model was evaluated but
+every scale was cut. Vertical bars on counts, aperture moments and
+convergence bandpowers give marginal forecast uncertainties from the
+covariance diagonal. All six examples use synthetic predictions.
+
 # The synthetic ingredients shared by every script <a name="ingredients"></a>
 
 Every script uses the one flat $`\Lambda`$CDM cosmology with massless
@@ -282,6 +311,11 @@ Three (lens, source) pairs whose sources sit mostly in front of their
 lenses are omitted from the measured $`\gamma_t`$ list; their spectra
 still enter the covariance of the retained pairs.
 
+![Roman real-space correlation matrix after cuts, with blocks for both shear correlations, tangential shear and galaxy clustering.](figures/roman_real_3x2pt_correlation.png)
+
+The off-diagonal blocks show why the probes must be analyzed jointly.
+The first block alone contains 36 source pairs times 15 angles.
+
 ## Roman-like Fourier space (`roman_fourier_3x2pt.py`) <a name="roman_fourier"></a>
 
 The data vector holds shear EE, galaxy–shear gE and clustering gg
@@ -301,6 +335,11 @@ better-modeled matter power. The script keeps every EE band and
 discards the gE and gg rows whose geometric band center reaches
 multipole 2000. Nine (lens, source) pairs with little lensing signal
 are omitted from gE.
+
+![Eight Roman clustering spectra with the last two bands of each gray curve unmarked.](figures/roman_fourier_3x2pt_clustering.png)
+
+Each panel shows a different lens bin. The last two bands have centers
+above the galaxy cutoff. All eight bins retain the same 13 bandpowers.
 
 ## DES Y3-like clusters: 4x2pt + N (`des_y3_4x2pt_n.py`) <a name="des_4x2pt"></a>
 
@@ -344,6 +383,12 @@ before saving the archive. The archive includes localized cluster
 lensing. Cosmic shear, galaxy–galaxy lensing and the fourth $`w_{gg}`$
 lens bin are absent.
 
+![Expected counts and forecast errors across four richness intervals and three redshift bins.](figures/des_y3_4x2pt_n_counts.png)
+
+Each panel corresponds to one cluster redshift interval. Each step
+spans a richness interval and gives the expected number of clusters
+in that interval. The errors include Poisson noise and SSC.
+
 ## DES Y3-like clusters: 6x2pt + N (`des_y3_6x2pt_n.py`) <a name="des_6x2pt"></a>
 
 Both cluster scripts start from the same joint forecast. The 6x2pt + N
@@ -357,6 +402,11 @@ $`\xi_\pm`$, and $`\gamma_t`$ keeps comoving separations above 6 Mpc/h.
 One joint matrix covers everything, so the covariance between the
 cluster measurements and the added shear measurements is included
 rather than assumed zero.
+
+![Ten source pairs in the DES-like six-probe analysis, with retained angles marked in blue.](figures/des_y3_6x2pt_n_xi_minus.png)
+
+The gray segments at small angles show the effect of the pair-dependent
+shear cuts. Here the panel labels count source bins from one.
 
 ## DES Y3-like optical and CMB lensing (`des_y3_6x2pt_cmb.py`) <a name="des_cmb"></a>
 
@@ -390,6 +440,13 @@ baseline with MagLim lenses (the DES magnitude-limited lens sample),
 the galaxy cuts grow toward low redshift and the two highest lens bins
 are masked from all galaxy observables.
 
+![DES-like galaxy and shear correlations with CMB convergence and nine convergence bandpowers.](figures/des_y3_6x2pt_cmb_cmb_lensing.png)
+
+The first two panels multiply the signed correlations by the angle
+in arcminutes. Colors distinguish galaxy or source bins. Dots show
+the retained angles. The last panel uses multipoles on its horizontal
+axis and shows the noise-debiased convergence signal.
+
 ## DES-like third-order aperture mass (`des_3pcf.py`) <a name="des_3pcf"></a>
 
 The aperture mass $`M_{\rm ap}(R)`$ integrates lensing convergence
@@ -416,3 +473,8 @@ rebinning. See
 [the aperture section of the three-point guide](../cosmolike/3pcf/README.md#aperture).
 The mask keeps radii of 14 arcminutes and above, since small apertures
 weight uncertain strongly nonlinear scales.
+
+![Third aperture moments with forecast errors for all twenty source triplets at the three retained radii.](figures/des_3pcf_aperture.png)
+
+Each panel uses one source triplet and its own vertical range. Read
+the power of ten above the panel before comparing amplitudes.

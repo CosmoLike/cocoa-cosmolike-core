@@ -6,6 +6,7 @@ enter CosmoLike and how to apply one scale cut to both axes of a matrix.
 
 import argparse
 from pathlib import Path
+import sys
 
 import numpy as np
 
@@ -90,18 +91,49 @@ def apply_mask(signal, covariance, mask):
 
 
 def run_example(compute, description):
-    """Run one survey, check its retained covariance and optionally save it."""
+    """Calculate a forecast or redraw a saved one with the notebook plotters."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--threads", type=int, default=4, help="OpenMP workers")
-    parser.add_argument("--output", type=Path, help="new .npz file for the full calculation")
+    archive = parser.add_mutually_exclusive_group()
+    archive.add_argument("--output", type=Path, help="new .npz file for the full calculation")
+    archive.add_argument("--from-npz", type=Path, help="redraw a saved forecast without CAMB")
+    parser.add_argument("--plots", type=Path, help="directory for the survey figures")
+    parser.add_argument("--plot-format", choices=["png", "pdf"], default="png")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
     if args.output and (args.output.suffix != ".npz" or args.output.exists()):
         parser.error("choose a new .npz file for --output")
+    if args.from_npz and not args.plots:
+        parser.error("--from-npz requires --plots DIRECTORY")
+    if args.from_npz and (args.from_npz.suffix != ".npz" or not args.from_npz.is_file()):
+        parser.error("--from-npz needs a saved .npz file")
 
-    print(description.splitlines()[0], flush=True)
-    result = compute(args.threads)
+    # Keep the default numerical run independent of Matplotlib. Check
+    # plotting support before starting the expensive native calculation.
+    if args.plots:
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            from _plots import SURVEYS, save_figures
+        except ModuleNotFoundError as error:
+            if error.name != "matplotlib":
+                raise
+            parser.error("plotting needs the 'cosmolike-core[plot]' extra")
+        case = Path(sys.argv[0]).stem
+        if args.plots.is_file() or any(args.plots.glob(f"{case}_*.{args.plot_format}")):
+            parser.error("choose a directory without existing plots for this survey")
+
+    if args.from_npz:
+        with np.load(args.from_npz, allow_pickle=False) as saved:
+            result = dict(saved)
+        # Match the vector layout before reporting or drawing any rows.
+        if list(dict.fromkeys(result.get("probe", []))) != SURVEYS[case][1].split():
+            parser.error(f"the archive's probe layout does not match {case}")
+        print(f"Redrawing {args.from_npz}", flush=True)
+    else:
+        print(description.splitlines()[0], flush=True)
+        result = compute(args.threads)
     signal = result["signal"]
     covariance = result["covariance"]
     mask = result["mask"]
@@ -136,3 +168,6 @@ def run_example(compute, description):
         with args.output.open("xb") as stream:
             np.savez(stream, **result)
         print(f"Saved {args.output}")
+
+    if args.plots:
+        save_figures(result, case, args.plots, args.plot_format)
