@@ -12,7 +12,10 @@ extern "C" {
 //
 // The global structs declared here let the physics kernels and numerical
 // integration callbacks read the same model. Definitions and resets live
-// in structs.c. Each process has its own copy of these globals.
+// in structs.c. Keep one active two-point model per process. Set up
+// serially, then use OpenMP within one evaluation. Independent chains
+// run in separate processes, such as MPI ranks. The bridge in
+// 3pcf/threepcf.c reads this state to build immutable physical models.
 //
 // limits holds the physical boundaries of the tables. Ntable holds their
 // sampling sizes, quadrature settings and segment layouts. cosmology holds

@@ -15,6 +15,12 @@ extern "C" {
 // and assembles the physics_input_3pcf that physics_create_3pcf
 // consumes.
 //
+// Two-point integration callbacks read one shared model, so successive
+// MCMC steps can reuse workspaces on the same grid. Here a separate
+// handle can keep each physical model alive, for example to compare two
+// feedback choices. Serial setup protects the shared inputs while cache
+// keys identify which tables the bridge needs to refresh.
+//
 // Two input tiers feed the model and the separate IA (intrinsic
 // alignment) translation:
 //

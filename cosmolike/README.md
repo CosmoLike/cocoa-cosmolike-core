@@ -980,6 +980,14 @@ calculations manage work.
 | When are results released? | A cache can persist until replacement or process termination. | A calculation can release its workspace when assembly finishes. |
 | Where is parallel work? | Independent table entries or predicted observables. | Independent table entries and complete covariance blocks. |
 
+The two-point prediction reads one process-wide model. Its tables use
+64-bit keys to detect changed inputs, and the cache tests check that
+restoring the inputs restores the prediction. Covariance stages read the
+same model, but the caller owns the work arrays for one assembly. The
+[three-point bridge](3pcf/threepcf.c) turns selected inputs into
+[immutable physical models](3pcf/README.md#state) that can coexist for
+comparisons.
+
 ## A data-vector table remembers its last inputs
 
 Suppose many angular-spectrum queries need the same three-dimensional
@@ -1195,6 +1203,8 @@ performs the same arithmetic on several values in one instruction;
 **SIMDe** provides portable forms of those vector operations. They address
 different levels of parallelism and are used together in the C code.
 FFTW transform plans are prepared serially and reused with worker buffers.
+Keep [one active two-point model per process](../README.md#model-state).
+Use separate MPI ranks for independent chains and OpenMP within a rank.
 
 The project YAML controls table resolution, integration accuracy and
 non-Limber sampling. Keep its tested base settings when varying the global

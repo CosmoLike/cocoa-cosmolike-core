@@ -18,6 +18,7 @@
    1. [FAQ: Which units do the interfaces use?](#units)
    2. [FAQ: Which accuracy settings are available?](#accuracy_settings)
    3. [FAQ: How are accuracy and parallelism controlled?](#numerics)
+   4. [Can one process run two models at once?](#model-state)
 10. [Appendices about the covariance](#appendix_covariance)
     1. [FAQ: Why does the cNG read the power spectrum in log k?](#logk)
     2. [FAQ: What establishes a usable covariance?](#positivity)
@@ -1592,11 +1593,35 @@ covariance generator is not currently supplied.
 > `-Ofast` or unsafe reassociation flags to the project Makefiles.
 > `COSMOLIKE_DEBUG_MODE` remains available for diagnostics.
 
-The compiled interface holds mutable cosmology and survey state. Complete
-initialization before parallel evaluation; do not change that state from
-concurrent Python threads. Use separate processes for independent
-cosmologies and size the OpenMP team for the cores assigned to each process.
-Timing comparisons require a quiet machine and one calculation at a time.
+Size the OpenMP team for the cores assigned to each process. Timing
+comparisons require a quiet machine and one calculation at a time.
+
+## Can one process run two models at once? <a name="model-state"></a>
+
+**Keep one active two-point model per process.** Run independent chains
+in separate processes, such as MPI ranks. Within each rank, install the
+inputs and prepare shared tables serially. OpenMP workers then share the
+work of one evaluation. Two Python threads must never evaluate different
+cosmologies or change settings while an evaluation is running.
+
+The [shared C structs](cosmolike/structs.h) let GSL integration callbacks
+read the same cosmology, survey and nuisance parameters throughout an
+integral. A 64-bit cache key records when a group of inputs changes.
+For example, a new power spectrum on the same grid can change
+`cosmology.random` while leaving `Ntable.random` alone. The core can then
+refill the affected values and reuse compatible FFTW plans, quadrature
+nodes and worker arrays. Keys track changes. They provide no locking.
+
+For a new model in a notebook, finish the previous evaluation, call the
+project's `initial_setup()` and install its inputs again. For successive
+steps of one chain, use the parameter setters. The core checks fixed
+physical bounds at setup. Cache tests compare a sequence of changes with
+a fresh calculation at the same point, including a return to the original
+settings. See [how the tables are reused](cosmolike/README.md#ownership).
+
+The [three-point engines](cosmolike/3pcf/README.md#state) can retain
+multiple immutable physical models for comparison. Their interface to
+the shared two-point state still requires sequential setup.
 
 # Appendices about the covariance <a name="appendix_covariance"></a>
 

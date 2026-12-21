@@ -1298,9 +1298,20 @@ them in the same Python kernel. Outputs returned earlier are owned
 arrays and survive later calls. Borrowed production inputs must stay
 unchanged while the native calculation runs.
 
-The ordinary two-point bridge has a different ownership problem: its
-compiled module has one mutable process-wide state, which a raw notebook
-cell can change without telling the project.
+### How the bridge builds an independent model
+
+A two-point integration callback reads the [active model](../../README.md#model-state)
+through shared structs. This lets successive MCMC steps reuse work arrays.
+The three-point calculation often needs two predictions side by side,
+for example with and without baryonic feedback. An opaque handle is a
+pointer to a prepared object whose internal layout only the engine sees.
+Separate handles keep the physical inputs of each calculation fixed as
+it passes through projection and aperture integration.
+
+The [bridge](threepcf.c) checks the shared input keys and the supplied
+three-point tables before assembling a new model. The resulting physical
+model owns its inputs. Reconfiguring the shared state in a notebook can
+affect the next assembly, while the earlier model remains usable.
 
 The des_3pcf likelihood (`des_3pcf.joint_shear`) therefore resets that
 state with
@@ -1318,8 +1329,8 @@ as complete ones.
 This restoration reconstructs input splines; the compiled core
 invalidates its ordinary numerical tables when a new cosmology is
 installed. Calls that mutate the same ordinary module must stay
-sequential. A
-transform plan likewise owns reusable scratch and is not reentrant.
+sequential. Each transform plan also owns mutable scratch arrays, so
+finish one use of a plan before starting another.
 Neither borrowed input arrays nor OpenMP inside C permits simultaneous
 Python callers to modify those owners.
 
