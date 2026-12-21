@@ -1,28 +1,26 @@
 # Table of contents
 
 1. [Overview](#overview)
-2. [Running a likelihood example](#likelihood)
-3. [Running the notebooks](#notebooks)
-4. [Finding the code](#files)
-5. [Covariance calculations](#covariance)
-6. [Shared Python tools](#python)
-7. [Running the tests](#tests)
-
-For the standalone Python bindings, native requirements and analytic examples,
-see [CosmoLike Core for Python](STANDALONE.md).
+2. [Quick start: the standalone Python package](#standalone)
+3. [Running a likelihood example](#likelihood)
+4. [Running the notebooks](#notebooks)
+5. [Finding the code](#files)
+6. [Covariance calculations](#covariance)
+7. [Shared Python tools](#python)
+8. [Running the tests](#tests)
 
 ### Common questions
 
-8. [Appendices about the physics](#appendix)
+9. [Appendices about the physics](#appendix)
    1. [FAQ: How is a data vector calculated?](#prediction)
    2. [FAQ: How do halos use massive neutrinos?](#neutrinos)
    3. [FAQ: What does the cluster code calculate?](#clusters)
-9. [Appendices about units and accuracy settings](#appendix_numerics)
+10. [Appendices about units and accuracy settings](#appendix_numerics)
    1. [FAQ: Which units do the interfaces use?](#units)
    2. [FAQ: Which accuracy settings are available?](#accuracy_settings)
    3. [FAQ: How are accuracy and parallelism controlled?](#numerics)
    4. [Can one process run two models at once?](#model-state)
-10. [Appendices about the covariance](#appendix_covariance)
+11. [Appendices about the covariance](#appendix_covariance)
     1. [FAQ: Why does the cNG read the power spectrum in log k?](#logk)
     2. [FAQ: What establishes a usable covariance?](#positivity)
 
@@ -94,13 +92,49 @@ are reference material for particular calculations.
 > limited cluster cNG and count-cross approximations. DES×Planck covers
 > galaxy–shear only; CMB covariance remains separate work.
 
+# Quick start: the standalone Python package <a name="standalone"></a>
+
+The core also builds as a pip package, `cosmolike-core`, carrying the
+same native kernels. The package lets a reader explore synthetic galaxy
+samples, data-vector predictions and covariance calculations without
+installing Cocoa. A released survey likelihood is not part of the
+package: the [next section](#likelihood) evaluates one through its
+Cocoa project.
+
+The package supports CPython 3.10 through 3.12 and is not published on
+PyPI. A fresh clone of this repository contains no binary wheels, so
+the commands below expect a wheel built for your Python and machine in
+`wheelhouse/`. Without one, first build the wheel with the native
+instructions in [CosmoLike Core for Python](STANDALONE.md). Run the
+commands from the root of this repository.
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
+python -m pip check
+python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
+```
+
+The last command predicts a synthetic Roman-like 3x2pt data vector with
+its covariance and saves both. The [examples guide](examples/README.md)
+walks through this script and the other synthetic surveys in
+`examples/`. [CosmoLike Core for Python](STANDALONE.md) remains the
+detailed reference: building wheels, dependency bounds, the CAMB
+adapter, units and state rules, and the examples installed inside the
+package.
+
 # Running a likelihood example <a name="likelihood"></a>
 
 We assume users have installed Cocoa and its LSST Y1 project using the
 Cocoa installation guide (Cocoa's main README, section "Installation of core packages"),
 activated the Conda environment with `conda activate cocoa`, and opened
 Bash in `cocoa/Cocoa`. The core is compiled through each project; it is
-not a standalone likelihood executable.
+not a standalone likelihood executable. A released survey likelihood
+therefore always runs through its Cocoa project, as in this section.
+The pip package of the [quick start](#standalone) serves exploration of
+synthetic samples and covariance calculations; it does not evaluate a
+released survey likelihood.
 
 **Step :one:**: activate Cocoa's private Python environment.
 

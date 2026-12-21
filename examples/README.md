@@ -1,0 +1,370 @@
+# The synthetic survey examples
+
+## Table of contents
+
+1. [What the examples compute](#overview)
+2. [Install the package and run one script](#install)
+3. [The scripts and their helpers](#scripts)
+4. [A complete walk-through](#walkthrough)
+5. [The synthetic ingredients shared by every script](#ingredients)
+6. [Notes on each survey](#notes)
+   1. [Roman-like real space](#roman_real)
+   2. [Roman-like Fourier space](#roman_fourier)
+   3. [DES Y3-like clusters: 4x2pt + N](#des_4x2pt)
+   4. [DES Y3-like clusters: 6x2pt + N](#des_6x2pt)
+   5. [DES Y3-like optical and CMB lensing](#des_cmb)
+   6. [DES-like third-order aperture mass](#des_3pcf)
+
+# What the examples compute <a name="overview"></a>
+
+Each script in this directory builds one synthetic survey from scratch.
+It generates analytic redshift samples, predicts a data vector, computes
+the matching covariance matrix, applies that survey's scale cuts, checks
+the retained covariance, and optionally saves everything in one `.npz`
+archive. The scripts need no survey project, archived data vectors,
+redshift files, sky masks or precomputed covariance files. The pip
+package supplies the numerical library; this checkout supplies the
+scripts.
+
+These are synthetic forecasts. The geometries, galaxy densities,
+redshift distributions and scale cuts are illustrative of each survey.
+They do not reproduce published survey data, and a completed run
+certifies no numerical accuracy. The
+[data-vector guide](../cosmolike/README.md) explains the calculations
+behind the predictions.
+
+The package also installs separate modules under
+`python/cosmolike_core/examples/`. Those run with `python -m` and are
+documented in [CosmoLike Core for Python](../STANDALONE.md). The scripts
+on this page are files of the repository and run from the checkout root.
+
+# Install the package and run one script <a name="install"></a>
+
+The package supports CPython 3.10 through 3.12
+([pyproject.toml](../pyproject.toml) states the exact bounds) and is not
+published on PyPI. The install below resolves a binary wheel from
+`wheelhouse/`, and a fresh clone of the repository contains no wheels.
+If `wheelhouse/` holds no wheel for your Python and machine, first build
+one with the native instructions in
+[CosmoLike Core for Python](../STANDALONE.md).
+
+1. Open a shell at the root of the core checkout.
+
+2. Create and activate a fresh environment:
+
+   ```bash
+   python3.11 -m venv .venv
+   source .venv/bin/activate
+   ```
+
+3. Install the package with its CAMB extra. CAMB supplies the matter
+   power spectrum and background distances every example starts from.
+   `pip check` confirms the resolved dependencies are consistent.
+
+   ```bash
+   python -m pip install --find-links ./wheelhouse 'cosmolike-core[camb]==0.1.0'
+   python -m pip check
+   ```
+
+4. Run one script:
+
+   ```bash
+   python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
+   ```
+
+Every script accepts `--threads`, the number of OpenMP workers (default
+4), and an optional `--output` naming a new `.npz` file. An existing
+file is refused rather than overwritten; without `--output` the script
+prints its summary and saves nothing.
+
+# The scripts and their helpers <a name="scripts"></a>
+
+**Table 1.** The six synthetic surveys.
+
+| Script | Synthetic survey |
+| --- | --- |
+| `roman_real_3x2pt.py` | Roman-like $`\xi_+`$, $`\xi_-`$, tangential shear and galaxy clustering in real-space annuli, with a per-lens-bin physical scale cut. |
+| `roman_fourier_3x2pt.py` | Roman-like EE, gE and gg bandpowers, with a multipole cut on the galaxy probes only. |
+| `des_y3_4x2pt_n.py` | DES Y3-like cluster counts, cluster lensing, and galaxy, cluster–galaxy and cluster–cluster clustering. |
+| `des_y3_6x2pt_n.py` | Adds cosmic shear and galaxy–galaxy lensing to the 4x2pt + N vector in the same joint covariance. |
+| `des_y3_6x2pt_cmb.py` | DES Y3-like galaxy and shear samples joined with CMB lensing convergence. |
+| `des_3pcf.py` | DES-like third-order aperture-mass moments with a matched Gaussian covariance. |
+
+Three helper modules hold what the scripts share. `_common.py` defines
+the cosmology, the command line, the final checks and the archive
+format. `_roman.py` and `_clusters.py` hold the survey inputs their two
+related scripts share. Read the survey script first; each helper's
+docstring says when to come back to it.
+
+# A complete walk-through <a name="walkthrough"></a>
+
+This section follows `roman_fourier_3x2pt.py` from the shell to the
+saved archive. The other scripts behave the same way.
+
+**Step 1: run the script.** From the checkout root, with the package
+installed:
+
+```bash
+python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
+```
+
+**Step 2: read the printed summary.** The script prints how many
+measurements survive the scale cuts, the kept and total row counts of
+each probe, and the first retained prediction with its one-sigma
+uncertainty, the square root of the matching covariance diagonal. It
+then factorizes the retained covariance with a Cholesky decomposition:
+writing a matrix as $`C = L L^{\mathsf T}`$ with a lower-triangular
+$`L`$ succeeds only when $`C`$ is positive definite, the property a
+likelihood needs before inverting it. The slower cluster and
+three-point scripts also print progress stages while they run.
+
+**Step 3: inspect the archive.** The archive stores the uncut arrays,
+so another selection needs no recomputation. `result.files` lists every
+key. The following keeps the rows that the saved mask retains:
+
+```python
+import numpy as np
+
+with np.load("roman_fourier.npz", allow_pickle=False) as result:
+    keep = result["mask"]
+    d = result["signal"][keep]
+    C = result["covariance"][np.ix_(keep, keep)]
+    print(result["probe"][keep][0], d[0], np.sqrt(C[0, 0]))
+    np.linalg.cholesky(C)
+```
+
+`np.ix_(keep, keep)` selects every pair of retained rows, so the kept
+rows keep their correlations; indexing `C[keep, keep]` instead would
+return only the diagonal.
+
+**Table 2.** Keys present in every archive.
+
+| Key | Content |
+| --- | --- |
+| `signal` | the full uncut prediction, one entry per measurement |
+| `covariance` | the full covariance matrix over the same entries |
+| `mask` | boolean; True marks the entries the survey's scale cuts keep |
+| `probe` | the measurement name of each entry |
+| `bins` | the tomographic bins of each entry |
+| `theta_arcmin`, `ell` | the angular or multipole coordinate (per script) |
+
+Each script adds its own inputs, such as redshift tables, densities and
+bin edges, plus the shared cosmology under `cosmology_parameter` and
+`cosmology_value`. Where a script computes the three covariance terms,
+it also saves them separately — `gaussian`, `ssc` and `cng` in the Roman
+scripts, `gaussian_covariance`, `ssc_covariance` and `cng_covariance` in
+the cluster scripts — and their sum is the saved `covariance`. The
+cluster scripts store global field IDs in `bins`; the saved
+`field_type`, `field_redshift_bin` and `field_richness_bin` arrays
+decode them.
+
+**Step 4: try a tighter selection.** The saved mask is one analysis
+choice, not part of the data. A useful first variation is a tighter
+galaxy scale cut built from the stored coordinates:
+
+```python
+import numpy as np
+
+with np.load("roman_fourier.npz", allow_pickle=False) as result:
+    tighter = (result["probe"] == "EE") | (result["ell"] < 1000)
+    for name in np.unique(result["probe"]):
+        rows = result["probe"] == name
+        print(name, np.count_nonzero(rows & tighter), "of", rows.sum())
+    C = result["covariance"][np.ix_(tighter, tighter)]
+    print("Retained covariance:", C.shape)
+    np.linalg.cholesky(C)
+```
+
+Lowering the galaxy multipole limit from the script's 2000 to 1000
+removes rows only from gE and gg. The covariance dimension shrinks with
+the retained rows, and the factorization confirms the submatrix stays
+positive definite. No observed survey data or estimated likelihood is
+implied by this variation.
+
+# The synthetic ingredients shared by every script <a name="ingredients"></a>
+
+Every script uses the one flat $`\Lambda`$CDM cosmology with massless
+neutrinos defined in `_common.py`, and each archive records it.
+
+**The Smail parent sample.** Every catalog starts from the Smail parent
+density $`n(z) \propto z^2 \exp[-(z/z_0)^\alpha]`$: the $`z^2`$ rise
+reflects the growing volume nearby, the peak location follows $`z_0`$,
+and $`\alpha`$ controls the high-redshift tail.
+`smail_tomographic_nz` in
+[analytic_nz.py](../python/cosmolike_core/analytic_nz.py) implements it
+and documents its arguments.
+
+**Photometric scatter.** A galaxy at true redshift $`z`$ is observed at
+a photometric redshift drawn from a Gaussian with mean $`z`$ and width
+$`\sigma_{z0}(1+z)`$. Tomographic bins select on the photometric value,
+so each bin's true-redshift distribution $`n_i(z)`$ gains smooth tails
+that overlap its neighbors.
+
+**Normalization and surface density.** Each $`n_i(z)`$ is normalized to
+integrate to one: it carries only the shape of the bin along the line
+of sight, which weights the signal kernels. How many galaxies the bin
+holds is a separate input, the surface density $`\bar n_i`$ in galaxies
+per square arcminute. The density never changes the predicted signal;
+it sets the noise, $`1/\bar n`$ for positions and
+$`\sigma_\epsilon^2/\bar n`$ for shapes, which is why the scripts pass
+it to the covariance separately from the redshift tables. See
+[galaxy counts, shape noise and the footprint](../cosmolike/covariances/README.md#noise).
+
+**Footprint versus scale cut.** The footprint is the observed sky area.
+It enters the covariance amplitude: a larger area holds more
+independent modes and galaxy pairs, so every covariance entry shrinks.
+A scale cut instead removes entries from the finished data vector, and
+the scripts store it as the boolean `mask` without recomputing
+anything. The footprint is a property of the synthetic survey; the
+scale cut is a property of the analysis.
+
+**The three covariance terms.** The Gaussian term pairs two-point
+functions of the fields and their noise. The super-sample term (SSC)
+comes from matter fluctuations larger than the footprint modulating
+everything inside it. The connected non-Gaussian term (cNG) comes from
+the connected four-point function of nonlinear matter. The
+[covariance guide](../cosmolike/covariances/README.md) derives all
+three; Table 3 records which terms each example computes and in which
+approximation, as its script sets them.
+
+**Table 3.** The covariance terms of each example.
+
+| Script | Gaussian | SSC | cNG |
+| --- | --- | --- | --- |
+| `roman_real_3x2pt.py`, `roman_fourier_3x2pt.py` | non-Limber galaxy spectra, zero intrinsic alignment | halo model, Limber, linear bias | halo model, Limber, linear bias |
+| `des_y3_4x2pt_n.py`, `des_y3_6x2pt_n.py` | non-Limber galaxy spectra with redshift-space distortions, zero intrinsic alignment | included; the count–spectrum cross covariance uses SSC only | biased matter trispectrum, with limited cluster terms the archive records |
+| `des_y3_6x2pt_cmb.py` | Limber spectra, NLA, common-footprint $`f_{\rm sky}`$ approximation | omitted | omitted |
+| `des_3pcf.py` | aperture Wick pairings with shape noise | omitted | omitted |
+
+# Notes on each survey <a name="notes"></a>
+
+## Roman-like real space (`roman_real_3x2pt.py`) <a name="roman_real"></a>
+
+The data vector holds the two cosmic-shear correlations $`\xi_+`$ and
+$`\xi_-`$, the tangential shear $`\gamma_t`$ and the angular clustering
+$`w`$ in 15 logarithmic annuli from 2.5 to 250 arcminutes, for eight
+lens and eight source bins split from one Smail parent over 2415 square
+degrees, with intrinsic alignments set to zero.
+
+The scale cut is physical. A fixed proper separation of 1.5 Mpc/h
+subtends the angle $`\theta = 1.5\,{\rm Mpc}/h \,/\, D_A(\bar z)`$ at a
+lens bin's mean redshift $`\bar z`$, where $`D_A`$ is the angular
+diameter distance. A more distant lens bin therefore keeps smaller
+angles, and the script computes one minimum angle per lens bin for
+$`\gamma_t`$ and $`w`$ while keeping every shear–shear angle. Three
+(lens, source) pairs whose sources sit mostly in front of their lenses
+are omitted from the measured $`\gamma_t`$ list; their spectra still
+enter the covariance of the retained pairs.
+
+## Roman-like Fourier space (`roman_fourier_3x2pt.py`) <a name="roman_fourier"></a>
+
+The data vector holds shear EE, galaxy–shear gE and clustering gg
+bandpowers in 15 bands between multipoles 30 and 4000. A band averages
+its integer multipoles with weight $`2\ell+1`$: the number of
+independent spherical-harmonic orders $`m`$ at multipole $`\ell`$, and
+so the number of modes that multipole contributes. One EE spectrum
+carries the information of both real-space shear correlations, so
+Fourier space has one shear probe where real space has $`\xi_\pm`$.
+
+The galaxy cut differs from the shear cut because high multipoles of
+gE and gg probe small scales where the linear galaxy bias used here
+stops being adequate, while the shear spectrum follows the
+better-modeled matter power. The script keeps every EE band and
+discards the gE and gg rows whose geometric band center reaches
+multipole 2000. Nine (lens, source) pairs with little lensing signal
+are omitted from gE.
+
+## DES Y3-like clusters: 4x2pt + N (`des_y3_4x2pt_n.py`) <a name="des_4x2pt"></a>
+
+Over 4143 square degrees, the retained probes are cluster counts N,
+galaxy clustering $`w_{gg}`$ in the three lens bins matched to the
+cluster redshifts, cluster–galaxy clustering $`w_{cg}`$,
+cluster–cluster clustering $`w_{cc}`$, and cluster lensing, in three
+cluster redshift bins and four richness bins, giving 12 count entries.
+Richness $`\lambda`$ is
+the observed number of member galaxies, used as the mass proxy: a
+lognormal relation with four parameters (amplitude, mass slope,
+scatter, redshift slope) connects halo mass to expected richness. See
+[the selection section of the cluster guide](../cosmolike/cluster_data_vector/README.md#selection).
+
+Each count entry is the expected absolute number of clusters in one
+richness–redshift bin over the footprint: a dimensionless number, not a
+density, and its Gaussian variance is the predicted count itself, the
+Poisson value. The script deliberately does not normalize the cluster
+redshift selection; normalizing it like a galaxy distribution would
+change the predicted abundance. The halo abundance times the volume per
+unit redshift times the selection integrates to a count. See
+[the counts section](../cosmolike/cluster_data_vector/README.md#counts).
+
+The cluster and galaxy cuts are comoving: a row survives when its angle
+times the comoving distance to the sample's mean redshift exceeds
+8 Mpc/h for $`w_{gg}`$ and $`w_{cg}`$, 16 Mpc/h for $`w_{cc}`$ (which
+also keeps angles below 180 arcminutes), and 2 Mpc/h for cluster
+lensing from sources behind the cluster bin. Cluster lensing uses the
+Y transform, which suppresses the poorly resolved inner halo profile;
+the Y value at the outermost radius is identically zero by
+construction, so the mask excludes those 48 null entries (one per
+cluster category and source bin), and any selection you build yourself
+must keep them excluded before factorizing or inverting. See
+[the Y-transform section](../cosmolike/cluster_data_vector/README.md#ytransform).
+The shear rows exist in the archive and are simply masked out in this
+variant.
+
+## DES Y3-like clusters: 6x2pt + N (`des_y3_6x2pt_n.py`) <a name="des_6x2pt"></a>
+
+The two cluster scripts compute the same full vector and covariance
+and differ only in which rows the mask keeps. This one widens the mask:
+it adds $`\xi_+`$, $`\xi_-`$ and $`\gamma_t`$, and keeps $`w_{gg}`$ in
+all four lens bins. The DES Y3 per-source-pair angular cuts apply to
+$`\xi_\pm`$, and $`\gamma_t`$ keeps comoving separations above 6 Mpc/h.
+One joint matrix covers everything, so the covariance between the
+cluster measurements and the added shear measurements is included
+rather than assumed zero.
+
+## DES Y3-like optical and CMB lensing (`des_y3_6x2pt_cmb.py`) <a name="des_cmb"></a>
+
+Six lens bins and four source bins are joined with the CMB lensing
+convergence $`\kappa`$: the gravitational deflection of the CMB,
+sourced by all matter out to the last-scattering surface. The three new
+probes are galaxy–$`\kappa`$ and shear–$`\kappa`$ correlations in real
+space and the $`\kappa\kappa`$ auto power in nine noise-debiased bands
+between multipoles 8 and 400. The two cross probes read a filtered map:
+multipoles 8 through 2048 with a Gaussian beam of 7 arcminutes full
+width at half maximum. The CMB reconstruction noise is a synthetic analytic curve
+with a broad minimum at intermediate multipoles and rising noise at
+high multipole, standing in for a measured map's noise power; it enters
+every covariance block that contains $`\kappa`$. See
+[the CMB-lensing guide](../cosmolike/cmb_data_vector/README.md).
+
+The model uses Limber spectra, linear galaxy bias and NLA intrinsic
+alignments, and the covariance is Gaussian with a common-footprint
+$`f_{\rm sky}`$ approximation; SSC and cNG are omitted. The map filter
+makes the smallest uncut real-space bins nearly redundant, so only the
+scale-cut covariance is meant for inversion. As in the Y3-by-Planck
+MagLim baseline, the galaxy cuts grow toward low redshift and the two
+highest lens bins are masked from all galaxy observables.
+
+## DES-like third-order aperture mass (`des_3pcf.py`) <a name="des_3pcf"></a>
+
+The aperture mass $`M_{\rm ap}(R)`$ averages the projected matter
+density inside a compensated circular filter of radius $`R`$, and the
+observable is its third moment
+$`\langle M_{\rm ap}^3 \rangle`$, which measures the non-Gaussianity of
+the lensing field. Four source samples and four radii (7, 14, 25 and 40
+arcminutes, equal on all three legs) give 80 entries over 4143 square
+degrees. The mean integrates a native BiHalofit matter bispectrum; the
+covariance keeps the disconnected Gaussian pairings of the lensing
+cross-spectra and shape noise, averaged over aperture centers with a
+circular footprint window. Because the signal itself is a non-Gaussian
+statistic, this Gaussian covariance is an approximation, and the
+connected terms are omitted.
+
+Both the mean and the covariance describe the full-aperture estimator:
+every direction pair under the compensated filter contributes, with no
+restriction on the triangles formed by galaxy positions. A released
+survey measurement that selects triangles in finite side bins is a
+different estimator, and its missing triangles cannot be recovered by
+rebinning. See
+[the aperture section of the three-point guide](../cosmolike/3pcf/README.md#aperture).
+The mask keeps radii of 14 arcminutes and above, since small apertures
+weight uncertain strongly nonlinear scales.
