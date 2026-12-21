@@ -110,6 +110,14 @@
 // go through FFTW's new-array calls, which reuse one plan on separate
 // arrays with identical aligned strides.
 
+// Platform SIMD note
+// SIMDe defines SIMDE_X86_AVX2_NATIVE when compiling for x86 with AVX2.
+// One 256-bit register then holds four doubles. Apple Silicon (NEON) and
+// SSE2 use two doubles per 128-bit register. Where the loops differ,
+// the narrower path avoids splitting a wide vector across two registers.
+// The equations, quadrature nodes and order of each sum stay the same.
+// Individual floating-point operations can round differently.
+
 // SIMD (single instruction, multiple data) applies one operation to
 // several numbers held in positions called lanes. A v2d holds two
 // doubles; a v4d holds four on AVX2 hosts. The lanes carry adjacent
@@ -840,6 +848,9 @@ void fftlog_forward_3pcf(
 // ---------------------------------------------------------------------------
 // Keep the separate products and additions explicit even on FMA-capable
 // hosts: contracting them would change cancellation-sensitive roundoff.
+// GCC applies fp-contract=off to this whole inverse transform. Unlike
+// a small product evaluated at each frequency, the transform can remain
+// a separate function even if its caller uses different compiler options.
 #if defined(SIMDE_X86_AVX2_NATIVE) && defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
 #endif
@@ -891,7 +902,10 @@ const double* fftlog_inverse_3pcf(
   // scalar: scratch[first,second] = conj(c * (K1 * K2)).
 #if defined(SIMDE_X86_AVX2_NATIVE)
   // Four lanes hold two complex coefficients [Re0, Im0, Re1, Im1].
-  // Sign-bit masks flip the appropriate imaginary or real lanes.
+  // set_pd lists lane 3 first. The first mask is [-0, +0, -0, +0]
+  // from lane 0 to lane 3, so xor flips only the real-lane sign bits.
+  // The second mask is [+0, -0, +0, -0] and flips imaginary signs.
+  // Bitwise xor changes only sign bit 63, including for signed zero.
   const v4d imag_factor_sign = simde_mm256_set_pd(0.0, -0.0, 0.0, -0.0);
   const v4d conjugation_sign = simde_mm256_set_pd(-0.0, 0.0, -0.0, 0.0);
   const fftw_complex* column_kernel =
@@ -906,20 +920,24 @@ const double* fftlog_inverse_3pcf(
     const v4d row_real = simde_mm256_set1_pd(creal(row_kernel));
     const v4d row_imag = simde_mm256_set1_pd(cimag(row_kernel));
     const size_t row = (size_t)first*nfrequency;
+    // AVX2 main loop: four doubles hold two complex frequencies.
+    // Each pair gets its own kernel product and forward coefficient.
     for (; second+1<nfrequency; second+=2) {
       // Read two complex column kernels from contiguous memory.
       const v4d column = simde_mm256_loadu_pd((const double*)(column_kernel+second));
-      // Swap real and imaginary lanes within each complex number.
+      // 0x5 chooses the other lane within each 128-bit pair:
+      // [Re0, Im0, Re1, Im1] -> [Im0, Re0, Im1, Re1].
       const v4d column_swapped = simde_mm256_permute_pd(column, 0x5);
       // First half of the complex product: [r1*r2, r1*i2, ...].
       const v4d kernel_first = simde_mm256_mul_pd(row_real, column);
       // Remaining half: [i1*i2, i1*r2, ...].
       const v4d kernel_second = simde_mm256_mul_pd(row_imag, column_swapped);
-      // Subtract in the real lanes and add in the imaginary lanes.
+      // addsub(a, b) gives [a0-b0, a1+b1, a2-b2, a3+b3].
+      // The even lanes are real and the odd lanes are imaginary.
       v4d factor = simde_mm256_addsub_pd(kernel_first, kernel_second);
-      // Keep C complex arithmetic's exceptional-product recovery for
-      // overflow or NaN. FFTLog's ordinary finite products use the
-      // explicit real and imaginary arithmetic above.
+      // A number is unordered with itself only if it is NaN.
+      // Inf - Inf can produce NaN in the real-arithmetic product.
+      // If any lane fails, recompute both pairs with C99 complex math.
       const v4d unordered = simde_mm256_cmp_pd(factor, factor, SIMDE_CMP_UNORD_Q);
       if (simde_mm256_movemask_pd(unordered)) {
         const double complex k0 = row_kernel*column_kernel[second];
@@ -930,11 +948,15 @@ const double* fftlog_inverse_3pcf(
 
       // Load two forward FFT complex coefficients.
       const v4d coefficient = simde_mm256_loadu_pd((const double*)(forward+row+second));
-      // Swap the real and imaginary parts within each coefficient.
+      // 0x5 swaps each complex pair:
+      // [Re0, Im0, Re1, Im1] -> [Im0, Re0, Im1, Re1].
       const v4d swapped = simde_mm256_permute_pd(coefficient, 0x5);
-      // Duplicate each kernel's real part into both of its lanes.
+      // 0x0 selects each pair's real lane twice:
+      // [p0, q0, p1, q1] -> [p0, p0, p1, p1].
       const v4d real_factor = simde_mm256_permute_pd(factor, 0x0);
-      // Duplicate each kernel's imaginary part and negate its real slot.
+      // 0xF selects each pair's imaginary lane twice:
+      // [p0, q0, p1, q1] -> [q0, q0, q1, q1].
+      // xor then changes the real slots to [-q0, q0, -q1, q1].
       const v4d imag_factor = simde_mm256_xor_pd(
           simde_mm256_permute_pd(factor, 0xF), imag_factor_sign);
       // Form [Re(c)*Re(k), Im(c)*Re(k), ...].
@@ -950,8 +972,8 @@ const double* fftlog_inverse_3pcf(
       simde_mm256_storeu_pd((double*)(scratch+row+second), conjugated);
     }
 #endif
-    // The original two-lane loop handles all coefficients on other
-    // hosts and the last single coefficient when nfrequency is odd.
+    // On 128-bit hosts this loop covers every frequency. On AVX2
+    // it handles one last complex value if nfrequency is odd.
     for (; second<nfrequency; second++) {
       const size_t index = (size_t)first*nfrequency+second;
       const double complex factor = row_kernel
@@ -1944,6 +1966,8 @@ static void transform_mode_input_3pcf(
       const double* values = multipoles+((size_t)degree*nell+first)*nell;
       int second = 0;
 #if defined(SIMDE_X86_AVX2_NATIVE)
+      // AVX2 main loop: four lanes carry four adjacent second-leg cells.
+      // Each cell keeps its own sum across Legendre degrees.
       for (; second+3<nell; second+=4) {
         const size_t ratio = second-first+nell-1;
         v4d coupling;
@@ -1954,7 +1978,9 @@ static void transform_mode_input_3pcf(
           // Negative modes reflect ratio r to nratio-1-r.
           // Read the four mirrored entries in contiguous memory.
           coupling = simde_mm256_loadu_pd(table+nratio-4-ratio);
-          // Reverse the lanes so each cell sees its own mirrored entry.
+          // 0x1B reverses all four lanes for the negative mode:
+          // [c0, c1, c2, c3] -> [c3, c2, c1, c0].
+          // This pairs each cell with its reflected ratio.
           coupling = simde_mm256_permute4x64_pd(coupling, 0x1B);
         }
         // Four adjacent Legendre multipoles of this degree.
@@ -1969,8 +1995,8 @@ static void transform_mode_input_3pcf(
         simde_mm256_storeu_pd(row_sum+second, updated);
       }
 #endif
-      // The two-lane loop covers the row on other hosts and the final
-      // pair on AVX2 when nell is 2 modulo 4.
+      // fftlog_create_3pcf requires even nell. This loop covers all
+      // pairs on 128-bit hosts and the last pair if AVX2 left one.
       for (; second<nell; second+=2) {
         const size_t ratio = second-first+nell-1;
         v2d coupling;
@@ -2002,6 +2028,8 @@ static void transform_mode_input_3pcf(
     const v4d first_factor = simde_mm256_set1_pd(plan->ell2[first]);
     // Broadcast the first-axis FFTLog tilt.
     const v4d first_bias = simde_mm256_set1_pd(fft->bias[first]);
+    // AVX2 main loop: four lanes weight four adjacent second-leg cells.
+    // No lane is added to another lane.
     for (; second+3<nell; second+=4) {
       // Read four completed Legendre sums.
       const v4d sum = simde_mm256_loadu_pd(row_sum+second);
@@ -2021,8 +2049,8 @@ static void transform_mode_input_3pcf(
       simde_mm256_storeu_pd(target+second, tilted);
     }
 #endif
-    // Same four multiplications, two cells at a time on other hosts
-    // or for the last two cells of an AVX2 row.
+    // Two-lane full loop on 128-bit hosts. On AVX2 it weights the
+    // final pair when nell is 2 modulo 4.
     const v2d first_factor2 = simde_mm_set1_pd(plan->ell2[first]);
     const v2d first_bias2 = simde_mm_set1_pd(fft->bias[first]);
     for (; second<nell; second+=2) {

@@ -96,6 +96,14 @@
 // ============================================================================
 
 
+// Platform SIMD note
+// SIMDe defines SIMDE_X86_AVX2_NATIVE when compiling for x86 with AVX2.
+// One 256-bit register then holds four doubles. Apple Silicon (NEON) and
+// SSE2 use two doubles per 128-bit register. Where the loops differ,
+// the narrower path avoids splitting a wide vector across two registers.
+// The equations, quadrature nodes and order of each sum stay the same.
+// Individual floating-point operations can round differently.
+
 // ---------------------------------------------------------------------------
 // SIMD vocabulary for every vector loop of this file.
 //
@@ -1083,7 +1091,9 @@ static void tree_averages_ratio_shells_cov(
       }
       // The for barrier publishes all tables and flags to every worker.
     }
-    // A worker owns a full shell and separation group, including all angles.
+    // A worker owns one shell and separation group through all angle nodes.
+    // Groups contain one to four pairs, and invalid shells skip the work.
+    // The AVX2 branch gives workers more groups as their queues empty.
 #if defined(SIMDE_X86_AVX2_NATIVE)
     #pragma omp for schedule(guided)
 #else
@@ -4033,28 +4043,37 @@ struct fftlog_workspace_cov* fftlog_create_cov(
   return work;
 }
 
+// Why guard scalar math with AVX2? On x86, GCC can call __muldc3 and
+// __divdc3 for C99 complex products and quotients. Writing out their real
+// and imaginary parts keeps the arithmetic inside the frequency loop.
+// Other targets use the C99 operations directly.
 #if defined(SIMDE_X86_AVX2_NATIVE)
 // Round each multiplication before the addition or subtraction. Fusing
 // them can shift the FFTLog phase over its 64-node recurrence. A local
 // barrier keeps GCC's optimization options the same as the calling loop.
+// always_inline puts this arithmetic at each call site in the node loop.
 static inline __attribute__((always_inline)) double fftlog_multiply_cov(
     double x, double y
   )
 {
 #if defined(__clang__)
+  // Clang's local pragma prevents contraction of this product with its sum.
   #pragma clang fp contract(off)
   return x*y;
 #elif HEDLEY_HAS_BUILTIN(__builtin_assoc_barrier)
+  // Hedley probes whether the compiler has this builtin. The barrier
+  // rounds x*y before a caller adds or subtracts it, preventing an FMA.
   return __builtin_assoc_barrier(x*y);
 #else
-  // Older compilers must store the rounded product before using it.
+  // Without the builtin, volatile forces a store of the rounded product
+  // before the caller can use it in an addition or subtraction.
   const volatile double product = x*y;
   return product;
 #endif
 }
 
 // (a + i b)(c + i d) = (ac - bd) + i(ad + bc).
-// Construct the result directly to preserve the sign of zero.
+// always_inline keeps these four products inside the frequency loop.
 static inline __attribute__((always_inline)) double complex fftlog_product_cov(
     double complex x, double complex y
   )
@@ -4063,13 +4082,16 @@ static inline __attribute__((always_inline)) double complex fftlog_product_cov(
                     - fftlog_multiply_cov(cimag(x), cimag(y));
   const double imag = fftlog_multiply_cov(creal(x), cimag(y))
                     + fftlog_multiply_cov(cimag(x), creal(y));
+  // Pack the two parts directly. real + I*imag would do extra arithmetic
+  // that can change signed zero or produce NaN with infinite values.
   return __builtin_complex(real, imag);
 }
 
 // For s=1+i eta, (ell+s-2)(ell+3-s) = a+i b, where
 // a=(ell-1)(ell+2)+eta^2 and b=3 eta. At ell>=2, a>=4+eta^2>|b|.
-// Divide both numerator and denominator of the conjugate formula by
-// a before evaluating it. The bounded ratio avoids squaring a and b.
+// For kernel = u+i v, Smith's division uses r=b/a, with |r|<1:
+//   (u+i v)/(a+i b) = [(u+v*r)+i(v-u*r)]/(a+b*r).
+// The ratio avoids the larger squares in the direct conjugate formula.
 static inline double complex fftlog_lensing_kernel_cov(
     double complex kernel, double ell, double eta
   )
@@ -4080,6 +4102,7 @@ static inline double complex fftlog_lensing_kernel_cov(
   const double denominator = a + b*ratio;
   const double real = (creal(kernel) + cimag(kernel)*ratio)/denominator;
   const double imag = (cimag(kernel) - creal(kernel)*ratio)/denominator;
+  // Pack the real and imaginary parts without complex arithmetic.
   return __builtin_complex(real, imag);
 }
 #endif
@@ -4334,6 +4357,10 @@ void fftlog_execute_cov(
         // so the distortion kernel is the lensing kernel times
         // (s-1)(s-2), the same factors the data-vector FFTLog carries in
         // its derivative-2 configuration.
+        //
+        // Step 5. Both paths form conj(forward[node]*kernel*phase), then
+        // rotate phase for the next frequency. Conjugation lets FFTW's
+        // exp(+i...) inverse evaluate the exp(-i...) sum of step 4.
         double complex kernel = work->kernel[index][node];
 #if defined(SIMDE_X86_AVX2_NATIVE)
         if (0 != work->inverse_power[field]) {
@@ -4345,8 +4372,6 @@ void fftlog_execute_cov(
           }
         }
 
-        // Step 5: multiply by the kernel first, then the phase. The
-        // conjugate switches the Fourier sign for the inverse transform.
         const double complex filtered =
             fftlog_product_cov(work->forward[field][node], kernel);
         work->scratch[id][node] = conj(fftlog_product_cov(filtered, phase));
@@ -4360,9 +4385,6 @@ void fftlog_execute_cov(
           }
         }
 
-        // Step 5: the conjugate lets FFTW's exp(+i...) inverse evaluate
-        // the exp(-i...) sum of step 4. The product goes to this worker's
-        // scratch row; the saved coefficients are only read.
         work->scratch[id][node] =
             conj(work->forward[field][node]*kernel*phase);
         phase *= rotation;

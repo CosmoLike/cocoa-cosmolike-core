@@ -13,6 +13,14 @@
 #include "cosmolike/basics.h"
 
 
+// Platform SIMD note
+// SIMDe defines SIMDE_X86_AVX2_NATIVE when compiling for x86 with AVX2.
+// One 256-bit register then holds four doubles. Apple Silicon (NEON) and
+// SSE2 use two doubles per 128-bit register. Where the loops differ,
+// the narrower path avoids splitting a wide vector across two registers.
+// The equations, quadrature nodes and order of each sum stay the same.
+// Individual floating-point operations can round differently.
+
 // SIMD (single instruction, multiple data) applies one arithmetic
 // operation to several numbers at once. Each number occupies a vector
 // position called a lane. v2d is a 128-bit vector of two doubles, lane 0
@@ -328,10 +336,6 @@ void gaussian_project_cov(
     // collapse(2) merges the left-group and right-group loops into one list
     // of (left group, right group) tiles; schedule(static) hands each worker
     // a contiguous share of that list.
-    // scalar: for each valid left bin i and right bin j, start at zero
-    // for the first ell tile or resume C[i][j], then add the left weight
-    // times right kernel at each ell in increasing order. A SIMD lane
-    // owns one column; repeated edge columns are never stored.
     #pragma omp parallel for collapse(2) if(!omp_in_parallel()) schedule(static)
     for (int left=0; left<nleft; left+=tile_rows) {
       // Pair this group of left bins with every group of right bins. The
@@ -348,14 +352,18 @@ void gaussian_project_cov(
         const double* restrict kernel2 = kernel_right[right2];
         const double* restrict kernel3 = kernel_right[right3];
 
-        // Scalar equivalent for every valid output (i,j): start at zero
-        // for the first ell tile, otherwise resume covariance[i][j]; then
-        // add weighted_left[i][node-ell_start]*kernel_right[j][node] for
-        // each increasing node. Each SIMD lane owns one such sum, and the
-        // repeated edge rows and columns are discarded after the tile.
+        // For each valid row i and column j, the scalar sum starts at zero
+        // on the first ell tile or resumes covariance[i][j] on later tiles.
+        // At each node from ell_start to ell_end-1, in increasing order,
+        //   total += weighted_left[i][node-ell_start] * kernel_right[j][node]
+        // with the multiply-add rounding described at the top of the file.
+        // After the tile, covariance[i][j] = total.
+        // The left weight includes the harmonic covariance. Each lane
+        // keeps one column's sum in increasing multipole order.
+        // AVX2 holds columns 0-3 in v4d vtotals[row]. The 128-bit path
+        // holds 0-1 in vtotals_low[row] and 2-3 in vtotals_high[row].
+        // Repeated edge rows and columns are computed but never stored.
 #if defined(SIMDE_X86_AVX2_NATIVE)
-        // Four columns occupy four independent lanes; the ell sums keep
-        // their original order. Repeated edge rows and columns are dropped.
         const double* weighted_rows[tile_rows];
         v4d vtotals[tile_rows];
         for (int row=0; row<tile_rows; row++) {
@@ -392,21 +400,6 @@ void gaussian_project_cov(
         v2d vtotals_low[tile_rows];  // per row: sums of columns 0 and 1
         v2d vtotals_high[tile_rows]; // per row: sums of columns 2 and 3
 
-        // Scalar equivalent for one valid output entry (i,j) in this block,
-        // with i = left+row and j = right+column (row, column = 0..3):
-        //   total = 0 == ell_start ? 0.0 : covariance[i][j];
-        //   for (int node=ell_start; node<ell_end; node++) {
-        //     total = fma(weighted_left[i][node-ell_start],
-        //                 kernel_right[j][node], total);
-        //   }
-        //   covariance[i][j] = total;
-        // The left weight already contains the harmonic covariance, so this
-        // sum also transforms the other measurement into its bin.
-        //
-        // The SIMD block evaluates sixteen such entries together, one sum per
-        // lane, in the same multipole order: vtotals_low[row] holds columns 0
-        // and 1 in lanes 0 and 1, and vtotals_high[row] columns 2 and 3.
-
         // Start each sum at zero. Later tiles resume the previous sum
         // after the implicit barrier, including at partial edge groups.
         for (int row=0; row<tile_rows; row++) {
@@ -440,7 +433,7 @@ void gaussian_project_cov(
         //                            total[row][column]);
         for (int node=ell_start; node<ell_end; node++) {
           // scalar: k[column] = kernel_right[right+column][node], column 0..3
-          // (an edge group repeats its last valid row).
+          // (an edge group repeats its last valid column).
           // set_pd(high, low), lane 1 first: lane 0 = kernel0[node] and lane
           // 1 = kernel1[node], the right-bin operators of columns 0 and 1 at
           // this multipole. Two 128-bit vectors (columns 0/1 and 2/3) avoid
@@ -931,7 +924,9 @@ void gaussian_matrix_cov(
     double** weighted = weighted_work[worker];
     double** block = block_work[worker]; // one projected block
 
-    // Shear blocks may need two Wick spectra. Give each block to one worker.
+    // Shear blocks can evaluate both E and B Wick spectra, while other
+    // blocks evaluate only one. Guided scheduling redistributes the
+    // uneven block work among AVX2 workers.
 #if defined(SIMDE_X86_AVX2_NATIVE)
     #pragma omp for schedule(guided)
 #else
@@ -1811,6 +1806,9 @@ void realspace_operator_cov(
         // loop the rows hold P_n and P_(n+1), ready for degree n+1. The last
         // degree also computes an unused P_(n+1) beyond ell_max.
 
+        // AVX2 advances P_n and P_(n-1) at four angle nodes per v4d.
+        // Its two-lane sum adds the low pair before the high pair, keeping
+        // the even and odd node sums in their original order.
 #if defined(SIMDE_X86_AVX2_NATIVE)
         // Broadcast the recurrence coefficient A_n to four angle nodes.
         const v4d va = simde_mm256_set1_pd(coefficient[probe][0][degree]);
@@ -1821,13 +1819,6 @@ void realspace_operator_cov(
         // Keep even- and odd-node integrals in separate two-lane sums.
         v2d vsum = simde_mm_setzero_pd();
 
-        // scalar: for each angle node j, append weight[j]*P_n[j] to its
-        // even/odd subtotal, then set previous[j]=P_n[j] and
-        // current[j]=(A_n*x_j+B_n)*P_n[j]-C_n*P_(n-1)[j]. A v4d lane
-        // owns one of four consecutive nodes; there is no tail because
-        // each permitted quadrature size is a multiple of four.
-        // Add the low pair to the even/odd
-        // subtotals before the high pair to preserve the old sum order.
         for (int node=0; node<nnode[bin]; node+=4) {
           // Load P_n at four consecutive angle nodes.
           const v4d vcurrent = simde_mm256_loadu_pd(current+node);
@@ -1880,8 +1871,6 @@ void realspace_operator_cov(
         // polynomials to P_(n+1) and save them for the next degree. Lane 0
         // owns node and lane 1 node+1. node advances by two up to the even
         // nnode[bin], so there is no remainder.
-        // scalar: sum weight[j]*P_n[j] into the bin subtotal, then advance
-        // P_(n-1),P_n to P_n,P_(n+1) at both angle nodes in order.
         for (int node=0; node<nnode[bin]; node+=2) {
           // Each load takes the two consecutive angle nodes of this bin.
           // current and previous hold P_n and P_(n-1) at those nodes.
