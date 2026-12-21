@@ -43,7 +43,8 @@ Words used below:
 - A **monkey patch** replaces existing executable behavior while Python is
   running: replacing an imported function or a method, changing
   `sys.modules`, `__defaults__`, `__code__` or `__class__`, and using
-  `patch`, `patch.object`, `patch.dict` or pytest's `monkeypatch` fixture.
+  `patch`, `patch.object`, `patch.dict` or the `setattr`, `delattr`,
+  `setitem` or `delitem` methods of pytest's `MonkeyPatch`.
 - **Module-global state** is a value defined at the top level of a Python
   file and shared by calls that do not receive it explicitly.
 
@@ -151,6 +152,26 @@ of:
 Importing a module or binding an alias is not a monkey patch; replacing
 behavior through that alias is. Replacing a method on even one local
 instance is a monkey patch.
+
+Changing an environment variable or `sys.path` does not replace
+executable behavior. It is a monkey patch when a folder put on
+`sys.path` holds a module with the name of a module that the process
+can import from another folder on `sys.path` (standard library,
+installed package, or another Cocoa folder): that folder then replaces
+the module. `patch.dict` and the `MonkeyPatch` methods named in
+Section 1 remain monkey patches, also on `os.environ` and `sys.path`.
+
+A test function or fixture that changes either one:
+
+- makes the change with pytest's `monkeypatch.setenv`, `delenv` or
+  `syspath_prepend`, or restores the previous value in a `finally`
+  block or a cleanup callback (`addCleanup` or `addClassCleanup`);
+- relies only on code that reads the value at each call.
+
+Some code reads a value only once: at import, or when a native runtime
+starts (the OpenMP runtime reads `OMP_NUM_THREADS` this way). A test
+that needs such code to see another value uses the worker-subprocess
+pattern of the list above.
 
 An existing monkey patch met during other work is reported, not fixed in
 passing (Section 9).
