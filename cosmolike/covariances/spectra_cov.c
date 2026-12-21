@@ -630,11 +630,12 @@ void tree_averages_logk_cov(
 // Its hot power table stores each interpolation cell in one cache-local
 // record. Three doubles per cell cover both the base value and slope.
 typedef struct {
-  double x0, y0, slope;
+  double x0, p0, slope;
 } logk_cell_cov;
 
 typedef struct {
   logk_cell_cov* cells;
+  const double* log_y0;  // cold side array for the original exp fallback
   double total_shift, inverse_volume;
 } tree_ratio_shell_cov;
 
@@ -667,11 +668,15 @@ static int prepare_ratio_shell_cov(
   if (!isfinite(shell->total_shift)) return 0;
 
   const size_t ncells = (size_t)Ntable.lnPL_nk-1;
-  if (ncells > SIZE_MAX/sizeof(logk_cell_cov)) return 0;
+  if (ncells > SIZE_MAX/(sizeof(logk_cell_cov)+sizeof(double))) return 0;
   void* memory = NULL;
-  // Use the same cache-line-aligned origin for either cell layout.
-  if (posix_memalign(&memory, 64, ncells*sizeof(logk_cell_cov)) != 0) return 0;
+  // The fallback log powers live immediately after the aligned hot
+  // cells in one allocation, preserving the shell's single free().
+  if (posix_memalign(&memory, 64, ncells*(sizeof(logk_cell_cov)+sizeof(double)))
+      != 0) return 0;
   shell->cells = memory;
+  double* log_y0 = (double*)(shell->cells+ncells);
+  shell->log_y0 = log_y0;
   const double z = 1.0/a-1.0;
   const int j = piecewise_index(z, Ntable.lnPL_z_nseg,
       Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
@@ -690,8 +695,18 @@ static int prepare_ratio_shell_cov(
     const double x1 = cosmology.lnPL[i+1][Ntable.lnPL_nz];
     const double y1 = (1.0-dy)*cosmology.lnPL[i+1][j]
                        + dy*cosmology.lnPL[i+1][j+1];
+    log_y0[i] = y0;
+    // P0 includes the same inverse-volume factor as the full exp read.
+    // Keep extreme exponent/scale combinations on the original path:
+    // the factorized product could avoid an overflow or prematurely
+    // underflow where exp(y0+delta)*inverse_volume would not.
+    double p0 = NAN;
+    if (fabs(y0) <= 700.0) {
+      const double candidate = exp(y0)*shell->inverse_volume;
+      if (candidate >= 2.0*DBL_MIN && candidate <= DBL_MAX/2.0) p0 = candidate;
+    }
     shell->cells[i] = (logk_cell_cov){
-        .x0 = x0, .y0 = y0, .slope = (y1-y0)/(x1-x0)
+        .x0 = x0, .p0 = p0, .slope = (y1-y0)/(x1-x0)
     };
     x0 = x1;
     y0 = y1;
@@ -775,6 +790,28 @@ static inline size_t ratio_pair_index_cov(int nk, int first, int sep)
   return (size_t)first*nk-(size_t)first*(first-1)/2+sep;
 }
 
+// The Taylor series for exp(delta) on |delta| <= 0.05, degree eight.
+// Its absolute remainder is bounded by exp(0.05)*0.05^9/9!.
+// scalar: e = 1 + delta*(1 + delta*(1/2! + ... + delta/8!)).
+// Each lane is a different power interpolation; no range reduction
+// or shared reduction of the four independent values is needed.
+static inline v4d ratio_exp_small4_cov(v4d delta)
+{
+  // Start at the highest Taylor coefficient, 1/8!.
+  v4d result = simde_mm256_set1_pd(1.0/40320.0);
+  // Advance the Horner sum through 1/7! ... 1/2!.
+  result = cosmo_fmadd4(result, delta, simde_mm256_set1_pd(1.0/5040.0));
+  result = cosmo_fmadd4(result, delta, simde_mm256_set1_pd(1.0/720.0));
+  result = cosmo_fmadd4(result, delta, simde_mm256_set1_pd(1.0/120.0));
+  result = cosmo_fmadd4(result, delta, simde_mm256_set1_pd(1.0/24.0));
+  result = cosmo_fmadd4(result, delta, simde_mm256_set1_pd(1.0/6.0));
+  result = cosmo_fmadd4(result, delta, simde_mm256_set1_pd(0.5));
+  // Restore the linear and constant terms, both with coefficient one.
+  const v4d one = simde_mm256_set1_pd(1.0);
+  result = cosmo_fmadd4(result, delta, one);
+  return cosmo_fmadd4(result, delta, one);
+}
+
 // scalar: each lane locates a clamped cell and computes
 //   power=exp(y0+(lg-x0)*slope)*inverse_volume.
 // Unlike the old angular-row reader, the four lanes now walk four
@@ -807,26 +844,51 @@ static inline v4d ratio_power4_cov(
   const logk_cell_cov* c3 = shell->cells+cell[3];
   // Pack the lower cell coordinates.
   const v4d x0 = simde_mm256_set_pd(c3->x0, c2->x0, c1->x0, c0->x0);
-  // Pack the z-interpolated log powers at those coordinates.
-  const v4d y0 = simde_mm256_set_pd(c3->y0, c2->y0, c1->y0, c0->y0);
+  // Pack the precomputed exp(y0)*inverse_volume values.
+  const v4d p0 = simde_mm256_set_pd(c3->p0, c2->p0, c1->p0, c0->p0);
   // Pack the matching cell slopes.
   const v4d slope = simde_mm256_set_pd(c3->slope, c2->slope, c1->slope, c0->slope);
   // Offset inside each cell, or beyond the edge for extrapolation.
   const v4d dx = simde_mm256_sub_pd(lg, x0);
-  // Evaluate y0+(lg-x0)*slope as in the scalar slope reader.
+  // The small exponent correction within each interpolation cell.
+  const v4d delta = simde_mm256_mul_pd(dx, slope);
+  // Test |delta| against the polynomial's convergence interval.
+  const v4d magnitude = simde_mm256_andnot_pd(simde_mm256_set1_pd(-0.0), delta);
+  const v4d small = simde_mm256_cmp_pd(magnitude, simde_mm256_set1_pd(0.05),
+      SIMDE_CMP_LE_OQ);
+  // An exceptional cell is marked NaN rather than storing an invalid
+  // precomputed p0. The ordered comparison rejects such lanes.
+  const v4d normal = simde_mm256_cmp_pd(p0, simde_mm256_set1_pd(2.0*DBL_MIN),
+      SIMDE_CMP_GE_OQ);
+  const int fast = simde_mm256_movemask_pd(simde_mm256_and_pd(small, normal));
+  if (vector_exp && fast == 15) {
+    // exp(y0+delta)*inverse_volume = p0*exp(delta).
+    const v4d exponential = ratio_exp_small4_cov(delta);
+    // Fold the cell's precomputed amplitude into its small exponential.
+    return simde_mm256_mul_pd(p0, exponential);
+  }
+
+  // Outside the polynomial interval, on extreme cells or on the
+  // original scalar angular tail, retain the full original log reader.
+  // Pack the four cold log powers only on this fallback.
+  const double* logs0 = shell->log_y0;
+  const v4d y0 = simde_mm256_set_pd(logs0[cell[3]], logs0[cell[2]],
+      logs0[cell[1]], logs0[cell[0]]);
+  // Preserve the original fused slope interpolation, including its
+  // rounding, instead of adding the separately rounded delta.
   const v4d logs = cosmo_fmadd4(dx, slope, y0);
   v4d exponential;
   if (vector_exp) {
-    // Exponentiate four independent logarithms with the shared leaf.
+    // Exponentiate the four complete logarithms.
     exponential = cosmolike_exp4(logs);
   } else {
     double values[4];
-    // The old row reader used scalar exp on its angular tail.
+    // Preserve scalar exp at the original angular remainder.
     simde_mm256_storeu_pd(values, logs);
     for (int lane = 0; lane < 4; lane++) values[lane] = exp(values[lane]);
     exponential = simde_mm256_loadu_pd(values);
   }
-  // Convert the powers to (c/H0)^3 units.
+  // Convert the fallback powers to the same core units.
   return simde_mm256_mul_pd(exponential, simde_mm256_set1_pd(shell->inverse_volume));
 }
 

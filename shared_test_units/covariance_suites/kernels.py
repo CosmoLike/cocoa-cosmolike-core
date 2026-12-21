@@ -429,6 +429,37 @@ def build_halo(
                 np.testing.assert_allclose(actual, expected,
                                            rtol=1.e-10, atol=1.e-12)
 
+        def test_ratio_tree_shift_and_group_order(self):
+            """Check the compact power cells and the original pair ordering."""
+            api = self.ci.covariance
+            read = getattr(api, "covariance_tree_averages_ratio", None)
+            if read is None:
+                self.skipTest("This production binding has no ratio reader")
+            inputs, log10s, relative, geometry = self.ratio_tree_case()
+
+            # The large shifts exercise continuation beyond the supplied
+            # power grid. The unshifted call uses interior interpolation.
+            # Use the absolute power reader as an independent check on AvgP.
+            for shift in (-6.0, 0.0, 4.0):
+                ps = api.covariance_power_logk(a=0.7, log10k=log10s, shift=shift)
+                expected = ps @ inputs["weight"]
+                first = None
+                for threads in (1, 4, 8):
+                    self.ci.set_omp_threads(threads)
+                    current = read(
+                        **inputs, a=0.7, log10s=relative, shift=shift,
+                        ratio_geometry=geometry,
+                    )
+                    np.testing.assert_allclose(current[0], expected, rtol=2.e-13, atol=0.)
+                    if first is None:
+                        first = current.copy()
+                    else:
+                        # Each pair sums nodes in the same order under
+                        # every schedule, even in groups with <4 lanes.
+                        np.testing.assert_array_equal(
+                            current.view(np.uint64), first.view(np.uint64),
+                        )
+
         def test_native_log_power_rejects_invalid_scale(self):
             """Direct C callers must stop before looking up an invalid shell."""
             power_rows = self.inputs.core.linear_power_logk_rows_cov
