@@ -5,6 +5,7 @@
 #include <float.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include "spectra_cov.h"
 #include "nongaussian_cov.h"
 #include "cosmolike/basics.h"
@@ -4048,6 +4049,21 @@ struct fftlog_workspace_cov* fftlog_create_cov(
 // and imaginary parts keeps the arithmetic inside the frequency loop.
 // Other targets use the C99 operations directly.
 #if defined(SIMDE_X86_AVX2_NATIVE)
+// Pack the two components without evaluating real + I*imag. That
+// expression can change signed zero or introduce NaN for infinite inputs.
+// C99 stores a complex number as two consecutive reals, real part first.
+static inline double complex fftlog_complex_cov(double real, double imag)
+{
+#if HEDLEY_HAS_BUILTIN(__builtin_complex)
+  return __builtin_complex(real, imag);
+#else
+  const double parts[2] = {real, imag};
+  double complex value;
+  memcpy(&value, parts, sizeof(value));
+  return value;
+#endif
+}
+
 // Round each multiplication before the addition or subtraction. Fusing
 // them can shift the FFTLog phase over its 64-node recurrence. A local
 // barrier keeps GCC's optimization options the same as the calling loop.
@@ -4082,9 +4098,7 @@ static inline __attribute__((always_inline)) double complex fftlog_product_cov(
                     - fftlog_multiply_cov(cimag(x), cimag(y));
   const double imag = fftlog_multiply_cov(creal(x), cimag(y))
                     + fftlog_multiply_cov(cimag(x), creal(y));
-  // Pack the two parts directly. real + I*imag would do extra arithmetic
-  // that can change signed zero or produce NaN with infinite values.
-  return __builtin_complex(real, imag);
+  return fftlog_complex_cov(real, imag);
 }
 
 // For s=1+i eta, (ell+s-2)(ell+3-s) = a+i b, where
@@ -4102,8 +4116,7 @@ static inline double complex fftlog_lensing_kernel_cov(
   const double denominator = a + b*ratio;
   const double real = (creal(kernel) + cimag(kernel)*ratio)/denominator;
   const double imag = (cimag(kernel) - creal(kernel)*ratio)/denominator;
-  // Pack the real and imaginary parts without complex arithmetic.
-  return __builtin_complex(real, imag);
+  return fftlog_complex_cov(real, imag);
 }
 #endif
 
@@ -4368,7 +4381,8 @@ void fftlog_execute_cov(
           kernel = fftlog_lensing_kernel_cov(kernel, ell, eta);
           if (work->inverse_power[field] == FFTLOG_RSD_COV) {
             // (s-1)(s-2) = -eta^2 - i eta.
-            kernel = fftlog_product_cov(kernel, __builtin_complex(-eta*eta, -eta));
+            kernel = fftlog_product_cov(
+                kernel, fftlog_complex_cov(-eta*eta, -eta));
           }
         }
 

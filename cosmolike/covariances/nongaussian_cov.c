@@ -393,7 +393,8 @@ void halo_moments_cov(
   const int tail_nodes = ntail*tail_nquad;
   const int64_t mass_count =
       (int64_t) tail_nodes+(int64_t) (npanel-ntail)*nquad;
-  const int64_t pair_count = (int64_t) nk*(nk+1LL)/2;
+  // I11 needs one profile per k and no triangular table of pairs.
+  const int64_t pair_count = NULL == moments ? 0 : (int64_t) nk*(nk+1LL)/2;
   const int64_t profile_count = (int64_t) na*nk;
   if (mass_count >= INT_MAX ||
       pair_count > INT_MAX ||
@@ -403,7 +404,7 @@ void halo_moments_cov(
     exit(1);
   }
   const int nmass = (int) mass_count;
-  const int npair = NULL == moments ? 0 : (int) pair_count; // requested pairs
+  const int npair = (int) pair_count;
   const double rho_cb = cosmology.rho_crit*omega_halo_field();
 
   if (!isfinite(rho_cb)
