@@ -358,7 +358,8 @@ def scan_point(
     vectors[0] = initial
     readbacks = [None] * len(SCAN_CAPS)
 
-    # Rotate cutoff order by point to expose stale state or order dependence.
+    # Rotate cutoff order by point to expose state left by an earlier cap
+    # or an order dependence.
     rotation = index % len(SCAN_CAPS)
     order = list(range(len(SCAN_CAPS)))
     order = order[rotation:] + order[:rotation]
@@ -878,8 +879,8 @@ def _checked_matrix(
     expected,  # resolved MCMC controls
 ):
     """Verify the MCMC receipt, exact archive bytes, labels, and CAMB readback."""
-    # The receipt and archive bytes must agree; valid arrays from a different derivative
-    # layout are still stale.
+    # The receipt and archive bytes must agree; valid arrays built for a
+    # different derivative layout are still rejected.
     path = run / "matrices/mcmc.npz"
     receipt = json.loads(path.with_suffix(".json").read_text())
     if (receipt["derivatives"] != fixed["sha256"]
@@ -1447,8 +1448,8 @@ def _completed(
                     or "to_svd16_5000" not in comparison):
                 return False
 
-    # The production FKEM row records a direct Gaussian replay check; a
-    # stale or missing replay result cannot certify this saved scan.
+    # The production FKEM row records a direct Gaussian replay check; an
+    # out-of-date or missing replay result cannot certify this saved scan.
     replay = records["fkem"][str(native)].get(
         "native_gaussian_replay_max_scaled_difference"
     )

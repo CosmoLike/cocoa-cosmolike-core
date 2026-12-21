@@ -841,6 +841,18 @@ void fftlog_forward_3pcf(
 // value unchanged, and the plain c2r transform produces the wanted sum.
 // fastnc builds its inverse coefficients the same way.
 //
+// That pairing covers interior frequencies only. On the stored last
+// axis the m = 0 and m = N/2 (Nyquist) entries have no stored partner,
+// and with the taper off (window=0, the fastnc-comparison setting) the
+// combined coefficients need not be Hermitian there. The code then
+// relies on FFTW's multidimensional complex-to-real transform using
+// only the real part of those self-conjugate entries. The FFTW manual
+// does not specify c2r output for non-Hermitian input, so re-verify
+// this behavior after an FFTW upgrade or an FFT-backend change; the
+// transpose_radial_mode_3pcf header names the project test that
+// exercises it. The tapered production window zeroes the Nyquist
+// coefficient and does not depend on this behavior.
+//
 // Returns the worker's private output: [n,n], or [ntheta,ntheta] after
 // fftlog_select_3pcf. The next inverse on this worker overwrites it;
 // the forward coefficients survive for further order pairs.
@@ -1466,9 +1478,17 @@ void legendre_coupling_3pcf(
 // changes the bispectrum, so its b_L lacks the leg symmetry that ties
 // -M to +M, and positive and negative M need independent transforms.
 //
-// The fastnc main-branch transpose shortcut, which rebuilds the
-// negative-M terms from transposed positive-M values, stays available
-// as an explicit option for b_L symmetric under leg exchange.
+// The fastnc main-branch transpose shortcut (ordered_legs=0, for
+// source comparisons) rebuilds every negative-M term from a transposed
+// positive-M block at the final angle resummation. An ordered plan
+// reaches the same economy automatically when the two FFTLog tilts are
+// equal (nu1 == nu2) and every supplied b_L plane is exactly symmetric
+// under leg exchange, a test transform_modes_3pcf repeats on every
+// call: it computes only the nonnegative modes and fills each -M block
+// through transpose_radial_mode_3pcf, which restores the two FFT
+// Nyquist lines. The reused blocks equal explicit -M transforms in
+// exact arithmetic but follow a different floating-point sequence.
+// Asymmetric b_L keeps independent transforms for both signs.
 //
 // Cache invalidation and ownership:
 // All geometric arrays belong to this immutable plan; a different
@@ -2076,6 +2096,14 @@ static void transform_mode_input_3pcf(
 // contributes only its real part. On the first axis h instead has a
 // complex kernel. Transposition exchanges those rules. Restore their
 // difference on the two Nyquist lines before applying the radial tilts.
+//
+// The rule at h is library behavior: FFTW's multidimensional
+// complex-to-real transform uses only the real part of the
+// self-conjugate last-axis entries, which its manual does not specify
+// for non-Hermitian input (see the inverse-step comment). The project
+// test projects/des_3pcf/tests/data_vector/test_transform.py
+// (test_ordered_reflection_matches_independent_signed_modes) compares
+// this reuse with explicit transforms of both mode signs.
 //
 // For an interior frequency k and output index x the missing term is
 //   2 Im(K2[h]) Im(conj(F[k,h] K1[k]) exp(2 pi i k x/N)).

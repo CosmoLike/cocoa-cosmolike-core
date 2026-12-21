@@ -64,7 +64,7 @@ How the check works, stage by stage:
      read-out), that the two in-process calls, a second fresh process
      and an OMP_NUM_THREADS=1 process all agree bitwise (the output
      prints in exact hexadecimal-float form), and that the peak
-     matches the repaired kernel's reference value 42.849612101071031
+     matches the repaired kernel's reference value KERNEL_REFERENCE_PEAK
      - with an odd length the kernel read an unwritten work-buffer
      entry and these comparisons failed. The unboosted default route
      (1100 points) runs once and must reproduce itself bitwise

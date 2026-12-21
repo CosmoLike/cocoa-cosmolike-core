@@ -137,8 +137,12 @@ filter $`F_\ell=B_\ell W_\ell`$ before the sum over multipoles.
 - The beam is Gaussian, $`B_\ell=\exp[-\ell(\ell+1)\sigma^2]`$ with
   $`\sigma=\mathrm{FWHM}/\sqrt{16\ln2}`$, and zero outside the multipole
   range of the sum. A zero width leaves the map unsmoothed.
-- The pixel window $`W_\ell`$ is read from a table (column 1, one row per
-  multipole) and is zero beyond its last row.
+- The pixel window $`W_\ell`$ is read from a table with at least two
+  columns, one row per multipole: row $`\ell`$ of the **second** column is
+  $`W_\ell`$, the first column (normally $`\ell`$ itself) is ignored, and
+  the window is zero beyond the last row. A file written in
+  $`(W_\ell, \ell)`$ order passes every check and loads the $`\ell`$
+  column as the window, so keep the window in the second column.
 
 The real-space correlation of angular bin $`i`$ is
 $`w(\theta_i)=\sum_\ell P_{i\ell}\,F_\ell\,C_\ell`$, where $`P_{i\ell}`$

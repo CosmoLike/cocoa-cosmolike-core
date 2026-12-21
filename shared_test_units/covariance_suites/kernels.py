@@ -803,8 +803,8 @@ def build_halo(
         def test_repeated_threads_and_state_refresh(self):
             """Repeat complete builds at 1/4/8 threads; no static covariance state."""
 
-            # Cycle team sizes before changing inputs to expose stale static or thread-
-            # local state.
+            # Cycle team sizes before changing inputs to expose static or
+            # thread-local state left from an earlier call.
             original = None
             for threads in (
                 1,

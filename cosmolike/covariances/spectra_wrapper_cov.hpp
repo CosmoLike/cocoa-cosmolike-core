@@ -37,7 +37,10 @@ void bind_covariance_spectra_notebook(pybind11::module_& module);
 //
 // White-noise powers are in steradians: 1/n for galaxy counts and
 // sigma_e^2/n for shear, with n per steradian and sigma_e the shape
-// dispersion per ellipticity component.
+// dispersion per ellipticity component, sigma_component. Beware the
+// symbol clash: gaussian_cov.c writes sigma_e^2 for the sum of both
+// component variances, 2 sigma_component^2. A dispersion quoted in that
+// two-component convention must be halved before it enters this noise.
 //
 // A steradian is dimensionless, so this noise adds directly to the
 // dimensionless C_ell; n per arcmin^2 would be a unit error.

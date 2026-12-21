@@ -788,9 +788,13 @@ static inline __attribute__((always_inline)) int nfw_sincos4(
 // nfw_sin4: sin on each of four lanes, with the libm sin of the scalar path.
 //
 // nfw_um needs sin(c x/2) and sin(c x) per node, and they are about
-// half of the kernel's cost. There is no vector sine here: a vector math
-// library (SLEEF and the like) would give a different last bit from
-// libm, and the SIMD path must be bitwise nfw_um.
+// half of the kernel's cost. This function is the scalar libm fallback:
+// nfw_sines4 calls it on every build without native AVX2 and FMA, and it
+// keeps that path bitwise identical to scalar nfw_um. There is no vector
+// sine here: a vector math library (SLEEF and the like) would give a
+// different last bit from libm. On native AVX2 with FMA, nfw_sines4
+// routes through nfw_sincos4 instead, which agrees with libm to a few
+// ulp but is not bitwise identical to this path.
 //
 // So the four angles are written out of the v4d into a plain double[4]
 // (storeu), sin is called on each one exactly as the scalar path does,

@@ -141,7 +141,12 @@ term is the Poisson scatter of a count of member galaxies; the code adds
 it only when $`\mu>0`$.
 
 The pivots default to $`M_\mathrm{piv}=5\times10^{14}\,M_\odot/h`$ and
-$`1+z_\mathrm{piv}=1.45`$. `set_nuisance_cluster_mor` takes the four
+$`1+z_\mathrm{piv}=1.45`$. The pivot mass is not printed in the DES
+papers: it is the value of the **lighthouse** code, the reference
+implementation that the DES cluster analyses ran, which the comments of
+this module name wherever a convention or default (such as the pivot or
+the data-vector ordering) follows it or differs from it.
+`set_nuisance_cluster_mor` takes the four
 parameters in the order
 $`\{\ln\lambda_0, A_\lambda, \sigma_\mathrm{int}, B_\lambda\}`$.
 
@@ -237,8 +242,11 @@ where $`\Omega_s`$ is the survey solid angle. By default it is the
 constant survey area of `init_survey_parameters`. A volume-limited
 cluster sample loses the shallow parts of the footprint at high redshift,
 so `set_cluster_area` can supply a table of area against redshift; only
-the counts read it. The counts carry no selection-bias or calibration
-factor.
+the counts read it. **Cardinal** names the simulation whose cluster
+tables the DES comparison runs use (selection kernels on a 0.01 redshift
+grid and the falling area); the code comments quote Cardinal numbers for
+the area loss and for the non-Limber benchmark. The counts carry no
+selection-bias or calibration factor.
 
 **Radial weights.** The angular statistics project the clusters along
 the line of sight with two kernels per unit comoving distance:

@@ -29,7 +29,8 @@ def selected_module():
 
 def selected_helper():
     """Load the project input module from its explicit path once per process."""
-    # Resolve a single explicit helper path so tests cannot import a stale project fixture.
+    # Resolve a single explicit helper path so tests cannot pick up another
+    # project's fixture from the module search path.
     name = os.environ.get("COCOA_3PCF_TEST_HELPER")
     if not name:
         raise ValueError(

@@ -922,6 +922,12 @@ void bind_production_gaussian_matrices_cov(py::module_& module)
 {
   // Docstrings are raw string literals, R"doc( ... )doc": the text between
   // the delimiters is kept verbatim, line breaks and quotes included.
+  //
+  // The sigma_e of the docstrings below is the ellipticity dispersion of
+  // one shear component (sigma_component), so a source entry of noise is
+  // sigma_component^2/n. gaussian_cov.c writes sigma_e^2 for the
+  // two-component sum, 2 sigma_component^2; halve a dispersion quoted in
+  // that convention before dividing by n.
   module.def("covariance_gaussian_real",
       [](const py::object& raw_spectra, const py::object& raw_noise,
          const py::object& raw_rows, const py::object& raw_operators,
@@ -989,6 +995,8 @@ non-Gaussian covariance.
       py::arg("pair_area_sr2").noconvert(),
       py::arg("b_spectra") = py::none());
 
+  // The shape-noise convention above applies here too: a source entry of
+  // noise is sigma_component^2/n, per ellipticity component.
   module.def("covariance_gaussian_fourier",
       [](const py::object& raw_spectra, const py::object& raw_noise,
          const py::object& raw_pairs, const py::object& raw_operators,

@@ -398,8 +398,15 @@ changes.
 Source labels and triangle sides must move together. With unequal source
 bins, ordered TATT coefficients need not be symmetric under exchanging
 the two Fourier sides. `ordered_legs=True` therefore evaluates both
-signs of angular mode $`M`$ explicitly; `ordered_legs=False` reproduces
-the fastnc main-branch transpose shortcut for source comparisons.
+signs of angular mode $`M`$ when the supplied coefficients are
+asymmetric. When the two FFTLog tilts are equal and every Legendre plane
+of $`b_L`$ is exactly symmetric under leg exchange (the plan tests the
+input on every call), the ordered transform computes only the
+nonnegative modes and rebuilds each negative mode from a transpose that
+restores the two FFT Nyquist lines; the reused values match independent
+negative-mode transforms in exact arithmetic, by a different
+floating-point sequence. `ordered_legs=False` reproduces the fastnc
+main-branch transpose shortcut for source comparisons.
 
 Independent Cartesian Gaussian-moment tests check the general case as
 well as the shear rotation toward the triangle centroid. The TATT
@@ -1437,8 +1444,6 @@ each one obeys.
 | `chi_boost` | Gauss–Legendre order of the LOS integral | Both |
 | `kernel_boost` | Source-window redshift grid | Sampling |
 | `source_boost` | Independent uniform source-density grid, when the configuration declares one | Sampling |
-| `fit_z_boost` | Resolves the `fit_nz` count of `accuracy_model_settings`; the C model keeps `fit_nz` as a compatibility field and reads it in no calculation | Sampling |
-| `bispectrum_boost` | Accepted by the validated dictionary but read by no calculation; the supplied table's upsampling is the `boost` entry of its `baseline` dictionary | Not applied |
 | `feedback_table_boost` | Paired response dense interpolation ratio | Sampling |
 | `feedback_z_boost` | BACCO response redshift intervals | Sampling |
 | `feedback_k_boost` | BACCO response log-wavenumber intervals | Sampling |

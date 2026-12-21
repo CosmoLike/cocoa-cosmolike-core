@@ -730,7 +730,7 @@ def refusal_case(name):
     ],
 )
 def test_refusal(name):
-    """Invalid or stale snapshot inputs stop before a covariance is returned."""
+    """Invalid or out-of-date snapshot inputs stop before any covariance."""
     result = run_worker(
         args=[
             sys.executable,

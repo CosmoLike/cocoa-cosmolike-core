@@ -183,7 +183,7 @@ files; Table 4 lists them, with the functions that hold each layer.
 | Intrinsic alignment in G | [spectra_cov.c](spectra_cov.c): `tatt_spectra_cov` | The one-loop TATT E and B spectra; the NLA windows are part of the radial windows of the same file. |
 | Gaussian part | [gaussian_cov.c](gaussian_cov.c): `gaussian_wick_cov`, `gaussian_noise_pair_cov`, `mask_pair_area_cov` | Wick pairings with noise, pair-count pure noise and the footprint pair area. |
 | Halo model | [nongaussian_cov.c](nongaussian_cov.c): `halo_moments_cov` | The mass integrals I11, I02, I12, I13, I04 over abundance, bias and profiles. |
-| Mode coupling | [nongaussian_cov.c](nongaussian_cov.c): `tree_averages_cov`, `tree_averages_logk_cov` | Tree-level planar angle averages of power, bispectrum and trispectrum terms. |
+| Mode coupling | [nongaussian_cov.c](nongaussian_cov.c): `tree_averages_cov`; [spectra_cov.c](spectra_cov.c): `tree_averages_logk_cov`, `tree_averages_ratio_batch_cov` | Tree-level planar angle averages of power, bispectrum and trispectrum terms. |
 | Connected non-Gaussian part | [nongaussian_cov.c](nongaussian_cov.c): `halo_trispectrum_cov`, `halo_response_cov` | The five halo-trispectrum terms and the power response dP/d(delta_b). |
 | Super-sample part | [nongaussian_cov.c](nongaussian_cov.c): `ssc_mask_variance_cov`, `ssc_shell_response_cov` | The mask-averaged background strength and the shell response Phi_AB. |
 | Projection to measured bins | [gaussian_cov.c](gaussian_cov.c): `realspace_operator_cov`, `bandpower_operator_cov`, `gaussian_project_cov`, `gaussian_matrix_cov`, `connected_matrix_cov` | Angular-bin and band operators; Gaussian projection processes at most 2,048 multipoles per tile before the shared matrix assembly. |
@@ -191,8 +191,13 @@ files; Table 4 lists them, with the functions that hold each layer.
 | Interfaces | the `*_interface_cov.cpp` and `*_wrapper_cov.cpp` files | Production NumPy bindings and Armadillo notebook wrappers over the same C. |
 
 In the Python survey assembly, halo moments for SSC and cNG are
-processed eight radial shells at a time; tree-level angle averages use
-the fused `covariance_tree_averages_logk` binding. Figure 1 draws how
+processed eight radial shells at a time. Tree-level angle averages use
+the fastest binding the backend exposes: the production bindings supply
+`covariance_tree_averages_ratio_batch` (one call per shell batch), with
+the per-shell `covariance_tree_averages_ratio` and the absolute-log
+`covariance_tree_averages_logk` behind it; the Armadillo notebook
+wrappers bind only the latter two, so notebooks take the per-shell
+ratio path. Figure 1 draws how
 the layers feed each other, from inputs to the saved matrices.
 
 ```mermaid

@@ -53,7 +53,7 @@ selecting different treatments for an exactly matched spectrum.
 The component tests cover five analytic slopes and curved spectra that
 activate neither, either or both corrections. They check the derivative
 step, compare one and four workers and exercise reset, copied inputs and
-stale-state refusals. The power-law and curved-spectrum accuracy bounds
+refusals of out-of-date state. The power-law and curved-spectrum accuracy bounds
 remain 0.1%.
 
 The independent low-tail quadrature must extend below $`k = 10^{-7}\,h`$/Mpc.

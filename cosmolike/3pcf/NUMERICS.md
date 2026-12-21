@@ -456,7 +456,9 @@ Fourier scratch. Starting an additional FFT thread team inside each such
 worker would multiply the active workers and compete for the same cores.
 Thread-count changes must respect the capacity owned by the plan.
 The schedule places modes with two inverse transforms after those with
-four.
+four. When the symmetric-input reuse described below is active, only the
+nonnegative modes are queued, and each positive-mode job also writes its
+negative partner's block.
 
 Workers take the next available mode and store each completed result under
 its physical angular order. A worker still evaluates each Legendre sum in
@@ -465,6 +467,26 @@ factor, and two independent SIMD pairs advance four output cells without
 regrouping any cell's sum. BLAS remains at one thread. Parallel CPU work
 belongs to OpenMP; a BLAS thread team inside an OpenMP worker would
 oversubscribe that allocation.
+
+An ordered transform normally evaluates both signs of the angular mode
+$`M`$. When the two FFTLog tilts are equal and every supplied Legendre
+plane is exactly symmetric under exchanging the two Fourier legs (the
+plan tests the input on every call), the nonnegative modes suffice: each
+negative mode is the transpose of its positive partner once the two FFT
+Nyquist lines are restored analytically. The restored values match
+independent negative-mode transforms in exact arithmetic but follow a
+different floating-point sequence, so a comparison against a run that
+evaluates both signs agrees to rounding, not bit for bit.
+
+Both the untapered inverse transform and this reuse rest on one FFT
+library assumption: FFTW's multidimensional complex-to-real transform
+uses only the real part of the self-conjugate entries (zero frequency
+and the Nyquist frequency) on the stored last axis. The FFTW manual does
+not specify complex-to-real output for non-Hermitian input, so an FFTW
+upgrade or a change of FFT backend must re-verify this behavior. The
+project test `projects/des_3pcf/tests/data_vector/test_transform.py`
+(`test_ordered_reflection_matches_independent_signed_modes`) compares
+the transpose-reuse route with the explicit evaluation of both signs.
 
 ## What a numerical comparison establishes <a name="validation"></a>
 

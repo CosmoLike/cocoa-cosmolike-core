@@ -170,8 +170,13 @@ transform_plan_3pcf* transform_create_3pcf(
   int projection, // 0 x projection; 1 the upstream TATT-comparison
                   // centroid phase; 2 its conjugate, as in fastnc's main branch
   int convention, // 0 fastnc component order; 1 TreeCorr order/sign
-  int ordered_legs // 1 general b_L; 0 the fastnc main-branch transpose
-                   // shortcut, for b_L symmetric under leg exchange
+  int ordered_legs // 1 general b_L: both signs of the angular mode M,
+                   // except that nu1 == nu2 with every b_L plane exactly
+                   // symmetric under leg exchange (tested on each call)
+                   // switches to nonnegative modes, each -M block rebuilt
+                   // by a transpose that restores the FFT Nyquist lines;
+                   // 0 the fastnc main-branch transpose shortcut, for
+                   // b_L symmetric under leg exchange
 );
 
 // Free the plan and everything it owns. Call serially.

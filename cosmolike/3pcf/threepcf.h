@@ -522,7 +522,8 @@ void covariance_xi_from_power_3pcf(
 );
 
 // An owned, reusable quadrature for the production xi binding. Matching
-// checks every input value, so an in-place edit cannot reuse stale kernels.
+// checks every input value, so an in-place edit cannot reuse kernels
+// built for earlier inputs.
 typedef struct xi_kernel_plan_3pcf xi_kernel_plan_3pcf;
 
 xi_kernel_plan_3pcf* xi_kernel_plan_create_3pcf(

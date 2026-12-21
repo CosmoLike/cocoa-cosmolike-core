@@ -56,11 +56,16 @@ uses a covariance YAML under `covariance/`. The des_3pcf project has its own cov
 
 The command-line interface (CLI) and the notebooks share this Python
 assembly and the same numerical C code. `survey.py` batches halo moments
-for eight radial shells at a time and uses the fused
-`covariance_tree_averages_logk` binding for tree-level angle averages.
-CLI runs select `backend=interface.covariance`, the direct production bindings. Notebook
+for eight radial shells at a time. For tree-level angle averages it picks
+the fastest binding the backend exposes:
+`covariance_tree_averages_ratio_batch` (one call per shell batch), then
+the per-shell `covariance_tree_averages_ratio`, and the absolute-log
+`covariance_tree_averages_logk` when a backend has neither ratio form.
+CLI runs select `backend=interface.covariance`, the direct production bindings,
+which expose all three. Notebook
 calls default to the Armadillo wrappers, which expose intermediate steps
-for exploration.
+for exploration; they bind the `logk` and `ratio` forms but not
+`ratio_batch`, so notebooks take the per-shell ratio path.
 
 The compiled interface needs covariance generation, which the default
 build includes. The C guide's

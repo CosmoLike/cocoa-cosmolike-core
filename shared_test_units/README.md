@@ -4144,7 +4144,7 @@ modules that implement the checks and handle their saved outputs.
 | [projection_suites.py](projection_suites.py) | Projection checks: photo-z, non-Limber spectra, scale cuts and per-observable quadrature. |
 | [native_integration.py](native_integration.py) | Radial integration trials, reference predictions, MPI point assignments and selection on focused and broad draws. |
 | [accuracy_and_grid.py](accuracy_and_grid.py) | Numerical-setting measurements at a fixed point against a common reference, the cost diagnostic (`test_accuracy.py diagnose`) included. |
-| [cost_and_memory.py](cost_and_memory.py) | Per-rank memory estimates of the projection tables for several MPI rank counts ([FAQ: How much RAM should I allow for a data-vector run?](#memory)). |
+| [cost_and_memory.py](cost_and_memory.py) | Per-rank memory estimates of the projection tables for several MPI rank counts ([FAQ: How much RAM should I allow for a data-vector run?](#memory)), and the refinement half of the cost diagnostic: `refine` rescores a saved diagnosis against finer native quadrature, and `measure_accuracy_only` saves an untimed target vector. |
 | [nonlimber_bias.py](nonlimber_bias.py) | The quadratic-bias study: FKEM and SVD clustering with freely varying quadratic galaxy bias. |
 | [nonlimber_checks.py](nonlimber_checks.py) | Non-Limber projection comparisons, the joint refinement against stricter non-Limber and integration settings included. |
 | [nonlimber_scans.py](nonlimber_scans.py) | The non-Limber scans: `lmax_nonlimber` and the early exits, the reference convergence, the radial grid density and Limber at every multipole. |

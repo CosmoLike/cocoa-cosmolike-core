@@ -145,14 +145,13 @@ NATIVE_EXTENDED_FINER = (7, 4.0, 4.0, 4.0)
 NATIVE_SCAN_FLAG = "COCOA_TEST_NATIVE_SCAN"
 
 # Gauss-Legendre node counts per panel of the three Limber rules, one entry
-# per integration_accuracy level 0..7. They copy the szint ladders of
+# per integration_accuracy level 0..7. They copy the ladder functions of
 # cosmolike/cosmo2D.c:
 #
-#   - cosmic shear: C_ss_tomo_limber_nointerp_ells, lines 3500-3506;
-#   - galaxy-galaxy lensing: C_gs_tomo_limber_nl_lin_nointerp_ells,
-#     lines 5244-5250;
-#   - galaxy clustering: C_gg_tomo_limber_nl_lin_dd_nointerp_ells,
-#     lines 6740-6745 (levels 3 and 4 share 1024 nodes there).
+#   - cosmic shear: ss_gl_order;
+#   - galaxy-galaxy lensing: gs_gl_order;
+#   - galaxy clustering: gg_gl_order (levels 3 and 4 share 1024 nodes
+#     there).
 #
 # Every level above 7 keeps the 8192 nodes of level 7 in those ladders. A
 # probe multiplier m gives ceil(nodes*m) nodes (malloc_gslint_glfixed_scaled

@@ -14,8 +14,9 @@ change in a survey likelihood. The CAMB test runs a real theory calculation.
 Glossary: C is a data covariance, and its inverse weights residuals by their
 noise and correlation. J is the change of each prediction with a parameter;
 F = J^T C^-1 J is the Fisher matrix and estimates parameter uncertainty.
-A receipt is a small record of settings and file fingerprints used to reject
-stale results. A SHA-256 digest is a fingerprint of exact file bytes.
+A receipt is a small record of settings and file fingerprints used to
+reject out-of-date results. A SHA-256 digest is a fingerprint of exact
+file bytes.
 ``tmp_path`` is a private directory supplied by pytest; ``capsys`` catches
 printed output. ``pytest.raises(Error, match=...)`` passes only when the
 enclosed call raises that error with matching message text.
@@ -1934,7 +1935,8 @@ def test_mcmc_archive_requires_matching_receipt_and_contents(tmp_path):
 
 def test_mcmc_archive_rejects_changed_controls(tmp_path):
     """A receipt with different resolved controls cannot be reused."""
-    # An unchanged matrix is still stale under a different non-Limber cap.
+    # An unchanged matrix is still rejected under a different non-Limber
+    # cap.
     (
         path,
         fixed,
@@ -2051,7 +2053,8 @@ def test_completed_scan_rejects_incomplete_record_with_matching_digest(tmp_path)
     json_path.write_text(json.dumps(record))
     sidecar = tmp_path / "fourier_covariance_scan.receipt.json"
     hashes = json.loads(sidecar.read_text())
-    # Refresh the digest to distinguish missing content from stale sidecar bytes.
+    # Refresh the digest to distinguish missing content from an
+    # out-of-date sidecar.
     hashes["json_sha256"] = _hash(json_path)
     sidecar.write_text(json.dumps(hashes))
     assert not _scan_is_complete(case)

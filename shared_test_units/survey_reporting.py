@@ -12,11 +12,12 @@ _read_case: it recomputes both selected and postprocessing predictions on
 the same broad points, checks their saved scores and renders the comparison.
 
 The working YAML is a copy inside the run; the baseline is the pinned input
-used to make the original selection. A stale baseline is refused so an old
-report cannot silently overwrite a newer scientific choice. A paired time
-measures both settings on the same point and machine; such times describe
-the run but do not choose numerical settings. Delta chi^2 is the prediction
-distance d^T C^-1 d using the survey's full retained covariance.
+used to make the original selection. An out-of-date baseline is refused
+so an old report cannot silently overwrite a newer scientific choice. A
+paired time measures both settings on the same point and machine; such
+times describe the run but do not choose numerical settings. Delta chi^2
+is the prediction distance d^T C^-1 d using the survey's full retained
+covariance.
 A digest is a SHA-256 value computed from saved inputs; comparing it detects
 changed settings or points. Provenance is the recorded baseline value and
 source of each proposed YAML edit, checked again before applying the report.
@@ -961,7 +962,8 @@ def main(script, separate_examples=None):
                              "report (default this project)")
     args = parser.parse_args()
     # Comparison only writes a report; installation checks each old value
-    # again before changing a project YAML, so a stale run cannot overwrite it.
+    # again before changing a project YAML, so an out-of-date run cannot
+    # overwrite it.
     if args.compare_yamls is not None:
         if args.output is None:
             parser.error("--compare-yamls needs --output")

@@ -217,7 +217,7 @@ def build_fftlog(
             owners.append(addresses)
             planes[index] = addresses
         try:
-            # A different preceding multipole must not leave stale kernels in
+            # A different preceding multipole must not leave its kernels in
             # the workspace, and inverse FFTs must not overwrite saved forwards.
             library.fftlog_execute_cov(
                 workspace,
@@ -3273,9 +3273,10 @@ def build_wynn_cosmologies(
 
         Split the first tail panel to request the ordinary finite integral.
         Both paths retain the same mass interval and zero-k completion. The
-        control's 256-node rule agrees with a 512-node rule; where the Wynn
-        extrapolation fails, extra nodes do not cure it, so this comparison
-        is the check.
+        split-edge control runs with a 256-node rule, and the unsplit Wynn
+        extrapolation is compared against it at 96, 128 and 256 nodes.
+        Where the Wynn extrapolation fails, extra nodes do not cure it, so
+        this comparison is the check.
         """
         settings = survey.configuration(gaussian={"nonlimber": False, "ia": "none"})
         settings["cosmology"].update(changes)

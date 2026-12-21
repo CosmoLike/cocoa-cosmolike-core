@@ -128,8 +128,9 @@ static int any_cluster_probe()
 // richness) and writes cluster.cs/cg/cc_npowerspectra. So every reader of
 // those counts calls this first.
 //
-// Update directly so an empty map replaces stale pair counts without
-// asking for pair zero, which no longer exists after the change.
+// Update directly so an empty map replaces pair counts left from the
+// earlier bin layout without asking for pair zero, which no longer
+// exists after the change.
 // ---------------------------------------------------------------------------
 void warmup_cluster_pair_maps()
 {

@@ -4,12 +4,21 @@ The estimator combines the native array sizes with the settings of the
 test. Run cost_and_memory.py PROJECT --ranks 1 4 10 from Cocoa/ to inspect
 several possible layouts before launching MPI.
 
+The second half of the module refines the cost diagnostic of
+accuracy_and_grid.py (test_accuracy.py diagnose). refine verifies a saved
+diagnosis and rescores it against finer native quadrature, promoting the
+reference grid when the finer check does not stabilize, and
+measure_accuracy_only saves one high-controls target vector without
+timings.
+
 How to read this file
 ---------------------
 Start with project_trials for the settings a survey will try, then
 estimate for the arrays one process needs. Read report last to see
 how many MPI ranks can hold those arrays at once. The estimate counts
 bytes reserved by the projection code. Other libraries also need memory.
+The refinement half has its own reading guide in the comment block
+right after main.
 """
 
 import sys

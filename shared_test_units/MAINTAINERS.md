@@ -62,14 +62,14 @@ source start_cocoa.sh
 
 | Tool | Projects |
 | --- | --- |
-| `data_vector/publish_run.sh` | lsst_y1, roman_real, des_y3, des_y6, desy1xplanck, des_cluster, roman_fourier, roman_kl |
+| `data_vector/publish_run.sh` | lsst_y1, roman_real, des_y3, desy1xplanck, des_cluster, roman_fourier, roman_kl |
 | `data_vector/update_readme_results.py --install` | lsst_y1, roman_real, des_y3 |
 | `covariance/update_readme_results.py --install` | lsst_y1, roman_real, des_y3 |
-| `data_vector/apply_selected_settings.py` | lsst_y1, roman_real, des_y3, des_y6, desy1xplanck, des_cluster, roman_fourier, roman_kl |
-| `generate_frozen_reference.py` | lsst_y1, roman_real, des_y3, desy1xplanck, des_cluster, roman_fourier, roman_kl, lssty1xdesi |
+| `data_vector/apply_selected_settings.py` | lsst_y1, roman_real, des_y3, desy1xplanck, des_cluster, roman_fourier, roman_kl |
+| `generate_frozen_reference.py` | lsst_y1, roman_real, des_y3, desy1xplanck, des_cluster, roman_fourier, roman_kl |
 | `fisher_region.py --install` | lsst_y1, roman_real, des_y3 |
 
-In this file, "all eight" means the eight projects of the
+In this file, "all seven" means the seven projects of the
 `generate_frozen_reference.py` row of Table 1. The read-only checks of the frozen
 inputs, `check_frozen_inputs.py`, and the N-models redraw,
 `data_vector/plot_nmodels_accuracy.py`, are user scripts: the project

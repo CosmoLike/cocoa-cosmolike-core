@@ -2070,7 +2070,7 @@ def require_current_record(
       None when the record is current or the project has no joint study.
 
     Raises:
-      ValueError for an unfinished, missing or stale comparison.
+      ValueError for an unfinished, missing or out-of-date comparison.
     """
     # A completed run is verified in a child process before its joint record can be
     # installed.

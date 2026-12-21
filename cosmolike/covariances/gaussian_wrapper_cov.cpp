@@ -244,7 +244,11 @@ arma::Mat<double> covariance_project_cpp(
 //
 // counting the 2 ell+1 modes of each multipole within the fraction fsky
 // of the sky. include_noise_noise=false omits the N*N products. N is in
-// steradians: 1/n or sigma_e^2/n, with n per steradian. The result is an
+// steradians: 1/n for a galaxy field or sigma_e^2/n for a source field,
+// with n per steradian and sigma_e the ellipticity dispersion of one
+// shear component (sigma_component). gaussian_cov.c writes sigma_e^2 for
+// the two-component sum, 2 sigma_component^2; a dispersion quoted in
+// that convention must be halved first. The result is an
 // arma::Col [nell] in the squared units of the spectra.
 // ---------------------------------------------------------------------------
 arma::Col<double> covariance_gaussian_wick_cpp(
@@ -966,6 +970,12 @@ void bind_covariance_gaussian_notebook(py::module_& module)
   // use the same layout as spectra. Each output axis lists bins within
   // each observable.
   //
+  // The sigma_e of the docstring below is the ellipticity dispersion of
+  // one shear component (sigma_component), so a source entry of noise is
+  // sigma_component^2/n. gaussian_cov.c writes sigma_e^2 for the
+  // two-component sum, 2 sigma_component^2; halve a dispersion quoted in
+  // that convention before dividing by n.
+  //
   // Docstrings are raw string literals, R"doc( ... )doc": the text between
   // the delimiters is kept verbatim, line breaks and quotes included.
   module.def("covariance_gaussian_real",
@@ -1035,6 +1045,9 @@ non-Gaussian covariance.
 
   // spectra [nell,nfield,nfield], noise [nfield] in steradians, pairs
   // [nobs,2] int32, operators [nband,nell] -> [nobs*nband,nobs*nband].
+  // A source entry of noise is sigma_component^2/n, with sigma_component
+  // the ellipticity dispersion of one shear component; gaussian_cov.c's
+  // sigma_e^2 is the two-component sum, 2 sigma_component^2.
   module.def("covariance_gaussian_fourier",
       [](
           const py::object& spectra,

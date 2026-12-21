@@ -1467,7 +1467,8 @@ def _cluster_kernel_checks(ci, directory):
     assert np.isfinite(cc).all() and np.any(cc)
 
     # Grow both FFTLog axes and return to the first grid in the same
-    # process. A stale radial table would change the repeated prediction.
+    # process. A radial table left from the larger grid would change the
+    # repeated prediction.
     for cap, boost in ((200, 2.), (150, 1.)):
         ci.init_lmax_nonlimber(lmax=cap)
         ci.init_nonlimber_accuracy_boost(nonlimber_boost=boost)
@@ -1528,7 +1529,8 @@ def _check_alternating_cluster_probes(
 ):
     """The smaller cc and larger cg transforms reuse the same radial rows."""
     # Vary the mass relation to force new transforms rather than reading
-    # cached correlations. A call to cg must not leave stale lens rows in cc.
+    # cached correlations. A call to cg must not leave its lens rows
+    # behind in cc.
     cc = ci.w_cc_tomo(limber=0).copy()
     cg = ci.w_cg_tomo(limber=0).copy()
     changed = list(mor)
@@ -2129,8 +2131,9 @@ def probe_quadrature_round_trip(u, ci, probes, forwarded, fkem_probes, fkem_gs=N
                 baseline,
             )
 
-            # No global setter between A, B and A. A missing cache
-            # refresh in the module itself would leave stale predictions.
+            # No global setter between A, B and A. A missing cache refresh
+            # in the module itself would leave predictions built for the
+            # earlier setting.
             if probe in ("gk", "ks", "kk"):
                 ci.init_accuracy_boost_cmb(**{f"integration_accuracy_{probe}": 2.0})
                 np.testing.assert_array_equal(ci.compute_data_vector_masked(), changed)

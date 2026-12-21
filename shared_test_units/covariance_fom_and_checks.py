@@ -1176,8 +1176,9 @@ def measured_profiles(
     Fourier band edges and the covariance's all-pairs correction range stay
     fixed even when the likelihood uses separate projection methods.
 
-    Return the five controls in reporting order. A stale or mismatched
-    measurement stops the run before any derivatives are evaluated.
+    Return the five controls in reporting order. An out-of-date or
+    mismatched measurement stops the run before any derivatives are
+    evaluated.
     """
     from cobaya.input import update_info
     from cobaya.yaml import yaml_load_file

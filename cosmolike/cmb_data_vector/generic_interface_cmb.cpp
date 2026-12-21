@@ -253,7 +253,9 @@ int IPCMB::get_lmax_kk_bandpower() const
 //
 // Writes cmb.fwhm (input beam fwhm in arcmin, stored in rad),
 // cmb.lk_wxk[RANGE_MIN] and cmb.lk_wxk[RANGE_MAX], and the tabulated
-// HealPix window (cmb.healpixwin = column 1 of healpixwin_filename).
+// HealPix window (cmb.healpixwin = the second column of
+// healpixwin_filename; the column rule is in
+// IPCMB::set_wxk_healpix_window below).
 //
 // Validation, each failure critical() + exit(1):
 // - the window file (checks in IPCMB::set_wxk_healpix_window)
@@ -273,7 +275,9 @@ int IPCMB::get_lmax_kk_bandpower() const
 //   lmax                - highest multipole of the w_xk sum
 //                         (cmb.lk_wxk[RANGE_MAX])
 //   fwhm                - CMB beam fwhm (arcmin; stored in rad)
-//   healpixwin_filename - table whose column 1 is the HealPix window
+//   healpixwin_filename - table whose second column (0-based column 1)
+//                         is the HealPix window; the first column
+//                         (normally ell) is ignored
 //
 // Returns:
 //   void
@@ -603,14 +607,23 @@ void calibrate_cmb_blocks(
 
 // ---------------------------------------------------------------------------
 // Load the HealPix window applied to the w_xk real-space cross
-// correlation: cmb.healpixwin[l] = column 1 of the file,
-// cmb.healpixwin_ncls = row count. Sets is_wxk_healpix_window_set_.
+// correlation: cmb.healpixwin[l] = the file's second column (Armadillo
+// column index 1), cmb.healpixwin_ncls = row count. Sets
+// is_wxk_healpix_window_set_.
 //
-// Validation: at least 2 columns, between 1 and INT_MAX rows and a finite
-// column 1, else critical() + exit(1). A new window replaces the old one.
+// Column rule: the file needs at least two columns. Row l of the second
+// column is the window at multipole l; the first column (normally the
+// multipole itself) is never read. A file written in (window, ell)
+// order passes every check here and loads the ell column as the window,
+// so keep the window in the second column.
+//
+// Validation: at least 2 columns, between 1 and INT_MAX rows and a
+// finite second column, else critical() + exit(1). A new window
+// replaces the old one.
 //
 // Parameters:
-//   healpixwin_filename - table whose column 1 is the window (row = l)
+//   healpixwin_filename - table whose second column is the window
+//                         (row = l); the first column is ignored
 //
 // Returns:
 //   void

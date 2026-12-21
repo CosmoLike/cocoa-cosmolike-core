@@ -186,7 +186,8 @@ def test_bridge_replacement_and_reset():
 @pytest.mark.parametrize("change", ["power", "cosmology"])
 def test_bridge_refuses_stale_b_and_accepts_resupply(change):
     """A power or cosmology edit requires a matching supplied B."""
-    # A stale supplied bispectrum must fail before a fresh supply is accepted.
+    # A supplied bispectrum built for the earlier inputs must fail before
+    # a fresh supply is accepted.
     command = [
         sys.executable,
         "-B",

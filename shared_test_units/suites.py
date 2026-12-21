@@ -2989,7 +2989,8 @@ def setting_sequence_suite(
         def test(self):
             """Run the sequence's legs and compare or expect the refusal."""
 
-            # A fresh-process leg is the reference for detecting stale in-process tables.
+            # A fresh-process leg is the reference for detecting in-process
+            # tables left from earlier steps.
             import numpy as np
             print(
                 f"\n  sequence {sequence['name']} (base "
@@ -3071,7 +3072,8 @@ def setting_sequence_suite(
                     flush=True,
                 )
 
-                # Require exact equality; a tolerance could conceal stale native state.
+                # Require exact equality; a tolerance could conceal native
+                # state left from earlier steps.
                 self.assertTrue(
                     same,
                     f"{sequence['name']}: after step {upto} the in-process "
