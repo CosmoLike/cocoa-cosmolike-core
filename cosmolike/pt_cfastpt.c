@@ -1229,8 +1229,11 @@ void fpt_ia_kernels(
     double* mix_b      // B_{0|E2} kernel
   )
 {
+  // The span limit leaves headroom for the largest asymptotic kernel,
+  // (768/7)*r, as well as the ratio r = exp((Nk-1)*dlnk).
   if (Nk < 2 || Nk > INT_MAX/3 || !isfinite(dlnk) || dlnk <= 0. ||
-      !k_ratio || !delta_e2 || !mix_b || 3./dlnk > Nk-1) {
+      !k_ratio || !delta_e2 || !mix_b || 3./dlnk > Nk-1 ||
+      (Nk-1)*dlnk > 700.0) {
     log_fatal("fpt_ia_kernels: invalid log-k grid or output array");
     exit(1);
   }
@@ -1286,6 +1289,12 @@ void fpt_ia_kernels(
         // Region 1: r >> 1 (asymptotic expansion for large r)
         for (i = 0; i < Nk-1-Ncut; i++) {
           double r = k_ratio[i];
+          // All inverse-power corrections here are below roundoff at
+          // r > 1e20. Avoid overflowing the intermediate powers.
+          if (r > 1e20) {
+            kernel[i] = r * (768./7);
+            continue;
+          }
           const double r2 = r*r;
           const double r4 = r2*r2;
           const double r6 = r4*r2;
@@ -1363,6 +1372,12 @@ void fpt_ia_kernels(
         // Region 1: r >> 1 (asymptotic expansion for large r)
         for (i = 0; i < Nk-1-Ncut; i++) {
           double r = k_ratio[i];
+          // As in delta_e2, the leading term alone rounds identically
+          // at large r, without the overflowing intermediate powers.
+          if (r > 1e20) {
+            kernel[i] = r * (-16./147) / 2.;
+            continue;
+          }
           const double r2 = r*r;
           const double r4 = r2*r2;
           const double r6 = r4*r2;

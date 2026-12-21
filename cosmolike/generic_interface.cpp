@@ -104,7 +104,7 @@ std::span<const double> cosmology_column(
 //   yaml option      -> init_* setters         -> C struct field
 //                                              -> consumer
 //
-//   probe            -> init_probes            -> like.probe[0/GS/GG]
+//   probe            -> init_probes            -> like.probe[0..2]
 //                       -> selects the optical blocks in DataVectorLayout
 //
 //   n_theta, theta_* -> init_binning_real_space

@@ -112,7 +112,10 @@ py::dict get_cfastpt_kaiser_table_cpp()
 {
   require_linear_power("get_cfastpt_kaiser_table_cpp");
   get_FPT_kaiser();
-  return copy_table(FPTkaiser, kaiser_names, FPTKAISER_NROWS, FPTKAISER_K);
+  py::dict result = copy_table(FPTkaiser, kaiser_names, FPTKAISER_NROWS,
+                               FPTKAISER_K);
+  result["N_int"] = FPTkaiser.N_int;
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,10 +130,10 @@ py::dict get_cfastpt_IA_kernels_cpp(
     const double dlnk
   )
 {
-  // Match the native helper's integer bound and minimum log-span
+  // Match the native helper's integer bound and log-span
   // preconditions before allocating the outputs.
   if (Nk < 2 || Nk > INT_MAX/3 || !std::isfinite(dlnk) ||
-      dlnk <= 0.0 || 3.0/dlnk > Nk-1) {
+      dlnk <= 0.0 || 3.0/dlnk > Nk-1 || (Nk-1)*dlnk > 700.0) {
     spdlog::critical("get_cfastpt_IA_kernels_cpp: invalid log-k grid "
                      "(Nk = {}, dlnk = {})", Nk, dlnk);
     exit(1);
@@ -206,7 +209,11 @@ void bind_pt_cfastpt(py::module_& module)
   module.def("init_cfastpt_diagnostic_grid",
       &init_cfastpt_diagnostic_grid,
       "Set the FAST-PT diagnostic grid using a literal internal fraction, "
-      "integer output refinement and integer output boost.",
+      "integer output refinement and integer output boost. The setup "
+      "fraction is preserved for subsequent global boosts. Refinement "
+      "persists until initial_setup or an explicit refinement change "
+      "(init_fastpt_refinement(1) where available). DESI global boosts "
+      "do not change its FAST-PT grid.",
       py::arg("internal_boost").none(false),
       py::arg("refinement").none(false).noconvert(),
       py::arg("fpt_boost").none(false).noconvert() = 0

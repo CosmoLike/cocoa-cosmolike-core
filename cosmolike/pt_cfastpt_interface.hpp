@@ -2,6 +2,7 @@
 
 #include <carma.h>
 #include <armadillo>
+#include <optional>
 
 namespace cosmolike_interface
 {
@@ -19,7 +20,8 @@ void init_fastpt_refinement(
   );
 
 // Diagnostic-only grid setter: validate the complete FAST-PT grid and
-// apply its literal fraction and output boost together.
+// apply its literal fraction and output boost together. Refinement
+// persists until reset or another explicit refinement setting.
 void init_cfastpt_diagnostic_grid(
     const double internal_boost,
     const int refinement,
@@ -51,8 +53,11 @@ void set_bias_PS(
   );
 
 // Set the FAST-PT internal fraction and output grid boost from the global
-// accuracy_boost and the fraction of this setup; the caller bumps
-// Ntable.random.
-void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost);
+// accuracy_boost and the setup fraction, or a one-call notebook override.
+// The caller refreshes Ntable.random after all grids have been set.
+void apply_pt_cfastpt_accuracy_boost(
+    double accuracy_boost,
+    std::optional<double> internal_accuracyboost = std::nullopt
+  );
 
 } // namespace cosmolike_interface

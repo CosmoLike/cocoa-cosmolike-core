@@ -50,6 +50,22 @@ static void validate_fpt_grid(
   }
 }
 
+// The first global boost of a setup fixes the reference fraction for
+// later boosts. A diagnostic can run earlier, so remember the setup
+// value before it substitutes a temporary convolution grid.
+static uint64_t baseline_epoch = 0;
+static double fpt_boost_base = 0.0;
+static bool global_boost_applied = false;
+
+static void capture_fpt_baseline()
+{
+  if (baseline_epoch != ntable_reset_epoch) {
+    fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
+    baseline_epoch = ntable_reset_epoch;
+    global_boost_applied = false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Set the C-FAST-PT internal (convolution) grid as a fraction of the output
 // table: Ntable.FPT_internal_accuracy_boost = internal_boost.
@@ -67,7 +83,7 @@ static void validate_fpt_grid(
 //
 // apply_pt_cfastpt_accuracy_boost (a step of the project's
 // init_accuracy_boost binding) also scales this fraction, from the value
-// it finds at its first call after reset_Ntable_struct (initial_setup):
+// configured for this setup before its first global boost:
 //   - a value set here before that first boost becomes the baseline;
 //   - a value set after a boost applies until the next boost, which
 //     scales the saved baseline again.
@@ -85,6 +101,10 @@ void init_fpt_internal_boost(const double internal_boost)
     exit(1);
   }
   validate_fpt_grid(internal_boost, Ntable.FPTboost, Ntable.FPT_refinement);
+  capture_fpt_baseline();
+  if (!global_boost_applied) {
+    fpt_boost_base = internal_boost;
+  }
   Ntable.FPT_internal_accuracy_boost = internal_boost;
   Ntable.random = RandomNumber::get_instance().get(); // update cache
   debug("{}: {}", fname, errends);
@@ -151,6 +171,7 @@ void init_cfastpt_diagnostic_grid(
     exit(1);
   }
   validate_fpt_grid(internal_boost, fpt_boost, refinement);
+  capture_fpt_baseline();
   Ntable.FPT_internal_accuracy_boost = internal_boost;
   Ntable.FPT_refinement = refinement;
   Ntable.FPTboost = fpt_boost;
@@ -494,8 +515,7 @@ void set_bias_PS(
 // after validate_accuracy_boost.
 //
 // Ntable.FPT_internal_accuracy_boost = baseline * accuracy_boost. The
-// baseline is the fraction found at the first call after
-// reset_Ntable_struct advances ntable_reset_epoch:
+// baseline comes from the setup, independently of diagnostic grids:
 //   - an init_fpt_internal_boost before that first call sets the
 //     baseline of this setup;
 //   - an init_fpt_internal_boost after a boost applies until the next
@@ -514,35 +534,33 @@ void set_bias_PS(
 // Both Ntable fields change only after the checks pass.
 //
 // Parameters:
-//   accuracy_boost - global accuracy multiplier (> 0, checked here and by
-//                    validate_accuracy_boost)
-//
+//   accuracy_boost - global accuracy multiplier (> 0)
+//   internal_accuracyboost - optional notebook fraction for this call.
+//     Apply the requested fraction directly so validation sees only the
+//     grid the caller will use. The next ordinary boost uses the setup
+//     baseline again.
 // ---------------------------------------------------------------------------
-void apply_pt_cfastpt_accuracy_boost(const double accuracy_boost)
+void apply_pt_cfastpt_accuracy_boost(
+    const double accuracy_boost,
+    const std::optional<double> internal_accuracyboost
+  )
 {
   if (!std::isfinite(accuracy_boost) || accuracy_boost <= 0.0) {
     critical("Invalid accuracy boost {}", accuracy_boost);
     exit(1);
   }
 
-  // An explicit FAST-PT choice before the first global boost belongs
-  // to this setup. Later overrides apply until the next global boost.
-  // The first call after reset_Ntable_struct finds a new
-  // ntable_reset_epoch and captures the fraction.
-  static uint64_t seen_epoch = 0;
-  static double fpt_boost_base = 0.0;
-  if (seen_epoch != ntable_reset_epoch) {
-    fpt_boost_base = Ntable.FPT_internal_accuracy_boost;
-    seen_epoch = ntable_reset_epoch;
-  }
   if (accuracy_boost > INT_MAX) {
     critical("FAST-PT boost exceeds the supported integer range");
     exit(1);
   }
   const int extra = accuracy_boost > 1.0 ?
       static_cast<int>(accuracy_boost - 1.0) : 0;
-  const double fraction = fpt_boost_base*accuracy_boost;
+  capture_fpt_baseline();
+  const double fraction =
+      internal_accuracyboost.value_or(fpt_boost_base)*accuracy_boost;
   validate_fpt_grid(fraction, extra, Ntable.FPT_refinement);
+  global_boost_applied = true;
   Ntable.FPT_internal_accuracy_boost = fraction;
   Ntable.FPTboost = extra;
 }

@@ -124,18 +124,32 @@ def set_notebook_accuracy(
     accuracy_boost,
     integration_accuracy,
     internal_accuracyboost,
+    **probe_multipliers,
 ):
-    """Apply a notebook's current global and FAST-PT accuracy controls.
+    """Apply the global boost, requested FAST-PT fraction and probe factors.
 
-    After initialization, the native global boost scales the FAST-PT fraction
-    captured at the first boost of that setup. Apply the requested product
-    after the global boost so subsequent notebook configuration changes take
-    effect while keeping the native setup baseline intact.
+    Pass the integration_accuracy_* multipliers of this project explicitly.
+    Omitted multipliers take the project's usual default of one. The native
+    binding validates the requested FAST-PT grid in the same call as the
+    other grids, preserving the setup fraction for later global boosts.
+    DESI applies its global controls independently of the FAST-PT diagnostic.
     """
+    from math import isfinite
+
+    boost = float(accuracy_boost)
+    fraction = float(internal_accuracyboost)
+    if not (boost > 0 and fraction > 0 and isfinite(boost * fraction)):
+        raise ValueError("The global and FAST-PT boosts must be finite and positive")
+    for name, value in probe_multipliers.items():
+        factor = float(value)
+        if not (factor > 0 and isfinite(factor)):
+            raise ValueError(f"{name} must be finite and positive")
+        probe_multipliers[name] = factor
+
+    if hasattr(interface, "init_fpt_internal_boost"):
+        probe_multipliers["internal_accuracyboost"] = fraction
     interface.init_accuracy_boost(
-        accuracy_boost=accuracy_boost,
+        accuracy_boost=boost,
         integration_accuracy=integration_accuracy,
-    )
-    interface.init_fpt_internal_boost(
-        internal_boost=float(internal_accuracyboost) * float(accuracy_boost),
+        **probe_multipliers,
     )
