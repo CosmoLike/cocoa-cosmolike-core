@@ -725,6 +725,25 @@ def build_fftlog(
                 # A child process is needed because native rejection may terminate Python.
                 assert_aborts(attempt)
 
+        def test_native_limber_blocks_keep_the_last_multipole(self):
+            """Use a complete pair of 256-mode blocks and a one-mode tail."""
+            from cosmolike_notebook_utils.covariance.kernels import limber_spectra
+
+            api = self.ci.covariance
+            ell = np.geomspace(2., 1.e5, 513)[::-1].copy()
+            args = dict(ell=ell, a_edges=self.edges, nquad=64, nwindow=1025,
+                        include_ia=True, include_rsd=True, linear=False)
+            # Project the same physical nodes in a different partition.
+            # Neither the absolute ell ordering nor the sum may change.
+            self.ci.set_omp_threads(n=1)
+            expected = limber_spectra(interface=api, batch_size=127, **args)
+            self.ci.set_omp_threads(n=8)
+            actual = limber_spectra(interface=api, **args)
+            for field in ("spectra", "geometry", "windows"):
+                np.testing.assert_array_equal(
+                    actual[field].view(np.uint64), expected[field].view(np.uint64),
+                )
+
         def test_multipole_batches_preserve_every_spectrum(self):
             """Batch boundaries and worker counts leave all radial sums unchanged."""
             from cosmolike_notebook_utils.covariance.kernels import limber_spectra

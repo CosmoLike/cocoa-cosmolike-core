@@ -1,6 +1,7 @@
 #include "dimensions_cov.hpp"
 #include <climits>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <memory>
 #include <pybind11/numpy.h>
@@ -405,27 +406,33 @@ static py::dict covariance_limber_spectra(
 
   // --- 3. EXPAND THE FIELD-PAIR TRIANGLE FOR PYTHON ---
 
-  // Store both triangles from the same computed number. This makes the
-  // returned field matrix exactly symmetric, independent of thread count.
-  int pair = 0;
-
-  // Visit the field pairs in the same i-major order that C used for its
-  // rows, so rows[pair] holds the spectrum of (first,second). One
-  // iteration of the inner loop copies one multipole of that pair into
-  // the [nell,nfield,nfield] layout, at both (first,second) and its mirror.
-  for (int first=0; first<nfield; first++) {
-    for (int second=first; second<nfield; second++) {
-      for (int node=0; node<nell; node++) {
-        *spectra.mutable_data(node, first, second) = rows[pair][node];
-        *spectra.mutable_data(node, second, first) = rows[pair][node];
-        if (nullptr != b_triangular) {
-          *b_spectra.mutable_data(node, first, second) =
-              b_triangular[pair][node];
-          *b_spectra.mutable_data(node, second, first) =
-              b_triangular[pair][node];
+  // The production arrays are C-contiguous in [ell,first,second].
+  // Get their data addresses on the calling thread; workers need no
+  // pybind operations. One worker fills an entire field matrix at
+  // one multipole, and both triangles use the same computed number.
+  double* spectra_data = spectra.mutable_data();
+  double* b_data = b_triangular ? b_spectra.mutable_data() : nullptr;
+  const std::size_t fields = static_cast < std::size_t > (nfield);
+  const std::size_t slice_size = fields*fields;
+  #pragma omp parallel for schedule(static)
+  for (int node = 0; node < nell; node++) {
+    double* target = spectra_data+static_cast < std::size_t > (node)*slice_size;
+    double* b_target = b_data ? b_data+static_cast < std::size_t > (node)*slice_size
+                           : nullptr;
+    int pair = 0;
+    for (int first = 0; first < nfield; first++) {
+      for (int second = first; second < nfield; second++, pair++) {
+        const std::size_t direct = static_cast < std::size_t > (first)*fields+second;
+        const std::size_t mirror = static_cast < std::size_t > (second)*fields+first;
+        const double value = rows[pair][node];
+        target[direct] = value;
+        target[mirror] = value;
+        if (b_target) {
+          const double b_value = b_triangular[pair][node];
+          b_target[direct] = b_value;
+          b_target[mirror] = b_value;
         }
       }
-      pair++;
     }
   }
 
@@ -494,6 +501,9 @@ void bind_covariance_production(py::module_& parent)
   bind_production_nongaussian_cov(module);
   bind_production_gaussian_matrices_cov(module);
   bind_production_nongaussian_matrices_cov(module);
+
+  // Python can pass one complete multipole grid to this kernel.
+  module.attr("has_tiled_limber") = true;
 
   // The docstring is a raw string literal, R"doc( ... )doc": the text
   // between the delimiters is kept verbatim, line breaks and quotes included.

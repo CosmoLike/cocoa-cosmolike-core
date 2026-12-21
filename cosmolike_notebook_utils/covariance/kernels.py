@@ -933,7 +933,7 @@ def limber_spectra(
     include_ia=False,  # include the configured NLA or TATT intrinsic alignment
     include_rsd=False,  # include the galaxy RSD window
     linear=False,  # use linear rather than the configured nonlinear power
-    batch_size=512,  # positive multipole count per C call; storage only
+    batch_size=None,  # optional limit on multipoles per call
     include_oneloop=False,  # add the one-loop galaxy-bias terms of the core's b2 and bs2
 ):
     """Compute every field cross spectrum with bounded multipole scratch.
@@ -957,7 +957,10 @@ def limber_spectra(
                           spectrum with a lens field; requires linear=False.
                           False keeps linear bias.
 
-        batch_size      = positive multipole count per C call; storage only.
+        batch_size      = optional positive count per native call. None
+                          lets the tiled production kernel reuse the radial
+                          rule for the whole grid. Older libraries and the
+                          copying notebook route default to batches of 512.
 
     Returns:
         The C snapshot layout: spectra [nell,nfield,nfield], geometry
@@ -972,14 +975,16 @@ def limber_spectra(
 
     Each multipole has its own radial integral. Dividing the multipoles
     into batches therefore leaves every node and every sum in that integral
-    unchanged. The C workspace scales with batch_size*nradial*nfield rather
-    than the full signal cutoff, allowing high boosts without huge scratch.
-    This is not sparse sampling or interpolation of angular spectra.
+    unchanged. The production kernel bounds its radial scratch internally.
+    Explicit batches can also limit the temporary pair spectra returned
+    for each call. Every requested multipole is evaluated.
     """
     modes = np.ascontiguousarray(ell, dtype=float)
     if (1 != modes.ndim or 0 == len(modes) or np.any(1.0 > modes)
             or not np.all(np.isfinite(modes))):
         raise ValueError("ell must be a nonempty finite 1D array with values >= 1")
+    if batch_size is None:
+        batch_size = len(modes) if getattr(interface, "has_tiled_limber", False) else 512
     if (isinstance(batch_size, bool) or not isinstance(batch_size, (int, np.integer))
             or 1 > batch_size):
         raise ValueError("batch_size must be a positive integer")
@@ -1016,6 +1021,11 @@ def limber_spectra(
             linear=linear,
             **options,
         )
+
+        # The full-grid call already owns its result. Avoid allocating a
+        # second full [ell, field, field] cube just to copy it unchanged.
+        if first == 0 and last == len(modes):
+            return block
 
         # The first batch reveals the field count; the full-length tables
         # [nell,nfield,nfield] are allocated once, from its shapes.

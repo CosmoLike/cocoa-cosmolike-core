@@ -1871,6 +1871,10 @@ void free_radial_cov(struct radial_cov* radial)
 // ============================================================================
 
 
+// Limit temporary power, window and loop tables to this many multipoles.
+// Each block uses all radial nodes and writes the original output indices.
+enum { LIMBER_ELL_BLOCK = 256 };
+
 // ---------------------------------------------------------------------------
 // Build all Limber field spectra, with common windows and radial nodes.
 //
@@ -2000,13 +2004,19 @@ void limber_spectra_cov(
     }
   }
 
-  // The two power roles share an allocation, power[2][nnode][nell]. Role 0
-  // holds k during the batched P(k,a) read, then becomes dchi*P/f_K^2;
-  // role 1 stores P. Node-major rows let Pdelta_at_a locate the redshift
-  // bracket once per row. Windows, window[nell][nfield][nnode], are
-  // ell-major for contiguous integration over distance.
-  double*** power = (double***) malloc3d(2, nnode, nell);
-  double*** window = (double***) malloc3d(nell, nfield, nnode);
+  // The two power roles hold k and P at each node of one multipole
+  // tile. After the batched power read, role 0 stores dchi*P/f_K^2.
+  // Transpose that role once into ell-major radial rows for the
+  // pair integrations. Complete windows remain ell-major as before:
+  // in particular shear still multiplies each source window before
+  // either pair product, preserving the original rounding.
+  const int capacity = nell < LIMBER_ELL_BLOCK
+      ? nell : LIMBER_ELL_BLOCK;
+  double*** power = (double***)malloc3d(2, nnode, capacity);
+  double** power_t = (double**)malloc2d(capacity, nnode);
+  double*** window = (double***)malloc3d(capacity, nfield, nnode);
+  // Only RSD needs the second scale factor shared by all lens fields.
+  double** shifted_a = include_rsd ? (double**)malloc2d(capacity, nnode) : NULL;
 
   // Touch shared core state serially before the workers read it. The
   // Pdelta call writes the run-mode latch when the run mode is "linear"
@@ -2029,170 +2039,171 @@ void limber_spectra_cov(
   const double chi_max = cosmology.chi[1][Ntable.chi_nz-1]
                          /cosmology.coverH0;
 
-  // --- 2. READ POWER ONCE PER NODE AND FORM COMPLETE FIELD WINDOWS ---
-
-  // Under Limber, an angular mode ell samples the matter spectrum near
-  // k=(ell+1/2)/f_K. At a fixed distance this P(k,a) is common to every
-  // catalog pair; only their windows differ. Read all these powers once
-  // per distance, and attach the projection weight dchi/f_K^2.
+  // --- 2. READ AND TRANSPOSE ONE MULTIPOLE TILE AT A TIME ---
   //
-  // The spin, magnification and RSD factors then turn the base windows
-  // into complete fields at each ell. One iteration is one distance
-  // (node): it writes only that node's power and window entries, and the
-  // next loop reuses its results across every catalog pairing.
+  // Every tile retains the full quadrature rule. The scalar arbitrary-k
+  // power readers evaluate each sample using the same expressions
+  // regardless of the length of the input row.
+
   double outside = 0.0;
-  #pragma omp parallel for schedule(static) reduction(max:outside)
-  for (int node=0; node<nnode; node++) {
-    const double a = radial->geometry[0][node];
-    const double fk = radial->geometry[2][node];
+  const int ngroup = npair/4+(npair%4 != 0);
+  for (int ell_start = 0; ell_start < nell; ) {
+    const int count_ell = nell-ell_start < capacity ? nell-ell_start : capacity;
+    const double* tile = ell+ell_start;
 
-    // This node's rows of the two power roles. restrict promises that they
-    // do not overlap, so a store to one never forces a reload of the other.
-    double* restrict k = power[0][node];
-    double* restrict pk = power[1][node];
+    // The power reader consumes contiguous multipole rows at each node.
+    #pragma omp parallel for schedule(static)
+    for (int node=0; node<nnode; node++) {
+      const double a = radial->geometry[0][node];
+      const double fk = radial->geometry[2][node];
+      double* restrict k = power[0][node];
+      double* restrict pk = power[1][node];
 
-    // Limber wavenumbers k = (ell+1/2)/f_K of every multipole at this
-    // node, in (c/H0)^-1. All share one redshift bracket in the power
-    // reader.
-    for (int index=0; index<nell; index++) {
-      k[index] = (ell[index]+0.5)/fk;
-    }
-
-    if (2 == linear) {
-      // Subtract precisely the separable field used by FFTLog: its
-      // anchor spectrum at a=1 times the same supplied growth squared,
-      // with growfac normalized to D(1)=1. Using p_lin(k,a) instead would
-      // leave a scale-dependent residual.
-      p_lin_at_a(1.0, k, nell, pk);
-      const double growth = growfac(a);
-      for (int index=0; index<nell; index++) {
-        pk[index] *= growth*growth;
+      for (int index = 0; index < count_ell; index++) {
+        k[index] = (tile[index]+0.5)/fk;
       }
-    } else if (linear) {
-      p_lin_at_a(a, k, nell, pk);
-    } else {
-      Pdelta_at_a(a, k, nell, pk);
+      if (2 == linear) {
+        // Matched separable field: read the a=1 anchor, then apply
+        // exactly the supplied growth squared.
+        p_lin_at_a(1.0, k, count_ell, pk);
+        const double growth = growfac(a);
+        for (int index = 0; index < count_ell; index++) {
+          pk[index]*=growth*growth;
+        }
+      } else if (linear) {
+        p_lin_at_a(a, k, count_ell, pk);
+      } else {
+        Pdelta_at_a(a, k, count_ell, pk);
+      }
+      for (int index = 0; index < count_ell; index++) {
+        k[index] = radial->geometry[3][node]*pk[index]/(fk*fk);
+      }
     }
 
-    // For each ell at this distance, combine its angular factors (see the
-    // header) with the base windows and optional RSD. Retain dchi*P/f_K^2
-    // once per ell, instead of recomputing it for every pair of catalogs.
-    for (int index=0; index<nell; index++) {
-      // l is the multipole and ell_shift = l+1/2. The angular factors are
-      // magnification = l(l+1)/(l+1/2)^2 and
-      // shear = sqrt((l-1) l (l+1) (l+2))/(l+1/2)^2; l >= 1 keeps the
-      // square root real.
-      const double l = ell[index];
+    // Prepare complete windows for each local ell and transpose its
+    // common power measure. Each field's radial row is contiguous.
+    #pragma omp parallel for schedule(static) reduction(max:outside)
+    for (int index = 0; index < count_ell; index++) {
+      const double l = tile[index];
       const double ell_shift = l+0.5;
       const double magnification = l*(l+1.0)/(ell_shift*ell_shift);
       const double shear = sqrt((l-1.0)*l*(l+1.0)*(l+2.0))
-                           /(ell_shift*ell_shift);
+          /(ell_shift*ell_shift);
 
-      // The k row has served the power read. Reuse it for the common
-      // positive integration factor dchi*P/f_K^2 at each multipole.
-      k[index] = radial->geometry[3][node]*pk[index]/(fk*fk);
-
-      // The Limber form of the RSD window (W_RSD, radial_weights.c)
-      // combines the lens density at chi and at a second shell
-      // chi*(ell+3/2)/(ell+1/2). If that shell is beyond the supplied
-      // distance table, stop rather than silently discarding its
-      // contribution or extrapolating a_chi.
-      double a_shift = a;
-      if (include_rsd) {
-        const double chi_shift = radial->geometry[1][node]
-                                 *(ell_shift+1.0)/ell_shift;
-        if (chi_shift > chi_max) {
-          if (chi_shift > outside) {
-            outside = chi_shift;
+      int invalid = 0;
+      for (int node=0; node<nnode; node++) {
+        // Copy the already rounded measure; this changes only its layout.
+        power_t[index][node] = power[0][node][index];
+        if (include_rsd) {
+          // W_RSD shares the same shifted shell across the lenses.
+          const double chi_shift = radial->geometry[1][node]
+              *(ell_shift+1.0)/ell_shift;
+          if (chi_shift > chi_max) {
+            if (chi_shift > outside) outside = chi_shift;
+            invalid = 1;
+            continue;
           }
-          continue;
+          shifted_a[index][node] = a_chi(chi_shift);
         }
-        a_shift = a_chi(chi_shift);
       }
-
-      // Combine contributions to one observed field before pairing fields.
-      // This retains density-magnification and lensing-IA cross terms.
+      // A bad RSD shell is reported serially after visiting all tiles.
+      // Its field windows must never enter an integral.
+      if (invalid) continue;
       for (int field=0; field<nfield; field++) {
+        double* target = window[index][field];
         if (field < radial->nlens) {
-          double value = radial->window[0][field][node]
-                         +magnification*radial->window[1][field][node];
-          if (include_rsd) {
-            value += W_RSD(ell_shift, a, a_shift, field);
+          for (int node = 0; node < nnode; node++) {
+            double value = radial->window[0][field][node]
+                +magnification*radial->window[1][field][node];
+            if (include_rsd) {
+              value+=W_RSD(ell_shift, radial->geometry[0][node],
+                  shifted_a[index][node], field);
+            }
+            target[node] = value;
           }
-          window[index][field][node] = value;
         } else {
-          window[index][field][node] = shear
-              *(radial->window[1][field][node]
+          for (int node = 0; node < nnode; node++) {
+            target[node] = shear*(radial->window[1][field][node]
                 +radial->window[2][field][node]);
+          }
         }
       }
     }
+
+    // Preserve the original fatal RSD check and its maximum over the
+    // entire requested grid, even if an earlier tile had an invalid shell.
+    if (outside > chi_max) {
+      ell_start+=count_ell;
+      continue;
+    }
+
+    // --- 3. INTEGRATE EACH FIELD PAIR ON THE SAME RADIAL RULE ---
+
+    // In Limber, a shared shell contributes W_A*W_B*P*dchi/f_K^2 to C_AB.
+    // Multiplying the two windows selects matter to which both fields
+    // respond; summing over shells gives their projected cross spectrum.
+    // Use the same positive integration rule for every pair so this remains
+    // a consistent matrix of field correlations, including unmeasured pairs
+    // needed by the covariance.
+    //
+    // collapse(2) lets OpenMP divide the combined (ell, pair-group)
+    // iterations among workers. Each group holds four pairs on every target.
+    // SIMD shares the matter power and radial weight, but each lane keeps
+    // its own pair of windows and its own complete spectrum through storage.
+    // Scalar equivalent for each pair: C_AB(ell) is the node-order sum of
+    // W_A(node)*W_B(node)*[dchi P/f_K^2](node,ell). Each lane holds one
+    // such sum; four lanes change neither the radial nodes nor their order.
+    // Duplicate the last valid pair in unused lanes of the final group.
+    // scalar: for each ell and pair p, add
+    // W_A[p,node]*W_B[p,node]*dchi*P/f_K^2 in radial-node order.
+    // Lane j owns pair 4*group+j; an incomplete final group repeats safe
+    // window pointers but writes only its real pair count.
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int index = 0; index < count_ell; index++) {
+      for (int group = 0; group < ngroup; group++) {
+        const int first = 4*group;
+        const int count = npair-first < 4 ? npair-first : 4;
+        const double* left[4];
+        const double* right[4];
+        for (int lane = 0; lane < 4; lane++) {
+          const int pair = lane < count ? first+lane : npair-1;
+          left[lane] = window[index][pairs[0][pair]];
+          right[lane] = window[index][pairs[1][pair]];
+        }
+        // Start four independent field-pair radial sums at zero.
+        v4d total = simde_mm256_setzero_pd();
+        for (int node = 0; node < nnode; node++) {
+          // Load the first field window of each pair into its own lane.
+          const v4d a = simde_mm256_set_pd(left[3][node], left[2][node],
+                                           left[1][node], left[0][node]);
+          // Load the matching second field windows in the same pair order.
+          const v4d b = simde_mm256_set_pd(right[3][node], right[2][node],
+                                           right[1][node], right[0][node]);
+          // Share this shell's dchi*P/f_K^2 weight across the four pairs.
+          const v4d measure = simde_mm256_set1_pd(power_t[index][node]);
+          // Multiply the two windows of each field pair in its own lane.
+          const v4d window_product = simde_mm256_mul_pd(a, b);
+          // Add this radial node's weighted power to each pair's sum.
+          total = cosmo_fmadd4(window_product, measure, total);
+        }
+        double result[4];
+        // Copy the four independent radial sums into their pair slots.
+        simde_mm256_storeu_pd(result, total);
+        for (int lane = 0; lane < count; lane++) {
+          spectra[first+lane][ell_start+index] = result[lane];
+        }
+      }
+    }
+    ell_start+=count_ell;
   }
 
   if (outside > chi_max) {
     log_fatal("limber_spectra_cov: RSD distance %g exceeds %g; "
-              "extend the distance table", outside, chi_max);
+              "extend the distance table",outside,chi_max);
     exit(1);
   }
-
-  // --- 3. INTEGRATE EACH FIELD PAIR ON THE SAME RADIAL RULE ---
-
-  // In Limber, a shared shell contributes W_A*W_B*P*dchi/f_K^2 to C_AB.
-  // Multiplying the two windows selects matter to which both fields
-  // respond; summing over shells gives their projected cross spectrum.
-  // Use the same positive integration rule for every pair so this remains
-  // a consistent matrix of field correlations, including unmeasured pairs
-  // needed by the covariance.
-  //
-  // collapse(2) lets OpenMP divide the combined (ell, pair-group)
-  // iterations among workers. Each group holds four pairs on every target.
-  // SIMD shares the matter power and radial weight, but each lane keeps
-  // its own pair of windows and its own complete spectrum through storage.
-  // Scalar equivalent for each pair: C_AB(ell) is the node-order sum of
-  // W_A(node)*W_B(node)*[dchi P/f_K^2](node,ell). Each lane holds one
-  // such sum; four lanes change neither the radial nodes nor their order.
-  // Duplicate the last valid pair in unused lanes of the final group.
-  // scalar: for each ell and pair p, add
-  // W_A[p,node]*W_B[p,node]*dchi*P/f_K^2 in radial-node order.
-  // Lane j owns pair 4*group+j; an incomplete final group repeats safe
-  // window pointers but writes only its real pair count.
-  const int ngroup = npair/4 + (npair%4 != 0);
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int index=0; index<nell; index++) {
-    for (int group=0; group<ngroup; group++) {
-      const int first = 4*group;
-      const int count = npair-first < 4 ? npair-first : 4;
-      const double* left[4];
-      const double* right[4];
-      for (int lane=0; lane<4; lane++) {
-        const int pair = lane < count ? first+lane : npair-1;
-        left[lane] = window[index][pairs[0][pair]];
-        right[lane] = window[index][pairs[1][pair]];
-      }
-      // Start four independent field-pair radial sums at zero.
-      v4d total = simde_mm256_setzero_pd();
-      for (int node=0; node<nnode; node++) {
-        // Load the first field window of each pair into its own lane.
-        const v4d a = simde_mm256_set_pd(left[3][node], left[2][node],
-                                         left[1][node], left[0][node]);
-        // Load the matching second field windows in the same pair order.
-        const v4d b = simde_mm256_set_pd(right[3][node], right[2][node],
-                                         right[1][node], right[0][node]);
-        // Share this shell's dchi*P/f_K^2 weight across the four pairs.
-        const v4d measure = simde_mm256_set1_pd(power[0][node][index]);
-        // Multiply the two windows of each field pair in its own lane.
-        const v4d window_product = simde_mm256_mul_pd(a, b);
-        // Add this radial node's weighted power to each pair's sum.
-        total = cosmo_fmadd4(window_product, measure, total);
-      }
-      double result[4];
-      // Copy the four independent radial sums into their pair slots.
-      simde_mm256_storeu_pd(result, total);
-      for (int lane=0; lane<count; lane++) {
-        spectra[first+lane][index] = result[lane];
-      }
-    }
-  }
+  free(shifted_a);
+  free(power_t);
   free(window);
   free(power);
   free(pairs);
@@ -2412,65 +2423,13 @@ void oneloop_bias_spectra_cov(
     }
   }
 
-  // --- 2. THE OPERATOR MATRIX Q AT EVERY MULTIPOLE AND NODE ---
+  // Store one tile of the five one-loop operator powers. Radial
+  // nodes remain innermost, in the original two-lane integration order.
+  const int capacity = nell < LIMBER_ELL_BLOCK
+      ? nell : LIMBER_ELL_BLOCK;
+  double*** operator_power = (double***)malloc3d(capacity, 5, nnode);
 
-  // operator_power[index][role][node] holds the five independent entries
-  // of Q, w included, in (c/H0)^2: (c/H0)^3 from the power times
-  // (c/H0)^-1 from w. Two windows in (c/H0)^-1 then make each spectrum
-  // term dimensionless.
-  //   role 0 = Q_12 = w P_d1d2/2      role 1 = Q_22 = w P_d2d2/4
-  //   role 2 = Q_13 = w P_d1s2/2      role 3 = Q_23 = w P_d2s2/4
-  //   role 4 = Q_33 = w P_s2s2/4
-  // Radial nodes are innermost, so step 4 reads two adjacent nodes with
-  // one vector load.
-  double*** operator_power = (double***) malloc3d(nell, 5, nnode);
-
-  // One iteration is one multipole: it interpolates the five tables at
-  // the Limber wavenumber of every node and writes only that multipole's
-  // rows. interpol1d (basics.c) is a pure function of the shared table.
-  #pragma omp parallel for schedule(static)
-  for (int index=0; index<nell; index++) {
-    for (int node=0; node<nnode; node++) {
-      const double lnk = log((ell[index]+0.5)/radial->geometry[2][node]);
-
-      // Outside the table's k range every one-loop template is zero, as
-      // in cosmo2D.c; nothing is extrapolated.
-      double d1d2 = 0.0;
-      double d2d2 = 0.0;
-      double d1s2 = 0.0;
-      double d2s2 = 0.0;
-      double s2s2 = 0.0;
-      if (lnk >= lnk_min
-          && lnk <= lnk_max) {
-        // Quadratic-bias terms P_d1d2, P_d2d2, P_d1s2, P_d2s2 and
-        // P_s2s2 at a = 1. The raw tables carry the k -> 0 constants;
-        // the subtractions below remove them, the same expressions the
-        // gg integrand of cosmo2D.c applies to the same rows.
-        d1d2 = interpol1d(FPTbias.tab[FPTBIAS_D1D2], ntable, lnk_min, lnk_max,
-                          lnk_step, lnk);
-        d2d2 = interpol1d(FPTbias.tab[FPTBIAS_D2D2], ntable, lnk_min, lnk_max,
-                          lnk_step, lnk) - 2.*sigma4;
-        d1s2 = interpol1d(FPTbias.tab[FPTBIAS_D1S2], ntable, lnk_min, lnk_max,
-                          lnk_step, lnk);
-        d2s2 = interpol1d(FPTbias.tab[FPTBIAS_D2S2], ntable, lnk_min, lnk_max,
-                          lnk_step, lnk) - 4./3.*sigma4;
-        s2s2 = interpol1d(FPTbias.tab[FPTBIAS_S2S2], ntable, lnk_min, lnk_max,
-                          lnk_step, lnk) - 8./9.*sigma4;
-      }
-
-      // The factors 1/2 and 1/4 are the operator normalizations of
-      // delta_g: one quadratic operator meets b1 delta with weight 1/2,
-      // two quadratic operators meet with weight (1/2)(1/2) = 1/4.
-      const double w = weight[node];
-      operator_power[index][0][node] = 0.5*w*d1d2;
-      operator_power[index][1][node] = 0.25*w*d2d2;
-      operator_power[index][2][node] = 0.5*w*d1s2;
-      operator_power[index][3][node] = 0.25*w*d2s2;
-      operator_power[index][4][node] = 0.25*w*s2s2;
-    }
-  }
-
-  // --- 3. LIST THE OUTPUT ROWS THAT CONTAIN A LENS FIELD ---
+  // --- 2. LIST THE OUTPUT ROWS THAT CONTAIN A LENS FIELD ---
 
   // rows[0][n], rows[1][n] and rows[2][n] are the output row and the two
   // field indices (first <= second) of the n-th such pair, in the i-major
@@ -2500,199 +2459,252 @@ void oneloop_bias_spectra_cov(
     exit(1);
   }
 
-  // --- 4. INTEGRATE EVERY LENS PAIR ON THE COMMON RADIAL RULE ---
+  // --- 3. BUILD AND INTEGRATE EACH INDEPENDENT MULTIPOLE TILE ---
+  for (int ell_start = 0; ell_start < nell; ) {
+    const int count_ell = nell-ell_start < capacity ? nell-ell_start : capacity;
+    const double* tile = ell+ell_start;
 
-  // A Limber spectrum adds the integrand of each shared radial shell, so
-  // the one-loop increment of a pair is a sum over nodes of the bilinear
-  // form of the header. collapse(2) lets OpenMP divide the combined
-  // (ell, pair) iterations among workers; one iteration is one multipole
-  // and one pair, a complete output that only this worker writes.
-  //
-  // The two SIMD lanes hold two adjacent radial nodes of that one sum:
-  // lane 0 adds the even nodes 0, 2, 4, ... and lane 1 the odd nodes
-  // 1, 3, 5, ...; the two partial sums are added at the end. That order is
-  // fixed by nnode, so the result does not depend on the thread count.
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int index=0; index<nell; index++) {
-    for (int loop=0; loop<nloop; loop++) {
-      const int row = rows[0][loop];
-      const int first = rows[1][loop];
-      const int second = rows[2][loop];
+    // One iteration is one multipole: it interpolates the five tables at
+    // the Limber wavenumber of every node and writes only that multipole's
+    // rows. interpol1d (basics.c) is a pure function of the shared table.
+    #pragma omp parallel for schedule(static)
+    for (int index = 0; index < count_ell; index++) {
+      for (int node=0; node<nnode; node++) {
+        const double lnk = log((tile[index]+0.5)/radial->geometry[2][node]);
 
-      // The five entries of Q at this multipole, one value per node.
-      // restrict promises that no store in this loop changes these rows.
-      const double* restrict q12 = operator_power[index][0];
-      const double* restrict q22 = operator_power[index][1];
-      const double* restrict q13 = operator_power[index][2];
-      const double* restrict q23 = operator_power[index][3];
-      const double* restrict q33 = operator_power[index][4];
-
-      // The first field is a lens: its operator windows u1, u2, u3 are
-      // the density windows of b1 delta, b2 delta^2 and bs2 s^2.
-      const double* restrict u1_i = radial->window[0][first];
-      const double* restrict u2_i = radial->window[3][first];
-      const double* restrict u3_i = radial->window[4][first];
-
-      // vtotal = [sum over even nodes, sum over odd nodes] = [0, 0]
-      // (setzero sets both lanes to 0.0).
-      v2d vtotal = simde_mm_setzero_pd();
-      double total = 0.0;
-      int node = 0;
-
-      if (second < nlens) {
-        // --- lens-lens: dC_ij = sum_p u_i^T Q u_j ---
-        const double* restrict u1_j = radial->window[0][second];
-        const double* restrict u2_j = radial->window[3][second];
-        const double* restrict u3_j = radial->window[4][second];
-
-        // scalar: at each node p, first the vector v = Q u_j, the response
-        // of the three operators of bin i to bin j, then u_i . v:
-        //   v1 = fma(q12[p], u2_j[p], q13[p]*u3_j[p]);
-        //   v2 = fma(q12[p], u1_j[p], fma(q22[p], u2_j[p], q23[p]*u3_j[p]));
-        //   v3 = fma(q13[p], u1_j[p], fma(q23[p], u2_j[p], q33[p]*u3_j[p]));
-        //   total = fma(u3_i[p], v3, fma(u2_i[p], v2,
-        //               fma(u1_i[p], v1, total)));
-        // v1 has no Q_11 term: b1 b1 P is already in the input spectrum.
-        // Lanes 0 and 1 below are the nodes p and p+1 of this same pair.
-        for (; node+1<nnode; node+=2) {
-          // loadu reads entries [node] and [node+1] of a row into lanes 0
-          // and 1; the address needs no vector alignment. These six loads
-          // give the operator windows of bin j and then of bin i.
-          const v2d vu1j = simde_mm_loadu_pd(u1_j+node);
-          // Read bin j's quadratic-bias window at both radial nodes.
-          const v2d vu2j = simde_mm_loadu_pd(u2_j+node);
-          // Read bin j's tidal-bias window at both nodes.
-          const v2d vu3j = simde_mm_loadu_pd(u3_j+node);
-          // Read bin i's linear-bias window at both nodes.
-          const v2d vu1i = simde_mm_loadu_pd(u1_i+node);
-          // Read bin i's quadratic-bias window at both nodes.
-          const v2d vu2i = simde_mm_loadu_pd(u2_i+node);
-          // Read bin i's tidal-bias window at both nodes.
-          const v2d vu3i = simde_mm_loadu_pd(u3_i+node);
-
-          // loadu again: the five entries of Q at the same two nodes.
-          const v2d vq12 = simde_mm_loadu_pd(q12+node);
-          // Read the quadratic-quadratic power entry at both nodes.
-          const v2d vq22 = simde_mm_loadu_pd(q22+node);
-          // Read the linear-tidal power entry at both nodes.
-          const v2d vq13 = simde_mm_loadu_pd(q13+node);
-          // Read the quadratic-tidal power entry at both nodes.
-          const v2d vq23 = simde_mm_loadu_pd(q23+node);
-          // Read the tidal-tidal power entry at both nodes.
-          const v2d vq33 = simde_mm_loadu_pd(q33+node);
-
-          // scalar: v1 = fma(q12, u2_j, q13*u3_j). mul gives q13*u3_j in
-          // each lane, rounded once; fmadd then adds q12*u2_j with one
-          // rounding where the processor has a fused instruction.
-          v2d vv1 = simde_mm_mul_pd(vq13, vu3j);
-          // Add the linear-quadratic contribution to v1 per node.
-          vv1 = simde_mm_fmadd_pd(vq12, vu2j, vv1);
-
-          // scalar: v2 = fma(q12, u1_j, fma(q22, u2_j, q23*u3_j)). mul
-          // starts from q23*u3_j; the first fmadd adds q22*u2_j and the
-          // second q12*u1_j, lane by lane.
-          v2d vv2 = simde_mm_mul_pd(vq23, vu3j);
-          // Add the quadratic-quadratic contribution to v2.
-          vv2 = simde_mm_fmadd_pd(vq22, vu2j, vv2);
-          // Add the linear-quadratic contribution to v2.
-          vv2 = simde_mm_fmadd_pd(vq12, vu1j, vv2);
-
-          // scalar: v3 = fma(q13, u1_j, fma(q23, u2_j, q33*u3_j)), in the
-          // same three steps as v2.
-          v2d vv3 = simde_mm_mul_pd(vq33, vu3j);
-          // Add the quadratic-tidal contribution to v3.
-          vv3 = simde_mm_fmadd_pd(vq23, vu2j, vv3);
-          // Add the linear-tidal contribution to v3.
-          vv3 = simde_mm_fmadd_pd(vq13, vu1j, vv3);
-
-          // scalar: total = fma(u1_i, v1, total), then the same for u2_i v2
-          // and u3_i v3. Each fmadd adds one operator's contribution to
-          // the lane's own partial sum; lanes never mix.
-          vtotal = simde_mm_fmadd_pd(vu1i, vv1, vtotal);
-          // Add bin i's quadratic window times the corresponding v2.
-          vtotal = simde_mm_fmadd_pd(vu2i, vv2, vtotal);
-          // Add bin i's tidal window times the corresponding v3.
-          vtotal = simde_mm_fmadd_pd(vu3i, vv3, vtotal);
+        // Outside the table's k range every one-loop template is zero, as
+        // in cosmo2D.c; nothing is extrapolated.
+        double d1d2 = 0.0;
+        double d2d2 = 0.0;
+        double d1s2 = 0.0;
+        double d2s2 = 0.0;
+        double s2s2 = 0.0;
+        if (lnk >= lnk_min
+            && lnk <= lnk_max) {
+          // Quadratic-bias terms P_d1d2, P_d2d2, P_d1s2, P_d2s2 and
+          // P_s2s2 at a = 1. The raw tables carry the k -> 0 constants;
+          // the subtractions below remove them, the same expressions the
+          // gg integrand of cosmo2D.c applies to the same rows.
+          d1d2 = interpol1d(FPTbias.tab[FPTBIAS_D1D2], ntable, lnk_min, lnk_max,
+                            lnk_step, lnk);
+          d2d2 = interpol1d(FPTbias.tab[FPTBIAS_D2D2], ntable, lnk_min, lnk_max,
+                            lnk_step, lnk) - 2.*sigma4;
+          d1s2 = interpol1d(FPTbias.tab[FPTBIAS_D1S2], ntable, lnk_min, lnk_max,
+                            lnk_step, lnk);
+          d2s2 = interpol1d(FPTbias.tab[FPTBIAS_D2S2], ntable, lnk_min, lnk_max,
+                            lnk_step, lnk) - 4./3.*sigma4;
+          s2s2 = interpol1d(FPTbias.tab[FPTBIAS_S2S2], ntable, lnk_min, lnk_max,
+                            lnk_step, lnk) - 8./9.*sigma4;
         }
 
-        // An odd node count leaves one node: the scalar form of the same
-        // steps, added after the two lane sums below.
-        for (; node<nnode; node++) {
-          const double v1 = fma(q12[node], u2_j[node], q13[node]*u3_j[node]);
-          const double v2 = fma(q12[node], u1_j[node],
-                                fma(q22[node], u2_j[node],
-                                    q23[node]*u3_j[node]));
-          const double v3 = fma(q13[node], u1_j[node],
-                                fma(q23[node], u2_j[node],
-                                    q33[node]*u3_j[node]));
-          total = fma(u3_i[node], v3,
-                      fma(u2_i[node], v2, fma(u1_i[node], v1, total)));
-        }
-      } else {
-        // --- lens-source: dC_ij = shear(ell) sum_p (Q_12 u2_i
-        //                                  + Q_13 u3_i) S_j ---
-        const double* restrict window_j = source_window[second-nlens];
-
-        // scalar: at each node p,
-        //   total = fma(fma(q12[p], u2_i[p], q13[p]*u3_i[p]),
-        //               window_j[p], total);
-        // the one-loop galaxy-matter power of bin i times the source
-        // window. Lanes 0 and 1 are the nodes p and p+1 of this pair.
-        for (; node+1<nnode; node+=2) {
-          // loadu reads entries [node] and [node+1] into lanes 0 and 1:
-          // the two bias windows of the lens, the two entries of Q that
-          // couple delta^2 and s^2 to the matter, and the source window.
-          const v2d vu2i = simde_mm_loadu_pd(u2_i+node);
-          // Read the lens tidal-bias window at both radial nodes.
-          const v2d vu3i = simde_mm_loadu_pd(u3_i+node);
-          // Read the linear-quadratic power at both nodes.
-          const v2d vq12 = simde_mm_loadu_pd(q12+node);
-          // Read the linear-tidal power at both nodes.
-          const v2d vq13 = simde_mm_loadu_pd(q13+node);
-          // Read the source window at both nodes.
-          const v2d vsource = simde_mm_loadu_pd(window_j+node);
-
-          // scalar: m = fma(q12, u2_i, q13*u3_i), the lens one-loop
-          // matter cross power with its weight w. mul rounds q13*u3_i
-          // once per lane; fmadd adds q12*u2_i.
-          v2d vmatter = simde_mm_mul_pd(vq13, vu3i);
-          // Add the linear-quadratic lens contribution to each node.
-          vmatter = simde_mm_fmadd_pd(vq12, vu2i, vmatter);
-
-          // scalar: total = fma(m, window_j, total): fmadd adds this
-          // node's product to the lane's own partial sum.
-          vtotal = simde_mm_fmadd_pd(vmatter, vsource, vtotal);
-        }
-
-        // The scalar remainder of an odd node count, as above.
-        for (; node<nnode; node++) {
-          const double matter = fma(q12[node], u2_i[node],
-                                    q13[node]*u3_i[node]);
-          total = fma(matter, window_j[node], total);
-        }
+        // The factors 1/2 and 1/4 are the operator normalizations of
+        // delta_g: one quadratic operator meets b1 delta with weight 1/2,
+        // two quadratic operators meet with weight (1/2)(1/2) = 1/4.
+        const double w = weight[node];
+        operator_power[index][0][node] = 0.5*w*d1d2;
+        operator_power[index][1][node] = 0.25*w*d2d2;
+        operator_power[index][2][node] = 0.5*w*d1s2;
+        operator_power[index][3][node] = 0.25*w*d2s2;
+        operator_power[index][4][node] = 0.25*w*s2s2;
       }
-
-      double lanes[2];
-
-      // lanes[0..1] = [even-node sum, odd-node sum]: storeu writes lane 0
-      // to lanes[0] and lane 1 to lanes[1]. This ordinary stack array
-      // needs no vector alignment.
-      simde_mm_storeu_pd(lanes, vtotal);
-
-      // The complete radial sum: the even-node lane, then the odd-node
-      // lane, then the scalar remainder (zero for an even node count).
-      double increment = (lanes[0]+lanes[1])+total;
-
-      // A source leg carries the spin-2 factor of limber_spectra_cov;
-      // l >= 1 keeps the square root real.
-      if (second >= nlens) {
-        const double l = ell[index];
-        const double ell_shift = l+0.5;
-        increment *= sqrt((l-1.0)*l*(l+1.0)*(l+2.0))
-                     /(ell_shift*ell_shift);
-      }
-      spectra[row][index] += increment;
     }
+
+    // INTEGRATE EVERY LENS PAIR ON THE COMMON RADIAL RULE
+
+    // A Limber spectrum adds the integrand of each shared radial shell, so
+    // the one-loop increment of a pair is a sum over nodes of the bilinear
+    // form of the header. collapse(2) lets OpenMP divide the combined
+    // (ell, pair) iterations among workers; one iteration is one multipole
+    // and one pair, a complete output that only this worker writes.
+    //
+    // The two SIMD lanes hold two adjacent radial nodes of that one sum:
+    // lane 0 adds the even nodes 0, 2, 4, ... and lane 1 the odd nodes
+    // 1, 3, 5, ...; the two partial sums are added at the end. That order is
+    // fixed by nnode, so the result does not depend on the thread count.
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int index = 0; index < count_ell; index++) {
+      for (int loop = 0; loop < nloop; loop++) {
+        const int row = rows[0][loop];
+        const int first = rows[1][loop];
+        const int second = rows[2][loop];
+
+        // The five entries of Q at this multipole, one value per node.
+        // restrict promises that no store in this loop changes these rows.
+        const double* restrict q12 = operator_power[index][0];
+        const double* restrict q22 = operator_power[index][1];
+        const double* restrict q13 = operator_power[index][2];
+        const double* restrict q23 = operator_power[index][3];
+        const double* restrict q33 = operator_power[index][4];
+
+        // The first field is a lens: its operator windows u1, u2, u3 are
+        // the density windows of b1 delta, b2 delta^2 and bs2 s^2.
+        const double* restrict u1_i = radial->window[0][first];
+        const double* restrict u2_i = radial->window[3][first];
+        const double* restrict u3_i = radial->window[4][first];
+
+        // vtotal = [sum over even nodes, sum over odd nodes] = [0, 0]
+        // (setzero sets both lanes to 0.0).
+        v2d vtotal = simde_mm_setzero_pd();
+        double total = 0.0;
+        int node = 0;
+
+        if (second < nlens) {
+          // --- lens-lens: dC_ij = sum_p u_i^T Q u_j ---
+          const double* restrict u1_j = radial->window[0][second];
+          const double* restrict u2_j = radial->window[3][second];
+          const double* restrict u3_j = radial->window[4][second];
+
+          // scalar: at each node p, first the vector v = Q u_j, the response
+          // of the three operators of bin i to bin j, then u_i . v:
+          //   v1 = fma(q12[p], u2_j[p], q13[p]*u3_j[p]);
+          //   v2 = fma(q12[p], u1_j[p], fma(q22[p], u2_j[p], q23[p]*u3_j[p]));
+          //   v3 = fma(q13[p], u1_j[p], fma(q23[p], u2_j[p], q33[p]*u3_j[p]));
+          //   total = fma(u3_i[p], v3, fma(u2_i[p], v2,
+          //               fma(u1_i[p], v1, total)));
+          // v1 has no Q_11 term: b1 b1 P is already in the input spectrum.
+          // Lanes 0 and 1 below are the nodes p and p+1 of this same pair.
+          for (; node+1 < nnode; node+=2) {
+            // loadu reads entries [node] and [node+1] of a row into lanes 0
+            // and 1; the address needs no vector alignment. These six loads
+            // give the operator windows of bin j and then of bin i.
+            const v2d vu1j = simde_mm_loadu_pd(u1_j+node);
+            // Read bin j's quadratic-bias window at both radial nodes.
+            const v2d vu2j = simde_mm_loadu_pd(u2_j+node);
+            // Read bin j's tidal-bias window at both nodes.
+            const v2d vu3j = simde_mm_loadu_pd(u3_j+node);
+            // Read bin i's linear-bias window at both nodes.
+            const v2d vu1i = simde_mm_loadu_pd(u1_i+node);
+            // Read bin i's quadratic-bias window at both nodes.
+            const v2d vu2i = simde_mm_loadu_pd(u2_i+node);
+            // Read bin i's tidal-bias window at both nodes.
+            const v2d vu3i = simde_mm_loadu_pd(u3_i+node);
+
+            // loadu again: the five entries of Q at the same two nodes.
+            const v2d vq12 = simde_mm_loadu_pd(q12+node);
+            // Read the quadratic-quadratic power entry at both nodes.
+            const v2d vq22 = simde_mm_loadu_pd(q22+node);
+            // Read the linear-tidal power entry at both nodes.
+            const v2d vq13 = simde_mm_loadu_pd(q13+node);
+            // Read the quadratic-tidal power entry at both nodes.
+            const v2d vq23 = simde_mm_loadu_pd(q23+node);
+            // Read the tidal-tidal power entry at both nodes.
+            const v2d vq33 = simde_mm_loadu_pd(q33+node);
+
+            // scalar: v1 = fma(q12, u2_j, q13*u3_j). mul gives q13*u3_j in
+            // each lane, rounded once; fmadd then adds q12*u2_j with one
+            // rounding where the processor has a fused instruction.
+            v2d vv1 = simde_mm_mul_pd(vq13, vu3j);
+            // Add the linear-quadratic contribution to v1 per node.
+            vv1 = simde_mm_fmadd_pd(vq12, vu2j, vv1);
+
+            // scalar: v2 = fma(q12, u1_j, fma(q22, u2_j, q23*u3_j)). mul
+            // starts from q23*u3_j; the first fmadd adds q22*u2_j and the
+            // second q12*u1_j, lane by lane.
+            v2d vv2 = simde_mm_mul_pd(vq23, vu3j);
+            // Add the quadratic-quadratic contribution to v2.
+            vv2 = simde_mm_fmadd_pd(vq22, vu2j, vv2);
+            // Add the linear-quadratic contribution to v2.
+            vv2 = simde_mm_fmadd_pd(vq12, vu1j, vv2);
+
+            // scalar: v3 = fma(q13, u1_j, fma(q23, u2_j, q33*u3_j)), in the
+            // same three steps as v2.
+            v2d vv3 = simde_mm_mul_pd(vq33, vu3j);
+            // Add the quadratic-tidal contribution to v3.
+            vv3 = simde_mm_fmadd_pd(vq23, vu2j, vv3);
+            // Add the linear-tidal contribution to v3.
+            vv3 = simde_mm_fmadd_pd(vq13, vu1j, vv3);
+
+            // scalar: total = fma(u1_i, v1, total), then the same for u2_i v2
+            // and u3_i v3. Each fmadd adds one operator's contribution to
+            // the lane's own partial sum; lanes never mix.
+            vtotal = simde_mm_fmadd_pd(vu1i, vv1, vtotal);
+            // Add bin i's quadratic window times the corresponding v2.
+            vtotal = simde_mm_fmadd_pd(vu2i, vv2, vtotal);
+            // Add bin i's tidal window times the corresponding v3.
+            vtotal = simde_mm_fmadd_pd(vu3i, vv3, vtotal);
+          }
+
+          // An odd node count leaves one node: the scalar form of the same
+          // steps, added after the two lane sums below.
+          for (; node < nnode; node++) {
+            const double v1 = fma(q12[node], u2_j[node], q13[node]*u3_j[node]);
+            const double v2 = fma(q12[node], u1_j[node],
+                                  fma(q22[node], u2_j[node],
+                                      q23[node]*u3_j[node]));
+            const double v3 = fma(q13[node], u1_j[node],
+                                  fma(q23[node], u2_j[node],
+                                      q33[node]*u3_j[node]));
+            total = fma(u3_i[node], v3,
+                        fma(u2_i[node], v2, fma(u1_i[node], v1, total)));
+          }
+        } else {
+          // --- lens-source: dC_ij = shear(ell) sum_p (Q_12 u2_i
+          //                                  + Q_13 u3_i) S_j ---
+          const double* restrict window_j = source_window[second-nlens];
+
+          // scalar: at each node p,
+          //   total = fma(fma(q12[p], u2_i[p], q13[p]*u3_i[p]),
+          //               window_j[p], total);
+          // the one-loop galaxy-matter power of bin i times the source
+          // window. Lanes 0 and 1 are the nodes p and p+1 of this pair.
+          for (; node+1 < nnode; node+=2) {
+            // loadu reads entries [node] and [node+1] into lanes 0 and 1:
+            // the two bias windows of the lens, the two entries of Q that
+            // couple delta^2 and s^2 to the matter, and the source window.
+            const v2d vu2i = simde_mm_loadu_pd(u2_i+node);
+            // Read the lens tidal-bias window at both radial nodes.
+            const v2d vu3i = simde_mm_loadu_pd(u3_i+node);
+            // Read the linear-quadratic power at both nodes.
+            const v2d vq12 = simde_mm_loadu_pd(q12+node);
+            // Read the linear-tidal power at both nodes.
+            const v2d vq13 = simde_mm_loadu_pd(q13+node);
+            // Read the source window at both nodes.
+            const v2d vsource = simde_mm_loadu_pd(window_j+node);
+
+            // scalar: m = fma(q12, u2_i, q13*u3_i), the lens one-loop
+            // matter cross power with its weight w. mul rounds q13*u3_i
+            // once per lane; fmadd adds q12*u2_i.
+            v2d vmatter = simde_mm_mul_pd(vq13, vu3i);
+            // Add the linear-quadratic lens contribution to each node.
+            vmatter = simde_mm_fmadd_pd(vq12, vu2i, vmatter);
+
+            // scalar: total = fma(m, window_j, total): fmadd adds this
+            // node's product to the lane's own partial sum.
+            vtotal = simde_mm_fmadd_pd(vmatter, vsource, vtotal);
+          }
+
+          // The scalar remainder of an odd node count, as above.
+          for (; node < nnode; node++) {
+            const double matter = fma(q12[node], u2_i[node],
+                                      q13[node]*u3_i[node]);
+            total = fma(matter, window_j[node], total);
+          }
+        }
+
+        double lanes[2];
+
+        // lanes[0..1] = [even-node sum, odd-node sum]: storeu writes lane 0
+        // to lanes[0] and lane 1 to lanes[1]. This ordinary stack array
+        // needs no vector alignment.
+        simde_mm_storeu_pd(lanes, vtotal);
+
+        // The complete radial sum: the even-node lane, then the odd-node
+        // lane, then the scalar remainder (zero for an even node count).
+        double increment = (lanes[0]+lanes[1])+total;
+
+        // A source leg carries the spin-2 factor of limber_spectra_cov;
+        // l >= 1 keeps the square root real.
+        if (second >= nlens) {
+          const double l = tile[index];
+          const double ell_shift = l+0.5;
+          increment *= sqrt((l-1.0)*l*(l+1.0)*(l+2.0))
+                       /(ell_shift*ell_shift);
+        }
+        spectra[row][ell_start+index] += increment;
+      }
+    }
+
+    ell_start+=count_ell;
   }
 
   // Release the scratch: one free per grouped array.
@@ -4487,12 +4499,23 @@ void tatt_spectra_cov(
     exit(1);
   }
 
-  // amplitude[0/1/2][source][node] = C1, C2 and b_TA of each source catalog
-  // at each radial node (dimensionless). loop[index][node][role] = D^4
-  // times one-loop row number role at that node's k = (ell+1/2)/f_K, in
-  // (c/H0)^3. Stage 1 fills both; stage 2 reads them.
-  double*** amplitude = (double***) malloc3d(3, nsource, nnode);
-  double*** loop = (double***) malloc3d(nell, nnode, 10);
+  // Shared source amplitudes and growth, then one tile of ten
+  // contiguous FAST-PT entries per radial node. The flat workspace
+  // avoids padding each ten-entry row to sixteen doubles; its values
+  // retain the original role order.
+  double*** amplitude = (double***)malloc3d(3, nsource, nnode);
+  double* growth4_node = (double*)malloc1d(nnode);
+  const int capacity = nell < LIMBER_ELL_BLOCK
+      ? nell : LIMBER_ELL_BLOCK;
+  if ((size_t)nnode > SIZE_MAX/sizeof(double)/10/(size_t)capacity) {
+    log_fatal("tatt_spectra_cov: tile allocation size overflow");
+    exit(1);
+  }
+  double* loop = malloc((size_t)capacity*nnode*10*sizeof(double));
+  if (!loop) {
+    log_fatal("tatt_spectra_cov: tile allocation failed");
+    exit(1);
+  }
 
   // Store each unordered field pair once. Symmetric spectra need the
   // same physical integral for (A,B) and (B,A), including unmeasured pairs.
@@ -4533,11 +4556,8 @@ void tatt_spectra_cov(
   const double lnk_max = log(FPTIA.krange[RANGE_MAX]);
   const double inv_step = FPTIA.N/(lnk_max-lnk_min);
 
-  // One iteration is one radial node (shell). It evaluates every source's
-  // TATT amplitudes there and interpolates the ten one-loop rows at each
-  // multipole's Limber wavenumber. Neither depends on the catalog pair, so
-  // the pair loop of stage 2 reuses them instead of repeating table reads.
-  // Each worker writes only its own node's entries.
+  // Shared source amplitudes and growth are independent of multipole.
+  // Form the exact same growth product once at each radial node.
   #pragma omp parallel for schedule(static)
   for (int node=0; node<nnode; node++) {
     const double a = radial->geometry[0][node];
@@ -4546,7 +4566,7 @@ void tatt_spectra_cov(
     // p_lin(k, a=1); each one-loop term is quadratic in the linear power,
     // so it scales as D^4.
     const double growth = growfac(a);
-    const double growth4 = growth*growth*growth*growth;
+    growth4_node[node] = growth*growth*growth*growth;
 
     // C1, C2 and b_TA of every source catalog at this shell (IA.c).
     for (int source=0; source<nsource; source++) {
@@ -4555,218 +4575,232 @@ void tatt_spectra_cov(
       amplitude[2][source][node] = IA_BTA_Z1(a, growth, source);
     }
 
-    // For each multipole, interpolate the ten rows at k = (ell+1/2)/f_K.
-    for (int index=0; index<nell; index++) {
-      const double lnk = log((ell[index]+0.5)/radial->geometry[2][node]);
-
-      // Match the core's finite FAST-PT support: outside [lnk_min, lnk_max]
-      // no one-loop term is extrapolated, and all ten entries stay zero.
-      // The NLA matter power in ee is unaffected.
-      for (int role=0; role<10; role++) {
-        loop[index][node][role] = 0.0;
-      }
-      if (lnk >= lnk_min
-          && lnk <= lnk_max) {
-        // position counts table steps from lnk_min; its integer part is
-        // the left sample and its fraction the interpolation weight.
-        const double position = (lnk-lnk_min)*inv_step;
-        int left = (int) position;
-        double fraction = position-left;
-
-        // The core convention places its final support edge one cell
-        // beyond the table's samples. For lnk in that last cell, from the
-        // final sample up to lnk_max, left+1 would step past the table;
-        // like cosmo2D.c's hold-last-node clamp, use left = N-2 with zero
-        // fraction there, which reads the penultimate sample. Retain this
-        // explicit convention for model agreement.
-        if (left+1 >= FPTIA.N) {
-          left = FPTIA.N-2;
-          fraction = 0.0;
-        }
-
-        // Linear interpolation in ln k, times D^4. The core's LERP writes
-        // the same straight line as values[left] + fraction*(values[left+1]
-        // - values[left]), so the two agree up to rounding.
-        for (int role=0; role<10; role++) {
-          const double* values = FPTIA.tab[role];
-          loop[index][node][role] = growth4
-              *((1.0-fraction)*values[left]+fraction*values[left+1]);
-        }
-      }
-    }
   }
 
-  // --- 2. PROJECT gI, GI/IG AND II CORRECTIONS FOR EVERY FIELD PAIR ---
-
-  // PHYSICAL DERIVATION & LOGIC FLOW
-  //   1. Observed fields: a lens is b1 delta plus magnification; a source
-  //      E mode is the lensing shear G plus the alignment I of the header;
-  //      a source B mode is I alone, since lensing makes no B mode here.
-  //   2. At one shell a Limber spectrum adds W_X W_Y P_XY dchi/f_K^2. Lens
-  //      and lensing windows respond to delta; the alignment of a source
-  //      enters through its density window n_s and its amplitudes. In the
-  //      formulas below n_s is shorthand for the radial window
-  //      n_s(z) H/H0 of the function header. With
-  //      gi = C1 b_TA (rows 2+3) - 5 C2 (rows 6+7), the delta-I power
-  //      beyond NLA is -gi.
-  //   3. Corrections beyond NLA at one shell, before dchi/f_K^2:
-  //        lens-source    dE = -spin W_g n_s2 gi_2
-  //        source-source  dE = spin^2 (-n_s1 W_kappa2 gi_1
-  //                                    -n_s2 W_kappa1 gi_2 + n_s1 n_s2 ii_E)
-  //                       dB = spin^2 n_s1 n_s2 ii_B
-  //      with W_g = b1 n_l H/H0 + [ell(ell+1)/(ell+1/2)^2] b_mag W_mag and
-  //      spin = sqrt((ell-1) ell (ell+1) (ell+2))/(ell+1/2)^2, one factor
-  //      per source leg.
-  //   4. Sum over shells, add E to the NLA input and store B. Lens-lens
-  //      pairs receive nothing.
-  //
-  // Retain all crosses, even if a data-vector pair map excludes them.
-  // collapse(2) lets OpenMP divide the combined (ell, pair) iterations
-  // among workers; each iteration owns one complete output pair at one
-  // ell. SIMD lanes keep E and B integrals separate while sharing their
-  // shell weight; neither parity channel can leak into the other.
-  #pragma omp parallel for collapse(2) schedule(static)
-  for (int index=0; index<nell; index++) {
-    for (int pair=0; pair<npair; pair++) {
-      // first <= second are the two fields of this output row; indices
-      // below nlens are lenses.
-      const int first = pairs[0][pair];
-      const int second = pairs[1][pair];
-
-      // B starts from zero for every pair. A lens-lens pair has no source
-      // leg, so its E row stays the NLA input and its B row stays zero.
-      bb[pair][index] = 0.0;
-      if (second < nlens) {
-        continue;
-      }
-
-      // Angular factors: shift2 = (ell+1/2)^2 and the spin-2 factor of one
-      // source leg (ell >= 1 keeps the square root real).
-      const double l = ell[index];
-      const double shift2 = (l+0.5)*(l+0.5);
-      const double spin = sqrt((l-1)*l*(l+1)*(l+2))/shift2;
-      const int source2 = second-nlens;
-
-      // scalar: for this pair, starting from E = B = 0,
-      //   for (int node=0; node<nnode; node++) {
-      //     ... delta_e and delta_b of the node, as computed below ...
-      //     E = fma(measure, delta_e, E);
-      //     B = fma(measure, delta_b, B);
-      //   }
-      //   ee[pair][index] += E;
-      //   bb[pair][index] = B;
-      // measure = dchi/f_K^2 = geometry[3][node]/geometry[2][node]^2. The
-      // vector code keeps E in lane 0 and B in lane 1; it never adds them.
-
-      // integral = [E, B] = [0, 0] (setzero sets both lanes to 0.0).
-      v2d integral = simde_mm_setzero_pd();
-
-      // Each shell contributes its local shape correlations, weighted by
-      // the number of sources there and by lensing geometry (step 3 of the
-      // derivation). The two SIMD sums integrate E and B over exactly the
-      // same shells, in increasing node order.
+  for (int ell_start = 0; ell_start < nell; ) {
+    const int count_ell = nell-ell_start < capacity ? nell-ell_start : capacity;
+    const double* tile = ell+ell_start;
+    // Interpolate a multipole's ten powers in consecutive node
+    // records. No power grid is reduced or interpolated in ell.
+    #pragma omp parallel for schedule(static)
+    for (int index = 0; index < count_ell; index++) {
       for (int node=0; node<nnode; node++) {
-        const double* power = loop[index][node];
+        const double growth4 = growth4_node[node];
+        double* power = loop+((size_t)index*nnode+node)*10;
+        const double lnk = log((tile[index]+0.5)/radial->geometry[2][node]);
 
-        // The interpolated table keeps the FPTIA row order. The rows
-        // already contain D^4. Add the two E terms for each cross power
-        // before applying the source-bin amplitudes.
-        const double ta_delta = power[FPTIA_TA_DE1] + power[FPTIA_TA_DE2];
-        const double mix_delta = power[FPTIA_MIX_A] + power[FPTIA_MIX_B];
+        // Match the core's finite FAST-PT support: outside [lnk_min, lnk_max]
+        // no one-loop term is extrapolated, and all ten entries stay zero.
+        // The NLA matter power in ee is unaffected.
+        for (int role=0; role<10; role++) {
+          power[role] = 0.0;
+        }
+        if (lnk >= lnk_min
+            && lnk <= lnk_max) {
+          // position counts table steps from lnk_min; its integer part is
+          // the left sample and its fraction the interpolation weight.
+          const double position = (lnk-lnk_min)*inv_step;
+          int left = (int) position;
+          double fraction = position-left;
 
-        // The second field is always a source here. c12, c22 and b2 are its
-        // C1, C2 and b_TA (b2 is not a galaxy bias); n2 is its density
-        // window n_s2 (the radial n_s(z) H/H0); gi2 = C1 b_TA
-        // (rows 2+3) - 5 C2 (rows 6+7) is its
-        // delta-I power beyond NLA, without the minus sign.
-        const double c12 = amplitude[0][source2][node];
-        const double c22 = amplitude[1][source2][node];
-        const double b2 = amplitude[2][source2][node];
-        const double n2 = radial->window[0][second][node];
-        const double gi2 = c12*b2*ta_delta-5.0*c22*mix_delta;
+          // The core convention places its final support edge one cell
+          // beyond the table's samples. For lnk in that last cell, from the
+          // final sample up to lnk_max, left+1 would step past the table;
+          // like cosmo2D.c's hold-last-node clamp, use left = N-2 with zero
+          // fraction there, which reads the penultimate sample. Retain this
+          // explicit convention for model agreement.
+          if (left+1 >= FPTIA.N) {
+            left = FPTIA.N-2;
+            fraction = 0.0;
+          }
 
-        // Shell weight dchi/f_K^2: geometry[2] holds f_K and geometry[3]
-        // the positive dchi weight.
-        const double distance = radial->geometry[2][node];
-        const double measure = radial->geometry[3][node]/(distance*distance);
-        double delta_e;
-        double delta_b = 0.0;
+          // Linear interpolation in ln k, times D^4. The core's LERP writes
+          // the same straight line as values[left] + fraction*(values[left+1]
+          // - values[left]), so the two agree up to rounding.
+          for (int role = 0; role < 10; role++) {
+            const double* values = FPTIA.tab[role];
+            power[role] = growth4
+                *((1.0-fraction)*values[left]+fraction*values[left+1]);
+          }
+        }
+      }
+    }
 
-        if (first < nlens) {
-          // gI correlates the lens density/magnification with the source
-          // alignment. galaxy is W_g of step 3, with the magnification
-          // factor ell(ell+1)/(ell+1/2)^2. The minus sign follows the
-          // positive-C1 convention; one source leg gives one spin factor.
-          const double galaxy = radial->window[0][first][node]
-              +l*(l+1)/shift2*radial->window[1][first][node];
-          delta_e = -spin*galaxy*n2*gi2;
-        } else {
-          // Source-source: c11, c21 and b1 are C1, C2 and b_TA of the first
-          // source (b1 is not a galaxy bias); n1 is its density window,
-          // lens1 and lens2 are the two lensing windows W_kappa, and gi1 is
-          // the first source's delta-I power beyond NLA.
-          const int source1 = first-nlens;
-          const double c11 = amplitude[0][source1][node];
-          const double c21 = amplitude[1][source1][node];
-          const double b1 = amplitude[2][source1][node];
-          const double n1 = radial->window[0][first][node];
-          const double lens1 = radial->window[1][first][node];
-          const double lens2 = radial->window[1][second][node];
-          const double gi1 = c11*b1*ta_delta-5.0*c21*mix_delta;
+    // --- 2. PROJECT gI, GI/IG AND II CORRECTIONS FOR EVERY FIELD PAIR ---
 
-          // II combines density-weighted alignment, linear/quadratic
-          // cross terms and quadratic auto power. The E expression
-          // excludes C11*C12*P, already present in the NLA input. The two
-          // -[...] brackets of I multiply to a plus sign; -5 and 25 carry
-          // the quadratic-field normalization.
-          const double ii_e = c11*c12
-              *(b1*b2*power[FPTIA_TA_0E0E]+(b1+b2)*ta_delta)
-              -5.0*(c11*c22+c12*c21)*mix_delta
-              -5.0*(c11*b1*c22+c12*b2*c21)*power[FPTIA_MIX_DEE]
-              +25.0*c21*c22*power[FPTIA_TT_E];
-          // B has no linear term: the linear tidal field has no B mode.
-          const double ii_b = c11*c12*b1*b2*power[FPTIA_TA_0B0B]
-              -5.0*(c11*b1*c22+c12*b2*c21)*power[FPTIA_MIX_DBB]
-              +25.0*c21*c22*power[FPTIA_TT_B];
+    // PHYSICAL DERIVATION & LOGIC FLOW
+    //   1. Observed fields: a lens is b1 delta plus magnification; a source
+    //      E mode is the lensing shear G plus the alignment I of the header;
+    //      a source B mode is I alone, since lensing makes no B mode here.
+    //   2. At one shell a Limber spectrum adds W_X W_Y P_XY dchi/f_K^2. Lens
+    //      and lensing windows respond to delta; the alignment of a source
+    //      enters through its density window n_s and its amplitudes. In the
+    //      formulas below n_s is shorthand for the radial window
+    //      n_s(z) H/H0 of the function header. With
+    //      gi = C1 b_TA (rows 2+3) - 5 C2 (rows 6+7), the delta-I power
+    //      beyond NLA is -gi.
+    //   3. Corrections beyond NLA at one shell, before dchi/f_K^2:
+    //        lens-source    dE = -spin W_g n_s2 gi_2
+    //        source-source  dE = spin^2 (-n_s1 W_kappa2 gi_1
+    //                                    -n_s2 W_kappa1 gi_2 + n_s1 n_s2 ii_E)
+    //                       dB = spin^2 n_s1 n_s2 ii_B
+    //      with W_g = b1 n_l H/H0 + [ell(ell+1)/(ell+1/2)^2] b_mag W_mag and
+    //      spin = sqrt((ell-1) ell (ell+1) (ell+2))/(ell+1/2)^2, one factor
+    //      per source leg.
+    //   4. Sum over shells, add E to the NLA input and store B. Lens-lens
+    //      pairs receive nothing.
+    //
+    // Retain all crosses, even if a data-vector pair map excludes them.
+    // collapse(2) lets OpenMP divide the combined (ell, pair) iterations
+    // among workers; each iteration owns one complete output pair at one
+    // ell. SIMD lanes keep E and B integrals separate while sharing their
+    // shell weight; neither parity channel can leak into the other.
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int index = 0; index < count_ell; index++) {
+      for (int pair = 0; pair < npair; pair++) {
+        // first <= second are the two fields of this output row; indices
+        // below nlens are lenses.
+        const int first = pairs[0][pair];
+        const int second = pairs[1][pair];
 
-          // GI and IG each pair one source's lensing with the other's
-          // alignment, with the minus sign of the positive-C1 convention;
-          // two source legs give spin^2.
-          delta_e = spin*spin
-              *(-n1*lens2*gi1-n2*lens1*gi2+n1*n2*ii_e);
-          delta_b = spin*spin*n1*n2*ii_b;
+        // B starts from zero for every pair. A lens-lens pair has no source
+        // leg, so its E row stays the NLA input and its B row stays zero.
+        bb[pair][ell_start+index] = 0.0;
+        if (second < nlens) {
+          continue;
         }
 
-        // values = [delta_e, delta_b]: set_pd takes lane 1 first and lane 0
-        // last. These are different parity channels, not bins.
-        const v2d values = simde_mm_set_pd(delta_b, delta_e);
+        // Angular factors: shift2 = (ell+1/2)^2 and the spin-2 factor of one
+        // source leg (ell >= 1 keeps the square root real).
+        const double l = tile[index];
+        const double shift2 = (l+0.5)*(l+0.5);
+        const double spin = sqrt((l-1)*l*(l+1)*(l+2))/shift2;
+        const int source2 = second-nlens;
 
-        // weight = [measure, measure]: set1 copies dchi/f_K^2 to both lanes.
-        const v2d weight = simde_mm_set1_pd(measure);
+        // scalar: for this pair, starting from E = B = 0,
+        //   for (int node=0; node<nnode; node++) {
+        //     ... delta_e and delta_b of the node, as computed below ...
+        //     E = fma(measure, delta_e, E);
+        //     B = fma(measure, delta_b, B);
+        //   }
+        //   ee[pair][ell_start+index] += E;
+        //   bb[pair][ell_start+index] = B;
+        // measure = dchi/f_K^2 = geometry[3][node]/geometry[2][node]^2. The
+        // vector code keeps E in lane 0 and B in lane 1; it never adds them.
 
-        // scalar: E = fma(measure, delta_e, E); B = fma(measure, delta_b, B).
-        // fmadd computes weight*values + integral in each lane, appending
-        // one weighted shell to each channel independently, with one
-        // rounding per lane where the processor has a fused instruction.
-        integral = simde_mm_fmadd_pd(weight, values, integral);
+        // integral = [E, B] = [0, 0] (setzero sets both lanes to 0.0).
+        v2d integral = simde_mm_setzero_pd();
+
+        // Each shell contributes its local shape correlations, weighted by
+        // the number of sources there and by lensing geometry (step 3 of the
+        // derivation). The two SIMD sums integrate E and B over exactly the
+        // same shells, in increasing node order.
+        for (int node = 0; node < nnode; node++) {
+          const double* power = loop+((size_t)index*nnode+node)*10;
+
+          // The interpolated table keeps the FPTIA row order. The rows
+          // already contain D^4. Add the two E terms for each cross power
+          // before applying the source-bin amplitudes.
+          const double ta_delta = power[FPTIA_TA_DE1] + power[FPTIA_TA_DE2];
+          const double mix_delta = power[FPTIA_MIX_A] + power[FPTIA_MIX_B];
+
+          // The second field is always a source here. c12, c22 and b2 are its
+          // C1, C2 and b_TA (b2 is not a galaxy bias); n2 is its density
+          // window n_s2 (the radial n_s(z) H/H0); gi2 = C1 b_TA
+          // (rows 2+3) - 5 C2 (rows 6+7) is its
+          // delta-I power beyond NLA, without the minus sign.
+          const double c12 = amplitude[0][source2][node];
+          const double c22 = amplitude[1][source2][node];
+          const double b2 = amplitude[2][source2][node];
+          const double n2 = radial->window[0][second][node];
+          const double gi2 = c12*b2*ta_delta-5.0*c22*mix_delta;
+
+          // Shell weight dchi/f_K^2: geometry[2] holds f_K and geometry[3]
+          // the positive dchi weight.
+          const double distance = radial->geometry[2][node];
+          const double measure = radial->geometry[3][node]/(distance*distance);
+          double delta_e;
+          double delta_b = 0.0;
+
+          if (first < nlens) {
+            // gI correlates the lens density/magnification with the source
+            // alignment. galaxy is W_g of step 3, with the magnification
+            // factor ell(ell+1)/(ell+1/2)^2. The minus sign follows the
+            // positive-C1 convention; one source leg gives one spin factor.
+            const double galaxy = radial->window[0][first][node]
+                +l*(l+1)/shift2*radial->window[1][first][node];
+            delta_e = -spin*galaxy*n2*gi2;
+          } else {
+            // Source-source: c11, c21 and b1 are C1, C2 and b_TA of the first
+            // source (b1 is not a galaxy bias); n1 is its density window,
+            // lens1 and lens2 are the two lensing windows W_kappa, and gi1 is
+            // the first source's delta-I power beyond NLA.
+            const int source1 = first-nlens;
+            const double c11 = amplitude[0][source1][node];
+            const double c21 = amplitude[1][source1][node];
+            const double b1 = amplitude[2][source1][node];
+            const double n1 = radial->window[0][first][node];
+            const double lens1 = radial->window[1][first][node];
+            const double lens2 = radial->window[1][second][node];
+            const double gi1 = c11*b1*ta_delta-5.0*c21*mix_delta;
+
+            // II combines density-weighted alignment, linear/quadratic
+            // cross terms and quadratic auto power. The E expression
+            // excludes C11*C12*P, already present in the NLA input. The two
+            // -[...] brackets of I multiply to a plus sign; -5 and 25 carry
+            // the quadratic-field normalization.
+            const double ii_e = c11*c12
+                *(b1*b2*power[FPTIA_TA_0E0E]+(b1+b2)*ta_delta)
+                -5.0*(c11*c22+c12*c21)*mix_delta
+                -5.0*(c11*b1*c22+c12*b2*c21)*power[FPTIA_MIX_DEE]
+                +25.0*c21*c22*power[FPTIA_TT_E];
+            // B has no linear term: the linear tidal field has no B mode.
+            const double ii_b = c11*c12*b1*b2*power[FPTIA_TA_0B0B]
+                -5.0*(c11*b1*c22+c12*b2*c21)*power[FPTIA_MIX_DBB]
+                +25.0*c21*c22*power[FPTIA_TT_B];
+
+            // GI and IG each pair one source's lensing with the other's
+            // alignment, with the minus sign of the positive-C1 convention;
+            // two source legs give spin^2.
+            delta_e = spin*spin
+                *(-n1*lens2*gi1-n2*lens1*gi2+n1*n2*ii_e);
+            delta_b = spin*spin*n1*n2*ii_b;
+          }
+
+          // values = [delta_e, delta_b]: set_pd takes lane 1 first and lane 0
+          // last. These are different parity channels, not bins.
+          const v2d values = simde_mm_set_pd(delta_b, delta_e);
+
+          // weight = [measure, measure]: set1 copies dchi/f_K^2 to both lanes.
+          const v2d weight = simde_mm_set1_pd(measure);
+
+          // scalar: E = fma(measure, delta_e, E); B = fma(measure, delta_b, B).
+          // fmadd computes weight*values + integral in each lane, appending
+          // one weighted shell to each channel independently, with one
+          // rounding per lane where the processor has a fused instruction.
+          integral = simde_mm_fmadd_pd(weight, values, integral);
+        }
+
+        double values[2];
+
+        // values[0..1] = [E, B]: storeu writes lane 0 to values[0] and lane 1
+        // to values[1]. This ordinary two-double array needs no special
+        // vector alignment; it is a different variable from the vector
+        // values inside the node loop, whose scope ended with that loop.
+        simde_mm_storeu_pd(values, integral);
+
+        // scalar: ee[pair][ell_start+index] += E; bb[pair][ell_start+index] = B.
+        ee[pair][ell_start+index] += values[0];
+        bb[pair][ell_start+index] = values[1];
       }
-
-      double values[2];
-
-      // values[0..1] = [E, B]: storeu writes lane 0 to values[0] and lane 1
-      // to values[1]. This ordinary two-double array needs no special
-      // vector alignment; it is a different variable from the vector
-      // values inside the node loop, whose scope ended with that loop.
-      simde_mm_storeu_pd(values, integral);
-
-      // scalar: ee[pair][index] += E; bb[pair][index] = B.
-      ee[pair][index] += values[0];
-      bb[pair][index] = values[1];
     }
+
+    ell_start+=count_ell;
   }
 
   // Release the scratch: one free per grouped array.
   free(pairs);
   free(loop);
+  free(growth4_node);
   free(amplitude);
 }
