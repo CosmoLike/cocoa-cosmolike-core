@@ -36,6 +36,7 @@ import numpy as np
 
 from .worker_process import run_worker
 from .common import (
+    CHI2_TOLERANCE,
     check_reference_focused_table,
     focused_table_digest,
     load_reference_focused_summary,
@@ -56,7 +57,7 @@ from .emulator import (
 
 # The accuracy limit of every delta chi2 test (the 0.2 rule); dchi2_text
 # never prints a value on either side of it as the limit itself.
-LIMIT = 0.2
+LIMIT = CHI2_TOLERANCE
 
 # The superscript digits of the powers of ten.
 SUPERSCRIPT = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -608,13 +609,16 @@ def install_tables(
       README has no marker for.
 
     Raises:
-      ValueError when a marker has no table after it.
+      ValueError when a marker is repeated or has no table after it.
     """
     lines = open(readme).read().split("\n")
     changed = []
     missing = []
     for key, text in texts.items():
         marker = MARKER.format(key=key)
+        if lines.count(marker) > 1:
+            raise ValueError(f"{readme} has marker {key!r} more than once. "
+                             "Remove the duplicate before installing tables.")
         if marker not in lines:
             missing.append(key)
             continue

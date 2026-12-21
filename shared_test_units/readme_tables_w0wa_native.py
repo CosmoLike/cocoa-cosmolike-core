@@ -250,20 +250,19 @@ def selected_description(
         raise ValueError(f"{path}: post = {index} is the row {row_label!r}, "
                          f"post_label is {label!r}")
 
-    three = three_text(field(scan, "three", path))
-    if "candidates" == section:
-        return {"base": "integration " + integration_text(integration),
-                "cap": None}
-    if "combined" == section:
-        return {"base": f"{three} and integration "
-                        f"{integration_text(integration)}", "cap": None}
-    if "nonlimber_combined" == section:
-        return {"base": f"{three} and integration "
-                        f"{integration_text(integration)}",
-                "cap": field(row, "cap", f"{path} row {index}")}
-    raise ValueError(f"{path}: the selected row {label!r} is in the section "
-                     f"{section!r}. Expected grid, combined or "
-                     f"non-Limber combined rows")
+    # The caller prints the cap separately. A cap alone uses the same
+    # integration and global settings as its starting row.
+    base = "integration " + integration_text(integration)
+    cap = None
+    if section in ("nonlimber", "nonlimber_combined"):
+        cap = field(row, "cap", f"{path} row {index}")
+    if section in ("combined", "nonlimber_combined"):
+        base = three_text(field(scan, "three", path)) + " and " + base
+    elif "rungs" == section:
+        base = field(row, "control", f"{path} row {index}") + " and " + base
+    elif section not in ("candidates", "nonlimber"):
+        raise ValueError(f"{path}: unexpected section {section!r} for {label!r}")
+    return {"base": base, "cap": cap}
 
 
 def mcmc_grid_row(

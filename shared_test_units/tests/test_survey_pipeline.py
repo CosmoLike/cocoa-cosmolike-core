@@ -4552,7 +4552,7 @@ def test_bias_check_summarizes_roman_preflight(
     assert "2×2pt" in output
     assert str(quadratic_count) in output and "[-3" in output
     assert str(cap) in output
-    assert "4" in output and "16" in output
+    assert "Radial boost 4 → 16" in output
     for mode in ("FKEM", "SVD5", "SVD16"):
         assert mode.lower() in output.lower()
     assert "points.json" not in output
@@ -5020,5 +5020,99 @@ def test_w0wa_terminal_hides_project_headers(project, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_survey_fourier_bands_read_dual_space_vector():
+    """Fourier cases must use the getter matching the loaded band powers."""
+    from shared_test_units.survey_driver import survey
+
+    # Distinct values let the test identify which getter was called.
+    getters = dict(
+        compute_data_vector_3x2pt_real_sizes=lambda: (1, 1, 1),
+        compute_data_vector_masked=lambda: (1.,),
+        get_mask=tuple, get_inv_cov_masked=tuple, get_dv_masked=tuple,
+    )
+    case = Case(example=2, probe="combo_3x2pt", reference=".", fourier_bands=True)
+    with pytest.raises(ValueError, match="Fourier"):
+        survey(ci=SimpleNamespace(**getters), case=case)
+    interface = SimpleNamespace(
+        **getters, compute_data_vector_fourier_masked=lambda: (2.,),
+    )
+    read, *_ = survey(ci=interface, case=case)
+    assert (2.,) == read()
+    extended = SimpleNamespace(
+        **vars(interface),
+        compute_data_vector_fourier_with_gg_cross_sizes=lambda: (1, 1, 1, 1),
+        compute_data_vector_fourier_gg_cross_masked=lambda: (2., 3.),
+    )
+    read, *_ = survey(ci=extended, case=case)
+    assert (2., 3.) == read()
+
+
+@pytest.mark.parametrize("section,control,cap", [
+    ("rungs", "accuracyboost=2", None),
+    ("nonlimber", "non-Limber 400", 400),
+])
+def test_w0wa_selected_single_control_rows(section, control, cap):
+    """A selected rung or cap has a description for the README."""
+    from shared_test_units.readme_tables_w0wa_native import selected_description
+
+    scan = {
+        "candidates": [],
+        "rungs": [],
+        "combined": [],
+        "nonlimber": [],
+        "nonlimber_combined": [],
+        "three": {"accuracyboost": 3, "internal_accuracyboost": 2, "lmax": 200000},
+        "post": 0,
+        "post_label": control,
+    }
+    row = {"control": control, "integration": (0, 1, 1, 1)}
+    if cap is not None:
+        row["cap"] = cap
+    scan[section].append(row)
+    description = selected_description(scan=scan, path="scan.json")
+    if cap is None:
+        assert control in description["base"]
+    else:
+        assert control not in description["base"]
+    assert cap == description["cap"]
+
+
+def test_readme_duplicate_results_marker_is_refused(tmp_path):
+    """No table installation may leave an older copy of the same marker."""
+    from shared_test_units.readme_results import install_tables
+
+    readme = tmp_path / "README.md"
+    original = "<!-- results: score -->\n| a |\n<!-- results: score -->\n| b |\n"
+    readme.write_text(original)
+    with pytest.raises(ValueError, match="more than once"):
+        install_tables(readme=readme, texts={"score": "| new |"})
+    assert original == readme.read_text()
+
+
+def test_install_diagnostic_records_source_reference_hash(tmp_path):
+    """The installed record identifies this run's optional reference file."""
+    from shared_test_units.accuracy_and_grid import install_diagnostic
+
+    source = tmp_path / "source"
+    source.mkdir()
+    target = tmp_path / "target"
+    (source / "complete.rc").write_text("0\n")
+    (source / "diagnostic.json").write_text("{}\n")
+    (source / "vectors.npz").write_bytes(b"vectors")
+    (source / "accuracy_cost.png").write_bytes(b"figure")
+    reference = source / "reference_stability.npz"
+    reference.write_bytes(b"current reference")
+    install_diagnostic(directory=source, published=target)
+    installed = json.loads((target / "diagnostic.json").read_text())
+    expected = sha256(reference.read_bytes()).hexdigest()
+    assert expected == installed["reference_stability_sha256"]
+
+    reference.unlink()
+    install_diagnostic(directory=source, published=target)
+    installed = json.loads((target / "diagnostic.json").read_text())
+    assert installed["reference_stability_sha256"] is None
+    assert (target / "reference_stability.npz").is_file()
+
+
 if "__main__" == __name__:
-    unittest.main()
+    raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))

@@ -572,7 +572,7 @@ def post_groups(jobs):
         # Remove only quadrature multipliers from the copy. A difference in CAMB, the
         # probe or the ordered points requires its own group.
         for key in MULTIPLIERS:
-            native.pop(key)
+            native.pop(key, None)
         signature = (job["probe"], setting["camb"], native, job["rows"])
         if signature in signatures:
             group = signatures.index(signature)

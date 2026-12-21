@@ -424,6 +424,12 @@ def projection_distances(
     """
     if len(sizes) not in (3, 6) or sum(sizes) != full["fkem"].shape[1]:
         raise ValueError(f"Unexpected two-point layout: {sizes}")
+    for mode, values in full.items():
+        if values.shape[0] != 50:
+            raise ValueError(
+                f"{mode} has {values.shape[0]} joint points. Regenerate the 25 focused "
+                "and 25 broad points before comparing projections."
+            )
     clustering_offset = sum(sizes[:2])
     clustering_end = clustering_offset + sizes[2]
     records = {}

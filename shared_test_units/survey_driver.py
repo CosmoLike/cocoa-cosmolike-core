@@ -58,6 +58,7 @@ from .common import (
     make_model,
     FOCUSED_INNER,
     FOCUSED_SHELL,
+    CHI2_TOLERANCE,
 )
 from .projection_suites import _check_native_threads, _masked_vector_fn
 from .reference_store import previous_run_folders
@@ -88,8 +89,13 @@ from .nonlimber_bias import quadratic_bias_center
 # recomputing it.
 
 
-LIMIT = 0.2
+LIMIT = CHI2_TOLERANCE
 COUNT = 25
+# Prefer a finer setting only for a measurable median gain in Delta chi2.
+# Accept an extra cost below 10 percent or below 10 ms per evaluation.
+MIN_DELTA_CHI2_GAIN = 0.1
+RELATIVE_TIME_MARGIN = 0.1
+ABSOLUTE_TIME_MARGIN_SECONDS = 0.01
 OPTICAL = ("ss", "gs", "gg")
 BLOCKS = {
     "cosmic_shear": ("ss",),
@@ -700,7 +706,13 @@ def survey(
     if case.cluster_vector:
         return (ci.compute_data_vector_cluster_masked, ci.get_mask_cluster,
                 ci.get_inv_cov_masked_cluster, ci.get_dv_masked_cluster)
-    read = _masked_vector_fn(u=None, ci=ci)
+    space = "fourier" if case.fourier_bands else "real"
+    if (case.fourier_bands
+            and hasattr(ci, "compute_data_vector_3x2pt_real_sizes")
+            and not hasattr(ci, "compute_data_vector_fourier_masked")):
+        raise ValueError("Fourier survey data need compute_data_vector_fourier_masked "
+                         "on a dual-space interface; check the project binding.")
+    read = _masked_vector_fn(u=SimpleNamespace(BINNING_SPACE=space), ci=ci)
     return read, ci.get_mask, ci.get_inv_cov_masked, ci.get_dv_masked
 
 
@@ -1070,7 +1082,9 @@ def select(
         for group in (slice(None, COUNT), slice(COUNT, None)):
             gain.append(np.median(scores[base][group]) - np.median(scores[name][group]))
         extra = np.mean(times[name], axis=0) - base_time
-        if max(gain) >= 0.1 and np.all((extra < 0.1 * base_time) | (extra < 0.01)):
+        if (max(gain) >= MIN_DELTA_CHI2_GAIN
+                and np.all((extra < RELATIVE_TIME_MARGIN * base_time)
+                           | (extra < ABSOLUTE_TIME_MARGIN_SECONDS))):
             selected = name
 
     # Test every postprocessing copy from the selected MCMC rung upwards.
@@ -2789,7 +2803,8 @@ def e5_points(project, run, comm):
                         for index, accepted in part:
                             decisions[index] = accepted
                     for index, (group, point, signature, is_inner) in enumerate(offered):
-                        if decisions[index] and len(kept[group]) < 25:
+                        if (decisions[index] and signature not in seen
+                                and len(kept[group]) < 25):
                             if "focused" == group:
                                 if not remaining[is_inner]:
                                     continue
@@ -2894,7 +2909,7 @@ POINT_COUNT = 25
 # The free-bias projection comparison uses the two published SVD ranks.
 SVD_RANKS = (5, 16)
 # The ordinary accuracy checks use this full-metric focused threshold.
-BIAS_FOCUSED_LIMIT = 0.2
+BIAS_FOCUSED_LIMIT = CHI2_TOLERANCE
 
 
 def load_case(
@@ -3558,7 +3573,7 @@ def fisher_main():
 
 
 EXTRA_BROAD_SEED = 20137
-NMODELS_FOCUSED_LIMIT = 0.2
+NMODELS_FOCUSED_LIMIT = CHI2_TOLERANCE
 
 
 def inputs(

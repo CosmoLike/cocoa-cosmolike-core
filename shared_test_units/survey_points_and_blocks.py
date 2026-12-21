@@ -44,6 +44,7 @@ from .common import (
     CAMB_ANGULAR_FINE,
     FOCUSED_INNER,
     FOCUSED_SHELL,
+    CHI2_TOLERANCE,
     draw_focused_rows,
     check_focused_groups,
     make_model,
@@ -1845,7 +1846,7 @@ def joint_draws(
 # selected CAMB settings to choose a broad-prior postprocessing setting.
 
 
-LIMIT = 0.2
+LIMIT = CHI2_TOLERANCE
 COUNT = 25
 GRID_NAMES = (
     "pk_z_refinement", "pk_k_refinement", "lensing_efficiency_refinement",

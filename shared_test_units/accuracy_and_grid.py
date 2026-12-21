@@ -2379,7 +2379,9 @@ def install_diagnostic(
     of PUBLISHED_FILES; accuracy_cost.png comes from diagnose --replot.
     reference_stability.npz exists only after a refinement against a
     finer reference; a folder without it publishes the other files and
-    removes nothing.
+    removes nothing. In the published diagnostic.json the field
+    reference_stability_sha256 is the checksum of this run's reference,
+    or null when this run supplied none.
 
     With receipt_parts, the receipt (receipt.json) is written after the
     files: {"parts": receipt_parts}. The diagnosis must have been computed
@@ -2423,14 +2425,22 @@ def install_diagnostic(
             raise FileNotFoundError(
                 f"{directory} lacks {name}; run diagnose --replot {directory} "
                 "for the figure, or rerun the diagnosis.")
+    # An earlier refinement may still be present at the destination.
+    # A null checksum means this diagnosis supplies no reference.
+    reference = directory / "reference_stability.npz"
+    reference_sha256 = None
+    if reference.is_file():
+        reference_sha256 = sha256(reference.read_bytes()).hexdigest()
+    diagnostic = json.loads((directory / "diagnostic.json").read_text())
+    diagnostic["reference_stability_sha256"] = reference_sha256
+    diagnostic_bytes = (json.dumps(diagnostic, indent=2) + "\n").encode()
     if receipt_parts is not None:
-        computed = json.loads((directory / "diagnostic.json").read_text())
-        if computed.get("computation_identity") != identity:
+        if diagnostic.get("computation_identity") != identity:
             raise ValueError(
                 f"{directory} was computed with other sources (its "
                 "computation_identity differs from today's); rerun the "
                 "diagnosis before installing it with a receipt.")
-        if computed.get("grid_sha256") != receipt_parts["grid"]:
+        if diagnostic.get("grid_sha256") != receipt_parts["grid"]:
             raise ValueError(
                 f"{directory} was computed with a different numerical grid; "
                 "rerun the diagnosis before installing it with a receipt."
@@ -2441,9 +2451,14 @@ def install_diagnostic(
         source = directory / name
         target = published / name
         state = "CHANGED"
-        if target.is_file() and target.read_bytes() == source.read_bytes():
-            state = "unchanged"
-        shutil.copyfile(source, target)
+        if "diagnostic.json" == name:
+            if target.is_file() and target.read_bytes() == diagnostic_bytes:
+                state = "unchanged"
+            target.write_bytes(diagnostic_bytes)
+        else:
+            if target.is_file() and target.read_bytes() == source.read_bytes():
+                state = "unchanged"
+            shutil.copyfile(source, target)
         print(f"Installed {target} ({state})", flush=True)
     if receipt_parts is not None:
         receipt = published / RECEIPT_NAME

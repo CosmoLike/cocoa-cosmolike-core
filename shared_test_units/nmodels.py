@@ -101,7 +101,9 @@ def nmodels_current_info(
                 arguments[key] = max(arguments[key], value)
             else:
                 arguments[key] = value
-        arguments["lAccuracyBoost"] = max(arguments["lAccuracyBoost"], CAMB_ANGULAR_FINE)
+        arguments["lAccuracyBoost"] = max(
+            arguments.get("lAccuracyBoost", 1), CAMB_ANGULAR_FINE,
+        )
     return update_info(info), fiducial
 
 
