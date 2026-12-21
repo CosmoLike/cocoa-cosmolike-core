@@ -89,8 +89,10 @@ are reference material for particular calculations.
 >   inference.
 >
 > DES cluster also has a joint angular 6x2pt+N forecast with explicitly
-> limited cluster cNG and count-cross approximations. DES×Planck covers
-> galaxy–shear only; CMB covariance remains separate work.
+> limited cluster cNG and count-cross approximations. The DES × Planck
+> project forecast covers the optical probes. The standalone
+> [synthetic CMB example](examples/README.md#des_cmb) also computes a
+> Gaussian covariance for CMB lensing and its optical cross-correlations.
 
 # Quick start: the standalone Python package <a name="standalone"></a>
 
@@ -103,9 +105,11 @@ Cocoa project.
 
 The package supports CPython 3.10 through 3.12 and is not published on
 PyPI. A fresh clone of this repository contains no binary wheels, so
-the commands below expect a wheel built for your Python and machine in
-`wheelhouse/`. Without one, first build the wheel with the native
-instructions in [CosmoLike Core for Python](STANDALONE.md). Run the
+the commands below expect a compatible, repaired wheel in `wheelhouse/`
+for your Python and machine. If you build from source, follow the
+[native build instructions](STANDALONE.md#build-from-source): the build
+writes an unrepaired wheel to `dist/`, and the repair step bundles the
+shared libraries into the wheel you place in `wheelhouse/`. Run the
 commands from the root of this repository.
 
 ```bash
@@ -119,7 +123,7 @@ python examples/roman_fourier_3x2pt.py --threads 4 --output roman_fourier.npz
 The last command predicts a synthetic Roman-like 3x2pt data vector with
 its covariance and saves both. The [examples guide](examples/README.md)
 walks through this script and the other synthetic surveys in
-`examples/`. [CosmoLike Core for Python](STANDALONE.md) remains the
+`examples/`. [CosmoLike Core for Python](STANDALONE.md) is the
 detailed reference: building wheels, dependency bounds, the CAMB
 adapter, units and state rules, and the examples installed inside the
 package.
@@ -132,7 +136,7 @@ activated the Conda environment with `conda activate cocoa`, and opened
 Bash in `cocoa/Cocoa`. The core is compiled through each project; it is
 not a standalone likelihood executable. A released survey likelihood
 therefore always runs through its Cocoa project, as in this section.
-The pip package of the [quick start](#standalone) serves exploration of
+The pip package of the [quick start](#standalone) is for exploring
 synthetic samples and covariance calculations; it does not evaluate a
 released survey likelihood.
 
