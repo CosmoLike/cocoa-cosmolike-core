@@ -98,9 +98,21 @@ void reset_gg_cross_pairs(void);
 //   per_bin - Limber nodes: 0 = node threshold, 1 = bin (pair) one
 //   Kbin    - threshold of each lens bin, in h/Mpc
 //   Kpair   - threshold of each gg cross pair (npairs entries)
-//   nonce   - changes at every set and unset; keys the cross-pair stash
 // ---------------------------------------------------------------------------
-typedef struct gg_kwinpara {
+typedef struct gg_kwinpara
+{
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // CACHE VARIABLES
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  uint64_t nonce; // a new k window invalidates the saved cross spectra
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // WAVENUMBER WINDOW
+  // ---------------------------------------------------
+  // ---------------------------------------------------
   int active;
   int keep_ir;
   double kmax;
@@ -108,7 +120,6 @@ typedef struct gg_kwinpara {
   double Kbin[MAX_SIZE_ARRAYS];
   double* Kpair;
   int npairs;
-  uint64_t nonce;
 } gg_kwinpara;
 
 extern gg_kwinpara gg_kwin;
@@ -978,17 +989,33 @@ typedef struct
 } pdeltapara;
 
 
-typedef struct 
+typedef struct
 {
-  int shear_Npowerspectra;       // num shear-shear tomo power combinations
-  int ggl_Npowerspectra;         // num galaxy-galaxy lensing tomo combinations
-  int clustering_Npowerspectra;  // num galaxy-galaxy clustering tomo
-                                 // combinations
-  int* ggl_exclude;              // l-s pairs that are excluded in ggl
-  int N_ggl_exclude;             // number of l-s ggl pairs excluded
-  uint64_t random_ggl;           // redrawn whenever the ggl pair list can
-                                 // change (bins, ggl_exclude): the pair maps
-                                 // test_zoverlap/ZL/ZS/N_ggl rebuild on it
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // CACHE VARIABLES
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // A change in the bins or excluded pairs refreshes this key.
+  // test_zoverlap, ZL, ZS and N_ggl then rebuild the lens-source map.
+  uint64_t random_ggl;
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // TOMOGRAPHIC POWER SPECTRA
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  int shear_Npowerspectra;      // shear-shear pairs
+  int ggl_Npowerspectra;        // lens-source pairs used for galaxy lensing
+  int clustering_Npowerspectra; // galaxy clustering pairs
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // EXCLUDED LENS-SOURCE PAIRS
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  int* ggl_exclude;  // (lens0, source0, lens1, source1, ...) pairs to omit
+  int N_ggl_exclude; // number of omitted pairs
 } tomopara;
 
 typedef struct

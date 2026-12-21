@@ -83,12 +83,13 @@ extern "C" {
 
 typedef struct
 {
-  // ---------------------------------------------------------------------------
-  // CACHE KEYS
-  // ---------------------------------------------------------------------------
-  // uint64 counters drawn from RandomNumber (basics_interface.hpp) by the
-  // cluster setters, and only when a value actually changed (fdiff). A table
-  // stores the keys it was built with and refills when any differs.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // CACHE VARIABLES
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // Each key identifies one set of cluster inputs. A table reuses
+  // its values while all the keys it recorded still match.
   uint64_t random_model;     // model choices and richness binning
   uint64_t random_zdist;     // selection kernels <phi_i|z> and bin edges
   uint64_t random_mor;       // mass-observable relation parameters
