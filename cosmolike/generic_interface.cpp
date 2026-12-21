@@ -181,7 +181,7 @@ std::span<const double> cosmology_column(
 // Selections and flags outside the structs:
 //   - the baryon scenario (reset_bary_struct, baryons.c) and the
 //     projection switches (reset_cosmo2D_switches, structs.c);
-//   - the non-Limber multipole cap limits.LMAX_NOLIMBER;
+//   - the FKEM cap, restored by reset_Ntable_struct;
 //   - the Python FAST-PT table flags (reset_FPT_from_python,
 //     pt_cfastpt.c) and the run-mode latch of Pdelta
 //     (reset_pdelta_dispatch, cosmo3D.c).
@@ -236,8 +236,6 @@ void initial_setup()
   reset_gg_cross_pairs();
   reset_gg_kwin_struct();
   reset_cosmo2D_switches();
-  // the non-Limber multipole cap, at its value in structs.c (limits)
-  limits.LMAX_NOLIMBER = 150;
   // The measurement (IP: mask, data vector, covariance) and the baryon
   // principal components (PCs: the eigenvectors of BaryonScenario) live
   // in singletons that outlive the structs. Clearing them makes a second

@@ -145,7 +145,7 @@ py::tuple xi_pm_tomo_cpp()
 //
 // Engine: w_gammat_tomo with the limber flag = like.adopt_limber[LIMBER_GS]
 // (1 = full Limber; 0 = non-Limber FFTLog + Limber hybrid below
-// limits.LMAX_NOLIMBER), so the wrapper follows the likelihood's gs
+// Ntable.LMAX_NOLIMBER), so the wrapper follows the likelihood's gs
 // Limber choice. Serial loop: the first engine call computes and caches
 // the whole (pair, theta) table.
 //
@@ -180,7 +180,7 @@ arma::Cube<double> w_gammat_tomo_cpp()
 //
 // Engine: w_gg_tomo with the limber flag = like.adopt_limber[LIMBER_GG]
 // (1 = full Limber; 0 = non-Limber FFTLog + Limber hybrid below
-// limits.LMAX_NOLIMBER), so the wrapper follows the likelihood's gg
+// Ntable.LMAX_NOLIMBER), so the wrapper follows the likelihood's gg
 // Limber choice. Serial loop over the auto enumeration
 // (clustering_Npowerspectra = clustering_nbin).
 //
@@ -573,7 +573,7 @@ double C_gg_tomo_limber_cpp(
 // Below the active engine's cap every requested multipole gets its
 // correction, with no early exit (tolerance 0); from cap - 1 on, and
 // below l = 1, the value is Limber. C_gg_tomo_ells picks the engine:
-//   - FKEM, with the cap limits.LMAX_NOLIMBER;
+//   - FKEM, with the cap Ntable.LMAX_NOLIMBER;
 //   - the low-rank engine (use_lowrank_DD_GG), with its own cap
 //     lowrank_DD_GG_lmax;
 //   - the FKEM twin that also computes the cross pairs, when those are

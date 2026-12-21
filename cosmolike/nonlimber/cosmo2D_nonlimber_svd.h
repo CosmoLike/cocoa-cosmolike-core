@@ -7,7 +7,7 @@ extern "C" {
 // Set the low-rank clustering controls stored in structs.c. With flag 0,
 // FKEM is unchanged. The SVD keeps nrank modes per lens bin (1 to 16)
 // and uses its own multipole cap lmax (32 to Ntable.LMAX), independent
-// of limits.LMAX_NOLIMBER.
+// of Ntable.LMAX_NOLIMBER.
 void set_lowrank_DD_GG(
     const int flag,   // 0 for FKEM, 1 for low-rank clustering
     const int nrank,  // retained singular modes per lens bin

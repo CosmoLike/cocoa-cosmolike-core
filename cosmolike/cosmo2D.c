@@ -1305,15 +1305,15 @@ double xi_pm_tomo(
     // init static vars. Z1(nz)/Z2(nz) (redshift_spline.c) map the flat
     // shear pair index nz = 0..shear_Npowerspectra-1 to its two source
     // bins; N_shear(ni, nj) below is the inverse map.
-    (void) C_ss_tomo_limber((double) limits.LMIN_tab+1, Z1(0), Z2(0), 1);
+    (void) C_ss_tomo_limber((double) Ntable.LMIN_tab+1, Z1(0), Z2(0), 1);
     
     // C_l at every integer l: the batch quadrature below LMIN_tab, the
     // interpolation table from there to Ntable.LMAX
     if (1 == limber) {
-      C_ss_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+      C_ss_tomo_limber_nointerp_batch(lmin, Ntable.LMIN_tab, NSIZE, Cl);
       #pragma omp parallel for schedule(static)
       for (int nz = 0; nz < NSIZE; nz++) {
-        C_ss_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX,
+        C_ss_tomo_limber_fill(nz, Ntable.LMIN_tab, Ntable.LMAX,
                               lnell, Cl[0][nz], Cl[1][nz]);
       }
     }
@@ -1607,12 +1607,12 @@ double w_gammat_tomo(
     // ggl pair index nz = 0..ggl_Npowerspectra-1 to its lens and source
     // bins; N_ggl(ni, nj) below is the inverse map (-1 for pairs the
     // data vector excludes).
-    (void) C_gs_tomo_limber((double) limits.LMIN_tab + 1, ZL(0), ZS(0));
+    (void) C_gs_tomo_limber((double) Ntable.LMIN_tab + 1, ZL(0), ZS(0));
     if (1 == limber) {
-      C_gs_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+      C_gs_tomo_limber_nointerp_batch(lmin, Ntable.LMIN_tab, NSIZE, Cl);
       #pragma omp parallel for schedule(static)
       for (int nz = 0; nz < NSIZE; nz++) {
-        C_gs_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
+        C_gs_tomo_limber_fill(nz, Ntable.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
       }
     }
     else {
@@ -1629,7 +1629,7 @@ double w_gammat_tomo(
       C_gs_tomo(Cl, tolerance);
       #pragma omp parallel for schedule(static)
       for (int nz = 0; nz < NSIZE; nz++) { // LIMBER PART
-        C_gs_tomo_limber_fill(nz, limits.LMAX_NOLIMBER, Ntable.LMAX, lnell,
+        C_gs_tomo_limber_fill(nz, Ntable.LMAX_NOLIMBER, Ntable.LMAX, lnell,
             Cl[nz]);
       }
     }
@@ -1934,12 +1934,12 @@ double w_gg_tomo(
       }
     }               
     // init static vars
-    (void) C_gg_tomo_limber((double) limits.LMIN_tab + 1, 0, 0);
+    (void) C_gg_tomo_limber((double) Ntable.LMIN_tab + 1, 0, 0);
     if (1 == limber) {
-      C_gg_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
+      C_gg_tomo_limber_nointerp_batch(lmin, Ntable.LMIN_tab, NSIZE, Cl);
       #pragma omp parallel for schedule(static)
       for (int nz = 0; nz < NSIZE; nz++) {
-        C_gg_tomo_limber_fill(nz, limits.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
+        C_gg_tomo_limber_fill(nz, Ntable.LMIN_tab, Ntable.LMAX, lnell, Cl[nz]);
       }
     }
     else {
@@ -1980,7 +1980,7 @@ double w_gg_tomo(
         C_cl_tomo(Cl, tolerance);
         #pragma omp parallel for schedule(static)
         for (int nz=0; nz<NSIZE; nz++) { // LIMBER PART
-          C_gg_tomo_limber_fill(nz, limits.LMAX_NOLIMBER, Ntable.LMAX,
+          C_gg_tomo_limber_fill(nz, Ntable.LMAX_NOLIMBER, Ntable.LMAX,
                                 lnell, Cl[nz]);
         }
       }
@@ -3075,7 +3075,7 @@ void C_ss_tomo_limber_nointerp_ells(
 // written at their own index: Cl[0][nz][l] (EE) and Cl[1][nz][l] (BB).
 // Thin wrapper around C_ss_tomo_limber_nointerp_ells.
 //
-// Example: xi_pm_tomo calls it with lmin = 1 and lmax = limits.LMIN_tab
+// Example: xi_pm_tomo calls it with lmin = 1 and lmax = Ntable.LMIN_tab
 // for the multipoles below the interpolation table; Cl[0/1][nz][0] is
 // left untouched.
 //
@@ -3686,7 +3686,7 @@ double C_ss_tomo_limber(
       cache[7] != (uint64_t) tomo.shear_Npowerspectra)
   {
     nell = Ntable.N_ell[NODES_DENSE];
-    grid.log_min = log(fmax(limits.LMIN_tab - 1., 1.0));
+    grid.log_min = log(fmax(Ntable.LMIN_tab - 1., 1.0));
     grid.log_max = log(Ntable.LMAX + 1);
     grid.spacing = (grid.log_max - grid.log_min) / ((double) nell - 1.);
     
@@ -5171,7 +5171,7 @@ void C_gs_tomo_limber_nointerp_ells(
 // written at their own index: Cl[nz][l]. Thin wrapper around
 // C_gs_tomo_limber_nointerp_ells.
 //
-// Example: w_gammat_tomo calls it with lmin = 1 and lmax = limits.LMIN_tab
+// Example: w_gammat_tomo calls it with lmin = 1 and lmax = Ntable.LMIN_tab
 // for the multipoles below the interpolation table; Cl[nz][0] is left
 // untouched.
 //
@@ -5321,7 +5321,7 @@ double C_gs_tomo_limber(
       fdiff2(cache[6], Ntable.random) ||
       cache[11] != (uint64_t) tomo.ggl_Npowerspectra) {
     nell   = Ntable.N_ell[NODES_DENSE];
-    grid.log_min = log(fmax(limits.LMIN_tab, 1.0));
+    grid.log_min = log(fmax(Ntable.LMIN_tab, 1.0));
     grid.log_max = log(Ntable.LMAX + 1);
     grid.spacing = (grid.log_max - grid.log_min) / ((double) nell - 1.0);
 
@@ -6756,7 +6756,7 @@ void C_gg_tomo_limber_nointerp_ells(
 // Thin wrapper around C_gg_tomo_limber_nointerp_ells.
 //
 // Example: w_gg_tomo (like.adopt_limber[LIMBER_GG] = 1) calls it with
-// lmin = 1 and lmax = limits.LMIN_tab = 20 for the multipoles below the
+// lmin = 1 and lmax = Ntable.LMIN_tab = 20 for the multipoles below the
 // interpolation table; Cl[nz][0] is left untouched.
 //
 // Parameters:
@@ -6879,7 +6879,7 @@ double C_gg_tomo_limber(
       cache[7] != (uint64_t) redshift.clustering_nbin) {
     nell   = Ntable.N_ell[NODES_DENSE];
     NSIZE  = redshift.clustering_nbin;
-    grid.log_min = log(fmax(limits.LMIN_tab, 1.0));
+    grid.log_min = log(fmax(Ntable.LMIN_tab, 1.0));
     grid.log_max = log(Ntable.LMAX + 1);
     grid.spacing = (grid.log_max - grid.log_min) / ((double) nell - 1.0);
     if (NULL != table) {

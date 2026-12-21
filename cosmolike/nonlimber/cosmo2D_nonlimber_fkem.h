@@ -19,7 +19,7 @@ void C_gg_tomo_ells(
     double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   );
 
-// Non-Limber galaxy-galaxy lensing below limits.LMAX_NOLIMBER, per
+// Non-Limber galaxy-galaxy lensing below Ntable.LMAX_NOLIMBER, per
 // lens-source pair; tol <= 0 disables the per-pair early exit.
 void C_gs_tomo(
     double* const* const Cl,  // Cl[pair][ell] up to LMAX_NOLIMBER

@@ -516,24 +516,13 @@ def plot_ranks(output):
 
 def native_projection_controls(ci):
     """Read the actual FKEM cap, SVD cap, SVD switch and rank from the library."""
-    # structs.h declares the SVD getters and defines the initial
-    # fields of the single native limits object containing the FKEM cap.
+    # All four controls have integer readers in structs.c. This keeps the
+    # check independent of the positions of the fields inside Ntab.
     import ctypes
-
-    class LimitsPrefix(ctypes.Structure):
-        """Leading fields of structs.h's native limits object, through the FKEM cap."""
-
-        _fields_ = [
-            ("a_min", ctypes.c_double),
-            ("a_min_hm", ctypes.c_double),
-            ("k_cH0", ctypes.c_double * 2),
-            ("LMIN_tab", ctypes.c_int),
-            ("LMAX_NOLIMBER", ctypes.c_int),
-        ]
 
     library = ctypes.CDLL(ci.__file__)
     return (
-        LimitsPrefix.in_dll(library, "limits").LMAX_NOLIMBER,
+        library.get_lmax_nonlimber(),
         library.get_lowrank_DD_GG_lmax(),
         library.get_use_lowrank_DD_GG(),
         library.get_lowrank_DD_GG_nrank(),

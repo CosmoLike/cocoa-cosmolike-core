@@ -996,7 +996,7 @@ def lowrank_gg_suite(
 # The Fisher step of the example notebooks: a relative step h = 0.025 (an
 # absolute one for a parameter whose fiducial is 0, such as wa = 0).
 NONLIMBER_TOL_STEP = 0.025
-# The FKEM caps (limits.LMAX_NOLIMBER) of the hand-off check: the default
+# The FKEM caps (Ntable.LMAX_NOLIMBER) of the hand-off check: the default
 # 150 and the higher cap the comparison is judged against, 200. The
 # low-rank (SVD) engine runs at the same two caps, with its own cap.
 NONLIMBER_TOL_FKEM_LMAX = (150, 200)

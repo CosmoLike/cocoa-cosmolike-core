@@ -953,7 +953,7 @@ double* dlnw_ks_dlnk_tomo_nointerp(
       lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
     // build (or reuse) the cached dC table single-threaded before the
     // parallel loops below read it
-    (void) dC_ks_dlnk_tomo_limber(k, (double) limits.LMIN_tab, 0);
+    (void) dC_ks_dlnk_tomo_limber(k, (double) Ntable.LMIN_tab, 0);
     // dC_ks/dlnk at this k on the dC table's own multipole log-grid.
     // These values reproduce the dC table's ln l grid (grid.lnl_min, grid.dlnl)
     // exactly: the exact-node read here, and limber_fill_interp's

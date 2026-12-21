@@ -1245,7 +1245,7 @@ double** dlnxi_dlnk_pm_tomo_nointerp(
       lnk < log(Ntable.dCX_dlnk_k[RANGE_MAX])) {
     // build (or reuse) the cached dC table single-threaded before the
     // parallel loops below read it
-    (void) dC_ss_dlnk_tomo_limber(k, (double) limits.LMIN_tab,
+    (void) dC_ss_dlnk_tomo_limber(k, (double) Ntable.LMIN_tab,
                                   Z1(0), Z2(0), 1);
     // dC_ss/dlnk at this k on the dC table's own multipole log-grid.
     // lnl_min/dlnl must reproduce the dC table's ln l grid
@@ -2586,7 +2586,7 @@ void gs_scale_cuts_tomo_ells_work(
 //     scale-cut tests check this).
 //
 //   non-Limber (adopt_limber_gg = 0): below the engine's multipole cap
-//     (limits.LMAX_NOLIMBER for FKEM, lowrank_DD_GG_lmax for the
+//     (Ntable.LMAX_NOLIMBER for FKEM, lowrank_DD_GG_lmax for the
 //     low-rank engine) the C_l at every integer l come from
 //     C_gg_kwindow_tomo_ells above, the window-aware Fourier entry of
 //     the same engine; the Limber table fills the multipoles above.
@@ -2733,7 +2733,7 @@ void w_gg_kwindow_tomo(
   double lnl_min;
   double lnl_max;
   double dlnl;
-  lnl_min = log(fmax(limits.LMIN_tab, 1.0));
+  lnl_min = log(fmax(Ntable.LMIN_tab, 1.0));
   lnl_max = log(Ntable.LMAX + 1);
   dlnl = (lnl_max - lnl_min) / ((double) nell - 1.0);
 
@@ -2758,14 +2758,14 @@ void w_gg_kwindow_tomo(
   // exact Limber batch (Limber path) or the non-Limber engine runs
   int lfill = 0;
   if (1 == limber) {
-    C_gg_tomo_limber_nointerp_batch(lmin, limits.LMIN_tab, NSIZE, Cl);
-    lfill = limits.LMIN_tab;
+    C_gg_tomo_limber_nointerp_batch(lmin, Ntable.LMIN_tab, NSIZE, Cl);
+    lfill = Ntable.LMIN_tab;
   }
   unset_gg_kwindow();
 
   if (0 == limber) {
     // the cap of the engine the likelihood selected
-    int cap = limits.LMAX_NOLIMBER;
+    int cap = Ntable.LMAX_NOLIMBER;
     if (1 == get_use_lowrank_DD_GG()) {
       cap = get_lowrank_DD_GG_lmax();
     }

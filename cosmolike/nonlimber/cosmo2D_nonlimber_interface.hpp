@@ -23,7 +23,7 @@ void init_nonlimber_zmax(
     const double zmax // maximum redshift, independent of the radial node count
   );
 
-// limits.LMAX_NOLIMBER, the multipole cap of the FKEM non-Limber paths:
+// Ntable.LMAX_NOLIMBER, the multipole cap of the FKEM non-Limber paths:
 // 32 <= lmax <= Ntable.LMAX
 void init_lmax_nonlimber(
     const int lmax

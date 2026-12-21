@@ -40,8 +40,6 @@ pdeltapara pdeltaparams =
 #define DEFAULT_LIMITS {                  \
   .a_min = 1.0/(1.0 + 40.0),              \
   .k_cH0 = {2.e-2, 3.e+6},                \
-  .LMIN_tab = 20,                         \
-  .LMAX_NOLIMBER = 150,                   \
   .halo_m = {1.0e+4, 1.0e+17},            \
   .halo_sigma_min = 1.0e-40,              \
   .halo_uks_c = {0.05, 100.0},            \
@@ -51,7 +49,12 @@ pdeltapara pdeltaparams =
 
 lim limits = DEFAULT_LIMITS;
 
-Ntab Ntable;
+// Keep the same multipole defaults before and after initial_setup.
+enum { DEFAULT_LMIN_TAB = 20, DEFAULT_LMAX_NOLIMBER = 150 };
+Ntab Ntable = {
+  .LMIN_tab = DEFAULT_LMIN_TAB,
+  .LMAX_NOLIMBER = DEFAULT_LMAX_NOLIMBER
+};
 uint64_t ntable_reset_epoch = 1;
 
 // Issue a fresh C-side cache key, including across separate model setups.
@@ -429,6 +432,8 @@ void reset_Ntable_struct(void)
   // factors and physical counts need not be.
   ++ntable_reset_epoch; // a new setup (header)
   Ntable.LMAX     = 100000;
+  Ntable.LMIN_tab = DEFAULT_LMIN_TAB;
+  Ntable.LMAX_NOLIMBER = DEFAULT_LMAX_NOLIMBER;
   Ntable.random   = cosmolike_next_tag();
   Ntable.NL_Nell_block = 0;
   // the angular range in rad; init_binning_real_space sets it
@@ -536,6 +541,12 @@ int get_use_lowrank_DD_GG(void)
 int get_lowrank_DD_GG_nrank(void)
 {
   return lowrank_DD_GG_nrank;
+}
+
+// Read the installed FKEM cap without exposing the layout of Ntab.
+int get_lmax_nonlimber(void)
+{
+  return Ntable.LMAX_NOLIMBER;
 }
 
 int get_lowrank_DD_GG_lmax(void)

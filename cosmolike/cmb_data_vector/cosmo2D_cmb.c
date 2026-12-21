@@ -228,7 +228,7 @@ double w_gk_tomo(
     log_fatal("HOD not implemented in gk");
     exit(1);
   }
-  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+  if (Ntable.LMAX <= Ntable.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
@@ -415,7 +415,7 @@ double w_gk_tomo(
     }
     // Initialize static tables before the parallel loop. When LMIN_tab
     // is at or below one, the low-ell batch has no interval to fill.
-    const int l_table_min = limits.LMIN_tab > 1 ? limits.LMIN_tab : 1;
+    const int l_table_min = Ntable.LMIN_tab > 1 ? Ntable.LMIN_tab : 1;
     (void) C_gk_tomo_limber((double) l_table_min + 1, 0);
     if (l_table_min > lmin) {
       C_gk_tomo_limber_nointerp_batch(lmin, l_table_min, NSIZE, Cl);
@@ -505,7 +505,7 @@ double w_ks_tomo(
   // Validation: no halo-model IA term in ks (the NLA term is included),
   // and a usable multipole grid (the three conditions of w_gk_tomo).
   halo_IA_unsupported("w_ks_tomo");
-  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+  if (Ntable.LMAX <= Ntable.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
@@ -693,7 +693,7 @@ double w_ks_tomo(
     }
     // Initialize static tables before the parallel loop. When LMIN_tab
     // is at or below one, the low-ell batch has no interval to fill.
-    const int l_table_min = limits.LMIN_tab > 1 ? limits.LMIN_tab : 1;
+    const int l_table_min = Ntable.LMIN_tab > 1 ? Ntable.LMIN_tab : 1;
     (void) C_ks_tomo_limber((double) l_table_min + 1, 0);
     if (l_table_min > lmin) {
       C_ks_tomo_limber_nointerp_batch(lmin, l_table_min, NSIZE, Cl);
@@ -1355,7 +1355,7 @@ double C_gk_tomo_limber(
     log_fatal("HOD not implemented in gk");
     exit(1);
   }
-  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+  if (Ntable.LMAX <= Ntable.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
@@ -1385,7 +1385,7 @@ double C_gk_tomo_limber(
       fdiff2(cache[3], Ntable.random) ||
       cache[6] != (uint64_t) redshift.clustering_nbin) {
     nell = Ntable.N_ell[NODES_DENSE];
-    lim[0] = log(fmax(limits.LMIN_tab, 1.0));
+    lim[0] = log(fmax(Ntable.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
     if (NULL != table) {
@@ -1985,7 +1985,7 @@ void C_ks_tomo_limber_nointerp_ells(
 // l = lmin..lmax-1, written at their own index: Cl[nz][l]. Thin wrapper
 // around C_ks_tomo_limber_nointerp_ells.
 //
-// Example: w_ks_tomo calls it with lmin = 1 and lmax = limits.LMIN_tab
+// Example: w_ks_tomo calls it with lmin = 1 and lmax = Ntable.LMIN_tab
 // for the multipoles below the interpolation table; Cl[nz][0] is left
 // untouched. The output carries no CMB beam or pixel window (w_ks_tomo
 // applies it).
@@ -2478,7 +2478,7 @@ double C_ks_tomo_limber(
 {
   // Validation: as w_ks_tomo (no halo-model IA, a usable multipole grid).
   halo_IA_unsupported("C_ks_tomo_limber");
-  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+  if (Ntable.LMAX <= Ntable.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
@@ -2509,7 +2509,7 @@ double C_ks_tomo_limber(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) redshift.shear_nbin) {
     nell = Ntable.N_ell[NODES_DENSE];
-    lim[0] = log(fmax(limits.LMIN_tab, 1.0));
+    lim[0] = log(fmax(Ntable.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
 
@@ -2853,7 +2853,7 @@ double C_kk_limber_nointerp(
 double C_kk_limber(const double l)
 {
   // Validation: a usable multipole grid (the conditions of w_gk_tomo).
-  if (Ntable.LMAX <= limits.LMIN_tab || Ntable.LMAX >= INT_MAX ||
+  if (Ntable.LMAX <= Ntable.LMIN_tab || Ntable.LMAX >= INT_MAX ||
       Ntable.N_ell[NODES_DENSE] < 2) {
     log_fatal("invalid CMB multipole grid (LMAX = %d)", Ntable.LMAX);
     exit(1);
@@ -2870,7 +2870,7 @@ double C_kk_limber(const double l)
   int rebuilt = 0;
   if (NULL == table || fdiff2(cache[1], Ntable.random)) {
     rebuilt = 1;
-    lim[0] = log(fmax(limits.LMIN_tab, 1.0));
+    lim[0] = log(fmax(Ntable.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
     if (NULL != table) {

@@ -209,7 +209,7 @@ static double** C_cl_tomo_core(
       fdiff2(cache[0], Ntable.random) ||
       cache[1] != (uint64_t) nbins ||
       cache[2] != (uint64_t) SIZE1 ||
-      cache[3] != (uint64_t) limits.LMAX_NOLIMBER ||
+      cache[3] != (uint64_t) Ntable.LMAX_NOLIMBER ||
       cache[4] != (uint64_t) nchi)
   {
     if (NULL != x) {
@@ -226,7 +226,7 @@ static double** C_cl_tomo_core(
     // y_rows holds one pointer per multipole, while y_pool stores only
     // BLOCK grids of nchi samples. Each block repoints y_rows[k] to
     // its pool row, which the transform fills once and consumers read.
-    y_rows = (double**) malloc1d_generic(limits.LMAX_NOLIMBER, sizeof(*y_rows));
+    y_rows = (double**) malloc1d_generic(Ntable.LMAX_NOLIMBER, sizeof(*y_rows));
     y_pool = (double**) malloc2d(BLOCK, nchi);
     if (NULL != y) {
       free((void*) y);
@@ -245,7 +245,7 @@ static double** C_cl_tomo_core(
       free((void*) Fy);
     }
     Fy = (double****) malloc3d_ptr(SIZE1, 3,
-                                  limits.LMAX_NOLIMBER);
+                                  Ntable.LMAX_NOLIMBER);
     if (NULL != fx) {
       free((void*) fx);
     }
@@ -253,15 +253,15 @@ static double** C_cl_tomo_core(
     if (NULL != CLnl) {
       free((void*) CLnl);
     }
-    CLnl = (double**) malloc2d(nbins, limits.LMAX_NOLIMBER);
+    CLnl = (double**) malloc2d(nbins, Ntable.LMAX_NOLIMBER);
     if (NULL != CLlin) {
       free((void*) CLlin);
     }
-    CLlin = (double**) malloc2d(nbins, limits.LMAX_NOLIMBER);
+    CLlin = (double**) malloc2d(nbins, Ntable.LMAX_NOLIMBER);
     if (NULL != lx) {
       free((void*) lx);
     }
-    lx = (double*) malloc1d(limits.LMAX_NOLIMBER);
+    lx = (double*) malloc1d(Ntable.LMAX_NOLIMBER);
     // FFTLog computes the Bessel convolution of these integrals with a
     // circular FFT, and a circular FFT is periodic: whatever leaks past
     // one end of the chi array re-enters at the other (wrap-around
@@ -292,7 +292,7 @@ static double** C_cl_tomo_core(
     cache[0] = Ntable.random;
     cache[1] = (uint64_t) nbins;
     cache[2] = (uint64_t) SIZE1;
-    cache[3] = (uint64_t) limits.LMAX_NOLIMBER;
+    cache[3] = (uint64_t) Ntable.LMAX_NOLIMBER;
     cache[4] = (uint64_t) nchi;
   }
   // chi() returns comoving distance in c/H0 units, and real_coverH0 =
@@ -327,7 +327,7 @@ static double** C_cl_tomo_core(
 
   // the runs, validated before they index lx and the pools
   for (int r=0; r<nruns; r++) {
-    if (runs[2*r] < 0 || runs[2*r+1] > limits.LMAX_NOLIMBER ||
+    if (runs[2*r] < 0 || runs[2*r+1] > Ntable.LMAX_NOLIMBER ||
         runs[2*r+1] <= runs[2*r] || runs[2*r+1] - runs[2*r] > BLOCK ||
         (r > 0 && runs[2*r] < runs[2*r-1])) {
       log_fatal("bad multipole run %d: [%d, %d)", r, runs[2*r], runs[2*r+1]);
@@ -513,7 +513,7 @@ static double** C_cl_tomo_core(
   int converged[nbins];
   for (int i=0; i<nbins; i++) {
     converged[i] = 0;
-    LMAX[i] = limits.LMAX_NOLIMBER;
+    LMAX[i] = Ntable.LMAX_NOLIMBER;
   }
   int all_done = 0;
   int row_done[SIZE1]; // per radial row: the loop rows follow their bin
@@ -549,7 +549,7 @@ static double** C_cl_tomo_core(
     cfftlog_ells_p2((double* const) x,
                      nchi,
                      cfg,
-                     limits.LMAX_NOLIMBER,
+                     Ntable.LMAX_NOLIMBER,
                      (double* const* const* const) y,
                      (double* const* const* const* const) Fy,
                      (fftw_complex* const* const) toutfwd,
@@ -674,7 +674,7 @@ void C_cl_tomo(
     log_fatal("%s: the k window is on (Fourier scale cuts only)", __func__);
     exit(1);
   }
-  const int LNL   = limits.LMAX_NOLIMBER;
+  const int LNL   = Ntable.LMAX_NOLIMBER;
   const int nbins = redshift.clustering_nbin;
   if (LNL <= 0 || nbins <= 0) {
     log_fatal("C_cl_tomo: invalid lmax = %d or lens bins = %d", LNL, nbins);
@@ -694,7 +694,7 @@ void C_cl_tomo(
   // batch up to LMIN_tab, the interpolation table above)
   for (int i=0; i<nbins; i++) {
     for (int k=LMAX[i]; k<LNL; k++) {
-      Cl[i][k] = (k > limits.LMIN_tab) ? C_gg_tomo_limber(k, i, i) : CLnl[i][k];
+      Cl[i][k] = (k > Ntable.LMIN_tab) ? C_gg_tomo_limber(k, i, i) : CLnl[i][k];
     }
   }
 }
@@ -736,7 +736,7 @@ static void C_gg_tomo_fkem_pairs_ells(
 // ~2 integers per band center below the cap, computing them all costs little.
 //
 // Band centers with l < 1 or l >= cap - 1 keep the Limber value (the cap:
-// limits.LMAX_NOLIMBER here, lowrank_DD_GG_lmax in the low-rank twin).
+// Ntable.LMAX_NOLIMBER here, lowrank_DD_GG_lmax in the low-rank twin).
 //
 // Parameters:
 //   ells  - multipole values, length nell (band centers; need not be integers)
@@ -773,7 +773,7 @@ void C_gg_tomo_ells(
     C_gg_tomo_fkem_pairs_ells(ells, nell, NSIZE, out);
     return;
   }
-  const int LNL   = limits.LMAX_NOLIMBER;
+  const int LNL   = Ntable.LMAX_NOLIMBER;
   const int BLOCK = 16; // C_cl_tomo_core's per-block arrays
   C_gg_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
 
@@ -844,7 +844,7 @@ void C_gg_tomo_ells(
 
 // ---------------------------------------------------------------------------
 // Non-Limber galaxy-galaxy lensing angular power spectrum C_l^gs at every
-// integer multipole l < limits.LMAX_NOLIMBER, for every lens-source pair:
+// integer multipole l < Ntable.LMAX_NOLIMBER, for every lens-source pair:
 // C_gs_tomo, defined after its worker C_gs_tomo_core (whose header follows
 // this one).
 //
@@ -1017,7 +1017,7 @@ static double** C_gs_tomo_core(
     log_fatal("non-Limber chi grid needs at least two nodes");
     exit(1);
   }
-  const int LNL   = limits.LMAX_NOLIMBER;
+  const int LNL   = Ntable.LMAX_NOLIMBER;
   const int BLOCK = 16;
 
   if (NSIZE <= 0) {
@@ -1455,7 +1455,7 @@ static double** C_gs_tomo_core(
 // cache rules are in the header above C_gs_tomo_core; this function
 // hands the core its multipoles and runs step 6.
 //
-// The multipoles: every integer l < limits.LMAX_NOLIMBER, in runs of
+// The multipoles: every integer l < Ntable.LMAX_NOLIMBER, in runs of
 // 16, [0, 16), [16, 32), ..., the last run cut at LMAX_NOLIMBER. At the
 // last multipole of each run the core freezes a pair whose
 // |C_l / C_l^limber(P_delta) - 1| < tol, and returns in LMAX the end of
@@ -1463,8 +1463,8 @@ static double** C_gs_tomo_core(
 //
 // Step 6, from the freeze point up to LMAX_NOLIMBER - 1: a frozen pair
 // takes the values the Limber path of w_gammat_tomo writes,
-//   - below limits.LMIN_tab, the Limber C_l(P_delta) of the core (CLnl);
-//   - from limits.LMIN_tab on, the interpolation table
+//   - below Ntable.LMIN_tab, the Limber C_l(P_delta) of the core (CLnl);
+//   - from Ntable.LMIN_tab on, the interpolation table
 //     (C_gs_tomo_limber_fill).
 // The table is built here, single-threaded, before the threaded loop
 // over the pairs reads it.
@@ -1490,7 +1490,7 @@ void C_gs_tomo(
     log_fatal("%s: the k window is on (Fourier scale cuts only)", __func__);
     exit(1);
   }
-  const int LNL   = limits.LMAX_NOLIMBER;
+  const int LNL   = Ntable.LMAX_NOLIMBER;
   const int NSIZE = tomo.ggl_Npowerspectra;
   if (LNL <= 0 || NSIZE <= 0 || redshift.clustering_nbin <= 0) {
     log_fatal("C_gs_tomo: invalid lmax = %d, ggl pairs = %d, or lens bins = %d",
@@ -1522,10 +1522,10 @@ void C_gs_tomo(
   // Limber continuation of converged pairs: the values the Limber path of
   // w_gammat_tomo writes (batch below LMIN_tab, table above). The table is
   // built here, single-threaded, before the parallel region reads it.
-  (void) C_gs_tomo_limber((double) limits.LMIN_tab + 1, ZL(0), ZS(0));
+  (void) C_gs_tomo_limber((double) Ntable.LMIN_tab + 1, ZL(0), ZS(0));
   #pragma omp parallel for schedule(static)
   for (int nz=0; nz<NSIZE; nz++) {
-    const int lo = (LMAX[nz] > limits.LMIN_tab) ? LMAX[nz] : limits.LMIN_tab;
+    const int lo = (LMAX[nz] > Ntable.LMIN_tab) ? LMAX[nz] : Ntable.LMIN_tab;
     for (int k=LMAX[nz]; k<lo && k<LNL; k++) {
       Cl[nz][k] = CLnl[nz][k];
     }
@@ -1537,7 +1537,7 @@ void C_gs_tomo(
 
 // ---------------------------------------------------------------------------
 // Galaxy-galaxy lensing C_l^gs at arbitrary multipoles, with the non-Limber
-// correction below limits.LMAX_NOLIMBER. The Fourier-space data vectors call
+// correction below Ntable.LMAX_NOLIMBER. The Fourier-space data vectors call
 // it (generic_interface.hpp, like.adopt_limber[LIMBER_GS] = 0): their
 // multipoles like.ell are band centers, not integers.
 //
@@ -1586,7 +1586,7 @@ void C_gs_tomo_ells(
         NSIZE, tomo.ggl_Npowerspectra);
     exit(1);
   }
-  const int LNL   = limits.LMAX_NOLIMBER;
+  const int LNL   = Ntable.LMAX_NOLIMBER;
   const int BLOCK = 16; // C_gs_tomo_core's per-block arrays
   C_gs_tomo_limber_nointerp_ells(ells, nell, NSIZE, out);
 
@@ -1741,7 +1741,7 @@ static double** C_cl_tomo_fkem_pairs_core(
     log_fatal("non-Limber chi grid needs at least two nodes");
     exit(1);
   }
-  const int LNL    = limits.LMAX_NOLIMBER;
+  const int LNL    = Ntable.LMAX_NOLIMBER;
   const int BLOCK  = 16; // the pools' l extent, the longest run allowed
   // the nonlinear Kaiser rows (nl_kaiser_rows): bin i's D^2 row is nbins + i,
   // its D^3 row 2 nbins + i; they need the RSD row, so follow its gate
@@ -2266,7 +2266,7 @@ static void C_gg_tomo_fkem_pairs_ells(
     double** out         // out: C_l^gg at the band centers [NSIZE][nell]
   )
 {
-  const int LNL    = limits.LMAX_NOLIMBER;
+  const int LNL    = Ntable.LMAX_NOLIMBER;
   const int BLOCK  = 16; // the twin core's pools
   const int npairs = gg_cross_npairs;
   // Validation: one auto spectrum per lens bin.

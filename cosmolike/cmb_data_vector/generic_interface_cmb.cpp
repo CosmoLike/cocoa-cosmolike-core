@@ -431,7 +431,7 @@ void append_cmb_blocks(
 //   critical() + exit(1).
 //
 // - kk, unbinned: C_kk at like.ell[i], from the direct quadrature
-//   C_kk_limber_nointerp for l <= limits.LMIN_tab and from the table
+//   C_kk_limber_nointerp for l <= Ntable.LMIN_tab and from the table
 //   C_kk_limber above it.
 // - kk, band powers: for every band, the sum over l = lmin..lmax of
 //   C_kk(l) times the band weight, in increasing l, minus the band's
@@ -495,13 +495,13 @@ void fill_cmb_blocks(
   }
 
   // Unbinned kk: C_kk at the band centers like.ell, from the direct
-  // quadrature up to limits.LMIN_tab and from the table above it.
+  // quadrature up to Ntable.LMIN_tab and from the table above it.
   if (!bands.is_kk_bandpower()) {
     for (int i=0; i<like.Ncl; i++) {
       const int index = kk.offset + i;
       if (survey.get_mask(index)) {
         const double ell = like.ell[i];
-        dv(index) = (ell <= limits.LMIN_tab) ?
+        dv(index) = (ell <= Ntable.LMIN_tab) ?
           C_kk_limber_nointerp(ell, 0) : C_kk_limber(ell);
       }
     }
@@ -522,7 +522,7 @@ void fill_cmb_blocks(
   // l runs from low to high inclusive; the break at high, not a loop
   // condition, keeps ell++ from overflowing when high = INT_MAX.
   for (int ell=low; ; ell++) {
-    const double power = (ell <= limits.LMIN_tab) ?
+    const double power = (ell <= Ntable.LMIN_tab) ?
       C_kk_limber_nointerp(ell, 0) : C_kk_limber(ell);
     for (int j=0; j<kk.size; j++) {
       const int index = kk.offset + j;

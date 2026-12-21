@@ -11,7 +11,7 @@
 namespace cosmolike_interface
 {
 // Ntable.LMAX, the highest multipole of the 2D projection tables; above
-// limits.LMIN_tab and at least every active non-Limber cap
+// Ntable.LMIN_tab and at least every active non-Limber cap
 void init_ntable_lmax(
     const int lmax
   );

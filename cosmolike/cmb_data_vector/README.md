@@ -124,7 +124,7 @@ The quadrature nodes of each integral follow the global
 `integration_accuracy` level times a per-probe factor,
 `integration_accuracy_gk`, `_ks` or `_kk`. The project's combined
 accuracy setter passes them to `apply_cmb_accuracy_boost`, which stores
-them in `cmb`. As in the core, multipoles below `limits.LMIN_tab` use
+them in `cmb`. As in the core, multipoles below `Ntable.LMIN_tab` use
 exact quadrature, and higher multipoles interpolate a tabulated spectrum.
 
 ## Real-space correlations and the map filter <a name="real_space"></a>

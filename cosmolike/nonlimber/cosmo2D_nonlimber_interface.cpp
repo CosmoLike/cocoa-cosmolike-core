@@ -206,7 +206,7 @@ void init_nonlimber_zmax(
 }
 
 // ---------------------------------------------------------------------------
-// Set limits.LMAX_NOLIMBER, the multipole cap of the FKEM non-Limber
+// Set Ntable.LMAX_NOLIMBER, the multipole cap of the FKEM non-Limber
 // paths: below it C_gg is the FKEM split (autos, and the cross pairs of
 // a survey that installs them) and C_gs too; above it both are Limber.
 // The yaml key lmax_nonlimber of a likelihood that binds it; structs.c
@@ -227,7 +227,7 @@ void init_nonlimber_zmax(
 // Validation: 32 <= lmax <= Ntable.LMAX, else critical() + exit(1).
 //
 // Parameters:
-//   lmax - the new limits.LMAX_NOLIMBER
+//   lmax - the new Ntable.LMAX_NOLIMBER
 //
 // Returns:
 //   void
@@ -241,7 +241,7 @@ void init_lmax_nonlimber(const int lmax)
              fname, lmax, Ntable.LMAX);
     exit(1);
   }
-  limits.LMAX_NOLIMBER = lmax;
+  Ntable.LMAX_NOLIMBER = lmax;
   // A new stamp invalidates tables keyed by Ntable.random.
   Ntable.random = RandomNumber::get_instance().get();
   debug("{}: {}", fname, errends);

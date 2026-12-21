@@ -66,7 +66,7 @@ typedef cfftlog_config config;
 //           below the non-Limber early-exit tolerance well inside it;
 //   lmax  - 32..Ntable.LMAX: at least two FFTLog blocks of 16, and the
 //           Limber splice at lmax needs the interpolation table that
-//           covers limits.LMIN_tab (= 20) to Ntable.LMAX.
+//           covers Ntable.LMIN_tab (= 20) to Ntable.LMAX.
 // ---------------------------------------------------------------------------
 void set_lowrank_DD_GG(
     const int flag,   // 0 for FKEM, 1 for low-rank clustering
@@ -1971,7 +1971,7 @@ static double** C_cl_tomo_lowrank_core(
 
 // ---------------------------------------------------------------------------
 // The low-rank counterpart of C_cl_tomo: blocks of 16 multipoles up to
-// the path's own cap lowrank_DD_GG_lmax (not limits.LMAX_NOLIMBER), the
+// the path's own cap lowrank_DD_GG_lmax (not Ntable.LMAX_NOLIMBER), the
 // per-bin early exit, and the Limber continuation of converged bins.
 // w_gg_tomo dispatches here when use_lowrank_DD_GG = 1.
 // ---------------------------------------------------------------------------
@@ -2027,7 +2027,7 @@ void C_cl_tomo_lowrank(
   // no table interpolation touches a measured ell.
   for (int i=0; i<nbins; i++) {
     for (int k=LMAX[i]; k<LNL; k++) {
-      Cl[i][k] = (k > limits.LMIN_tab) ? C_gg_tomo_limber(k, i, i) : CLnl[i][k];
+      Cl[i][k] = (k > Ntable.LMIN_tab) ? C_gg_tomo_limber(k, i, i) : CLnl[i][k];
     }
   }
 }

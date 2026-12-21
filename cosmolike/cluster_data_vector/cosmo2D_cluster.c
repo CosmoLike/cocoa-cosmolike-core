@@ -989,7 +989,7 @@ static void limber_table_cluster_update(
       Ntable.N_ell[NODES_COARSE] < nell_house) {
     nexact = Ntable.N_ell[NODES_COARSE];
   }
-  const double ell_min = fmax(limits.LMIN_tab, 1.0);
+  const double ell_min = fmax(Ntable.LMIN_tab, 1.0);
   const double ell_max = Ntable.LMAX + 1.0;
   if (!(ell_max > ell_min)) {
     log_fatal("invalid cluster multipole range [%g, %g]", ell_min, ell_max);
@@ -2842,7 +2842,7 @@ static double** legendre_kernel_cluster(const int spin)
 //
 // PHYSICAL DERIVATION & LOGIC FLOW (the C_cl_tomo / C_gs_tomo design of
 // cosmo2D.c; Fang, Krause, Eifler & MacCrann 2020, arXiv 1911.11947)
-//   1. Below limits.LMAX_NOLIMBER the Limber spectra of this file miss two
+//   1. Below Ntable.LMAX_NOLIMBER the Limber spectra of this file miss two
 //      effects of the cluster and galaxy fields on large angular scales:
 //      the exact projection (a spherical Bessel function j_l(k chi) in
 //      each leg instead of Limber's single k = (l + 1/2)/f_K) and the
@@ -3036,7 +3036,7 @@ static void C_cluster_nonlimber_core(
   const int nrad          = ncluster_row + nlens;
   const int SIZE2         = 3;
   const int nchi          = Ntable.NL_Nchi;
-  const int LNL           = limits.LMAX_NOLIMBER;
+  const int LNL           = Ntable.LMAX_NOLIMBER;
   const int BLOCK         = 16;
   const double C_c        = cluster.magnification;
   if (nchi < 2 || LNL < 1) {
@@ -3494,7 +3494,7 @@ static void cluster_nonlimber_overwrite(
   )
 {
   const double tolerance = Ntable.NL_tol_gg;
-  const int LNL = limits.LMAX_NOLIMBER;
+  const int LNL = Ntable.LMAX_NOLIMBER;
   if (LNL < 1) {
     log_fatal("LMAX_NOLIMBER = %d must be positive", LNL);
     exit(1);
@@ -3598,9 +3598,9 @@ static void real_space_cluster_update(
       nrows != R->nrows)
   {
     if (Ntable.LMAX < 2 || Ntable.LMAX == INT_MAX ||
-        Ntable.LMAX <= limits.LMIN_tab) {
+        Ntable.LMAX <= Ntable.LMIN_tab) {
       log_fatal("invalid cluster LMAX = %d, LMIN_tab = %d",
-        Ntable.LMAX, limits.LMIN_tab);
+        Ntable.LMAX, Ntable.LMIN_tab);
       exit(1);
     }
     if (NULL != R->Cl) {
@@ -3638,7 +3638,7 @@ static void real_space_cluster_update(
     const int lmax = Ntable.LMAX;
 
     // first multipole read from the table
-    int l_table_min = limits.LMIN_tab;
+    int l_table_min = Ntable.LMIN_tab;
     if (l_table_min < 1) {
       l_table_min = 1;
     }
@@ -3802,7 +3802,7 @@ double w_cc_tomo(
   uint64_t keys[CLUSTER_NKEYS_MAX];
   int nkeys = cluster_keys_cc(keys);
   keys[nkeys++] = (uint64_t) limber; // the block holds one projection
-  keys[nkeys++] = (uint64_t) (0 == limber ? limits.LMAX_NOLIMBER : 0);
+  keys[nkeys++] = (uint64_t) (0 == limber ? Ntable.LMAX_NOLIMBER : 0);
   // the non-Limber rows depend on the early-exit tolerance; a Limber
   // block does not, so it keys 0 and survives a tolerance change
   keys[nkeys++] = double_bits_key(0 == limber ? Ntable.NL_tol_gg : 0.0);
@@ -3872,7 +3872,7 @@ double w_cg_tomo(
   uint64_t keys[CLUSTER_NKEYS_MAX];
   int nkeys = cluster_keys_cg(keys);
   keys[nkeys++] = (uint64_t) limber; // the block holds one projection
-  keys[nkeys++] = (uint64_t) (0 == limber ? limits.LMAX_NOLIMBER : 0);
+  keys[nkeys++] = (uint64_t) (0 == limber ? Ntable.LMAX_NOLIMBER : 0);
   // the early-exit tolerance, as in w_cc_tomo (0 for a Limber block)
   keys[nkeys++] = double_bits_key(0 == limber ? Ntable.NL_tol_gg : 0.0);
 

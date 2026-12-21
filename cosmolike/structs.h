@@ -135,6 +135,7 @@ int get_include_HOD_GX(void);
 int get_include_halo_IA(void);
 int get_use_lowrank_DD_GG(void);
 int get_lowrank_DD_GG_nrank(void);
+int get_lmax_nonlimber(void);
 int get_lowrank_DD_GG_lmax(void);
 int get_use_nonlinear_kaiser_GG(void);
 int get_gg_cross_npairs(void);
@@ -163,13 +164,6 @@ typedef struct
                         // z = 40, for CMB lensing)
   double a_min_hm;      // no core file reads it
   double k_cH0[2];      // k range [RANGE_MIN, RANGE_MAX] in units of H0/c
-  
-  int LMIN_tab;         // first multipole of the Limber C_l interpolation
-                        // tables; below it the C_l come from a direct
-                        // batch quadrature (cosmo2D.c)
-  int LMAX_NOLIMBER;    // non-Limber cap: the non-Limber engines compute
-                        // l < LMAX_NOLIMBER, Limber covers the rest
-                        // (initial_setup restores 150)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL
@@ -356,6 +350,20 @@ typedef struct
                       // (init_fastpt_refinement)
   int N_a_refinement; // multiplies the N_a - 1 intervals
                       // (init_lensing_efficiency_refinement)
+
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  // MULTIPOLE LIMITS
+  //
+  // These limits belong to Ntable because they govern the same projection
+  // tables that accuracyboost refines. The boost increases N_ell, the
+  // number of samples. LMIN_tab stays at 20 and the lmax_nonlimber
+  // setting controls the FKEM cap separately. Both the boost and the
+  // cap setter refresh Ntable.random.
+  // ---------------------------------------------------
+  // ---------------------------------------------------
+  int LMIN_tab;      // first interpolated Limber multipole (default 20)
+  int LMAX_NOLIMBER; // first Limber multipole after FKEM (default 150)
 
   // ---------------------------------------------------
   // ---------------------------------------------------

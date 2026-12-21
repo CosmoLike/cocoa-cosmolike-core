@@ -21,7 +21,7 @@ namespace cosmolike_interface
 // bump Ntable.random so every table keyed on it rebuilds.
 //
 // Validation, each failure critical() + exit(1): lmax above
-// limits.LMIN_tab, at least limits.LMAX_NOLIMBER, at least the low-rank
+// Ntable.LMIN_tab, at least Ntable.LMAX_NOLIMBER, at least the low-rank
 // gg cap when that path is on (get_lowrank_DD_GG_lmax), and below
 // INT_MAX (the Legendre recurrence reads lmax + 1).
 //
@@ -36,7 +36,7 @@ void init_ntable_lmax(const int lmax) {
   debug("{}: {}", fname, errbegins);
   // Real-space tables store every multipole below the two projection
   // switches. The Legendre recurrence also needs the endpoint lmax + 1.
-  if (lmax <= limits.LMIN_tab || lmax < limits.LMAX_NOLIMBER ||
+  if (lmax <= Ntable.LMIN_tab || lmax < Ntable.LMAX_NOLIMBER ||
       (get_use_lowrank_DD_GG() && lmax < get_lowrank_DD_GG_lmax()) ||
       lmax == INT_MAX) {
     critical("{}: lmax = {} outside the active projection range", fname, lmax);
@@ -154,7 +154,7 @@ void init_ntable_dcx_dlnk_nlnk_internal(const int nlnk_internal) {
 // like.adopt_limber[LIMBER_GS]:
 //   - 1 = Limber at every multipole (the initial_setup default; each
 //     likelihood passes its own default);
-//   - 0 = the non-Limber C_gs_tomo below limits.LMAX_NOLIMBER, in gamma_t
+//   - 0 = the non-Limber C_gs_tomo below Ntable.LMAX_NOLIMBER, in gamma_t
 //     (w_gammat_tomo) and in the Fourier-space data vectors
 //     (C_gs_tomo_ells).
 //
@@ -188,7 +188,7 @@ void init_adopt_limber_gs(const int adopt_limber_gs)
 // ---------------------------------------------------------------------------
 // Choose the galaxy clustering C_l^gg computation, writing
 // like.adopt_limber[LIMBER_GG]:
-//   - 0 = the non-Limber C_cl_tomo below limits.LMAX_NOLIMBER (the
+//   - 0 = the non-Limber C_cl_tomo below Ntable.LMAX_NOLIMBER (the
 //     default here and in every likelihood), in w(theta) (w_gg_tomo) and
 //     in the Fourier-space data vectors (C_gg_tomo_ells);
 //   - 1 = Limber at every multipole.
