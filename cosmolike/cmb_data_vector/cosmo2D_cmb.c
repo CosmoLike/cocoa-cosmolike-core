@@ -239,9 +239,9 @@ double w_gk_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
 
   if (1 != limber) {
     log_fatal("w_gk_tomo requires limber = 1");
@@ -264,12 +264,18 @@ double w_gk_tomo(
   }
 
   // one row per lens bin: cache[7] holds the bin count of the tables
-  if (NULL == Pl ||
+  static int cached_ntheta = 0;
+  static int cached_lmax = 0;
+  const int rebuild = NULL == Pl ||
+      cached_ntheta != Ntable.Ntheta ||
+      cached_lmax != Ntable.LMAX ||
       NULL == w_vec ||
       NULL == Cl ||
       fdiff2(cache[3], Ntable.random) ||
-      cache[7] != (uint64_t) NSIZE)
-  {
+      cache[7] != (uint64_t) NSIZE;
+  if (rebuild) {
+    cached_ntheta = Ntable.Ntheta;
+    cached_lmax = Ntable.LMAX;
     if (NULL != Pl) {
       free(Pl);
     }
@@ -386,8 +392,9 @@ double w_gk_tomo(
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
   }
 
-  if (fdiff2(cache[0], cosmology.random) ||
+  if (rebuild || fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_gk ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[1], nuisance.random_photoz_clustering) ||
       fdiff2(cache[2], redshift.random_clustering) ||
       fdiff2(cache[3], Ntable.random) ||
@@ -433,6 +440,7 @@ double w_gk_tomo(
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_gk;
+    cached_hdi = Ntable.high_def_integration;
     cache[1] = nuisance.random_photoz_clustering;
     cache[2] = redshift.random_clustering;
     cache[3] = Ntable.random;
@@ -516,9 +524,9 @@ double w_ks_tomo(
   static double* cmbf = NULL; // CMB filter
   static double* lnell = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
 
   if (1 != limber) {
     log_fatal("w_ks_tomo requires limber = 1");
@@ -541,12 +549,18 @@ double w_ks_tomo(
   }
 
   // one row per source bin: cache[6] holds the bin count of the tables
-  if (NULL == Pl ||
+  static int cached_ntheta = 0;
+  static int cached_lmax = 0;
+  const int rebuild = NULL == Pl ||
+      cached_ntheta != Ntable.Ntheta ||
+      cached_lmax != Ntable.LMAX ||
       NULL == w_vec ||
       NULL == Cl ||
       fdiff2(cache[4], Ntable.random) ||
-      cache[6] != (uint64_t) NSIZE)
-  {
+      cache[6] != (uint64_t) NSIZE;
+  if (rebuild) {
+    cached_ntheta = Ntable.Ntheta;
+    cached_lmax = Ntable.LMAX;
     if (NULL != Pl) {
       free(Pl);
     }
@@ -668,8 +682,9 @@ double w_ks_tomo(
     Cl = (double**) malloc2d(NSIZE, Ntable.LMAX);
   }
 
-  if (fdiff2(cache[0], cosmology.random) ||
+  if (rebuild || fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_ks ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
       fdiff2(cache[3], redshift.random_shear) ||
@@ -711,6 +726,7 @@ double w_ks_tomo(
     legendre_sums(NSIZE, Ntable.Ntheta, lmin, Ntable.LMAX, Pl, Cl, w_vec);
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_ks;
+    cached_hdi = Ntable.high_def_integration;
     cache[1] = nuisance.random_photoz_shear;
     cache[2] = nuisance.random_ia;
     cache[3] = redshift.random_shear;
@@ -1121,11 +1137,12 @@ void C_gk_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
-      cached_boost != cmb.integration_accuracy_gk) {
+      cached_boost != cmb.integration_accuracy_gk ||
+      cached_hdi != Ntable.high_def_integration) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1141,6 +1158,7 @@ void C_gk_tomo_limber_nointerp_ells(
         2, "integration_accuracy_gk");
     cache[0] = Ntable.random;
     cached_boost = cmb.integration_accuracy_gk;
+    cached_hdi = Ntable.high_def_integration;
   }
 
   if (NSIZE <= 0 || NSIZE != redshift.clustering_nbin) {
@@ -1365,9 +1383,9 @@ double C_gk_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static double** table = NULL;
   static int nell;
   static double lim[3];
@@ -1381,10 +1399,15 @@ double C_gk_tomo_limber(
   static double** cspl = NULL; // natural-cubic-spline c coefficients
 
   // one row per lens bin: cache[6] holds the bin count of the tables
-  if (NULL == table ||
+  const int nc = Ntable.N_ell[NODES_COARSE];
+  const int dense = Ntable.N_ell[NODES_DENSE];
+  const int coarse = (nc > 3 && nc < dense) ? nc : 0;
+  const int rebuild = NULL == table ||
+      nell != dense || ncoarse != coarse ||
       fdiff2(cache[3], Ntable.random) ||
-      cache[6] != (uint64_t) redshift.clustering_nbin) {
-    nell = Ntable.N_ell[NODES_DENSE];
+      cache[6] != (uint64_t) redshift.clustering_nbin;
+  if (rebuild) {
+    nell = dense;
     lim[0] = log(fmax(Ntable.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
@@ -1444,8 +1467,7 @@ double C_gk_tomo_limber(
       free(cspl);
       cspl = NULL;
     }
-    const int nc = Ntable.N_ell[NODES_COARSE];
-    ncoarse = (nc > 3 && nc < nell) ? nc : 0;
+    ncoarse = coarse;
     if (ncoarse > 0) {
       dlnc = (lim[1] - lim[0]) / ((double) ncoarse - 1.0);
       lxc = (double*) malloc1d(ncoarse);
@@ -1487,8 +1509,9 @@ double C_gk_tomo_limber(
     }
   }
 
-  if (fdiff2(cache[0], cosmology.random) ||
+  if (rebuild || fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_gk ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[7], cmb.random) ||
       fdiff2(cache[1], nuisance.random_photoz_clustering) ||
       fdiff2(cache[2], redshift.random_clustering) ||
@@ -1577,6 +1600,7 @@ double C_gk_tomo_limber(
     }
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_gk;
+    cached_hdi = Ntable.high_def_integration;
     cache[7] = cmb.random;
     cache[1] = nuisance.random_photoz_clustering;
     cache[2] = redshift.random_clustering;
@@ -1931,11 +1955,12 @@ void C_ks_tomo_limber_nointerp_ells(
   }
   static gsl_integration_glfixed_table* gl_table = NULL;
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
-      cached_boost != cmb.integration_accuracy_ks) {
+      cached_boost != cmb.integration_accuracy_ks ||
+      cached_hdi != Ntable.high_def_integration) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -1951,6 +1976,7 @@ void C_ks_tomo_limber_nointerp_ells(
         1, "integration_accuracy_ks");
     cache[0] = Ntable.random;
     cached_boost = cmb.integration_accuracy_ks;
+    cached_hdi = Ntable.high_def_integration;
   }
 
   if (NSIZE <= 0 || NSIZE != redshift.shear_nbin) {
@@ -2266,7 +2292,7 @@ void dC_ks_dlnk_tomo_limber_work(
       // the (k, ell) pair selects one Limber node: chi(a) = ell/k, with k
       // converted from h/Mpc to the code's units of H0/c (times
       // cosmology.coverH0 = c/H0 in Mpc/h)
-      const double a = a_chi(f_K(ell/(exp(lnkx[f])*cosmology.coverH0)));
+      const double a = a_chi(ell/(exp(lnkx[f])*cosmology.coverH0));
       if (!(a > aminw && a < amaxw)) {
         AMP[p] = 0.0;
         PKn[p] = 0.0;
@@ -2490,9 +2516,9 @@ double C_ks_tomo_limber(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static double** table = NULL;
   static int nell;
   static double lim[3];
@@ -2507,10 +2533,15 @@ double C_ks_tomo_limber(
 
   // the tables have one row per source bin: cache[5] holds the bin count
   // they were sized and filled with
-  if (NULL == table ||
+  const int nc = Ntable.N_ell[NODES_COARSE];
+  const int dense = Ntable.N_ell[NODES_DENSE];
+  const int coarse = (nc > 3 && nc < dense) ? nc : 0;
+  const int rebuild = NULL == table ||
+      nell != dense || ncoarse != coarse ||
       fdiff2(cache[4], Ntable.random) ||
-      cache[5] != (uint64_t) redshift.shear_nbin) {
-    nell = Ntable.N_ell[NODES_DENSE];
+      cache[5] != (uint64_t) redshift.shear_nbin;
+  if (rebuild) {
+    nell = dense;
     lim[0] = log(fmax(Ntable.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
@@ -2559,8 +2590,7 @@ double C_ks_tomo_limber(
       free(cspl);
       cspl = NULL;
     }
-    const int nc = Ntable.N_ell[NODES_COARSE];
-    ncoarse = (nc > 3 && nc < nell) ? nc : 0;
+    ncoarse = coarse;
     if (ncoarse > 0) {
       dlnc = (lim[1] - lim[0]) / ((double) ncoarse - 1.0);
       lxc = (double*) malloc1d(ncoarse);
@@ -2586,8 +2616,9 @@ double C_ks_tomo_limber(
     }
   }
 
-  if (fdiff2(cache[0], cosmology.random) ||
+  if (rebuild || fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_ks ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[6], cmb.random) ||
       fdiff2(cache[1], nuisance.random_photoz_shear) ||
       fdiff2(cache[2], nuisance.random_ia) ||
@@ -2637,6 +2668,7 @@ double C_ks_tomo_limber(
 
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_ks;
+    cached_hdi = Ntable.high_def_integration;
     cache[6] = cmb.random;
     cache[1] = nuisance.random_photoz_shear;
     cache[2] = nuisance.random_ia;
@@ -2784,13 +2816,14 @@ double C_kk_limber_nointerp(
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static gsl_integration_glfixed_table* gl_table = NULL;
 
   if (NULL == gl_table || fdiff2(cache[0], Ntable.random) ||
-      cached_boost != cmb.integration_accuracy_kk) {
+      cached_boost != cmb.integration_accuracy_kk ||
+      cached_hdi != Ntable.high_def_integration) {
     const int hdi = abs(Ntable.high_def_integration);
     const int szint = (0 == hdi) ? 64 :
                          (1 == hdi) ? 128 :
@@ -2806,6 +2839,7 @@ double C_kk_limber_nointerp(
         1, "integration_accuracy_kk");
     cache[0] = Ntable.random;
     cached_boost = cmb.integration_accuracy_kk;
+    cached_hdi = Ntable.high_def_integration;
   }
 
   double ar[1] = {l};
@@ -2863,17 +2897,19 @@ double C_kk_limber(const double l)
     exit(1);
   }
   static uint64_t cache[MAX_SIZE_ARRAYS];
-  // Ntable.random covers the integration level. The CMB factor can
-  // change independently of that tag; NAN also forces the first build.
+  // The probe multiplier and integration level jointly set the node count.
   static double cached_boost = NAN;
+  static int cached_hdi = INT_MIN;
   static double* table = NULL;
   static double lim[3];
 
   // A table allocated in this call is always filled, also when the keys
   // still hold the values a fill would stamp.
-  int rebuilt = 0;
-  if (NULL == table || fdiff2(cache[1], Ntable.random)) {
-    rebuilt = 1;
+  static int cached_nell = 0;
+  const int rebuilt = NULL == table || fdiff2(cache[1], Ntable.random) ||
+      cached_nell != Ntable.N_ell[NODES_DENSE];
+  if (rebuilt) {
+    cached_nell = Ntable.N_ell[NODES_DENSE];
     lim[0] = log(fmax(Ntable.LMIN_tab, 1.0));
     lim[1] = log(Ntable.LMAX + 1);
     lim[2] = (lim[1] - lim[0])/((double) Ntable.N_ell[NODES_DENSE] - 1.0);
@@ -2884,6 +2920,7 @@ double C_kk_limber(const double l)
   }
   if (rebuilt || fdiff2(cache[0], cosmology.random) ||
       cached_boost != cmb.integration_accuracy_kk ||
+      cached_hdi != Ntable.high_def_integration ||
       fdiff2(cache[2], cmb.random) ||
       fdiff2(cache[1], Ntable.random)) {
     (void) C_kk_limber_nointerp(exp(lim[0]), 1); // init static vars
@@ -2894,6 +2931,7 @@ double C_kk_limber(const double l)
     }
     cache[0] = cosmology.random;
     cached_boost = cmb.integration_accuracy_kk;
+    cached_hdi = Ntable.high_def_integration;
     cache[2] = cmb.random;
     cache[1] = Ntable.random;
   }

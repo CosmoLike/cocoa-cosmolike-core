@@ -963,10 +963,13 @@ nfw_profile nfw_ = {0};
 
 void nfw_table(void)
 {
-  // Ntable.random changes when the NFW grid is reset.
+  // The NFW node count is also compared directly: changing it must
+  // rebuild the allocated rows even if Ntable.random stays the same.
   // The build is not thread-safe (halo_profile.h); the first call is
   // halo_warmup's, single-threaded.
-  if (NULL == nfw_.tab || fdiff2(nfw_.cache, Ntable.random)) {
+  if (NULL == nfw_.tab ||
+      fdiff2(nfw_.cache, Ntable.random) ||
+      nfw_.n_nodes != Ntable.halo_nfw_n) {
     nfw_profile_prepare(&nfw_, Ntable.halo_nfw_n, Ntable.random);
   }
 }
@@ -1009,7 +1012,7 @@ void nfw_table(void)
 //
 // Cache invalidation:
 //   f, G depend on no parameter: built on the first call, rebuilt when
-//   Ntable.random changes (including a new halo_nfw_n; nfw_table).
+//   Ntable.random or Ntable.halo_nfw_n changes (nfw_table).
 //   The build is not thread-safe: the first call is halo_warmup's
 //   nfw_table(), single-threaded.
 //

@@ -2742,13 +2742,15 @@ double C_cg_tomo_limber(
 // ---------------------------------------------------------------------------
 // Pl[Ntheta][LMAX] of the given spin (0 or 2), l = 0 set to 0.
 //
-// Cache invalidation: Ntable.random covers the angular and multipole
-// grids. Call outside parallel regions.
+// Rebuild on a new sampling tag or a change to either dimension of Pl.
+// Call outside parallel regions.
 // ---------------------------------------------------------------------------
 static double** legendre_kernel_cluster(const int spin)
 {
   static double** Pl[2]            = {NULL, NULL};  // [0]: spin 0, [1]: spin 2
   static uint64_t cache_ntable[2]  = {0, 0};
+  static int cached_ntheta[2]      = {0, 0};
+  static int cached_lmax[2]        = {0, 0};
 
   int kind = 0;
   if (2 == spin) {
@@ -2760,7 +2762,9 @@ static double** legendre_kernel_cluster(const int spin)
   }
 
   if (NULL == Pl[kind] ||
-      fdiff2(cache_ntable[kind], Ntable.random))
+      fdiff2(cache_ntable[kind], Ntable.random) ||
+      cached_ntheta[kind] != Ntable.Ntheta ||
+      cached_lmax[kind] != Ntable.LMAX)
   {
     const int ntheta = Ntable.Ntheta;
     const int lmax   = Ntable.LMAX;
@@ -2835,6 +2839,8 @@ static double** legendre_kernel_cluster(const int spin)
     free(P);
 
     cache_ntable[kind] = Ntable.random;
+    cached_ntheta[kind] = Ntable.Ntheta;
+    cached_lmax[kind] = Ntable.LMAX;
   }
   return Pl[kind];
 }
@@ -3557,6 +3563,8 @@ typedef struct
   double* w_vec;     // [nrows][Ntheta]: the real-space block
   double* lnell;     // [LMAX + 1]: ln l, read by limber_fill_interp
   int nrows;         // spectra before applying the mask
+  int ntheta;        // angular bins of the allocated block
+  int lmax;          // multipoles of the allocated block
   uint64_t cache_ntable;              // Ntable.random of the allocation
   uint64_t cache[CLUSTER_NKEYS_MAX];  // keys of the values
 } real_space_cluster;
@@ -3600,7 +3608,9 @@ static void real_space_cluster_update(
   }
   if (NULL == R->Cl ||
       fdiff2(R->cache_ntable, Ntable.random) ||
-      nrows != R->nrows)
+      nrows != R->nrows ||
+      R->ntheta != Ntable.Ntheta ||
+      R->lmax != Ntable.LMAX)
   {
     if (Ntable.LMAX < 2 || Ntable.LMAX == INT_MAX ||
         Ntable.LMAX <= Ntable.LMIN_tab) {
@@ -3619,6 +3629,8 @@ static void real_space_cluster_update(
     }
 
     R->nrows = nrows;
+    R->ntheta = Ntable.Ntheta;
+    R->lmax = Ntable.LMAX;
 
     R->lnell = (double*) malloc1d(Ntable.LMAX + 1);
     R->lnell[0] = 0.0; // never read (the fill starts at l >= 1)
