@@ -893,9 +893,10 @@ python projects/lsst_y1/tests/data_vector/print_fastpt_kernels.py \
 Use another survey's project directory to change the fiducial cosmology.
 The script reads `EXAMPLE_EVALUATE1.yaml`, calls CAMB once and supplies
 Python FAST-PT with the same linear power and output wavenumbers as the
-native table. The comparison runs at a convolution grid fraction of 0.5
-by default and repeats with one convolution node per output node.
-`--internal-boost` controls the fraction and `--refinement` multiplies
+native table. The diagnostic defaults to a grid fraction of 1.0, with
+one convolution node per output node. Request `--internal-boost 0.5`
+to compare a half-size convolution and its interpolation against the
+full grid. The `--refinement` option multiplies
 the output node count. These options apply only to this diagnostic.
 The tables, residuals and plots go to
 `projects/<project>/chains/print_fastpt_kernels/` unless you set

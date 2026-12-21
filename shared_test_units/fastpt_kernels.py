@@ -265,7 +265,7 @@ def _cobaya_grid_reference(ci, native):
 
 
 def compare_cfastpt_vs_fastpt(
-    ci, *, camb_params=None, internal_boost=0.5, refinement=1, fpt_boost=0,
+    ci, *, camb_params=None, internal_boost=1.0, refinement=1, fpt_boost=0,
     include_exact_internal=True, include_cobaya_grid=False, include_p13_kernels=True,
 ):
     """Compare native and Python z=0 spectra on the native output grid.
@@ -273,6 +273,8 @@ def compare_cfastpt_vs_fastpt(
     Optionally install a fiducial cosmology using install_camb_cosmology.
     A single-grid (internal_boost=1) diagnostic distinguishes the native
     convolution's resolution effect from the engine-to-engine differences.
+    The default uses one convolution node per output node. Asking for a
+    different fraction adds the full grid as an independent reference.
     The requested internal and output grids are active upon return. These
     native getters replace any Python tables previously installed into ci;
     callers that subsequently use Python FAST-PT must reinstall them.
@@ -457,7 +459,7 @@ def install_camb_cosmology(ci, camb_params):
         ci.set_growth(z_growth, growth)
 
 
-def install_fiducial(ci, *, project, internal_boost=0.5, refinement=1):
+def install_fiducial(ci, *, project, internal_boost=1.0, refinement=1):
     """Reset the diagnostic session and install the project's CAMB inputs.
 
     Run in a dedicated process or notebook. initial_setup clears previous
@@ -615,7 +617,8 @@ def main(project=None):
     parser.add_argument("--k-min", type=float, default=1.e-4, help="h/Mpc")
     parser.add_argument("--k-max", type=float, default=10., help="h/Mpc")
     parser.add_argument("--n-print", type=int, default=25, help="samples per spectrum")
-    parser.add_argument("--internal-boost", type=float, default=.5)
+    parser.add_argument("--internal-boost", type=float, default=1.0,
+                        help="convolution/output node ratio (default 1, try 0.5 to compare)")
     parser.add_argument("--refinement", type=int, default=1, choices=range(1, 17))
     parser.add_argument("--csv", action="store_true", help="save full-grid CSV tables")
     parser.add_argument("--plots", action="store_true", help="save three PNG figures")
@@ -670,7 +673,9 @@ def fastpt_kernel_parity_suite(project, *, name="TestFastptKernelParity"):
             cls.ci = _load_interface(project)
             cls.addClassCleanup(cls.ci.initial_setup)
             install_fiducial(cls.ci, project=project)
-            cls.comparison = compare_cfastpt_vs_fastpt(cls.ci)
+            # Exercise the regridding path explicitly alongside the default
+            # full grid. Both calculations use the same linear spectrum.
+            cls.comparison = compare_cfastpt_vs_fastpt(cls.ci, internal_boost=0.5)
             # Some surveys clear native tables between test methods. Finish
             # every native read here and keep only independent snapshots.
             k = np.r_[1e-6, np.geomspace(1e-3, 1., 51), 1e3]
