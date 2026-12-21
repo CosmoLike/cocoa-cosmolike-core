@@ -600,6 +600,76 @@ static cov_array covariance_tree_averages(
 // shapes, the a and shift ranges, K,Q > 0 and the normalized angle rule,
 // as in the two separate entry points.
 // ---------------------------------------------------------------------------
+// Uniform log-k mode coordinates are common to every pair sharing a
+// separation. Validate the original grid before constructing those views.
+static std::vector < double> ratio_mode_logs_cov(
+    const double* modes, int nk, const char* caller)
+{
+  std::vector < double> mode_log10k(nk);
+  for (int mode = 0; mode < nk; mode++) {
+    mode_log10k[mode] = std::log10(modes[mode]);
+  }
+  // Check the actual repeated K,Q values and the logarithmic axis before
+  // interpreting pair j-i as a shared ratio. A rectangular or permuted
+  // array may have the same size as the triangle but different physics.
+  const double step = nk > 1 ? (mode_log10k[nk-1]-mode_log10k[0])/(nk-1) : 0.0;
+  for (int mode = 1; mode < nk; mode++) {
+    const double interval = mode_log10k[mode]-mode_log10k[mode-1];
+    const double scale = std::fmax(1.0, std::fmax(std::fabs(mode_log10k[mode]),
+                                               std::fabs(mode_log10k[mode-1])));
+    const double tolerance = 1.e-12*std::fabs(step)
+                            +8.0*std::numeric_limits < double>::epsilon()*scale;
+    if (!(interval > 0.0) || std::fabs(interval-step) > tolerance) {
+      critical("{}: K,Q modes must increase uniformly in log k", caller);
+      exit(1);
+    }
+  }
+
+  return mode_log10k;
+}
+
+// Geometry owners remain alive across the native call. The same canonical
+// ratios and coefficients are shared by every pair of a separation.
+static void ratio_geometry_cov(
+    const py::object& raw_ratio_geometry, int nk, int nangle, const double* modes,
+    const char* caller, cov_array& ratios, cov_array& coeff_a, cov_array& coeff_sum)
+{
+  if (!py::isinstance < py::tuple > (raw_ratio_geometry)) {
+    critical("{}: ratio_geometry must be a tuple (ratio, A, A+B)", caller);
+    exit(1);
+  }
+  const auto geometry = py::reinterpret_borrow < py::tuple > (raw_ratio_geometry);
+  if (3 != geometry.size()) {
+    critical("{}: ratio_geometry must contain three arrays", caller);
+    exit(1);
+  }
+  ratios = original_array_cov < double > (geometry[0]);
+  coeff_a = original_array_cov < double > (geometry[1]);
+  coeff_sum = original_array_cov < double > (geometry[2]);
+  storage_cov(ratios, "ratio");
+  storage_cov(coeff_a, "A");
+  storage_cov(coeff_sum, "A+B");
+  vector_cov(ratios, "ratio");
+  matrix_cov(coeff_a, "A");
+  matrix_cov(coeff_sum, "A+B");
+  if (nk != ratios.size() || nk != coeff_a.shape(0) || nk != coeff_sum.shape(0)
+      || nangle != coeff_a.shape(1) || nangle != coeff_sum.shape(1)) {
+    critical("{}: ratio_geometry has incorrect mode or angle dimensions", caller);
+    exit(1);
+  }
+  for (int mode = 0; mode < nk; mode++) {
+    const double ratio = ratios.data()[mode];
+    const double expected = modes[mode]/modes[0];
+    if (!std::isfinite(expected) || !(ratio >= 1.0)
+        || (mode == 0 && ratio != 1.0)
+        || (mode > 0 && ratio <= ratios.data()[mode-1])
+        || std::fabs(ratio/expected-1.0) > 1.e-11) {
+      critical("{}: canonical ratios disagree with the uniform log grid", caller);
+      exit(1);
+    }
+  }
+}
+
 template<bool relative>
 static cov_array covariance_tree_averages_logk(
     const py::object& raw_k,      // [2,npair], positive K and Q
@@ -700,117 +770,57 @@ static cov_array covariance_tree_averages_logk(
   cov_array output({(py::ssize_t) 3, k.shape(1)});
   std::vector<const double*> k_rows = input_rows_cov(k);
   std::vector<const double*> pk_rows = input_rows_cov(pk);
+  std::vector<double*> rows = output_rows_cov(output);
   std::vector<const double*> logs_rows;
   std::vector<double> pair_log10k;
-  std::vector<double> pair_ratio;
-  std::vector<const double*> pair_a;
-  std::vector<const double*> pair_sum;
   struct tree_ratio_rows_cov ratio_rows{};
   if constexpr (relative) {
     const int nk = static_cast<int>(log10s.shape(0));
-    // Upper-triangle row 0 pairs K_0 with Q_0,...,Q_(nk-1), so its Q
-    // entries list every distinct mode without another allocation.
+    // Upper-triangle row zero lists the distinct Q modes exactly.
     const double* modes = k_rows[1];
-    std::vector<double> mode_log10k(nk);
-    for (int mode=0; mode<nk; mode++) {
-      mode_log10k[mode] = std::log10(modes[mode]);
-    }
-    // Check the actual repeated K,Q values and the logarithmic axis before
-    // interpreting pair j-i as a shared ratio. A rectangular or permuted
-    // array may have the same size as the triangle but different physics.
-    const double step = nk > 1 ? (mode_log10k[nk-1]-mode_log10k[0])/(nk-1) : 0.0;
-    for (int mode=1; mode<nk; mode++) {
-      const double interval = mode_log10k[mode]-mode_log10k[mode-1];
-      const double scale = std::fmax(1.0, std::fmax(std::fabs(mode_log10k[mode]),
-                                                 std::fabs(mode_log10k[mode-1])));
-      const double tolerance = 1.e-12*std::fabs(step)
-                              +8.0*std::numeric_limits<double>::epsilon()*scale;
-      if (!(interval > 0.0) || std::fabs(interval-step) > tolerance) {
-        critical("{}: K,Q modes must increase uniformly in log k", caller);
-        exit(1);
-      }
-    }
+    const auto mode_log10k = ratio_mode_logs_cov(modes, nk, caller);
 
-    // The optional geometry is built once for the whole survey. Like log10s,
-    // its contents are the caller's geometry. Check storage, dimensions,
-    // finiteness and the canonical ratios against the physical shell's grid.
-    const bool use_kernels = !raw_ratio_geometry.is_none();
-    cov_array ratios;
-    cov_array coeff_a;
-    cov_array coeff_sum;
-    if (use_kernels) {
-      if (!py::isinstance<py::tuple>(raw_ratio_geometry)) {
-        critical("{}: ratio_geometry must be a tuple (ratio, A, A+B)", caller);
-        exit(1);
-      }
-      const auto geometry = py::reinterpret_borrow<py::tuple>(raw_ratio_geometry);
-      if (3 != geometry.size()) {
-        critical("{}: ratio_geometry must contain three arrays", caller);
-        exit(1);
-      }
-      ratios = original_array_cov<double>(geometry[0]);
-      coeff_a = original_array_cov<double>(geometry[1]);
-      coeff_sum = original_array_cov<double>(geometry[2]);
-      storage_cov(ratios, "ratio");
-      storage_cov(coeff_a, "A");
-      storage_cov(coeff_sum, "A+B");
-      vector_cov(ratios, "ratio");
-      matrix_cov(coeff_a, "A");
-      matrix_cov(coeff_sum, "A+B");
-      if (nk != ratios.size() || nk != coeff_a.shape(0) || nk != coeff_sum.shape(0)
-          || nangle != coeff_a.shape(1) || nangle != coeff_sum.shape(1)) {
-        critical("{}: ratio_geometry has incorrect mode or angle dimensions", caller);
-        exit(1);
-      }
-      for (int mode=0; mode<nk; mode++) {
-        const double ratio = ratios.data()[mode];
-        const double expected = modes[mode]/modes[0];
-        if (!std::isfinite(expected) || !(ratio >= 1.0)
-            || (mode == 0 && ratio != 1.0)
-            || (mode > 0 && ratio <= ratios.data()[mode-1])
-            || std::fabs(ratio/expected-1.0) > 1.e-11) {
-          critical("{}: canonical ratios disagree with the uniform log grid", caller);
-          exit(1);
-        }
-      }
-      pair_ratio.reserve(npair);
-      pair_a.reserve(npair);
-      pair_sum.reserve(npair);
-    }
-
-    // Pair (i,j) points directly at separation row j-i. The backing
-    // NumPy arrays stay alive through this call; only pointers are
-    // replicated, reducing geometry storage from O(nk^2*nangle) to
-    // O(nk*nangle) for each of log momentum, A and A+B.
-    logs_rows.reserve(npair);
-    pair_log10k.reserve(npair);
+    // Check the physical pair order before grouping by separation. The
+    // supplied pk pairs stay untouched, including pair-specific values.
     int pair = 0;
     for (int first=0; first<nk; first++) {
-      for (int second=first; second<nk; second++, pair++) {
+      for (int second = first; second < nk; second++, pair++) {
         if (k_rows[0][pair] != modes[first] || k_rows[1][pair] != modes[second]) {
-          critical("{}: K,Q must follow the complete upper-triangle order", caller);
+          critical("{}: K,Q must follow the complete upper-triangle order",caller);
           exit(1);
         }
-        const int separation = second-first;
-        logs_rows.push_back(log10s.data(separation, 0));
+      }
+    }
+
+    if (!raw_ratio_geometry.is_none()) {
+      cov_array ratios, coeff_a, coeff_sum;
+      ratio_geometry_cov(raw_ratio_geometry, nk, nangle, modes, caller,
+          ratios, coeff_a, coeff_sum);
+      // Each row belongs to a separation, not a pair. Avoid building
+      // any npair-element pointer or log/ratio expansion on this path.
+      const auto log_rows = input_rows_cov(log10s);
+      const auto a_rows = input_rows_cov(coeff_a);
+      const auto sum_rows = input_rows_cov(coeff_sum);
+      tree_averages_ratio_grouped_cov(nk, nangle, k_rows.data(), pk_rows.data(),
+          corner.data(), weight.data(), a, mode_log10k.data(), log_rows.data(),
+          shift, ratios.data(), a_rows.data(), sum_rows.data(), rows.data());
+      return output;
+    }
+
+    // A relative caller without pretabulated F2 geometry keeps the
+    // historical general kernel and its pair views.
+    logs_rows.reserve(npair);
+    pair_log10k.reserve(npair);
+    for (int first=0; first<nk; first++) {
+      for (int second = first; second < nk; second++) {
+        logs_rows.push_back(log10s.data(second-first, 0));
         pair_log10k.push_back(mode_log10k[first]);
-        if (use_kernels) {
-          pair_ratio.push_back(ratios.data()[separation]);
-          pair_a.push_back(coeff_a.data(separation, 0));
-          pair_sum.push_back(coeff_sum.data(separation, 0));
-        }
       }
     }
     ratio_rows.log10k = pair_log10k.data();
-    if (use_kernels) {
-      ratio_rows.ratio = pair_ratio.data();
-      ratio_rows.coeff_a = pair_a.data();
-      ratio_rows.coeff_sum = pair_sum.data();
-    }
   } else {
     logs_rows = input_rows_cov(log10s);
   }
-  std::vector<double*> rows = output_rows_cov(output);
   tree_averages_scaled_logk_cov(npair, nangle, k_rows.data(),
       pk_rows.data(), corner.data(), weight.data(), a, logs_rows.data(),
       shift, relative ? &ratio_rows : nullptr, rows.data());

@@ -58,6 +58,10 @@ void halo_moments_cov(
 // 4: I04(K,K,Q,Q). Their units are L^3,L^3,L^6,L^6,L^9, L=c/H0.
 // I11 is dimensionless. Only I11 receives the unresolved-low-mass term.
 
+// Analytic paired F3 kernel shared by the ordinary and compact
+// angle-averaged tree calculations.
+double paired_f3_cov(double paired, double other);
+
 // Per-pair angular average using prevalidated, dimensionless ratio kernels.
 // coeff_a = F2(k+q,-q); coeff_sum = F2(k+q,-q)+F2(k+q,-k).
 // ratio uses the same canonical Q/K as both kernels.

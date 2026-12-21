@@ -2,6 +2,8 @@
 #include <fftw3.h>
 #include <math.h>
 #include <limits.h>
+#include <float.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include "spectra_cov.h"
 #include "nongaussian_cov.h"
@@ -621,6 +623,353 @@ void tree_averages_logk_cov(
 {
   tree_averages_scaled_logk_cov(npair, nangle, k, pk, corner, weight,
                                a, log10s, shift, NULL, average);
+}
+
+
+// The compressed ratio grid has one angular row per mode separation.
+// Its hot power table stores each interpolation cell in one cache-local
+// record. Three doubles per cell cover both the base value and slope.
+typedef struct {
+  double x0, y0, slope;
+} logk_cell_cov;
+
+typedef struct {
+  logk_cell_cov* cells;
+  double total_shift, inverse_volume;
+} tree_ratio_shell_cov;
+
+typedef struct {
+  int sep, first, count;
+} tree_ratio_group_cov;
+
+// Prepare read-only shell data. Unlike the historical absolute reader's
+// build_logk_slice_cov, this helper is safe inside a batch's parallel
+// setup because it reads immutable cosmology tables and owns its memory.
+// Report failure to the serial caller.
+static int prepare_ratio_shell_cov(
+    double a, double shift, tree_ratio_shell_cov* shell
+  )
+{
+  shell->cells = NULL;
+  if (NULL == cosmology.lnPL || Ntable.lnPL_nk < 2 ||
+      Ntable.lnPL_nk > INT_MAX/2 || Ntable.lnPL_nz < 2 ||
+      Ntable.lnPL_z_nseg < 1 ||
+      !isfinite(cosmology.lnPL_log10k_min) ||
+      !isfinite(cosmology.lnPL_log10k_inv_dx) ||
+      !(cosmology.lnPL_log10k_inv_dx > 0.0) ||
+      !isfinite(cosmology.coverH0) || !(cosmology.coverH0 > 0.0) ||
+      !(a > 0.0 && a >= limits.a_min && a < 1.0) || !isfinite(shift)) {
+    return 0;
+  }
+  shell->total_shift = shift-log10(cosmology.coverH0);
+  shell->inverse_volume = 1.0/
+      (cosmology.coverH0*cosmology.coverH0*cosmology.coverH0);
+  if (!isfinite(shell->total_shift)) return 0;
+
+  const size_t ncells = (size_t)Ntable.lnPL_nk-1;
+  if (ncells > SIZE_MAX/sizeof(logk_cell_cov)) return 0;
+  void* memory = NULL;
+  // Use the same cache-line-aligned origin for either cell layout.
+  if (posix_memalign(&memory, 64, ncells*sizeof(logk_cell_cov)) != 0) return 0;
+  shell->cells = memory;
+  const double z = 1.0/a-1.0;
+  const int j = piecewise_index(z, Ntable.lnPL_z_nseg,
+      Ntable.lnPL_z_seg_start, Ntable.lnPL_z_seg_len,
+      cosmology.lnPL_z_seg_xmin, cosmology.lnPL_z_seg_inv_dx, Ntable.lnPL_nz);
+  const double zj = cosmology.lnPL[Ntable.lnPL_nk][j];
+  const double zj1 = cosmology.lnPL[Ntable.lnPL_nk][j+1];
+  const double dy = (z-zj)/(zj1-zj);
+
+  // Retain the precise z interpolation and slope of the original
+  // slice reader. The previous upper node becomes this cell's lower
+  // node, eliminating the separate interleaved slice allocation.
+  double x0 = cosmology.lnPL[0][Ntable.lnPL_nz];
+  double y0 = (1.0-dy)*cosmology.lnPL[0][j]
+                  + dy*cosmology.lnPL[0][j+1];
+  for (size_t i = 0; i < ncells; i++) {
+    const double x1 = cosmology.lnPL[i+1][Ntable.lnPL_nz];
+    const double y1 = (1.0-dy)*cosmology.lnPL[i+1][j]
+                       + dy*cosmology.lnPL[i+1][j+1];
+    shell->cells[i] = (logk_cell_cov){
+        .x0 = x0, .y0 = y0, .slope = (y1-y0)/(x1-x0)
+    };
+    x0 = x1;
+    y0 = y1;
+  }
+  return 1;
+}
+
+// Validate the shared relative-log geometry just once. The finite range
+// bounds allow every later shifted sample to bypass a finiteness branch.
+static int validate_ratio_logs_cov(
+    int nk, int nangle, const double* const* logs, double* bound
+  )
+{
+  if (nk < 1 || nangle < 1 || !logs) return 0;
+  *bound = 0.0;
+  for (int sep = 0; sep < nk; sep++) {
+    if (!logs[sep]) return 0;
+    for (int node = 0; node < nangle; node++) {
+      const double value = logs[sep][node];
+      if (!isfinite(value)) return 0;
+      *bound = fmax(*bound, fabs(value));
+    }
+  }
+  return 1;
+}
+
+static int validate_ratio_shift_cov(
+    int nk, int nangle, const double* mode_log10k,
+    const double* const* logs, double total_shift, double bound
+  )
+{
+  if (!mode_log10k || !isfinite(total_shift)) return 0;
+  double shifted_bound = 0.0;
+  for (int first = 0; first < nk; first++) {
+    const double shifted = total_shift+mode_log10k[first];
+    if (!isfinite(shifted)) return 0;
+    shifted_bound = fmax(shifted_bound, fabs(shifted));
+  }
+  if (bound <= DBL_MAX-shifted_bound) return 1;
+  // Rare extreme logs of opposite signs may still produce finite
+  // sums. Check the original pair/angle additions once outside the
+  // kernel rather than rejecting a valid cancellation.
+  for (int sep = 0; sep < nk; sep++) {
+    for (int first = 0; first < nk-sep; first++) {
+      const double shifted = total_shift+mode_log10k[first];
+      for (int node = 0; node < nangle; node++) {
+        if (!isfinite(logs[sep][node]+shifted)) return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+// Flatten the triangular separation schedule into groups of four
+// consecutive first-mode indices, so a static OpenMP distribution
+// balances groups rather than increasingly short diagonals.
+static tree_ratio_group_cov* make_ratio_groups_cov(int nk, int* ngroups)
+{
+  if (nk < 1) return NULL;
+  size_t count = 0;
+  for (int sep = 0; sep < nk; sep++) {
+    count+=(size_t)(nk-sep)/4+((nk-sep)%4 != 0);
+  }
+  if (count > INT_MAX || count > SIZE_MAX/sizeof(tree_ratio_group_cov)) return NULL;
+  tree_ratio_group_cov* groups = malloc(count*sizeof(*groups));
+  if (!groups) return NULL;
+  int group = 0;
+  for (int sep = 0; sep < nk; sep++) {
+    for (int first = 0; first < nk-sep; ) {
+      const int width = nk-sep-first < 4 ? nk-sep-first : 4;
+      groups[group++] = (tree_ratio_group_cov){sep, first, width};
+      first+=width;
+    }
+  }
+  *ngroups = group;
+  return groups;
+}
+
+static inline size_t ratio_pair_index_cov(int nk, int first, int sep)
+{
+  return (size_t)first*nk-(size_t)first*(first-1)/2+sep;
+}
+
+// scalar: each lane locates a clamped cell and computes
+//   power=exp(y0+(lg-x0)*slope)*inverse_volume.
+// Unlike the old angular-row reader, the four lanes now walk four
+// neighboring modes at a common angle. Preserve scalar exp on the final
+// 1..3 angular nodes of the original angle-row loop.
+static inline v4d ratio_power4_cov(
+    const tree_ratio_shell_cov* shell, v4d lg, int vector_exp
+  )
+{
+  // Form the four positions on the uniform log-k index grid.
+  const v4d offset = simde_mm256_sub_pd(lg,
+      simde_mm256_set1_pd(cosmology.lnPL_log10k_min));
+  const v4d index = simde_mm256_mul_pd(offset,
+      simde_mm256_set1_pd(cosmology.lnPL_log10k_inv_dx));
+  // Clamp while still in doubles, including finite lg whose index
+  // overflows. The original clamped edge cell extrapolates from lg.
+  const v4d lower = simde_mm256_max_pd(index, simde_mm256_setzero_pd());
+  const v4d clamped = simde_mm256_min_pd(lower,
+      simde_mm256_set1_pd(Ntable.lnPL_nk-2));
+  // Convert only the clamped positions to four cell indices.
+  const simde__m128i indices = simde_mm256_cvttpd_epi32(clamped);
+  int32_t cell[4];
+  simde_mm_storeu_si128((simde__m128i*)cell, indices);
+
+  // Read the three fields of each chosen cell together. Four scalar
+  // indexed reads feed the independent lanes without AVX-only gathers.
+  const logk_cell_cov* c0 = shell->cells+cell[0];
+  const logk_cell_cov* c1 = shell->cells+cell[1];
+  const logk_cell_cov* c2 = shell->cells+cell[2];
+  const logk_cell_cov* c3 = shell->cells+cell[3];
+  // Pack the lower cell coordinates.
+  const v4d x0 = simde_mm256_set_pd(c3->x0, c2->x0, c1->x0, c0->x0);
+  // Pack the z-interpolated log powers at those coordinates.
+  const v4d y0 = simde_mm256_set_pd(c3->y0, c2->y0, c1->y0, c0->y0);
+  // Pack the matching cell slopes.
+  const v4d slope = simde_mm256_set_pd(c3->slope, c2->slope, c1->slope, c0->slope);
+  // Offset inside each cell, or beyond the edge for extrapolation.
+  const v4d dx = simde_mm256_sub_pd(lg, x0);
+  // Evaluate y0+(lg-x0)*slope as in the scalar slope reader.
+  const v4d logs = cosmo_fmadd4(dx, slope, y0);
+  v4d exponential;
+  if (vector_exp) {
+    // Exponentiate four independent logarithms with the shared leaf.
+    exponential = cosmolike_exp4(logs);
+  } else {
+    double values[4];
+    // The old row reader used scalar exp on its angular tail.
+    simde_mm256_storeu_pd(values, logs);
+    for (int lane = 0; lane < 4; lane++) values[lane] = exp(values[lane]);
+    exponential = simde_mm256_loadu_pd(values);
+  }
+  // Convert the powers to (c/H0)^3 units.
+  return simde_mm256_mul_pd(exponential, simde_mm256_set1_pd(shell->inverse_volume));
+}
+
+// Evaluate one separation group with common angle coefficients and no
+// intermediate angular-power rows. Pair powers can be either arbitrary
+// [npair] inputs (single-shell API) or one compact [nk] mode row
+// (pk_second == NULL, for a batched shell).
+static void ratio_group_cov(
+    const tree_ratio_shell_cov* shell, int nk, int nangle,
+    const tree_ratio_group_cov* group,
+    const double* mode_log10k, const double* pk_first, const double* pk_second,
+    const double* weight, const double* const* log10s,
+    const double* const* coeff_a, const double* const* coeff_sum,
+    const double* f3_first, const double* f3_second, double* const* average
+  )
+{
+  const int sep = group->sep;
+  const double* angle_log = log10s[sep];
+  const double* row_a = coeff_a[sep];
+  const double* row_sum = coeff_sum[sep];
+  double low[4], high[4], shift[4];
+  size_t pairs[4];
+  for (int lane = 0; lane < 4; lane++) {
+    // Missing lanes duplicate the final valid pair, as in the old
+    // ratio kernel. No output is written for those extra lanes.
+    const int first = group->first+(lane < group->count ? lane : group->count-1);
+    pairs[lane] = ratio_pair_index_cov(nk, first, sep);
+    low[lane] = pk_second ? pk_first[pairs[lane]] : pk_first[first];
+    high[lane] = pk_second ? pk_second[pairs[lane]] : pk_first[first+sep];
+    // Retain the original addition order total_shift + log10(K).
+    shift[lane] = shell->total_shift+mode_log10k[first];
+  }
+
+  // Pack the external powers and the four constant shifts once.
+  const v4d vpk = simde_mm256_loadu_pd(low);
+  const v4d vpq = simde_mm256_loadu_pd(high);
+  const v4d vshift = simde_mm256_loadu_pd(shift);
+  // Difference P_Q-P_K for the stable two-kernel combination.
+  const v4d difference = simde_mm256_sub_pd(vpq, vpk);
+  // Initialize each lane's three independent angular integrals.
+  v4d integral_p = simde_mm256_setzero_pd();
+  v4d integral_b = simde_mm256_setzero_pd();
+  v4d integral_t = simde_mm256_setzero_pd();
+  const int vector_end = nangle-(nangle%4);
+
+  // scalar: at every angle add w*P_s, w*P_s*G and w*P_s*G^2 in
+  // increasing node order for each pair. The four lanes never mix.
+  for (int node = 0; node < nangle; node++) {
+    // The shared relative log magnitude plus four shifted log modes.
+    const v4d lg = simde_mm256_add_pd(simde_mm256_set1_pd(angle_log[node]), vshift);
+    // Read the four internal linear powers without storing an angle row.
+    const v4d power = ratio_power4_cov(shell, lg, node < vector_end);
+    // Broadcast the two common F2 coefficients for this separation.
+    const v4d va = simde_mm256_set1_pd(row_a[node]);
+    const v4d vsum = simde_mm256_set1_pd(row_sum[node]);
+    // G = A*(P_Q-P_K)+(A+B)*P_K, in the original order.
+    const v4d vsum_pk = simde_mm256_mul_pd(vsum, vpk);
+    const v4d vg = cosmo_fmadd4(va, difference, vsum_pk);
+    // Weight each power at the current common angular node.
+    const v4d vw = simde_mm256_set1_pd(weight[node]);
+    const v4d weighted = simde_mm256_mul_pd(vw, power);
+    // Square the combined kernel in the trispectrum term.
+    const v4d vg2 = simde_mm256_mul_pd(vg, vg);
+    // Accumulate in the original increasing angular order.
+    integral_p = simde_mm256_add_pd(integral_p, weighted);
+    integral_b = cosmo_fmadd4(weighted, vg, integral_b);
+    integral_t = cosmo_fmadd4(weighted, vg2, integral_t);
+  }
+
+  double sums[3][4];
+  // Restore the three sums to each pair's original upper-triangle slot.
+  simde_mm256_storeu_pd(sums[0], integral_p);
+  simde_mm256_storeu_pd(sums[1], integral_b);
+  simde_mm256_storeu_pd(sums[2], integral_t);
+  const double first_f3 = f3_first[sep];
+  const double second_f3 = f3_second[sep];
+  for (int lane = 0; lane < group->count; lane++) {
+    const double p = low[lane];
+    const double q = high[lane];
+    const size_t pair = pairs[lane];
+    average[0][pair] = sums[0][lane];
+    average[1][pair] = (12.0/7.0)*p*q+2.0*sums[1][lane];
+    average[2][pair] = 12.0*first_f3*p*p*q+12.0*second_f3*q*q*p
+        +8.0*sums[2][lane];
+  }
+}
+
+// Single-shell compact ratio path. The historical C interfaces remain
+// available for absolute logs and arbitrary relative pair geometries.
+void tree_averages_ratio_grouped_cov(
+    int nk, int nangle, const double* const* k, const double* const* pk,
+    const double* corner, const double* weight, double a,
+    const double* mode_log10k, const double* const* log10s, double shift,
+    const double* ratios, const double* const* coeff_a,
+    const double* const* coeff_sum, double* const* average
+  )
+{
+  const char* caller="tree_averages_ratio_grouped_cov";
+#ifdef _OPENMP
+  if (omp_in_parallel()) {
+    log_fatal("%s requires serial entry",caller);
+    exit(1);
+  }
+#endif
+  if (nk < 1 || (size_t)nk*((size_t)nk+1)/2 > INT_MAX) {
+    log_fatal("%s: invalid mode count",caller);
+    exit(1);
+  }
+  const int npair = (int)((size_t)nk*((size_t)nk+1)/2);
+  validate_tree_rule_cov(npair, nangle, k, corner, weight, caller);
+  double bound;
+  tree_ratio_shell_cov shell = {0};
+  if (!validate_ratio_logs_cov(nk, nangle, log10s, &bound) ||
+      !prepare_ratio_shell_cov(a, shift, &shell) ||
+      !validate_ratio_shift_cov(nk, nangle, mode_log10k, log10s, shell.total_shift, bound)) {
+    free(shell.cells);
+    log_fatal("%s: invalid linear table, shell or shifted log wavenumbers",caller);
+    exit(1);
+  }
+
+  int ngroups;
+  tree_ratio_group_cov* groups = make_ratio_groups_cov(nk, &ngroups);
+  double* f3 = malloc(2*(size_t)nk*sizeof(double));
+  if (!groups || !f3) {
+    free(groups);
+    free(f3);
+    free(shell.cells);
+    log_fatal("%s: allocation failure",caller);
+    exit(1);
+  }
+  for (int sep = 0; sep < nk; sep++) {
+    // Use the exact shared ratio geometry for both analytic F3 terms.
+    f3[sep] = paired_f3_cov(1.0, ratios[sep]);
+    f3[nk+sep] = paired_f3_cov(ratios[sep], 1.0);
+  }
+  #pragma omp parallel for schedule(static)
+  for (int group = 0; group < ngroups; group++) {
+    ratio_group_cov(&shell, nk, nangle, groups+group, mode_log10k, pk[0], pk[1],
+        weight, log10s, coeff_a, coeff_sum, f3, f3+nk, average);
+  }
+  free(f3);
+  free(groups);
+  free(shell.cells);
 }
 
 

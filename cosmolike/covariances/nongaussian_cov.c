@@ -963,7 +963,7 @@ void halo_moments_cov(
 // -r^2/14 for small r and -r^2/12 for large r, where r=other/paired.
 // The caller validates positive finite wavenumbers. No power is included.
 // ---------------------------------------------------------------------------
-static double paired_f3_cov(
+double paired_f3_cov(
     const double paired, // magnitude of k and -k
     const double other   // magnitude of the third mode
   )

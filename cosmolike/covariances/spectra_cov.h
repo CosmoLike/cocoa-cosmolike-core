@@ -141,6 +141,18 @@ void tree_averages_scaled_logk_cov(
     double* const* average // [3][npair], AvgP/B/T
   );
 
+// Compact upper-triangle ratio path. The caller supplies one mode-log
+// per k and one angular row per separation; k, pk and average retain
+// their existing pair order. Geometry coefficients and ratios are
+// prevalidated by the caller.
+void tree_averages_ratio_grouped_cov(
+    int nk, int nangle, const double* const* k, const double* const* pk,
+    const double* corner, const double* weight, double a,
+    const double* mode_log10k, const double* const* log10s, double shift,
+    const double* ratios, const double* const* coeff_a,
+    const double* const* coeff_sum, double* const* average
+  );
+
 // Evaluate every field pair on one common radial rule. This is a Limber
 // spectrum builder, not a non-Limber approximation at small multipoles.
 // Output rows use i-major triangular order: (0,0),(0,1),...,(1,1),...
