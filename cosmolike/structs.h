@@ -885,7 +885,7 @@ typedef struct
 // shifts in the redshift distribution and shear calibration. The separate
 // cache keys let a change in one domain (for example, galaxy bias) reuse
 // quantities independent of that domain (for example, gravitational shear).
-// The keys distinguish intrinsic-alignment, halo IA, source and lens
+// The keys distinguish intrinsic alignment, source and lens
 // photo-z, galaxy-bias/HOD and gas inputs. Shear calibration is applied
 // when assembling the data vector, so it needs no independent cache key.
 // ---------------------------------------------------------------------------
@@ -898,10 +898,10 @@ typedef struct
   // ---------------------------------------------------
   uint64_t random_photoz_shear;
   uint64_t random_photoz_clustering;
-  uint64_t random_ia;
+  uint64_t random_ia;       // NLA/TATT and halo IA share one key for
+                            // ia, ia_halo, ia_red and ia_hod
   uint64_t random_galaxy_bias;
   uint64_t random_gas;      // gas parameters (u_KS, not compiled)
-  uint64_t random_ia_halo;  // halo-model IA parameters (below)
   // ---------------------------------------------------
   // ---------------------------------------------------
   // INTRINSIC ALIGNMENT -------------------------------

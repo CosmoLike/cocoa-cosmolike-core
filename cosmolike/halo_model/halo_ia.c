@@ -463,7 +463,7 @@ typedef struct {
 // ---------------------------------------------------------------------------
 static struct {
   uint64_t cache[MAX_SIZE_ARRAYS]; // [0] cosmology, [1] Ntable,
-                                   // [2] nuisance.random_ia_halo,
+                                   // [2] nuisance.random_ia,
                                    // [3] shear n(z), [4] source photo-z
   int n_a;               // a nodes
   int n_nodes;           // Gauss-Legendre mass nodes in ln M
@@ -1068,7 +1068,7 @@ static inline double ia_gamma_hat_m(
 // Cache invalidation:
 //   rebuild (sizes, allocations, the GL rule, the ln k axes, the
 //     Hermite slopes): Ntable.random
-//   refill: cosmology.random, Ntable.random, nuisance.random_ia_halo,
+//   refill: cosmology.random, Ntable.random, nuisance.random_ia,
 //     redshift.random_shear, nuisance.random_photoz_shear
 // ---------------------------------------------------------------------------
 static const int IA_HALO_SCRATCH = 4096; // halos held at once (header, item 3)
@@ -1194,7 +1194,7 @@ static void ia_tables(void)
   // --- 2. REFILL ---
   if (rebuilt || fdiff2(ia_.cache[0], cosmology.random) ||
       fdiff2(ia_.cache[1], Ntable.random) ||
-      fdiff2(ia_.cache[2], nuisance.random_ia_halo) ||
+      fdiff2(ia_.cache[2], nuisance.random_ia) ||
       fdiff2(ia_.cache[3], redshift.random_shear) ||
       fdiff2(ia_.cache[4], nuisance.random_photoz_shear) ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
@@ -1499,7 +1499,7 @@ static void ia_tables(void)
     // --- 2f. CACHE TAGS: THE INPUTS THE TABLES NOW HOLD ---
     ia_.cache[0] = cosmology.random;
     ia_.cache[1] = Ntable.random;
-    ia_.cache[2] = nuisance.random_ia_halo;
+    ia_.cache[2] = nuisance.random_ia;
     ia_.cache[3] = redshift.random_shear;
     ia_.cache[4] = nuisance.random_photoz_shear;
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);

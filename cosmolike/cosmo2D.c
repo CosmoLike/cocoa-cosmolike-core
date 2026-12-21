@@ -226,7 +226,7 @@ void set_include_HOD_GX(const int flag)
 //
 // Cache keys: the C_ss and C_gs interpolation tables and the real-space
 // xi_pm_tomo and w_gammat_tomo key their caches on the flag and on
-// nuisance.random_ia_halo.
+// nuisance.random_ia.
 //
 // Side effects: sets the global include_halo_IA; an invalid flag ends
 // the process with exit(1).
@@ -1017,8 +1017,7 @@ void legendre_sums_xipm(
 //     NSIZE = tomo.shear_Npowerspectra;
 //   - C_l and the Legendre sums: cosmology.random,
 //     nuisance.random_photoz_shear, nuisance.random_ia,
-//     redshift.random_shear, Ntable.random, NSIZE, include_halo_IA and
-//     nuisance.random_ia_halo.
+//     redshift.random_shear, Ntable.random, NSIZE and include_halo_IA.
 //
 // Parameters:
 //   pm     - 1 for xi_+, 0 for xi_-
@@ -1291,7 +1290,6 @@ double xi_pm_tomo(
       fdiff2(cache[4], Ntable.random) ||
       cache[5] != (uint64_t) NSIZE ||
       fdiff2(cache[6], (uint64_t) include_halo_IA) ||
-      fdiff2(cache[7], nuisance.random_ia_halo) ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     const int lmin = 1;
@@ -1332,7 +1330,6 @@ double xi_pm_tomo(
     cache[4] = Ntable.random;
     cache[5] = (uint64_t) NSIZE;
     cache[6] = (uint64_t) include_halo_IA;
-    cache[7] = nuisance.random_ia_halo;
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
@@ -1400,7 +1397,7 @@ double xi_pm_tomo(
 //     nuisance.random_ia, redshift.random_shear and random_clustering,
 //     Ntable.random, nuisance.random_galaxy_bias, NSIZE,
 //     tomo.random_ggl (the lens-source pair behind each index),
-//     include_HOD_GX, include_halo_IA, nuisance.random_ia_halo, the
+//     include_HOD_GX, include_halo_IA, the
 //     limber flag and nonlimber_tolerance_gs().
 //
 // The flag and the tolerance are part of the key so that one process
@@ -1593,7 +1590,6 @@ double w_gammat_tomo(
       fdiff2(cache[9], tomo.random_ggl) ||
       fdiff2(cache[10], (uint64_t) include_HOD_GX) ||
       fdiff2(cache[11], (uint64_t) include_halo_IA) ||
-      fdiff2(cache[12], nuisance.random_ia_halo) ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     const int lmin = 1;
@@ -1648,7 +1644,6 @@ double w_gammat_tomo(
     cache[9] = tomo.random_ggl;
     cache[10] = (uint64_t) include_HOD_GX;
     cache[11] = (uint64_t) include_halo_IA;
-    cache[12] = nuisance.random_ia_halo;
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);
     cache_limber = limber;
     cache_tol = nonlimber_tolerance_gs();
@@ -3636,8 +3631,7 @@ static struct {
 //     Ntable.random or the pair count tomo.shear_Npowerspectra changes;
 //   - values: cosmology.random, nuisance.random_photoz_shear,
 //     nuisance.random_ia, redshift.random_shear, Ntable.random,
-//     include_halo_IA, nuisance.random_ia_halo and
-//     tomo.shear_Npowerspectra.
+//     include_halo_IA and tomo.shear_Npowerspectra.
 //
 // Parameters:
 //   l  - multipole moment (continuous, interpolated from the cached table)
@@ -3684,10 +3678,10 @@ double C_ss_tomo_limber(
     exit(1);
   }
 
-  // one row per shear pair: cache[7] holds the pair count of the tables
+  // one row per shear pair: cache[6] holds the pair count of the tables
   if (NULL == table ||
       fdiff2(cache[4], Ntable.random) ||
-      cache[7] != (uint64_t) tomo.shear_Npowerspectra)
+      cache[6] != (uint64_t) tomo.shear_Npowerspectra)
   {
     nell = Ntable.N_ell[NODES_DENSE];
     grid.log_min = log(fmax(Ntable.LMIN_tab - 1., 1.0));
@@ -3814,8 +3808,7 @@ double C_ss_tomo_limber(
       fdiff2(cache[3], redshift.random_shear) ||
       fdiff2(cache[4], Ntable.random) ||
       fdiff2(cache[5], (uint64_t) include_halo_IA) ||
-      fdiff2(cache[6], nuisance.random_ia_halo) ||
-      cache[7] != (uint64_t) tomo.shear_Npowerspectra ||
+      cache[6] != (uint64_t) tomo.shear_Npowerspectra ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // Akima establishes the source support during the serial warm-up.
@@ -3917,8 +3910,7 @@ double C_ss_tomo_limber(
     cache[3] = redshift.random_shear;
     cache[4] = Ntable.random;
     cache[5] = (uint64_t) include_halo_IA;
-    cache[6] = nuisance.random_ia_halo;
-    cache[7] = (uint64_t) tomo.shear_Npowerspectra;
+    cache[6] = (uint64_t) tomo.shear_Npowerspectra;
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 
@@ -5272,7 +5264,7 @@ static struct {
 //     nuisance.random_photoz_clustering, nuisance.random_ia,
 //     redshift.random_shear, redshift.random_clustering,
 //     Ntable.random, nuisance.random_galaxy_bias, include_HOD_GX,
-//     include_halo_IA, nuisance.random_ia_halo,
+//     include_halo_IA,
 //     tomo.ggl_Npowerspectra and tomo.random_ggl (the lens-source pair
 //     behind each row).
 //
@@ -5323,10 +5315,10 @@ double C_gs_tomo_limber(
     exit(1);
   }
 
-  // one row per ggl pair: cache[11] holds the pair count of the tables
+  // one row per ggl pair: cache[10] holds the pair count of the tables
   if (NULL == table ||
       fdiff2(cache[6], Ntable.random) ||
-      cache[11] != (uint64_t) tomo.ggl_Npowerspectra) {
+      cache[10] != (uint64_t) tomo.ggl_Npowerspectra) {
     nell   = Ntable.N_ell[NODES_DENSE];
     grid.log_min = log(fmax(Ntable.LMIN_tab, 1.0));
     grid.log_max = log(Ntable.LMAX + 1);
@@ -5476,11 +5468,10 @@ double C_gs_tomo_limber(
       fdiff2(cache[7], nuisance.random_galaxy_bias) ||
       fdiff2(cache[8], (uint64_t) include_HOD_GX) ||
       fdiff2(cache[9], (uint64_t) include_halo_IA) ||
-      fdiff2(cache[10], nuisance.random_ia_halo) ||
-      cache[11] != (uint64_t) tomo.ggl_Npowerspectra ||
+      cache[10] != (uint64_t) tomo.ggl_Npowerspectra ||
       // the (lens, source) pair behind each table row: a new pair
       // list of the same length moves every row
-      fdiff2(cache[12], tomo.random_ggl) ||
+      fdiff2(cache[11], tomo.random_ggl) ||
       0 != memcmp(cached_hm, like.halo_model, sizeof cached_hm))
   {
     // per-lens-bin nodes, split with magnification (create_cosmo_nodes_lens)
@@ -5547,9 +5538,8 @@ double C_gs_tomo_limber(
     cache[7] = nuisance.random_galaxy_bias;
     cache[8] = (uint64_t) include_HOD_GX;
     cache[9] = (uint64_t) include_halo_IA;
-    cache[10] = nuisance.random_ia_halo;
-    cache[11] = (uint64_t) tomo.ggl_Npowerspectra;
-    cache[12] = tomo.random_ggl;
+    cache[10] = (uint64_t) tomo.ggl_Npowerspectra;
+    cache[11] = tomo.random_ggl;
     memcpy(cached_hm, like.halo_model, sizeof cached_hm);
   }
 

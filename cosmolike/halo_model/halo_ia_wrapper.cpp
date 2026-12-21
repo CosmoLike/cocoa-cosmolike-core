@@ -51,7 +51,7 @@ namespace cosmolike_interface
 // return 0 outside the source a range.
 //
 // The tables are refilled when the cosmology, Ntable, the IA parameters
-// (nuisance.random_ia_halo), the source n(z) or the source photo-z
+// (nuisance.random_ia), the source n(z) or the source photo-z
 // shifts change; the first call pays the build (a mass integral per
 // node), later calls are lookups.
 //
@@ -310,9 +310,9 @@ arma::Col<double> ia_p1h_II_cpp(
 // the shear is 0.3 in size at every radius inside r_vir.
 //
 // Cache invalidation:
-// draws new nuisance.random_ia_halo (the halo IA tables) and
-// nuisance.random_ia (every IA consumer downstream) when any value
-// changed (fdiff); unchanged input leaves both keys alone.
+// A change in any of the three arrays refreshes nuisance.random_ia.
+// The halo tables and their projected spectra share that key. A change
+// in NLA amplitude alone also refreshes these tables, with the same values.
 //
 // Parameters:
 //   ia_halo, ia_red, ia_hod - as above; wrong sizes, non-finite
@@ -389,10 +389,7 @@ void set_nuisance_ia_halo_cpp(
   write(ia_red, nuisance.ia_red);
   write(ia_hod, nuisance.ia_hod);
 
-  // the halo IA tables key on random_ia_halo; every IA consumer
-  // downstream (C_ss, C_gs, xi_pm, gamma_t) keys on random_ia
   if (1 == cache_update || 1 == force_cache_update_test) {
-    nuisance.random_ia_halo = RandomNumber::get_instance().get();
     nuisance.random_ia = RandomNumber::get_instance().get();
   }
 }

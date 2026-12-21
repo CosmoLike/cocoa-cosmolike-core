@@ -617,7 +617,6 @@ void reset_nuisance_struct(void)
 {
   // Each nuisance domain invalidates its caches with a new key.
   nuisance.random_ia = cosmolike_next_tag();
-  nuisance.random_ia_halo = cosmolike_next_tag();
   nuisance.random_photoz_shear = cosmolike_next_tag();
   nuisance.random_photoz_clustering = cosmolike_next_tag();
   nuisance.random_galaxy_bias = cosmolike_next_tag();
