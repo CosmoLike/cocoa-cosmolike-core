@@ -38,16 +38,29 @@ extern "C" {
 // in reset_Ntable_struct so the accuracy helpers can capture new baselines
 // for a new setup. Mutating and resetting shared state runs serially.
 //
+// For example, a function caching a quantity that depends only on cosmology
+// might use this pattern (tables with several inputs save several tags):
+//   static uint64_t saved_tag = 0;
+//   if (fdiff2(saved_tag, cosmology.random)) {
+//     rebuild_table();
+//     saved_tag = cosmology.random;
+//   }
+//
 // cosmopara keeps complex FFT scratch buffers and FFTW plans as opaque
 // void pointers so this shared header can be included by both C and C++
 // without bringing their complex-number headers into every caller.
 // ---------------------------------------------------------------------------
+
+// ===========================================================================
+// SHARED CONSTANTS AND COMPILE-TIME CAPACITIES
+// ===========================================================================
 
 // Maximum number of piecewise-uniform segments tracked for grid metadata
 #define MAX_GRID_SEGMENTS 10
 
 // Capacity of fixed-length strings such as survey.name and the power run mode.
 #define CHAR_MAX_SIZE 1024
+
 // one arcminute in radians, pi/(180*60)
 #define ARCMIN_TO_RAD 2.90888208665721580e-4
 
@@ -74,17 +87,24 @@ enum { PHOTOZ_SHIFT, PHOTOZ_STRETCH };
 #define MAX_SIZE_ARRAYS 20
 #endif
 
+// ===========================================================================
+// AUXILIARY PROJECTION STATE
+// ===========================================================================
+
 // In addition to auto-spectra of lens bins, a thin-bin survey can select
 // off-diagonal galaxy-clustering spectra. These arrays store the measured
 // pairs in data-vector block order, with i < j and at most 512 pairs.
 #define GG_CROSS_MAX_PAIRS 512
+
 extern int gg_cross_npairs;
 extern int gg_cross_i[GG_CROSS_MAX_PAIRS];
 extern int gg_cross_j[GG_CROSS_MAX_PAIRS];
-// Clear the selected cross-pair count and both index arrays, serially.
-// The enclosing setup or pair setter refreshes the relevant cache keys.
-void reset_gg_cross_pairs(void);
 
+// Restore an empty list of measured cross-bin clustering spectra. Clearing
+// the count and indices removes all off-diagonal selections without freeing
+// memory, since these arrays have fixed capacity. The enclosing setup or
+// pair setter refreshes dependent cache keys. Call outside OpenMP regions.
+void reset_gg_cross_pairs(void);
 
 // ---------------------------------------------------------------------------
 // The k window of the gg engines: off unless the scale-cut driver of
@@ -165,8 +185,11 @@ typedef struct gg_kwinpara
 } gg_kwinpara;
 
 extern gg_kwinpara gg_kwin; // temporary growth-scaled wavenumber window
-// Release the cross-pair thresholds, turn the window off and give it a
-// fresh key to invalidate saved cross spectra. Call serially.
+
+// Release the allocated cross-pair thresholds, clear the growth-scaled
+// k-window settings, and restore the usual unwindowed projection. Give
+// gg_kwin.nonce a fresh value so cached cross spectra rebuild. Call
+// serially outside OpenMP regions.
 void reset_gg_kwin_struct(void);
 
 // Model switches shared across the angular projection engines. structs.c
@@ -174,34 +197,68 @@ void reset_gg_kwin_struct(void);
 extern int include_HOD_GX;          // 1 = galaxy C_l from the HOD spectra
                                     // of halo.c (Limber only); 0 =
                                     // perturbative bias (default)
+
 extern int include_halo_IA;         // 1 = halo-model IA (Fortuna et al.
                                     // 2021, halo_ia.c) in the Limber ss
                                     // and gs engines; 0 = off (default)
+
 extern int use_lowrank_DD_GG;       // 1 = low-rank non-Limber gg engine
                                     // (nonlimber/cosmo2D_nonlimber_svd.c);
                                     // 0 = FKEM (default)
 extern int lowrank_DD_GG_nrank;     // its rank, 1 .. 16 (default 5)
 extern int lowrank_DD_GG_lmax;      // its multipole cap, 32 .. Ntable.LMAX
                                     // (default 150)
+
 extern int use_nonlinear_kaiser_GG; // 1 = one-loop velocity spectra in the
                                     // RSD rows of the non-Limber gg
                                     // engines; 0 = linear Kaiser (default)
-// Read the live angular-projection switches above without changing state.
-// The FKEM cap is Ntable.LMAX_NOLIMBER; the low-rank cap and rank belong
-// to its own engine. The cross-pair accessors return the count and the two
-// index arrays in measured order. These arrays are owned by the core.
+// Read the live choices without modifying the model. The getters also
+// give project interfaces access without requiring the layout of Ntable
+// or the core's other global structs.
+
+// Galaxy spectra: 1 selects halo occupation distribution (HOD) spectra,
+// 0 selects perturbative galaxy bias. Set by init_include_HOD_GX.
 int get_include_HOD_GX(void);
+
+// Intrinsic alignments: 1 includes the halo-model term in shear and
+// galaxy-galaxy lensing. Set by init_include_halo_IA.
 int get_include_halo_IA(void);
+
+// Non-Limber galaxy clustering: 1 selects the low-rank engine, 0 the
+// standard FKEM engine. Set by init_lowrank_nonlimber_gg.
 int get_use_lowrank_DD_GG(void);
+
+// Number of separable components used in the low-rank projection,
+// controlling the accuracy and cost. Set by init_lowrank_nonlimber_gg.
 int get_lowrank_DD_GG_nrank(void);
+
+// Multipole cap of the FKEM non-Limber calculation (Ntable.LMAX_NOLIMBER).
+// Set independently by init_lmax_nonlimber.
 int get_lmax_nonlimber(void);
+
+// Multipole cap of the low-rank galaxy-clustering projection. Set by
+// init_lowrank_nonlimber_gg independently of the FKEM cap.
 int get_lowrank_DD_GG_lmax(void);
+
+// 1 selects one-loop velocity spectra in the nonlinear Kaiser
+// redshift-space distortion model, 0 selects linear Kaiser.
 int get_use_nonlinear_kaiser_GG(void);
+
+// Number of measured off-diagonal galaxy-clustering pairs.
 int get_gg_cross_npairs(void);
+
+// First lens-bin index of each pair, in data-vector order.
 const int* get_gg_cross_bins_i(void);
+
+// Second lens-bin index of each pair, in the same order. Both arrays
+// belong to the core and remain valid as long as the selection is unchanged.
 const int* get_gg_cross_bins_j(void);
-// Restore the default perturbative galaxy bias, halo IA off, FKEM,
-// and linear Kaiser model switches above. Call serially during setup.
+
+// Restore perturbative galaxy bias, disable halo intrinsic alignments,
+// select FKEM and linear Kaiser, and restore the optional low-rank
+// rank and multipole cap. This reset changes only projection settings;
+// the enclosing setup refreshes the cache keys. Call serially outside
+// OpenMP regions.
 void reset_cosmo2D_switches(void);
 
 // Slots of every [min, max] range array (limits.halo_m[], limits.k_cH0[],
@@ -211,13 +268,20 @@ void reset_cosmo2D_switches(void);
 // third slot of redshift.clustering_zdist_z[][]: the fiducial mean
 #define ZDIST_MEAN 2
 
-// Slots of every two-entry node-count array of Ntable whose table is
-// computed exactly on coarse nodes and spline-upsampled to dense ones
-// (Ntable.N_ell[], dCX_dlnk_nlnk[], halo_hmf_n[][]; N_M[] keeps the two
-// slots, but no table reads its coarse entry)
+// The node-count arrays Ntable.N_ell[], dCX_dlnk_nlnk[] and halo_hmf_n[][]
+// store two resolutions. Evaluate the expensive calculation on the coarse
+// grid and interpolate with a spline onto the dense lookup grid.
+// For the angular and scale-cut grids, a coarse count of 0 selects
+// evaluation at every dense node. tinker_alpha requires a coarse grid
+// with at least two nodes. N_M[] uses the same layout for compatibility,
+// but no table reads its coarse entry.
 #define NODES_DENSE 0    // the nodes the table is read on
 #define NODES_COARSE 1   // the exact-quadrature nodes; 0 = exact on
                          // every dense node
+
+// ===========================================================================
+// CORE GLOBAL STRUCT DEFINITIONS
+// ===========================================================================
 
 // ---------------------------------------------------------------------------
 // FIXED PHYSICAL BOUNDS (lim, stored in limits)
@@ -228,17 +292,18 @@ void reset_cosmo2D_switches(void);
 // constant for the lifetime of this process. Setup checks their values
 // and ordering before the tables are built.
 // ---------------------------------------------------------------------------
-typedef struct 
+typedef struct
 {
   double a_min;         // smallest scale factor of the tables (structs.c:
                         // z = 40, for CMB lensing)
   double a_min_hm;      // no core file reads it
   double k_cH0[2];      // k range [RANGE_MIN, RANGE_MAX] in units of H0/c
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL
   // ---------------------------------------------------
-  // --------------------------------------------------- 
+  // ---------------------------------------------------
   double halo_m[2];       // halo.c mass range [RANGE_MIN, RANGE_MAX]
                           // (M_sun/h)
   double halo_sigma_min;  // sigma-table floor, including covariance tail
@@ -264,48 +329,78 @@ typedef struct
 // ---------------------------------------------------------------------------
 // NUMERICAL SAMPLING (Ntab, stored in Ntable)
 //
-// accuracyboost can change how many points sample a table. The likelihood
-// sets the sizes of the supplied power, distance and growth grids. The core
-// sets the sizes of its own integration and interpolation grids.
+// Ntable is the numerical configuration shared by the core calculations.
+// Most of its fields are requested numbers of nodes: increasing a grid's
+// resolution generally improves interpolation at the cost of computing
+// and storing more samples.
 //
-// A sampling change refreshes Ntable.random so dependent tables rebuild.
-// Changing only the cosmology refreshes cosmology.random instead. The
-// variance values then change while the same grid and FFT plans can be reused.
-// Fixed physical bounds belong to limits.
+// Two separate accuracy controls govern the internal calculations.
+// accuracy_boost scales the requested sampling sizes and some convergence
+// tolerances. high_def_integration selects the quadrature rule order
+// used to evaluate integrals. Finer sampling and higher-order quadrature
+// resolve different sources of approximation error.
+//
+// The installed grid sizes farther down describe the actual input power,
+// distance, growth and galaxy redshift tables provided by the likelihood.
+// Their redshift axes can contain several stretches of uniform spacing.
+// The counts and segment layouts in Ntable describe the shape of these
+// arrays; the supplied values and coordinates live in their owning structs.
+//
+// A sampling or layout change refreshes Ntable.random so dependent tables
+// can rebuild with new allocations. During a Markov chain Monte Carlo run
+// (MCMC), new cosmological values on fixed grids only need fresh physics
+// cache tags. This permits reuse of allocations and FFT plans.
+//
+// The separate setup counter ntable_reset_epoch advances on a full
+// Ntable reset. Accuracy setters record the unboosted baseline sizes
+// again for that setup, so boosts are always relative to the current
+// baseline. Fixed physical domains belong to limits.
 // ---------------------------------------------------------------------------
-typedef struct 
+typedef struct
 {
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CACHE VARIABLES
   // ---------------------------------------------------
   // ---------------------------------------------------
-  uint64_t random; 
+  uint64_t random;
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CONTROL NUM POINTS ON COSMOLIKE TABLES
   // ---------------------------------------------------
   // ---------------------------------------------------
-  int LMAX;            // Cosmo2d: lmax used to compute 2D correlation function
+  int LMAX;            // highest multipole used for angular correlations
+
   int N_a;          // scale-factor nodes of the lensing-efficiency tables
                     // (redshift_spline.c) and of the sigma^2(M, a) rows
                     // (cosmo3D.c); boosted
+
   int N_k_lin;      // no core file reads it
   int N_k_nlin;     // ln k nodes of the halo-model power tables
                     // (halo_model/)
+
   int N_ell[2];     // [NODES_DENSE] ell nodes of the C_l tables;
                     // [NODES_COARSE] coarse exact-quadrature ell nodes of
-                    // the C_ss, C_gs, C_gk and C_ks tables, cubic-spline
-                    // upsampled to the dense ones; 0 = exact (C_gg always
-                    // exact: BAO wiggles)
+                    // the C_ss, C_gs, C_gk and C_ks tables. Evaluate on
+                    // the coarse grid and use a cubic spline to fill the
+                    // dense grid; 0 evaluates all dense nodes directly.
+                    // C_gg evaluates all nodes to resolve baryon acoustic
+                    // oscillations.
+
   int Ntheta;       // number of real-space angular bins
                     // (init_binning_real_space)
+
   int N_M[2];       // [NODES_DENSE] ln M nodes of the sigma^2(M) halo-
                     // model table over limits.halo_m (sigma2_fields_build
                     // in cosmo3D.c adds lower-mass nodes at the same
                     // spacing); no table reads [NODES_COARSE], although
                     // structs.c, init_ntable_nm_internal and the accuracy
                     // boost still set it
+
+  // ---------------------------------------------------
+  // NON-LIMBER FFTLOG SAMPLING AND CONVERGENCE
+  // ---------------------------------------------------
   int NL_Nell_block;   // no core file reads it (NL = non-Limber)
   int NL_Nchi;         // chi nodes of the non-Limber FFTLog grid
                        // (nonlimber/; NL = non-Limber)
@@ -313,23 +408,30 @@ typedef struct
                         // (init_nonlimber_accuracy_boost; 1 = none)
   double NL_zmax;       // upper redshift of the non-Limber FFTLog chi grid;
                         // finite and >= 4, independent of node counts
-  double NL_tol_gg;     // early-exit tolerance of the non-Limber w(theta)
-                        // C_l (w_gg_tomo; init_nonlimber_tolerance;
-                        // 0 = no early exit), before the boost division
-  double NL_tol_gs;     // the same for the gamma_t C_l (w_gammat_tomo)
+
+  // At high multipoles the non-Limber and Limber spectra approach each
+  // other. Once their relative difference is below the tolerance, the
+  // non-Limber engine can stop computing further corrections for that bin
+  // and use the Limber spectrum. A value of 0 disables this early exit.
+  // These are the unscaled tolerances; accuracy_boost > 1 reduces them.
+  double NL_tol_gg;     // galaxy clustering w(theta)
+  double NL_tol_gs;     // galaxy-galaxy lensing gamma_t(theta)
+
   double accuracy_boost; // the global boost of the last init_accuracy_boost
                          // call (1 = none); above 1 it divides the two
                          // tolerances above (nonlimber_tolerance_* of
                          // nonlimber/cosmo2D_nonlimber.c)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // THETA RANGE ON REAL SPACE CORRELATION FUNCTIONS
   // ---------------------------------------------------
   // ---------------------------------------------------
   double vt[2];     // theta range [RANGE_MIN, RANGE_MAX] (radians)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // CONTROL NUM POINTS EVALUATED ON COSMOLIKE INTEGRALS
+  // LINE-OF-SIGHT QUADRATURE
   // ---------------------------------------------------
   // ---------------------------------------------------
   int high_def_integration; // quadrature level: the yaml key
@@ -348,30 +450,34 @@ typedef struct
   double integration_accuracy_gg; // galaxy clustering: auto and cross-bin
                                   // pair rules, and the chi step of the
                                   // k-window white-noise correction
+
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // CONTROL NUM POINTS EVALUATED ON LIMBER DERIVATIVES
+  // LIMBER RESPONSE GRIDS
   // ---------------------------------------------------
   // ---------------------------------------------------
   int dCX_dlnk_nlnk[2]; // [NODES_DENSE] ln k nodes of the dC_X/dlnk
                         // scale-cut tables; [NODES_COARSE] their coarse
-                        // exact ln k nodes (the ell axis pairs with
-                        // N_ell[NODES_COARSE]; bicubic upsampled); 0 =
-                        // exact (ln k carries the BAO wiggles)
+                        // exact ln k nodes, paired with N_ell[NODES_COARSE].
+                        // Evaluate on that coarse grid and use a bicubic
+                        // spline to fill the dense lookup grid. A coarse
+                        // count of 0 evaluates every dense node directly.
   double dCX_dlnk_k[2];  // k range [RANGE_MIN, RANGE_MAX] of the dC_X/dlnk
                          // tables
+
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // CONTROL NUM POINTS EVALUATED BY FASTPT
+  // C-FAST-PT OUTPUT GRID
   // ---------------------------------------------------
   // ---------------------------------------------------
   int FPTboost;     // C-FAST-PT output grid of (1100 + 200 FPTboost)
                     // FPT_refinement nodes (pt_cfastpt.c)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL
   // ---------------------------------------------------
-  // ---------------------------------------------------  
+  // ---------------------------------------------------
   int halo_uks_n[NUKS_N];  // u_KS coarse nodes (not compiled; boosted); slots
                            // UKS_N_* (above Ntab)
   int halo_nfw_n;   // u_nfw_c dense ln t nodes (halo.c; boosted)
@@ -379,19 +485,27 @@ typedef struct
                        // halo.c coarse -> dense spline (tinker_alpha,
                        // coarse ln k of p_gm/p_gg; the u_KS axes)
   int halo_uks_m[NUKS_M];  // u_KS dense refinement factors; slots UKS_M_*
-  // mass-function table sizes, one entry per like.halo_model[0] option
-  // (HMF_TINKER_2010: the tinker_alpha normalization table): exact aa
-  // nodes on [0.25, 1] at [NODES_COARSE], dense lookup nodes at [NODES_DENSE]
+
+  // Mass-function table sizes, one entry per like.halo_model[0] option.
+  // For HMF_TINKER_2010, tinker_alpha evaluates the normalization at
+  // coarse scale-factor nodes on [0.25, 1] and interpolates with a spline
+  // onto the dense lookup grid. This normalization table requires at
+  // least two coarse nodes.
   int halo_hmf_n[2][MAX_SIZE_ARRAYS];
+
   int halo_nm;      // spectra GL mass nodes at high_def_integration 0
                     // (x2 at 1, x4 at 2, then 1024, GSL's largest
                     // tabulated rule, from 3 on; not boosted)
   int halo_nk_step; // p_gm/p_gg coarse ln k step at high_def_integration
                     // 0 (halved per rung, down to exact; not boosted)
   int halo_na_lens; // p_gm/p_gg a nodes per lens bin (boosted)
-  int halo_ia_lmax; // halo_ia.c multipole cap (IA_interface.cpp)
+  int halo_ia_lmax; // halo IA multipole cap (Fortuna et al. 2021)
   int halo_ia_na;   // halo-model IA tables: a nodes over the source range
                     // (boosted)
+
+  // ---------------------------------------------------
+  // GAUSSIAN VARIANCE GRIDS
+  // ---------------------------------------------------
   // Gaussian-window variance tables of cosmo3D.c (sigma2_gauss and the
   // BiHalofit background readers rnl_gauss/neff_gauss); all three are
   // boosted by nested interval doubling, so coarser grids' nodes stay
@@ -402,18 +516,23 @@ typedef struct
                         // lnR(ln sigma_G^2), read at sigma_G = 1
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // n(z) fine-sampling
+  // REDSHIFT DISTRIBUTION SAMPLING
   // ---------------------------------------------------
-  // --------------------------------------------------- 
+  // ---------------------------------------------------
   int nz_fine_sampling_factor; // subdivisions of the n(z) lookup grid
                                // (redshift_spline.c reads at least 4);
                                // scaled by the accuracy boost
+
   int photoz_histogram_akima; // 0: midpoint, 1: histogram + Akima
   int photoz_histogram_akima_factor; // 3, 5 or 7, independent of accuracy
   int photoz_interpolation_type; // 0: cspline, 1: linear, 2+: steffen
                                  // (see basics.c: malloc_gsl_interp)
   int photoz_zmid_convention;    // 0: n(z) z column = Z_LOW (left bin
                                  // edges); 1: Z_MID (sample points)
+
+  // ---------------------------------------------------
+  // PERTURBATION THEORY AND LENSING-EFFICIENCY REFINEMENTS
+  // ---------------------------------------------------
   double FPT_internal_accuracy_boost; // C-FAST-PT convolution grid /
                                       // output grid (pt_cfastpt.c)
   int FPT_refinement; // multiplies the C-FAST-PT output grid intervals
@@ -442,11 +561,11 @@ typedef struct
   // ---------------------------------------------------
   // The likelihood supplies the actual sizes after applying its boosts.
   // Each uniform piece of the z grid has a first index and a node count.
-  int lnP_nk;
-  int lnP_nz;
-  int lnP_z_nseg;
-  int lnP_z_seg_start[MAX_GRID_SEGMENTS];
-  int lnP_z_seg_len[MAX_GRID_SEGMENTS];
+  int lnP_nk; // number of wavenumber nodes
+  int lnP_nz; // total number of redshift nodes
+  int lnP_z_nseg; // number of uniform pieces of the redshift axis
+  int lnP_z_seg_start[MAX_GRID_SEGMENTS]; // first node index per piece
+  int lnP_z_seg_len[MAX_GRID_SEGMENTS]; // number of nodes per piece
 
   // ---------------------------------------------------
   // ---------------------------------------------------
@@ -454,36 +573,37 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   // The linear total-matter and cold-matter-plus-baryon spectra share axes.
-  int lnPL_nk;
-  int lnPL_nz;
-  int lnPL_z_nseg;
-  int lnPL_z_seg_start[MAX_GRID_SEGMENTS];
-  int lnPL_z_seg_len[MAX_GRID_SEGMENTS];
+  int lnPL_nk; // number of wavenumber nodes
+  int lnPL_nz; // total number of redshift nodes
+  int lnPL_z_nseg; // number of uniform pieces of the redshift axis
+  int lnPL_z_seg_start[MAX_GRID_SEGMENTS]; // first node index per piece
+  int lnPL_z_seg_len[MAX_GRID_SEGMENTS]; // number of nodes per piece
 
   // ---------------------------------------------------
   // ---------------------------------------------------
   // DISTANCE chi(a)
   // ---------------------------------------------------
   // ---------------------------------------------------
-  int chi_nz;
+  int chi_nz; // total number of redshift nodes
   int chi_nbucket; // brackets for the inverse distance lookup a(chi)
-  int chi_z_nseg;
-  int chi_z_seg_start[MAX_GRID_SEGMENTS];
-  int chi_z_seg_len[MAX_GRID_SEGMENTS];
+  int chi_z_nseg; // number of uniform pieces of the redshift axis
+  int chi_z_seg_start[MAX_GRID_SEGMENTS]; // first node index per piece
+  int chi_z_seg_len[MAX_GRID_SEGMENTS]; // number of nodes per piece
 
   // ---------------------------------------------------
   // ---------------------------------------------------
   // GROWTH FACTOR
   // ---------------------------------------------------
   // ---------------------------------------------------
-  int G_nz;
-  int G_z_nseg;
-  int G_z_seg_start[MAX_GRID_SEGMENTS];
-  int G_z_seg_len[MAX_GRID_SEGMENTS];
+  int G_nz; // total number of redshift nodes
+  int G_z_nseg; // number of uniform pieces of the redshift axis
+  int G_z_seg_start[MAX_GRID_SEGMENTS]; // first node index per piece
+  int G_z_seg_len[MAX_GRID_SEGMENTS]; // number of nodes per piece
 
   // ---------------------------------------------------
   // ---------------------------------------------------
   // SOURCE n(z)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // Count redshift samples, including any refinement by source_boost.
@@ -493,6 +613,7 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CLUSTERING n(z)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // The lens table can have its own redshift grid.
@@ -529,6 +650,7 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   uint64_t random;
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // COSMO PARAMETERS
@@ -542,15 +664,20 @@ typedef struct
   double Omega_nu; // massive neutrinos today, omega_nu / h^2 with
                    // omega_nu = Omega_nu h^2 the physical density; part of
                    // Omega_m = Omega_cdm + Omega_b + Omega_nu
+
+  // Unit conversions shared by every cosmology in this process.
   double coverH0;  // c/H0 in Mpc/h (2997.92458): the unit of comoving
                    // distances; set in structs.c, never reset
   double rho_crit; // = 3 H_0^2/(8 pi G), critical comoving density, in
                    // M_sun/h per (c/H0)^3; set in structs.c, never reset
+
+  // Legacy model parameters.
   double MGSigma;  // modified-gravity parameters, 0 = GR, the only value
   double MGmu;     // set_cosmological_parameters writes; no core file
                    // reads them
   double sigma_8;  // RMS linear matter fluctuation in spheres of radius
                    // 8 Mpc/h at z = 0; no core file sets or reads it
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // MATTER POWER SPECTRUM DISPATCH MODE
@@ -579,13 +706,14 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   double** lnP;
-  // Direct-index lookup coordinates.
-  // log10k axis is required to be a single uniform segment.
-  // z axis may be piecewise-uniform with up to MAX_GRID_SEGMENTS segments.
-  double  lnP_log10k_min;
-  double  lnP_log10k_inv_dx;
-  double  lnP_z_seg_xmin[MAX_GRID_SEGMENTS];
-  double  lnP_z_seg_inv_dx[MAX_GRID_SEGMENTS];
+  // The log10 k axis has uniform spacing; dimensionless redshift z may
+  // have several uniform pieces. The redshift coordinates for piece s below
+  // pair with Ntable.lnP_z_seg_start[s] and Ntable.lnP_z_seg_len[s].
+  double  lnP_log10k_min; // first log10(k [h/Mpc])
+  double  lnP_log10k_inv_dx; // inverse spacing in dimensionless log10 k
+  double  lnP_z_seg_xmin[MAX_GRID_SEGMENTS]; // first redshift per piece
+  double  lnP_z_seg_inv_dx[MAX_GRID_SEGMENTS]; // inverse redshift spacing
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // LINEAR MATTER POWER SPECTRUM
@@ -596,13 +724,14 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   double** lnPL;
-  // Direct-index lookup coordinates.
-  // log10k axis is required to be a single uniform segment.
-  // z axis may be piecewise-uniform with up to MAX_GRID_SEGMENTS segments.
-  double  lnPL_log10k_min;
-  double  lnPL_log10k_inv_dx;
-  double  lnPL_z_seg_xmin  [MAX_GRID_SEGMENTS];
-  double  lnPL_z_seg_inv_dx[MAX_GRID_SEGMENTS];
+  // The log10 k axis has uniform spacing; dimensionless redshift z may
+  // have several uniform pieces. The redshift coordinates for piece s below
+  // pair with Ntable.lnPL_z_seg_start[s] and Ntable.lnPL_z_seg_len[s].
+  double  lnPL_log10k_min; // first log10(k [h/Mpc])
+  double  lnPL_log10k_inv_dx; // inverse spacing in dimensionless log10 k
+  double  lnPL_z_seg_xmin  [MAX_GRID_SEGMENTS]; // first redshift per piece
+  double  lnPL_z_seg_inv_dx[MAX_GRID_SEGMENTS]; // inverse redshift spacing
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // LINEAR CDM + BARYON POWER SPECTRUM P_cb (the matter
@@ -616,6 +745,7 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   double** lnPL_cb;
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // DISTANCE chi(a)
@@ -630,12 +760,14 @@ typedef struct
   // [chi[1][0], chi[1][chi_nz-1]] cut into chi_nbucket equal buckets;
   // chi_bucket[b] is the bracket of bucket b's lower edge.
   int*    chi_bucket;
-  double  chi_bucket_min;
-  double  chi_bucket_inv_dx;
-  // Derived interpolation coordinates for the z axis (chi[0]).
-  // z axis may be piecewise-uniform with up to MAX_GRID_SEGMENTS segments.
-  double  chi_z_seg_xmin  [MAX_GRID_SEGMENTS];
-  double  chi_z_seg_inv_dx[MAX_GRID_SEGMENTS];
+  double  chi_bucket_min; // first distance (Mpc/h) of the bucket grid
+  double  chi_bucket_inv_dx; // inverse distance spacing (h/Mpc)
+
+  // Redshift coordinates (dimensionless z) for piece s pair with
+  // Ntable.chi_z_seg_start[s] and Ntable.chi_z_seg_len[s].
+  double  chi_z_seg_xmin  [MAX_GRID_SEGMENTS]; // first redshift per piece
+  double  chi_z_seg_inv_dx[MAX_GRID_SEGMENTS]; // inverse redshift spacing
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // GROWTH FACTOR
@@ -646,15 +778,16 @@ typedef struct
   // f = G[2,j<G_nz], the growth rate dlnD/dlna at the node (set_growth
   //     computes it with a five-point stencil of G)
   double** G;
-  // Derived interpolation coordinates for the z axis (G[0]).
-  // z axis may be piecewise-uniform with up to MAX_GRID_SEGMENTS segments.
-  // Used by f_growth, growfac, norm_growfac, norm_growfac_all.
-  double  G_z_seg_xmin  [MAX_GRID_SEGMENTS];
-  double  G_z_seg_inv_dx[MAX_GRID_SEGMENTS];
+  // Redshift coordinates (dimensionless z) for piece s pair with
+  // Ntable.G_z_seg_start[s] and Ntable.G_z_seg_len[s].
+  // Used by f_growth, growfac, norm_growfac and norm_growfac_all.
+  double  G_z_seg_xmin  [MAX_GRID_SEGMENTS]; // first redshift per piece
+  double  G_z_seg_inv_dx[MAX_GRID_SEGMENTS]; // inverse redshift spacing
 
   // ---------------------------------------------------
   // ---------------------------------------------------
   // TOP-HAT MASS VARIANCE
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // Smooth the total matter and cold dark matter plus baryon spectra
@@ -760,6 +893,7 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   // GAUSSIAN VARIANCE
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // Smooth the total matter spectrum with a Gaussian of radius R.
@@ -915,11 +1049,12 @@ typedef struct
                             // ia, ia_halo, ia_red and ia_hod
   uint64_t random_galaxy_bias;
   uint64_t random_gas;      // gas parameters (u_KS, not compiled)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
-  // INTRINSIC ALIGNMENT -------------------------------
+  // INTRINSIC ALIGNMENT
   // ---------------------------------------------------
-  // --------------------------------------------------- 
+  // ---------------------------------------------------
   // ia[0][0] = A_ia          if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
   // ia[0][1] = eta_ia        if(IA_NLA_LF || IA_REDSHIFT_EVOLUTION)
   //
@@ -942,13 +1077,14 @@ typedef struct
   int IA;       // amplitude model: NO_IA, IA_NLA_LF, IA_REDSHIFT_BINNING
                // or IA_REDSHIFT_EVOLUTION (IA.h)
   int IA_MODEL; // IA_MODEL_NLA (0) or IA_MODEL_TATT (1) (IA.h)
-  int IA_code; // 0 = CFASTPT; 1 = PyFASTPT; 
+  int IA_code; // 0 = CFASTPT; 1 = PyFASTPT;
   double ia[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS]; // slots listed above
   double oneplusz0_ia; // 1 + z_0, the pivot of the power-law redshift
                        // evolution A_IA ((1 + z)/(1 + z_0))^eta (IA.c)
   double c1rhocrit_ia; // C_1 rho_crit = 0.01389 (dimensionless): the NLA
                        // amplitude normalization of Bridle & King 2007,
                        // with C_1 = 5e-14 (h^2 M_sun/Mpc^3)^-1 (IA.c)
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // PHOTOZ --------------------------------------------
@@ -956,13 +1092,15 @@ typedef struct
   // ---------------------------------------------------
   // 1st index: photoz[0][:][:] = SHEAR; photoz[1][:][:] = CLUSTERING
   // 2nd index: photoz[:][0][:] = bias; photoz[:][1][:] = stretch
-  double photoz[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS]; 
+  double photoz[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS];
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // SHEAR CALIBRATION ---------------------------------
   // ---------------------------------------------------
   // ---------------------------------------------------
   double shear_calibration_m[MAX_SIZE_ARRAYS];
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // GALAXY BIAS ---------------------------------------
@@ -971,8 +1109,8 @@ typedef struct
   // 1st index: b[0][i]: linear galaxy bias in clustering bin i
   //            b[1][i]: nonlinear b2 galaxy bias in clustering bin i
   //            b[2][i]: leading order tidal bs2 galaxy bias in clustering bin i
-  //            b[3][i]: nonlinear b3 galaxy bias in clustering bin i 
-  //            b[4][i]: amplitude of magnification bias in clustering bin i 
+  //            b[3][i]: nonlinear b3 galaxy bias in clustering bin i
+  //            b[4][i]: amplitude of magnification bias in clustering bin i
   //            b[5][i]: nonlocal bK galaxy bias in clustering bin i
   //
   //            b[6][i]: redshift-space counterterm alpha_2 in clustering
@@ -980,12 +1118,15 @@ typedef struct
   //            b[7][i]: orientation-dependent selection A_sel in
   //                     clustering bin i, dimensionless (gsel, bias.c)
   double gb[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS]; // galaxy bias
+
   // hod[i][0..5]: HOD of the galaxies in clustering bin i, the five
   // parameters of Zehavi et al. 2011 (log10 M_min, sigma_lgM, log10 M_1,
   // log10 M_0, alpha; masses in M_sun/h) and the central fraction f_c
   // (0 = unset, read as 1). The concentration modification is gc[i].
-  double hod[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS]; 
+  double hod[MAX_SIZE_ARRAYS][MAX_SIZE_ARRAYS];
+
   double gc[MAX_SIZE_ARRAYS];  // galaxy concentration parameter
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // GAS -----------------------------------------------
@@ -1004,16 +1145,21 @@ typedef struct
   //gas[9] = gas_lgT_w;
   //gas[10] = gas_f_H;
   double gas[MAX_SIZE_ARRAYS]; // reserved Compton-y gas parameters
+
+  // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO-MODEL INTRINSIC ALIGNMENT (Fortuna et al. 2021; halo_ia.c)
+  // ---------------------------------------------------
   // ---------------------------------------------------
   // ia_halo[0] = a_1h (satellite radial alignment amplitude)
   // ia_halo[1] = eta_1h (a_1h (1+z)^eta_1h / (1+z_pivot)^eta_1h)
   // ia_halo[2] = z_pivot
   double ia_halo[MAX_SIZE_ARRAYS];
+
   // red fractions of centrals and satellites (sigmoids in log10 M):
   // [0] lg M_c,cen [1] width_cen [2] lg M_c,sat [3] width_sat
   double ia_red[MAX_SIZE_ARRAYS];
+
   // HOD of the IA (source) population, {lg M_min, sigma_lgM, lg M_1,
   // lg M_0, alpha, f_c} (the Zheng07 form of HOD_nc, HOD_ns)
   double ia_hod[MAX_SIZE_ARRAYS];
@@ -1030,12 +1176,16 @@ typedef struct
 typedef struct
 {
   int Ncl;               // number of Fourier multipole band centers
+
   int Ncos;              // number of cosmological parameters (unused by core)
   int Ndata;             // reserved length of the data vector
+
   int lrange[2];         // multipole range [RANGE_MIN, RANGE_MAX] of the
                          // Fourier bands (like.ell: Ncl log-spaced centers)
   double* ell;           // Ncl band-center multipoles, freed on reset
+
   double cosmax;          // no core file reads it
+
   double Rmin_bias;       // smallest scale trusted by the galaxy bias
                           // model, in Mpc/h: the clustering scale cut
                           // keeps k < 2 pi / Rmin_bias (redshift_spline.c)
@@ -1058,16 +1208,17 @@ typedef struct
                         // [1] galaxy-galaxy lensing (gs)
 
   int use_ggl_efficiency_zoverlap; // no core file sets or reads it
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // HALO MODEL CHOICES
   // ---------------------------------------------------
   // ---------------------------------------------------
-  int galaxy_bias_model[MAX_SIZE_ARRAYS]; // [0] = b1, 
-                                          // [1] = b2, 
-                                          // [2] = bs2, 
-                                          // [3] = b3, 
-                                          // [4] = bmag 
+  int galaxy_bias_model[MAX_SIZE_ARRAYS]; // [0] = b1,
+                                          // [1] = b2,
+                                          // [2] = bs2,
+                                          // [3] = b3,
+                                          // [4] = bmag
   int halo_model[MAX_SIZE_ARRAYS]; // [0] = HMF,
                                    // [1] = BIAS,
                                    // [2] = CONCENTRATION
@@ -1111,6 +1262,7 @@ typedef struct
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CACHE VARIABLES
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // A change in the bins or excluded pairs refreshes this key.
@@ -1158,6 +1310,7 @@ typedef struct
   // ---------------------------------------------------
   uint64_t random_shear;
   uint64_t random_clustering;
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // SOURCE n(z)
@@ -1174,6 +1327,7 @@ typedef struct
   double shear_zdist_zall[2];  // [RANGE_MIN, RANGE_MAX] of the whole table
   double shear_zdist_z[2][MAX_SIZE_ARRAYS]; // [RANGE_MIN|RANGE_MAX][bin]:
                                             // each bin's n(z) support
+
   // ---------------------------------------------------
   // ---------------------------------------------------
   // CLUSTERING n(z)
@@ -1193,57 +1347,24 @@ typedef struct
                                                  // fiducial mean (zmean())
 } redshiftparams;
 
-// --------------------------------------------------------------------
-// --------------------------------------------------------------------
-//  EXTERN STRUCTS 
-// --------------------------------------------------------------------
-// --------------------------------------------------------------------
+// ===========================================================================
+// EXTERN GLOBAL DECLARATIONS
+// ===========================================================================
 
 extern likepara like;             // observable layout and model selections
+
 extern cosmopara cosmology;       // cosmology, background and variance tables
+
 extern tomopara tomo;             // bin-pair counts and exclusions
 extern redshiftparams redshift;   // supplied source and lens n(z) tables
+
 extern sur survey;                // footprint, galaxy density and noise
 extern nuisanceparams nuisance;   // astrophysical and measurement parameters
-extern const lim limits;                // physical table boundaries
 
-// Fill the five default variance-grid dimensions of the supplied grid.
-// Other fields, global cache keys and the setup epoch are left alone.
-// Shared by the sampling reset and private variance-grid queries.
-void set_default_variance_grids(Ntab* grid);
-
-// Record the dimensions of an installed matter power table.
-// Refresh Ntable.random only if either count changed; the caller refreshes
-// cosmology.random when replacing the table values. Call serially.
-void set_power_grid_size(
-    int linear, // 1 for lnPL, 0 for lnP
-    int nk,     // wavenumber nodes
-    int nz      // redshift nodes
-  );
-// Detect the consecutive uniform pieces of a redshift axis so readers can
-// calculate an interval index from its start and spacing. The topology
-// (count, starts, lengths) belongs to Ntable; coordinates and inverse
-// spacings travel with the supplied cosmology tables. Refresh Ntable.random
-// when the topology changes, including at fixed nz. Call serially.
-void set_redshift_grid_segments(
-    const double* z, // strictly increasing redshift nodes
-    int nz,          // number of nodes
-    int* nseg,       // out: number of uniform pieces in Ntable
-    int* start,      // out: first node index of each piece in Ntable
-    int* length,     // out: node count of each piece in Ntable
-    double* zmin,    // out: first redshift of each piece
-    double* inv_dz,  // out: inverse spacing of each piece
-    const char* name // table name for diagnostics
-  );
-// Record the node count of a distance, growth or source/lens redshift
-// distribution axis. Refresh Ntable.random only on a size change.
-// Call serially.
-void set_redshift_grid_size(
-    int* count, // installed row count in Ntable
-    int nz      // redshift nodes
-  );
+extern const lim limits;          // physical table boundaries
 
 extern Ntab Ntable; // numerical resolutions, grid layouts and cache key
+
 // Setup counter: reset_Ntable_struct advances it. Code that keeps state
 // for one setup (the unboosted grid sizes of the accuracy boosts, the
 // n(z) selection of the sample setters) saves the value it saw and
@@ -1255,74 +1376,222 @@ extern FPT FPTbias;   // one-loop galaxy-bias spectra
 extern FPT FPTIA;     // nonlinear intrinsic-alignment spectra
 extern FPT FPTkaiser; // nonlinear Kaiser RSD templates
 
-// --------------------------------------------------------------------
-// --------------------------------------------------------------------
-//  RESET STRUCTS 
-// --------------------------------------------------------------------
-// --------------------------------------------------------------------
+// ===========================================================================
+// GRID METADATA AND DEFAULT VARIANCE SAMPLING
+// ===========================================================================
 
-// Generate a fresh nonzero C-side cache key. Zero is reserved for unset
-// keys. Generation is atomic; writing a global struct remains serial.
+// ---------------------------------------------------------------------------
+// Fill the requested default, unboosted variance-grid dimensions.
+//
+// N_a gives the scale-factor nodes of the top-hat mass variance and
+// lensing-efficiency tables. N_M[NODES_DENSE] (the first entry of N_M)
+// gives the log-mass nodes of the top-hat variance. sigma_gauss_nr and
+// sigma_gauss_na give the radial and scale-factor nodes of the Gaussian
+// variance, and sigma_gauss_ninv gives the nodes of its inverse table
+// used to find the nonlinear radius.
+//
+// The destination is an Ntab pointer so that reset_Ntable_struct can
+// initialize &Ntable and the three-point correlation function (3PCF)
+// driver can query the same default sizes using a local Ntab. The
+// helper changes only these five fields in *grid; it does not refresh
+// Ntable.random or advance ntable_reset_epoch. Passing &Ntable requires
+// serial execution outside OpenMP regions.
+// ---------------------------------------------------------------------------
+void set_default_variance_grids(Ntab* grid);
+
+// ---------------------------------------------------------------------------
+// Record the dimensions of an installed matter power table.
+//
+// Ntable holds the number of k and z nodes while cosmology holds the
+// actual ln P(k,z) values. At each proposed MCMC step the likelihood
+// often installs a new power spectrum on the same (nk,nz) grid.
+// Keeping Ntable.random unchanged in this case allows CosmoLike to
+// reuse numerical allocations, scratch arrays and FFTW plans.
+//
+// If nk or nz changes, issue a fresh Ntable.random so dependent
+// tables can resize their allocations. The caller separately refreshes
+// cosmology.random when replacing the physical values. Call serially
+// outside OpenMP regions.
+// ---------------------------------------------------------------------------
+void set_power_grid_size(
+    int linear, // 1 for lnPL, 0 for lnP
+    int nk,     // wavenumber nodes
+    int nz      // redshift nodes
+  );
+
+// ---------------------------------------------------------------------------
+// Detect the consecutive uniform pieces of an installed redshift axis.
+//
+// For example, a cosmological distance table can use fine uniform z
+// spacing over galaxy redshifts [0, 5] and wider uniform steps out to
+// z = 1100 for CMB lensing. Adjacent pieces share their boundary node.
+// After selecting piece s, a reader can compute the local interval
+// index with one scale and offset:
+//   idx = start[s] + (int) ((z - zmin[s]) * inv_dz[s])
+// This direct indexing avoids searching all redshift nodes on each
+// interpolation call.
+//
+// Ntable holds the layout (piece count, first node indices and lengths).
+// Cosmology holds the actual grid coordinates (zmin and inv_dz). If a
+// piece boundary moves to another node, its start or length changes,
+// even when the total nz stays fixed. Refresh Ntable.random in that
+// case so layout-dependent tables rebuild.
+//
+// Each of the four output arrays below has capacity MAX_GRID_SEGMENTS.
+// Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
+void set_redshift_grid_segments(
+    const double* z, // strictly increasing redshift array of length nz
+    int nz,          // number of nodes (at least 2)
+    int* nseg,       // out: number of uniform pieces in Ntable
+    int* start,      // out: first node index of each piece in Ntable
+    int* length,     // out: node count of each piece in Ntable
+    double* zmin,    // out: first redshift of each piece in cosmology
+    double* inv_dz,  // out: inverse spacing of each piece in cosmology
+    const char* name // table name for diagnostic messages
+  );
+
+// ---------------------------------------------------------------------------
+// Record the node count of an installed one-dimensional redshift axis.
+//
+// Pass &Ntable.chi_nz for the distance table, &Ntable.G_nz for the growth
+// table, &Ntable.shear_nzbins for the source distributions, or
+// &Ntable.clustering_nzbins for the lens distributions. Set nz = 0 if
+// the table is being cleared during reset.
+//
+// Only a changed count refreshes Ntable.random; using the same count
+// avoids invalidating sampling-dependent tables at every MCMC step.
+// Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
+void set_redshift_grid_size(
+    int* count, // installed node count in Ntable
+    int nz      // redshift nodes
+  );
+
+// ===========================================================================
+// CACHE-TAG GENERATOR AND RESET FUNCTIONS
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Generate a fresh nonzero uint64_t cache tag. Zero identifies a quantity
+// whose input has not yet been recorded. Generating a tag is atomic, so
+// callers in different threads can obtain different values. Assigning
+// the result to shared model state must happen serially.
+// ---------------------------------------------------------------------------
 uint64_t cosmolike_next_tag(void);
 
-// Every reset and workspace release below writes global state and runs
-// serially, outside OpenMP parallel regions.
-
-// Restore the shared setup defaults in dependency order, including freeing
-// the supplied tables and variance workspaces, refreshing the domain
-// keys and advancing the sampling setup epoch. Probe-specific structs
-// have their own resets.
+// ---------------------------------------------------------------------------
+// Restore the shared setup in dependency order. Release the installed
+// input tables and both variance workspaces, restore sampling and model
+// defaults, clear the likelihood selection and survey configuration.
+// Refresh the affected physics and sampling cache tags and advance
+// ntable_reset_epoch so the next setup reloads its own accuracy baselines.
+// Probe-specific structs have their own resets. Call outside OpenMP.
+// ---------------------------------------------------------------------------
 void reset_core_structs(void);
 
+// ---------------------------------------------------------------------------
 // Verify the fixed physical ranges once per setup, before any tables
 // use them. Report the offending field and stop on invalid bounds.
 // The check changes no state or cache keys.
+// ---------------------------------------------------------------------------
 void check_limits_struct(void);
 
-// Release the Fourier band-center array, clear the likelihood layout,
-// and restore projection and halo-model selections. No dedicated tag.
+// ---------------------------------------------------------------------------
+// Free the allocated Fourier band centers, clear data-vector sizes,
+// scale cuts and probe selections. Restore the default projection choices
+// and the Tinker 2010 mass function and halo bias, Bhattacharya 2013
+// concentration and Navarro-Frenk-White (NFW) halo profile.
+// No dedicated cache tag belongs to like. Call serially outside OpenMP.
+// ---------------------------------------------------------------------------
 void reset_like_struct(void);
 
-// Clear survey measurements and its name, restoring the area and
-// number-density conversion factors. No dedicated tag.
+// ---------------------------------------------------------------------------
+// Clear survey measurements (area, angular densities, intrinsic shape
+// noise and magnitude limit) and the survey name. Restore the geometric
+// factors area_conversion_factor and n_gal_conversion_factor so the
+// projection and covariance calculations can convert square degrees and
+// square arcminutes into steradians. Survey has no dedicated cache tag.
+// Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_survey_struct(void);
 
-// Refresh the nuisance-domain cache keys, clear the nuisance parameters,
-// and restore the unit photo-z stretches and intrinsic-alignment defaults.
+// ---------------------------------------------------------------------------
+// Zero the nuisance parameter arrays, restoring photo-z stretches to 1.0
+// so they preserve the redshift distribution widths. Restore the default
+// intrinsic-alignment choices and their Bridle & King normalization.
+// Refresh the independent intrinsic-alignment, source and lens photo-z,
+// galaxy-bias and gas cache tags to invalidate their dependent tables.
+// Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_nuisance_struct(void);
 
-// Release both n(z) tables, clear bin support and fiducial lens means,
-// and refresh both redshift keys. Refresh Ntable.random if the installed
-// redshift-axis counts changed.
+// ---------------------------------------------------------------------------
+// Release the source and lens redshift-distribution tables. Clear the
+// number of bins, input redshift grid sizes, support limits and fiducial
+// lens-bin means. Refresh redshift.random_shear and
+// redshift.random_clustering; clear the installed counts in Ntable and
+// refresh Ntable.random if either count was nonzero. Call serially
+// outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_redshift_struct(void);
 
-// Destroy the top-hat mass-variance FFTW plans, free and clear the
-// workspace including its derived mass count. The empty allocation
-// triggers a rebuild on next use, without changing the cache keys.
+// ---------------------------------------------------------------------------
+// Destroy the top-hat mass-variance FFTW plans and free the output
+// variance and slope table, transform kernels and per-thread work arrays.
+// Clear the workspace pointers and grid metadata, including the derived
+// Ntable.sigma_fields_nmass. Cache tags remain valid because the supplied
+// physics and requested sampling are unchanged. The NULL table pointer
+// makes the next reader allocate and build the workspace afresh.
+// Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void free_sigma_fields_workspace(void);
 
-// Destroy the Gaussian-variance FFTW plans, clear their work arrays
-// and the forward and inverse variance tables. The next use rebuilds
-// the empty workspace, without changing the cache keys.
+// ---------------------------------------------------------------------------
+// Destroy the Gaussian-variance FFTW plans and free the variance and
+// radial-slope tables, inverse nonlinear-radius tables, kernels and
+// per-thread work arrays. Clear the workspace pointers and metadata.
+// The reader rebuilds when it sees the empty workspace. Cache tags
+// stay intact because the supplied inputs have not changed.
+// Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void free_sigma_gauss_workspace(void);
 
-// Release both variance workspaces. Supplied cosmological tables and
-// cache keys remain intact.
+// ---------------------------------------------------------------------------
+// Release both derived variance workspaces, including their FFTW plans
+// and work arrays. Retain the supplied cosmological tables, requested
+// sampling and their cache tags. The NULL workspace pointers trigger
+// reconstruction on the next variance read. Call outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_variance_tables(void);
 
-// Release both variance workspaces and all supplied power, growth and
-// distance tables. Preserve coverH0 and rho_crit, restore Halofit and
-// refresh cosmology.random. Clear the installed axis layouts and refresh
-// Ntable.random if necessary.
+// ---------------------------------------------------------------------------
+// Release both variance workspaces and the supplied nonlinear and linear
+// power spectra, comoving distance and growth tables. Clear cosmological
+// parameters and grid coordinates, preserving the process-wide unit
+// conversions coverH0 and rho_crit. Restore the Halofit default and
+// clear the saved power selection. Issue a fresh cosmology.random and
+// clear the installed axis layouts in Ntable, refreshing Ntable.random
+// when an installed grid is removed. Call serially outside OpenMP.
+// ---------------------------------------------------------------------------
 void reset_cosmology_struct(void);
 
-// Clear the spectrum-pair counts, free the lens-source exclusions and
-// refresh tomo.random_ggl to invalidate the selected pair map.
+// ---------------------------------------------------------------------------
+// Clear the counts of tomographic spectra and free the allocated list
+// of excluded lens-source pairs. Give tomo.random_ggl a fresh value so
+// galaxy-galaxy lensing rebuilds its pair-index maps. Call serially
+// outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_tomo_struct(void);
 
-// Restore numerical defaults, refresh Ntable.random and advance
-// ntable_reset_epoch. Retain the counts and topology of installed
-// input tables until their owning structs reset or replace them.
+// ---------------------------------------------------------------------------
+// Restore the requested numerical grid sizes, accuracy settings and
+// sampling tolerances. Refresh Ntable.random so dependent allocations
+// and tables rebuild, and advance ntable_reset_epoch so accuracy setters
+// capture the unboosted defaults during the next setup. Retain the
+// installed input dimensions until their owning structs release or replace
+// the corresponding tables. Call serially outside OpenMP regions.
+// ---------------------------------------------------------------------------
 void reset_Ntable_struct(void);
 
 #ifdef __cplusplus
