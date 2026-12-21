@@ -9,6 +9,9 @@
 
 namespace cosmolike_interface {
 
+// Register the copying notebook API without the production submodule.
+void bind_threepcf_notebook(pybind11::module_& module);
+
 // Convert an Armadillo axis length to the C int the kernels take,
 // aborting when the length is zero or exceeds the int range.
 inline int count_3pcf(

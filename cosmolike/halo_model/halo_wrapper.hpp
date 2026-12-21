@@ -42,10 +42,9 @@ namespace cosmolike_interface
 // its Python name is the C name itself (as for the scale-cut bindings):
 // halo.c p_gm -> p_gm_cpp -> ci.p_gm.
 //
-// Only the galaxy spectra and the HOD setters need this layer. The
-// scalar readers of halo.c (hb1nu, fnu, conc, dlognudlogm, bias_norm,
-// u_nfw_c, ngal, bgal) and the variance sigma2_field of cosmo3D.c are
-// bound directly in each project's interface.cpp under their C names.
+// The existing survey interfaces bind the scalar halo readers directly.
+// The standalone module also uses the validated diagnostic adapters below,
+// which support scalar values and owning array inputs.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -139,6 +138,28 @@ void set_nuisance_hod_cpp(
     const arma::Col<double> hod, // halo-occupation parameter vector for lens bin
     const double gc              // galaxy concentration parameter
   );
+
+
+// Scalar halo diagnostics and owning array overloads.
+// nu is peak height (dimensionless), m/M is halo mass [M_sun/h],
+// k is [(c/H0)^-1]. Number density is [(c/H0)^-3].
+double hb1nu_cpp(double nu, double a);
+arma::Col<double> hb1nu_cpp(const arma::Col<double>& nu, double a);
+double fnu_cpp(double nu, double a);
+arma::Col<double> fnu_cpp(const arma::Col<double>& nu, double a);
+double conc_cpp(double m, double a);
+arma::Col<double> conc_cpp(const arma::Col<double>& m, double a);
+double dlognudlogm_cpp(double M, double a);
+arma::Col<double> dlognudlogm_cpp(const arma::Col<double>& M, double a);
+double bias_norm_cpp(double a);
+arma::Col<double> bias_norm_cpp(const arma::Col<double>& a);
+double u_nfw_c_cpp(double c, double k, double m, double a);
+arma::Col<double> u_nfw_c_cpp(double c, const arma::Col<double>& k, double m, double a);
+arma::Col<double> u_nfw_c_cpp(double c, double k, const arma::Col<double>& m, double a);
+double ngal_cpp(int ni, double a);
+arma::Col<double> ngal_cpp(int ni, const arma::Col<double>& a);
+double bgal_cpp(int ni, double a);
+arma::Col<double> bgal_cpp(int ni, const arma::Col<double>& a);
 
 }  // namespace cosmolike_interface
 #endif // HEADER GUARD

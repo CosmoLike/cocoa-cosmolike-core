@@ -102,20 +102,59 @@ values, tomographic-bin layouts, the interface init sequence, and
 thin wrappers that bind those to the functions here.
 """
 
+from importlib import import_module as _import_module
+
 from .camb_cosmology import get_camb_cosmology
-from .plot_datavectors import (plot_C_gg_tomo, plot_C_gs_tomo_limber,
-                               plot_C_ss_tomo_limber,
-                               plot_baryon_suppression,
-                               plot_gammat_tomo_limber, plot_wtheta_tomo,
-                               plot_xi)
 from .fisher import (add_gaussian_priors, get_Fisher, get_Fisher2,
                      get_FoM, get_ddv, get_ddv_dkit,
                      get_fom_noise_weights, get_stencil_noise,
                      plot_Fisher, plot_Fisher_amplitude_cut,
                      plot_Fisher_prior_walls, predict_fom_noise)
-from .plot_diagnostics import plot_response_function, plot_scale_cuts
 from .plot_fastpt import (plot_bias_comparison, plot_ia_comparison,
                           plot_internal_boost_and_p13_kernels)
+
+
+# The plotting modules import matplotlib at module scope. Resolve their
+# existing public attributes only when requested, allowing numeric helpers
+# to be used in installations without plotting dependencies.
+_LAZY_PLOTTING = {
+    "plot_C_gg_tomo": "plot_datavectors",
+    "plot_C_gs_tomo_limber": "plot_datavectors",
+    "plot_C_ss_tomo_limber": "plot_datavectors",
+    "plot_baryon_suppression": "plot_datavectors",
+    "plot_gammat_tomo_limber": "plot_datavectors",
+    "plot_wtheta_tomo": "plot_datavectors",
+    "plot_xi": "plot_datavectors",
+    "plot_response_function": "plot_diagnostics",
+    "plot_scale_cuts": "plot_diagnostics",
+    "plot_datavectors": "plot_datavectors",
+    "plot_diagnostics": "plot_diagnostics",
+}
+
+
+def __getattr__(name):
+    if name not in _LAZY_PLOTTING:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name = _LAZY_PLOTTING[name]
+    module = _import_module("." + module_name, __name__)
+    value = module if name == module_name else getattr(module, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_LAZY_PLOTTING))
+
+
+__all__ = [
+    "camb_cosmology", "fisher", "plot_fastpt", "get_camb_cosmology",
+    "add_gaussian_priors", "get_Fisher", "get_Fisher2", "get_FoM",
+    "get_ddv", "get_ddv_dkit", "get_fom_noise_weights", "get_stencil_noise",
+    "plot_Fisher", "plot_Fisher_amplitude_cut", "plot_Fisher_prior_walls",
+    "predict_fom_noise", "plot_bias_comparison", "plot_ia_comparison",
+    "plot_internal_boost_and_p13_kernels", "set_notebook_accuracy",
+    *_LAZY_PLOTTING,
+]
 
 
 def set_notebook_accuracy(

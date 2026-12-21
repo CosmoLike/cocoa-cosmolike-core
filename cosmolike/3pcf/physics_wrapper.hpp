@@ -10,6 +10,9 @@
 
 namespace cosmolike_interface {
 
+// Register the copying notebook API without the production submodule.
+void bind_threepcf_physics_notebook(pybind11::module_& module);
+
 // Notebook (Armadillo) twins of the 3PCF physics bindings; the physics
 // lives in physics_3pcf.h and physics_grid_3pcf.h. Terms: IA means
 // intrinsic alignment of galaxy shapes, TATT the tidal alignment and

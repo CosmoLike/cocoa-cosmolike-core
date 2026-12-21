@@ -1611,9 +1611,7 @@ static py::dict covariance_inputs_3pcf(
 //   nothing; the two builders appear on the module and the five
 //   compute functions appear in both submodules
 // ---------------------------------------------------------------------------
-void bind_threepcf_covariance(
-  py::module_& module // Python module receiving the bindings
-)
+static void bind_threepcf_covariance_impl(py::module_& module, const bool include_production)
 {
   module.def("shape_noise", &shape_noise_3pcf,
     py::arg("number_density"), py::arg("sigma_component"),
@@ -1626,37 +1624,40 @@ void bind_threepcf_covariance(
     py::arg("accuracy")=py::none(),
     "Resolve the angular, mass and distance quadratures for the requested "
     "xi and aperture rows. Angles are in radians and area is in sr.");
-  py::module_ production = module.attr("production").cast<py::module_>();
+  py::module_ production;
   py::module_ notebook = module.attr("notebook").cast<py::module_>();
 
-  production.def("filtered_pair", &filtered_pair_production_3pcf,
-      "Filtered pair correlations K[field, field, r] from the "
-      "caller's angular spectra: K_ij(r) = integral dell ell/(2 pi) "
-      "U_i U_j P_ij J0(ell r), with J0 the cylindrical Bessel function "
-      "of the first kind and order zero. ell_weights holds the d ell "
-      "quadrature; C inserts ell J0(ell r)/(2 pi).",
-      py::arg("ell").noconvert(), py::arg("ell_weights").noconvert(),
-      py::arg("r").noconvert(), py::arg("filters").noconvert(),
-      py::arg("power").noconvert());
+  if (include_production) {
+    production = module.attr("production").cast<py::module_>();
+    production.def("filtered_pair", &filtered_pair_production_3pcf,
+        "Filtered pair correlations K[field, field, r] from the "
+        "caller's angular spectra: K_ij(r) = integral dell ell/(2 pi) "
+        "U_i U_j P_ij J0(ell r), with J0 the cylindrical Bessel function "
+        "of the first kind and order zero. ell_weights holds the d ell "
+        "quadrature; C inserts ell J0(ell r)/(2 pi).",
+        py::arg("ell").noconvert(), py::arg("ell_weights").noconvert(),
+        py::arg("r").noconvert(), py::arg("filters").noconvert(),
+        py::arg("power").noconvert());
 
-  production.def("connected_gram", &connected_gram_production_3pcf,
-      "Connected covariance from responses on common nodes: "
-      "out[row, column] = sum_node weights * responses[row] * "
-      "responses[column]. The nonnegative weights carry the entire "
-      "physical measure; the kernel adds no factor of its own.",
-      py::arg("responses").noconvert(), py::arg("weights").noconvert());
+    production.def("connected_gram", &connected_gram_production_3pcf,
+        "Connected covariance from responses on common nodes: "
+        "out[row, column] = sum_node weights * responses[row] * "
+        "responses[column]. The nonnegative weights carry the entire "
+        "physical measure; the kernel adds no factor of its own.",
+        py::arg("responses").noconvert(), py::arg("weights").noconvert());
 
-  production.def("gaussian_aperture_covariance",
-      &gaussian_covariance_production_3pcf,
-      "Gaussian covariance of raw cubic aperture fields, keeping all "
-      "fifteen Wick pairings: the splittings of a Gaussian six-field "
-      "expectation into products of pairs. radial_weights carries the "
-      "radial area and window measure. pair and pair_zero must be "
-      "symmetric to 64 machine epsilons. The kernel subtracts no "
-      "distinct-galaxy catalogue exclusions.",
-      py::arg("triplets").noconvert(), py::arg("pair").noconvert(),
-      py::arg("pair_zero").noconvert(),
-      py::arg("radial_weights").noconvert());
+    production.def("gaussian_aperture_covariance",
+        &gaussian_covariance_production_3pcf,
+        "Gaussian covariance of raw cubic aperture fields, keeping all "
+        "fifteen Wick pairings: the splittings of a Gaussian six-field "
+        "expectation into products of pairs. radial_weights carries the "
+        "radial area and window measure. pair and pair_zero must be "
+        "symmetric to 64 machine epsilons. The kernel subtracts no "
+        "distinct-galaxy catalogue exclusions.",
+        py::arg("triplets").noconvert(), py::arg("pair").noconvert(),
+        py::arg("pair_zero").noconvert(),
+        py::arg("radial_weights").noconvert());
+  }
 
   // The notebook twins copy each input into Armadillo storage
   // (notebook_input_3pcf), run the wrapper of covariance_wrapper.cpp
@@ -1731,6 +1732,9 @@ void bind_threepcf_covariance(
   // One pass per input convention: false registers into production
   // (borrowing), true into notebook (copying).
   for (const bool copying : {false, true}) {
+    if (!copying && !include_production) {
+      continue;
+    }
     py::module_ target = copying ? notebook : production;
     // [copying] captures the flag by value: each lambda keeps the value
     // it had in its own pass of the loop.
@@ -1764,6 +1768,16 @@ void bind_threepcf_covariance(
       "shape [z,M]; the fifth output is the normalized NFW Fourier "
       "profile u(k|M,z) with shape [z,M,k].");
   }
+}
+
+void bind_threepcf_covariance(py::module_& module)
+{
+  bind_threepcf_covariance_impl(module, true);
+}
+
+void bind_threepcf_covariance_notebook(py::module_& module)
+{
+  bind_threepcf_covariance_impl(module, false);
 }
 
 }

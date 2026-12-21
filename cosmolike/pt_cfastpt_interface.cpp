@@ -27,10 +27,10 @@ namespace cosmolike_interface
 //     the grid it allocates);
 //   - the Kaiser output grid of get_FPT_kaiser, 4 x 680 (1 + boost).
 // FAST-PT extrapolates and zero-pads both ends (N_extrap_low/high and N_pad of
-// pt_cfastpt.c), and its FFTs use twice the padded length. Each length,
-// and twice the padded length, must fit in a signed int; else critical()
-// + exit(1).
-static void validate_fpt_grid(
+// pt_cfastpt.c), and its FFTs use twice the padded length. Each length
+// and twice the padded length must fit in a signed int. The notebook
+// checks the same predicate before changing the current model.
+bool valid_fpt_grid(
     const double fraction, // internal to output FAST-PT grid ratio
     const int boost,       // global output grid multiplier
     const int refinement   // local output-grid interval multiplier
@@ -41,11 +41,17 @@ static void validate_fpt_grid(
   const double padded = inner + 1.0 +
       2.0*std::ceil(1500.0*(inner + 1.0)/output) +
       2.0*std::ceil(500.0*(inner + 1.0)/output);
-  if (output < 4 || output > INT_MAX || !std::isfinite(padded) ||
-      inner < 3 || 3.0*(inner + 1.0) > INT_MAX ||
-      2720.0*(1.0 + boost) > INT_MAX || padded > INT_MAX/2) {
+  return std::isfinite(padded) && output >= 4 && output <= INT_MAX &&
+      inner >= 3 && 3.0*(inner + 1.0) <= INT_MAX &&
+      2720.0*(1.0 + boost) <= INT_MAX && padded <= INT_MAX/2;
+}
+
+static void validate_fpt_grid(double fraction, int boost, int refinement)
+{
+  if (!valid_fpt_grid(fraction, boost, refinement)) {
+    const double output = (1100.0 + 200.0*boost)*refinement;
     critical("Invalid FAST-PT grid with {} output and {} internal nodes",
-             output, inner);
+             output, std::ceil(output*fraction));
     exit(1);
   }
 }

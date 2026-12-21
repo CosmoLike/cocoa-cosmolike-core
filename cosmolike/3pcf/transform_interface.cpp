@@ -251,10 +251,9 @@ static int projection_transform(
 // Unicode dtypes are refused: the float64 cast would drop an imaginary
 // part or fail on text. Boolean and integer arrays convert to float64.
 //
-// The threepcf notebook converter instead insists on a NumPy array,
-// because a long Python list that enters through the binding-level
-// caster can arrive zero-filled. asarray runs before any caster and
-// does not share that hazard.
+// asarray runs before any Armadillo caster, avoiding the zero-filled
+// result that can occur when a long Python list enters through a
+// binding-level caster.
 //
 // astype(copy=True, order="F") then yields an aligned owning temporary
 // whose storage order matches Armadillo, and one further copy gives
@@ -2157,14 +2156,6 @@ void bind_threepcf_transform(
           "float64 [nell] copy of theta = xy/reversed(ell), increasing, in "
           "radians; with dlnt > 0 these are the lower radial-bin edges.");
 
-  // The grid helper of for_aperture, registered on the top-level module
-  // rather than on production.
-  module.def("aligned_fft_grid", &aligned_fft_grid_3pcf,
-    py::arg("theta_lower"), py::arg("dlnt"), py::arg("ell_min"),
-    py::arg("ell_max"), py::arg("minimum_size"),
-    "Return an FFT grid aligned with the requested radial and multipole "
-    "bounds.");
-
   // TransformPlan, method groups in order: construction, the finite-SAS
   // aperture route, read-only diagnostics, transforms of explicit
   // inputs, and the theta grids.
@@ -2283,6 +2274,84 @@ void bind_threepcf_transform(
       .def_property_readonly("theta_full", &transform_owner_3pcf::theta_full,
            "float64 [nell] copy of the full radial grid theta "
            "= xy/reversed(ell), increasing, in radians.");
+
+  // The grid helper of for_aperture, registered on the top-level module
+  // rather than on production.
+  module.def("aligned_fft_grid", &aligned_fft_grid_3pcf,
+    py::arg("theta_lower"), py::arg("dlnt"), py::arg("ell_min"),
+    py::arg("ell_max"), py::arg("minimum_size"),
+    "Return an FFT grid aligned with the requested radial and multipole "
+    "bounds.");
+
+  bind_transform_notebook_3pcf(module);
+}
+
+// Register the owner types needed by the existing copying functions. The
+// notebook constructors consume independent storage before C prepares a
+// retained workspace. None of the borrowed production methods are bound.
+void bind_threepcf_transform_notebook(py::module_& module)
+{
+  py::module_ notebook = module.attr("notebook").cast<py::module_>();
+  notebook.def("next_fft_size", &next_even_fft_size, py::arg("minimum"),
+      "Smallest even FFT length >= minimum with factors 2, 3 and 5.");
+  py::class_<bessel_owner_3pcf>(notebook, "TwoBesselPlan", py::module_local())
+      .def(py::init(&bessel_owner_3pcf::notebook),
+          py::arg("ell"), py::arg("max_order"),
+          py::arg("nu1")=1.01, py::arg("nu2")=1.01, py::arg("xy")=1.0,
+          py::arg("dlnt")=0.0, py::arg("padding")=0,
+          py::arg("window")=false, py::arg("window_width")=0.25)
+      .def("forward", &bessel_owner_3pcf::forward_notebook, py::arg("integrand"))
+      .def("inverse", &bessel_owner_3pcf::inverse_notebook,
+          py::arg("order1"), py::arg("order2"))
+      .def("evaluate", &bessel_owner_3pcf::evaluate_notebook,
+          py::arg("integrand"), py::arg("order1"), py::arg("order2"))
+      .def_property_readonly("theta", &bessel_owner_3pcf::theta);
+
+  py::class_<transform_owner_3pcf>(notebook, "TransformPlan", py::module_local())
+      .def(py::init([](
+        const py::object& ell, const py::object& phi, const py::object& indices,
+        int lmax, int mmax, double nu1, double nu2, double xy, double dlnt,
+        int padding, bool window, double window_width, int npsi, double dphi,
+        const std::string& projection, const std::string& convention,
+        bool ordered_legs) {
+        const auto ell_copy = notebook_transform_input<arma::Col<double>>(ell, 1);
+        const auto phi_copy = notebook_transform_input<arma::Col<double>>(phi, 1);
+        reject_masked_3pcf(indices);
+        const py::array index_array = py::array::ensure(indices);
+        if (!index_array) {
+          throw py::type_error("Transform indices must be an integer array");
+        }
+        const auto index_copy = input_array_3pcf<int>(index_array, 1, true);
+        // The Armadillo vectors and index buffer live until the constructor
+        // has copied the geometry into the plan.
+        const transform_array ell_array(ell_copy.n_elem, ell_copy.memptr());
+        const transform_array phi_array(phi_copy.n_elem, phi_copy.memptr());
+        return std::make_unique<transform_owner_3pcf>(
+            ell_array, phi_array, index_copy, lmax, mmax, nu1, nu2, xy,
+            dlnt, padding, window, window_width, npsi, dphi, projection,
+            convention, ordered_legs);
+      }), py::arg("ell"), py::arg("phi"), py::arg("indices"),
+          py::arg("lmax"), py::arg("mmax"), py::arg("nu1")=1.01,
+          py::arg("nu2")=1.01, py::arg("xy")=1.0, py::arg("dlnt")=0.0,
+          py::arg("padding")=0, py::arg("window")=false,
+          py::arg("window_width")=0.25, py::arg("npsi")=200,
+          py::arg("dphi")=0.0, py::arg("projection")="centroid",
+          py::arg("convention")="fastnc", py::arg("ordered_legs")=true)
+      .def("natural_components", &transform_owner_3pcf::natural_notebook,
+          py::arg("b_l"))
+      .def("aperture_from_grid", &transform_owner_3pcf::aperture_grid_notebook,
+          py::arg("grid"), py::arg("weights_real"), py::arg("weights_imag"))
+      .def_property_readonly("ell", &transform_owner_3pcf::ell)
+      .def_property_readonly("theta", &transform_owner_3pcf::theta)
+      .def_property_readonly("theta_full", &transform_owner_3pcf::theta_full);
+
+  // The grid helper of for_aperture, registered on the top-level module
+  // rather than on production.
+  module.def("aligned_fft_grid", &aligned_fft_grid_3pcf,
+    py::arg("theta_lower"), py::arg("dlnt"), py::arg("ell_min"),
+    py::arg("ell_max"), py::arg("minimum_size"),
+    "Return an FFT grid aligned with the requested radial and multipole "
+    "bounds.");
 
   bind_transform_notebook_3pcf(module);
 }

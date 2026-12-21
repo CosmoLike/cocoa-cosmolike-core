@@ -6,6 +6,9 @@
 
 namespace cosmolike_interface {
 
+// Register the copying notebook API without the production submodule.
+void bind_threepcf_transform_notebook(pybind11::module_& module);
+
 // Notebook adapters for the angular coupling, the double-Bessel FFTLog
 // transform and the natural-component reconstruction. Every Armadillo
 // argument owns its storage: the pybind layer copies the caller's NumPy

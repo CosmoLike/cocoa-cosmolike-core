@@ -50,7 +50,7 @@ pybind11::dict FPT_IA_templates_cpp(
 
 // Shared Python registrations for all projects, including the existing
 // FPT_bias_templates_cpp diagnostic in bias_wrapper.cpp.
-void bind_pt_cfastpt(pybind11::module_& module);
+void bind_pt_cfastpt(pybind11::module_& module, bool interactive = false);
 
 }  // namespace cosmolike_interface
 #endif

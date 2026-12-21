@@ -5,6 +5,7 @@
 #include "cosmolike/basics.h"
 #include "cosmolike/basics_interface.hpp"
 #include "cosmolike/halo_model/halo.h"
+#include "cosmolike/standalone_checks.hpp"
 #include "cosmolike/structs.h"
 #include "cosmolike/halo_model/halo_wrapper.hpp"
 
@@ -14,10 +15,9 @@
 // warm-up once; each function below says which C function it calls and
 // what comes back.
 //
-// Only the galaxy spectra and the HOD setters have wrappers here. The
-// project interface.cpp binds the scalar readers of halo.c (hb1nu, fnu,
-// conc, dlognudlogm, bias_norm, u_nfw_c, ngal, bgal) directly; their
-// headers are in halo_model/halo.c.
+// The project interface.cpp bindings for standalone halo diagnostics
+// still call the scalar C readers directly. The general-purpose module
+// uses the validated scalar and array adapters at the end of this file.
 //
 // Conventions shared by every wrapper here:
 //
@@ -377,6 +377,139 @@ void set_nuisance_hod_cpp(
   if (1 == cache_update || 1 == force_cache_update_test) {
     nuisance.random_galaxy_bias = RandomNumber::get_instance().get();
   }
+}
+
+
+double hb1nu_cpp(double nu, double a)
+{
+  standalone::positive(nu, "nu");
+  standalone::scale(a);
+  return hb1nu(nu, a);
+}
+
+double fnu_cpp(double nu, double a)
+{
+  standalone::positive(nu, "nu");
+  standalone::scale(a);
+  standalone::accuracy();
+  if (a == 1.0) {
+    throw std::invalid_argument("fnu requires 0 < a < 1");
+  }
+  return fnu(nu, a);
+}
+
+double conc_cpp(double m, double a)
+{
+  standalone::positive(m, "m");
+  standalone::scale(a);
+  if (like.halo_model[2] == CONCENTRATION_BHATTACHARYA_2013) {
+    standalone::variance(a, 1);
+  }
+  return conc(m, a);
+}
+
+double dlognudlogm_cpp(double M, double a)
+{
+  standalone::positive(M, "M");
+  standalone::variance(a, 1);
+  return dlognudlogm(M, a);
+}
+
+double bias_norm_cpp(double a)
+{
+  standalone::scale(a);
+  standalone::variance(1.0, 1);
+  return bias_norm(a);
+}
+
+double u_nfw_c_cpp(double c, double k, double m, double a)
+{
+  standalone::positive(c, "c");
+  standalone::wavenumber(k);
+  standalone::positive(m, "m");
+  standalone::scale(a);
+  standalone::accuracy();
+  standalone::matter_density();
+  return u_nfw_c(c, k, m, a);
+}
+
+double ngal_cpp(int ni, double a)
+{
+  standalone::scale(a);
+  standalone::hod();
+  standalone::bin(ni, redshift.clustering_nbin);
+  return ngal(ni, a);
+}
+
+double bgal_cpp(int ni, double a)
+{
+  standalone::scale(a);
+  standalone::hod();
+  standalone::bin(ni, redshift.clustering_nbin);
+  return bgal(ni, a);
+}
+
+arma::Col<double> hb1nu_cpp(const arma::Col<double>& nu, double a)
+{
+  return standalone::evaluate(nu, [a](double value) {
+    return hb1nu_cpp(value, a);
+  });
+}
+
+arma::Col<double> fnu_cpp(const arma::Col<double>& nu, double a)
+{
+  return standalone::evaluate(nu, [a](double value) {
+    return fnu_cpp(value, a);
+  });
+}
+
+arma::Col<double> conc_cpp(const arma::Col<double>& m, double a)
+{
+  return standalone::evaluate(m, [a](double value) {
+    return conc_cpp(value, a);
+  });
+}
+
+arma::Col<double> dlognudlogm_cpp(const arma::Col<double>& M, double a)
+{
+  return standalone::evaluate(M, [a](double value) {
+    return dlognudlogm_cpp(value, a);
+  });
+}
+
+arma::Col<double> bias_norm_cpp(const arma::Col<double>& a)
+{
+  return standalone::evaluate(a, [](double value) {
+    return bias_norm_cpp(value);
+  });
+}
+
+arma::Col<double> u_nfw_c_cpp(double c, const arma::Col<double>& k, double m, double a)
+{
+  return standalone::evaluate(k, [c, m, a](double value) {
+    return u_nfw_c_cpp(c, value, m, a);
+  });
+}
+
+arma::Col<double> u_nfw_c_cpp(double c, double k, const arma::Col<double>& m, double a)
+{
+  return standalone::evaluate(m, [c, k, a](double value) {
+    return u_nfw_c_cpp(c, k, value, a);
+  });
+}
+
+arma::Col<double> ngal_cpp(int ni, const arma::Col<double>& a)
+{
+  return standalone::evaluate(a, [ni](double value) {
+    return ngal_cpp(ni, value);
+  });
+}
+
+arma::Col<double> bgal_cpp(int ni, const arma::Col<double>& a)
+{
+  return standalone::evaluate(a, [ni](double value) {
+    return bgal_cpp(ni, value);
+  });
 }
 
 }  // namespace cosmolike_interface

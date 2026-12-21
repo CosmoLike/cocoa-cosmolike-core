@@ -1,0 +1,100 @@
+# Rattler-build recipe for testing the standalone source checkout.
+# A future conda-forge feedstock can replace the local source with a
+# versioned release archive and its checksum.
+context:
+  version: "0.1.0"
+
+package:
+  name: cosmolike-core
+  version: ${{ version }}
+
+source:
+  path: ..
+
+build:
+  number: 0
+  skip: win
+  script:
+    - export CMAKE_ARGS="-DCOSMOLIKE_NATIVE=OFF -DCOSMOLIKE_ALLOW_FETCHCONTENT=OFF -DCMAKE_PREFIX_PATH=$PREFIX"
+    - python -m pip install . --no-deps --no-build-isolation -vv
+
+requirements:
+  build:
+    # Resolve the platform compiler and C runtime through the conda-forge
+    # compiler/stdlib variants, including their automatically generated pins.
+    - ${{ compiler('c') }}
+    - ${{ compiler('cxx') }}
+    - ${{ stdlib('c') }}
+    - cmake >=3.20,<5
+    - ninja >=1.11,<2
+    - pkg-config >=0.29,<1
+  host:
+    - python >=3.10,<3.13
+    - pip >=24,<26
+    - scikit-build-core >=0.10,<1.3
+    - pybind11 >=2.12,<3
+    - numpy >=1.26,<2
+    - libboost-headers >=1.82,<1.90
+    - armadillo 12.8.4
+    # Use the same BLAS implementation, threading model and ABI families
+    # in both host and run, with conda-forge run exports providing the
+    # additional build-specific ABI constraints.
+    - libblas 3.9.* *openblas
+    - liblapack 3.9.* *openblas
+    - openblas >=0.3.26,<0.4 pthreads_*
+    - libopenblas >=0.3.26,<0.4 pthreads_*
+    - arpack >=3.9.1,<3.10 nompi_*
+    - hdf5 >=1.14.3,<1.15 nompi_*
+    - gsl >=2.8,<2.9
+    - fftw >=3.3.10,<3.4 nompi_*
+    - spdlog >=1.15.3,<1.16
+    - carma >=0.8,<0.9
+    - simde >=0.8.2,<0.9
+    - if: linux
+      then: libgomp >=12,<17
+    - if: osx
+      then: llvm-openmp >=17,<24
+  run:
+    - python >=3.10,<3.13
+    - numpy >=1.26,<2
+    - scipy >=1.10,<1.18
+    - pyyaml >=6,<7
+    - armadillo 12.8.4
+    - libblas 3.9.* *openblas
+    - liblapack 3.9.* *openblas
+    - libopenblas >=0.3.26,<0.4 pthreads_*
+    - arpack >=3.9.1,<3.10 nompi_*
+    - hdf5 >=1.14.3,<1.15 nompi_*
+    - gsl >=2.8,<2.9
+    - fftw >=3.3.10,<3.4 nompi_*
+    - spdlog >=1.15.3,<1.16
+    - if: linux
+      then: libgomp >=12,<17
+    - if: osx
+      then: llvm-openmp >=17,<24
+
+tests:
+  - python:
+      imports:
+        - cosmolike_core
+        - cosmolike_core.theory.bihalofit
+      pip_check: true
+  - requirements:
+      run:
+        - packaging >=24,<27
+        - pytest >=8,<10
+        - h5py >=3.9,<3.17 nompi_*
+        - camb >=1.5,<2
+    files:
+      source:
+        - tests/test_standalone_packaging.py
+    script:
+      - python -c "import numpy, scipy, h5py, camb, cosmolike_core"
+      - python -c "import cosmolike_core, h5py, camb, numpy, scipy"
+      - python -m pytest -q --import-mode=importlib tests/test_standalone_packaging.py
+
+about:
+  homepage: https://github.com/SBU-COSMOLIKE/cocoa-cosmolike-core
+  license: MIT
+  license_file: LICENSE
+  summary: Standalone CosmoLike C and C++ cosmology calculations exposed to Python

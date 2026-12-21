@@ -19,6 +19,9 @@ void init_fastpt_refinement(
     const int refinement
   );
 
+// True when all internal and padded FFT lengths fit the native grid.
+bool valid_fpt_grid(double fraction, int boost, int refinement);
+
 // Diagnostic-only grid setter: validate the complete FAST-PT grid and
 // apply its literal fraction and output boost together. Refinement
 // persists until reset or another explicit refinement setting.

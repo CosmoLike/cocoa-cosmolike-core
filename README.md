@@ -8,6 +8,9 @@
 6. [Shared Python tools](#python)
 7. [Running the tests](#tests)
 
+For the standalone Python bindings, native requirements and analytic examples,
+see [CosmoLike Core for Python](STANDALONE.md).
+
 ### Common questions
 
 8. [Appendices about the physics](#appendix)

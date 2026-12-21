@@ -148,11 +148,14 @@ std::string BaryonScenario::get_allsims_file() const
 //
 // Parameters:
 //   sim - scenario label from python, case-insensitive (e.g. "owls_agn_t80")
+//   interactive - report errors as Python exceptions in the standalone module
 //
 // Returns:
 //   std::tuple(name, tag), e.g. ("owls_AGN", 1)
 // ---------------------------------------------------------------------------
-static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
+std::tuple<std::string,int> get_baryon_sim_name_and_tag(
+    std::string sim, bool interactive
+  )
 {
   static constexpr std::string_view fname = "get_baryon_sim_name_and_tag"sv;
   // Desired Convention:
@@ -186,6 +189,9 @@ static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
   }
 
   if (std::count(sim.begin(), sim.end(), '-') > 1) {
+    if (interactive) {
+      throw std::invalid_argument("Expected one simulation name and optional integer tag");
+    }
     critical("{}: Scenario {} not supported (too many dashes)", fname, sim);
     exit(1);
   }
@@ -209,6 +215,9 @@ static std::tuple<std::string,int> get_baryon_sim_name_and_tag(std::string sim)
       }
     }
     catch (const std::exception&) {
+      if (interactive) {
+        throw std::invalid_argument("Invalid baryon scenario tag");
+      }
       critical("{}: invalid scenario tag in {}", fname, sim);
       exit(1);
     }

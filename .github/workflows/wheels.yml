@@ -1,0 +1,101 @@
+name: Standalone wheels
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+            platform: manylinux_x86_64
+          - os: macos-14
+            arch: arm64
+            platform: macosx_arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      CIBW_ARCHS: ${{ matrix.arch }}
+      CIBW_BUILD: cp310-${{ matrix.platform }} cp311-${{ matrix.platform }} cp312-${{ matrix.platform }}
+      CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+      CIBW_TEST_EXTRAS: dev
+      CIBW_TEST_COMMAND: >-
+        python -c "import numpy, scipy, h5py, camb, cosmolike_core"
+        && python -c "import cosmolike_core, h5py, camb, numpy, scipy"
+        && python -m pytest -q --import-mode=importlib {project}/tests/test_standalone_packaging.py
+      # Build inside the AlmaLinux 8 manylinux image. Use its native C/Fortran
+      # libraries to preserve the manylinux glibc/libstdc++ symbol constraints.
+      # Armadillo and spdlog are built from upstream releases with the image's
+      # GCC toolset so the C++ ABI matches (and no EPEL Armadillo package is
+      # needed). CARMA and SIMDe use the CMake project's pinned source option.
+      CIBW_BEFORE_ALL_LINUX: |
+        set -eux
+        dnf -y install epel-release dnf-plugins-core
+        dnf config-manager --set-enabled powertools
+        dnf -y install cmake boost-devel openblas-devel openblas-threads lapack-devel arpack-devel hdf5-devel gsl-devel fftw-devel
+        mkdir -p /tmp/cosmolike-native
+        cd /tmp/cosmolike-native
+        curl --fail --location --retry 3 https://sourceforge.net/projects/arma/files/armadillo-12.8.4.tar.xz/download -o armadillo.tar.xz
+        tar -xJf armadillo.tar.xz
+        cmake -S armadillo-12.8.4 -B armadillo-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/cosmolike-deps -DCMAKE_INSTALL_LIBDIR=lib -DBLA_VENDOR=OpenBLAS
+        cmake --build armadillo-build --parallel 4
+        cmake --install armadillo-build
+        git clone --depth 1 --branch v1.15.3 https://github.com/gabime/spdlog.git
+        cmake -S spdlog -B spdlog-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/cosmolike-deps -DCMAKE_INSTALL_LIBDIR=lib -DSPDLOG_BUILD_SHARED=ON -DSPDLOG_BUILD_EXAMPLE=OFF -DSPDLOG_BUILD_TESTS=OFF
+        cmake --build spdlog-build --parallel 4
+        cmake --install spdlog-build
+        echo /opt/cosmolike-deps/lib > /etc/ld.so.conf.d/cosmolike-deps.conf
+        ldconfig
+      CIBW_ENVIRONMENT_LINUX: >-
+        CMAKE_PREFIX_PATH=/opt/cosmolike-deps
+        CMAKE_ARGS="-DCOSMOLIKE_NATIVE=OFF -DCOSMOLIKE_ALLOW_FETCHCONTENT=ON"
+      # cibuildwheel's default repair commands are auditwheel (Linux) and
+      # delocate (macOS). They copy native dependencies into the wheels.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install macOS native dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install cmake llvm libomp boost openblas lapack arpack hdf5 gsl fftw
+          prefix="$(brew --prefix)"
+          llvm="$(brew --prefix llvm)"
+          paths="$prefix"
+          for formula in libomp openblas lapack arpack hdf5 gsl fftw boost; do
+            paths="$paths:$(brew --prefix "$formula")"
+          done
+          # Keep the Armadillo ABI aligned with the Cocoa target and
+          # the Linux wheel, independent of Homebrew formula updates.
+          native="$RUNNER_TEMP/cosmolike-deps"
+          mkdir -p "$native"
+          cd "$native"
+          curl --fail --location --retry 3 https://sourceforge.net/projects/arma/files/armadillo-12.8.4.tar.xz/download -o armadillo.tar.xz
+          tar -xJf armadillo.tar.xz
+          CC="$llvm/bin/clang" CXX="$llvm/bin/clang++" CMAKE_PREFIX_PATH="$paths" cmake -S armadillo-12.8.4 -B armadillo-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$native" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DBLA_VENDOR=OpenBLAS
+          cmake --build armadillo-build --parallel 4
+          cmake --install armadillo-build
+          git clone --depth 1 --branch v1.15.3 https://github.com/gabime/spdlog.git
+          CC="$llvm/bin/clang" CXX="$llvm/bin/clang++" cmake -S spdlog -B spdlog-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$native" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DSPDLOG_BUILD_SHARED=ON -DSPDLOG_BUILD_EXAMPLE=OFF -DSPDLOG_BUILD_TESTS=OFF
+          cmake --build spdlog-build --parallel 4
+          cmake --install spdlog-build
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=14.0 CC=$llvm/bin/clang CXX=$llvm/bin/clang++ CMAKE_PREFIX_PATH=$native:$paths CMAKE_ARGS='-DCOSMOLIKE_NATIVE=OFF -DCOSMOLIKE_ALLOW_FETCHCONTENT=ON'" >> "$GITHUB_ENV"
+      - name: Build, repair and test wheels
+        run: |
+          python -m pip install 'cibuildwheel>=2.22,<3'
+          python -m cibuildwheel --output-dir wheelhouse
+      - name: Store wheel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.platform }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error

@@ -3,10 +3,16 @@
 #include <carma.h>
 #include <armadillo>
 #include <string>
+#include <tuple>
 #include <map>
 
 namespace cosmolike_interface
 {
+// Normalize the same set of simulation aliases for Cocoa and the notebook.
+std::tuple<std::string,int> get_baryon_sim_name_and_tag(
+    std::string sim, bool interactive = false
+  );
+
 // ---------------------------------------------------------------------------
 // Class BaryonScenario
 // ---------------------------------------------------------------------------

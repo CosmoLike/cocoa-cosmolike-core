@@ -158,6 +158,13 @@ arma::Cube<double> C_gg_tomo_limber_cpp(const arma::Col<double> l);
 // Fourier gg call when like.adopt_limber[0] = 0).
 arma::Cube<double> C_gg_tomo_cpp(const arma::Col<double> l);
 
+// Galaxy-shear projection with the non-Limber correction, as in C_gg_tomo_cpp.
+arma::Cube<double> C_gs_tomo_cpp(const arma::Col<double>& l);
+
+// Galaxy clustering including autos and both orderings of the selected
+// cross-bin pairs, using the configured Limber/non-Limber choice.
+arma::Cube<double> C_gg_cross_tomo_cpp(const arma::Col<double>& l);
+
 // CMB-lensing spectra (gk, ks, kk): cmb_data_vector/cosmo2D_wrapper_cmb.hpp
 
 }  // namespace cosmolike_interface

@@ -14,6 +14,7 @@
 #include "cosmolike/pt_cfastpt_interface.hpp"
 #include "cosmolike/pt_cfastpt_wrapper.hpp"
 #include "cosmolike/structs.h"
+#include "cosmolike/standalone_inputs.hpp"
 
 namespace py = pybind11;
 namespace cosmolike_interface
@@ -204,10 +205,26 @@ py::dict FPT_IA_templates_cpp(
 // ---------------------------------------------------------------------------
 // Shared pybind11 bindings, with the existing bias signature preserved.
 // ---------------------------------------------------------------------------
-void bind_pt_cfastpt(py::module_& module)
+void bind_pt_cfastpt(py::module_& module, bool interactive)
 {
+  // Notebook users may inspect these tables before constructing a model.
+  // Catch setup errors here so a missing input cannot close their session.
+  const auto snapshot = [interactive](auto read) {
+    return [interactive, read]() {
+      if (interactive && !cosmology.lnPL) {
+        throw std::runtime_error("Install linear matter power first");
+      }
+      return read();
+    };
+  };
   module.def("init_cfastpt_diagnostic_grid",
-      &init_cfastpt_diagnostic_grid,
+      [interactive](double fraction, int refinement, int boost) {
+        if (interactive && (refinement < 1 || refinement > 16 || boost < 0 ||
+            !valid_fpt_grid(fraction, boost, refinement))) {
+          throw py::value_error("Invalid diagnostic FFT grid");
+        }
+        init_cfastpt_diagnostic_grid(fraction, refinement, boost);
+      },
       "Set the FAST-PT diagnostic grid using a literal internal fraction, "
       "integer output refinement and integer output boost. The setup "
       "fraction is preserved for subsequent global boosts. Refinement "
@@ -219,47 +236,63 @@ void bind_pt_cfastpt(py::module_& module)
       py::arg("fpt_boost").none(false).noconvert() = 0
     );
   module.def("get_cfastpt_IA_table",
-      &get_cfastpt_IA_table_cpp,
+      snapshot(&get_cfastpt_IA_table_cpp),
       "Native IA output table at a = 1, in h/Mpc and (Mpc/h)^3. "
       "Copies all ten spectra, k, P_lin and grid metadata. "
       "May replace an installed Python IA table; resend with set_IA_PS "
       "before using IA_code = 1 again."
     );
   module.def("get_cfastpt_bias_table",
-      &get_cfastpt_bias_table_cpp,
+      snapshot(&get_cfastpt_bias_table_cpp),
       "Native galaxy-bias output table at a = 1, in h/Mpc and (Mpc/h)^3. "
       "Copies all six raw templates, sigma4, k, P_lin and grid metadata. "
       "P_d1p3 is a fixed precomputed spectrum. May replace an installed "
       "Python bias table; resend with set_bias_PS before IA_code = 1."
     );
   module.def("get_cfastpt_kaiser_table",
-      &get_cfastpt_kaiser_table_cpp,
+      snapshot(&get_cfastpt_kaiser_table_cpp),
       "Native Kaiser output table at a = 1, in h/Mpc and (Mpc/h)^3."
     );
   module.def("get_cfastpt_IA_kernels",
-      &get_cfastpt_IA_kernels_cpp,
+      [interactive](int n, double dx) {
+        if (interactive && (n < 2 || n > INT_MAX/3 || !(dx > 0.0) ||
+            3.0/dx > n-1 || (n-1)*dx > 700.0)) {
+          throw py::value_error("Invalid log-k grid for IA kernels");
+        }
+        return get_cfastpt_IA_kernels_cpp(n, dx);
+      },
       "Raw IA P13 radial kernels delta_e2 and mix_b before the FFT tilt, "
       "on 2*Nk-1 offsets k_ratio = q/k.",
       py::arg("Nk").none(false).noconvert(),
       py::arg("dlnk").none(false)
     );
-  module.def("FPT_IA_templates",
-      &FPT_IA_templates_cpp,
+  const auto bind_templates = [&](const char* name, auto read, auto installed, const char* doc) {
+    if (!interactive) {
+      module.def(name, read, doc, py::arg("k").none(false), py::arg("a").none(false));
+      return;
+    }
+    module.def(name, [read, installed](py::handle k, double a) {
+      auto x = owned_column(k, "k");
+      if (x.min() <= 0.0 || !(a > 0 && a <= 1) || !std::isfinite(1.0/a)) {
+        throw py::value_error("Expected positive k and 0 < a <= 1");
+      }
+      if (!cosmology.G || (nuisance.IA_code ? !installed() : !cosmology.lnPL)) {
+        throw std::runtime_error("Install growth and the selected FAST-PT inputs first");
+      }
+      return read(std::move(x), a);
+    }, doc, py::arg("k"), py::arg("a"));
+  };
+  bind_templates("FPT_IA_templates", &FPT_IA_templates_cpp,
+      &is_FPT_IA_from_python,
       "Ten IA templates from the active backend at many k, one a; "
       "scaled by D(a)^4, k in (c/H0)^-1 and P in (c/H0)^3. "
-      "Linear interpolation in ln k, zero outside the table range.",
-      py::arg("k").none(false),
-      py::arg("a").none(false)
-    );
-  module.def("FPT_bias_templates",
-      &FPT_bias_templates_cpp,
+      "Linear interpolation in ln k, zero outside the table range.");
+  bind_templates("FPT_bias_templates", &FPT_bias_templates_cpp,
+      &is_FPT_bias_from_python,
       "C-FAST-PT one-loop galaxy-bias templates the likelihood reads, at "
       "many k, one a: dict with P_d1d2, P_d2d2, P_d1s2, P_d2s2, P_s2s2, "
       "P_d1p3 (arrays like k) and sigma4, unsubtracted, scaled by D(a)^4; "
-      "k in (c/H0)^-1, P in (c/H0)^3; zero outside the table k range",
-      py::arg("k").none(false),
-      py::arg("a").none(false)
-    );
+      "k in (c/H0)^-1, P in (c/H0)^3; zero outside the table k range");
 }
 
 }  // namespace cosmolike_interface

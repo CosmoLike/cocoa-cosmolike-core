@@ -179,13 +179,23 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
   const bool notebook
 )
 {
-  if (!(pybind11::isinstance<pybind11::array>(object))) {
-    spdlog::critical("3pcf interface: numerical inputs must be "
-      "NumPy arrays");
-    std::exit(1);
-  }
   reject_masked_3pcf(object);
-  pybind11::array input = pybind11::reinterpret_borrow<pybind11::array>(object);
+  pybind11::array input;
+  if (notebook) {
+    // Convert lists before copying, retaining the original dtype for
+    // the range and type checks below.
+    input = pybind11::array::ensure(object);
+    if (!input) {
+      throw pybind11::type_error("3pcf notebook input must be an array");
+    }
+  } else {
+    if (!(pybind11::isinstance<pybind11::array>(object))) {
+      spdlog::critical("3pcf interface: numerical inputs must be "
+        "NumPy arrays");
+      std::exit(1);
+    }
+    input = pybind11::reinterpret_borrow<pybind11::array>(object);
+  }
   const pybind11::dtype expected = pybind11::dtype::of<Number>();
   if (!input.dtype().is(expected)) {
     // The notebook route copies its inputs anyway, so an integer array of
@@ -374,17 +384,15 @@ inline void lower_bound_3pcf(
 // library, runs on this route.
 template <typename Array>
 Array notebook_input_3pcf(
-    const py::object& input, // NumPy array; may be strided or read-only
+    const py::object& input, // array-like; may be strided or read-only
     const int rank // physical rank: vector, matrix or cube
   )
 {
-  if (!(py::isinstance<py::array>(input))) {
-    spdlog::critical("3pcf interface: notebook inputs must be NumPy arrays");
-    std::exit(1);
-  }
-
   reject_masked_3pcf(input);
-  const py::array values = py::reinterpret_borrow<py::array>(input);
+  const py::array values = py::array::ensure(input);
+  if (!values) {
+    throw py::type_error("3pcf notebook input must be a real numeric array");
+  }
   rank_3pcf(values, rank, "notebook input");
 
   // Element is the scalar type the container stores. if constexpr picks
@@ -401,8 +409,8 @@ Array notebook_input_3pcf(
     }
 
     // The values must fit int32 before astype narrows them.
-    const double minimum = py::cast<double>(input.attr("min")());
-    const double maximum = py::cast<double>(input.attr("max")());
+    const double minimum = py::cast<double>(values.attr("min")());
+    const double maximum = py::cast<double>(values.attr("max")());
     if (!(INT_MIN <= minimum
           && INT_MAX >= maximum)) {
       spdlog::critical("3pcf interface: triplets exceed int32 range");
@@ -417,7 +425,7 @@ Array notebook_input_3pcf(
     }
   }
 
-  const py::object owned = input.attr("astype")(
+  const py::object owned = values.attr("astype")(
       py::dtype::of<Element>(), py::arg("order") = "F",
       py::arg("copy") = true);
   const py::buffer_info buffer =

@@ -1,4 +1,6 @@
 #include "cosmolike/cosmo2D_wrapper.hpp"
+#include "cosmolike/standalone_checks.hpp"
+#include "cosmolike/nonlimber/cosmo2D_nonlimber.h"
 #include "cosmolike/generic_interface.hpp"
 
 #include "cosmolike/basics.h"
@@ -636,6 +638,88 @@ arma::Cube<double> C_gg_tomo_cpp(
   }
 
   free(tmp);
+  return result;
+}
+
+
+arma::Cube<double> C_gs_tomo_cpp(const arma::Col<double>& l)
+{
+  standalone::multipoles(l);
+  standalone::projection();
+  standalone::source();
+  standalone::lens();
+  if (tomo.clustering_Npowerspectra != redshift.clustering_nbin ||
+      tomo.shear_Npowerspectra != redshift.shear_nbin*(redshift.shear_nbin+1)/2 ||
+      tomo.ggl_Npowerspectra < 0 ||
+      tomo.ggl_Npowerspectra > redshift.clustering_nbin*redshift.shear_nbin) {
+    throw std::runtime_error("Initialize tomographic power spectra first");
+  }
+  if (include_HOD_GX || include_halo_IA) {
+    throw std::invalid_argument("HOD and halo IA galaxy-shear require C_gs_tomo_limber");
+  }
+
+  const int n_spectra = tomo.ggl_Npowerspectra;
+  arma::Cube<double> result(l.n_elem, redshift.clustering_nbin,
+                            redshift.shear_nbin, arma::fill::zeros);
+  if (n_spectra == 0) {
+    return result;
+  }
+  if (Ntable.LMAX_NOLIMBER < 2 || Ntable.LMAX_NOLIMBER > INT_MAX/2) {
+    throw std::invalid_argument("Invalid non-Limber multipole cap");
+  }
+
+  arma::Mat<double> spectra(l.n_elem, n_spectra, arma::fill::none);
+  std::vector<double*> rows(n_spectra);
+  for (int nz = 0; nz < n_spectra; ++nz) {
+    rows[nz] = spectra.colptr(nz);
+  }
+  C_gs_tomo_ells(l.memptr(), static_cast<int>(l.n_elem), n_spectra, rows.data());
+  for (int nz = 0; nz < n_spectra; ++nz) {
+    result.slice(ZS(nz)).col(ZL(nz)) = spectra.col(nz);
+  }
+  return result;
+}
+
+arma::Cube<double> C_gg_cross_tomo_cpp(const arma::Col<double>& l)
+{
+  standalone::multipoles(l);
+  standalone::projection();
+  standalone::lens();
+  if (tomo.clustering_Npowerspectra != redshift.clustering_nbin) {
+    throw std::runtime_error("Initialize tomographic power spectra first");
+  }
+  if (include_HOD_GX && (!like.adopt_limber[0] || gg_cross_npairs > 0)) {
+    throw std::invalid_argument("HOD clustering supports Limber auto pairs only");
+  }
+  if (include_HOD_GX) {
+    standalone::hod();
+  }
+  if (!like.adopt_limber[0] &&
+      (Ntable.LMAX_NOLIMBER < 2 || Ntable.LMAX_NOLIMBER > INT_MAX/2)) {
+    throw std::invalid_argument("Invalid non-Limber multipole cap");
+  }
+
+  // The non-Limber core stashes the cross corrections during the auto
+  // calculation. Recompute autos for this exact ell grid before consuming
+  // the stash, even if the caller already evaluated autos independently.
+  arma::Cube<double> result = like.adopt_limber[0]
+      ? C_gg_tomo_limber_cpp(l) : C_gg_tomo_cpp(l);
+  if (gg_cross_npairs == 0) {
+    return result;
+  }
+
+  arma::Mat<double> spectra(l.n_elem, gg_cross_npairs, arma::fill::none);
+  std::vector<double*> rows(gg_cross_npairs);
+  for (int pair = 0; pair < gg_cross_npairs; ++pair) {
+    rows[pair] = spectra.colptr(pair);
+  }
+  C_gg_cross_tomo_ells(l.memptr(), static_cast<int>(l.n_elem), rows.data());
+  for (int pair = 0; pair < gg_cross_npairs; ++pair) {
+    const int i = gg_cross_i[pair];
+    const int j = gg_cross_j[pair];
+    result.slice(j).col(i) = spectra.col(pair);
+    result.slice(i).col(j) = spectra.col(pair);
+  }
   return result;
 }
 

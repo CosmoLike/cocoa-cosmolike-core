@@ -1,4 +1,5 @@
 #include "cosmolike/cosmo3D_wrapper.hpp"
+#include "cosmolike/standalone_checks.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -118,6 +119,141 @@ double Pdelta_cpp(
     exit(1);
   }
   return Pdelta(k, a);
+}
+
+
+arma::Col<double> growfac_vec_cpp(const arma::Col<double>& a)
+{
+  standalone::growth();
+  return standalone::evaluate(a, [](double value) {
+    standalone::scale(value);
+    return growfac_cpp(value);
+  });
+}
+
+arma::Col<double> p_lin_vec_cpp(const arma::Col<double>& k, double a)
+{
+  standalone::linear_power();
+  standalone::scale(a);
+  return standalone::evaluate(k, [a](double value) {
+    standalone::wavenumber(value);
+    return p_lin_cpp(value, a);
+  });
+}
+
+arma::Col<double> Pdelta_vec_cpp(const arma::Col<double>& k, double a)
+{
+  standalone::power();
+  standalone::scale(a);
+  return standalone::evaluate(k, [a](double value) {
+    standalone::wavenumber(value);
+    return Pdelta_cpp(value, a);
+  });
+}
+
+double chi_cpp(double a)
+{
+  standalone::scale(a);
+  standalone::distance();
+  return chi(a);
+}
+
+double a_chi_cpp(double distance)
+{
+  standalone::distance();
+  standalone::finite(distance, "chi");
+  if (distance < 0.0 || !std::isfinite(distance*cosmology.coverH0)) {
+    throw std::invalid_argument("chi must be a nonnegative finite distance");
+  }
+  return a_chi(distance);
+}
+
+double f_K_cpp(double distance)
+{
+  standalone::finite(distance, "chi");
+  standalone::matter_density();
+  return f_K(distance);
+}
+
+double hoverh0_cpp(double a)
+{
+  standalone::scale(a);
+  standalone::distance();
+  return hoverh0(a);
+}
+
+double sigma2_field_cpp(double M, double a, int field)
+{
+  standalone::positive(M, "M");
+  standalone::variance(a, field);
+  return sigma2_field(M, a, field);
+}
+
+double sigma2_gauss_cpp(double R, double a)
+{
+  standalone::positive(R, "R");
+  standalone::variance(a, 0);
+  return sigma2_gauss(R, a);
+}
+
+std::tuple<double, double, double> bihalofit_background_cpp(double a)
+{
+  // Warm the Gaussian table using its public reader. Check both rows
+  // consulted by rnl_gauss before asking the core for the unit crossing.
+  (void) sigma2_gauss_cpp(1.0, a);
+  const double position = (a-limits.a_min)/cosmology.sigma_gauss_data_da;
+  const int lower = std::min(static_cast<int>(position), Ntable.sigma_gauss_na-2);
+  for (int row = lower; row <= lower + 1; ++row) {
+    const double ymin = cosmology.sigma_gauss_data_inverse_y[row][0];
+    const double dy = cosmology.sigma_gauss_data_inverse_y[row][1];
+    const double ymax = ymin+(Ntable.sigma_gauss_ninv-1)*dy;
+    if (!(ymin <= 0.0 && 0.0 <= ymax)) {
+      throw std::runtime_error("Gaussian variance does not reach unity at a bracketing scale factor");
+    }
+  }
+  return {rnl_gauss(a), neff_gauss(a), sigma8_matter(a)};
+}
+
+arma::Col<double> chi_cpp(const arma::Col<double>& a)
+{
+  return standalone::evaluate(a, [](double value) {
+    return chi_cpp(value);
+  });
+}
+
+arma::Col<double> a_chi_cpp(const arma::Col<double>& distance)
+{
+  return standalone::evaluate(distance, [](double value) {
+    return a_chi_cpp(value);
+  });
+}
+
+arma::Col<double> f_K_cpp(const arma::Col<double>& distance)
+{
+  return standalone::evaluate(distance, [](double value) {
+    return f_K_cpp(value);
+  });
+}
+
+arma::Col<double> hoverh0_cpp(const arma::Col<double>& a)
+{
+  return standalone::evaluate(a, [](double value) {
+    return hoverh0_cpp(value);
+  });
+}
+
+arma::Col<double> sigma2_field_cpp(const arma::Col<double>& M, double a, int field)
+{
+  return standalone::evaluate(M, [a, field](double value) {
+    return sigma2_field_cpp(value, a, field);
+  });
+}
+
+arma::Col<double> sigma2_gauss_cpp(const arma::Col<double>& R, double a)
+{
+  return standalone::evaluate(R, [a](double value) {
+    return sigma2_gauss_cpp(value, a);
+  });
 }
 
 }  // namespace cosmolike_interface

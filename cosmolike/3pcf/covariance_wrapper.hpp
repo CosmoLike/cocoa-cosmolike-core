@@ -11,6 +11,9 @@
 
 namespace cosmolike_interface {
 
+// Register the copying notebook API without the production submodule.
+void bind_threepcf_covariance_notebook(pybind11::module_& module);
+
 // Notebook twins of the covariance kernels of covariance_3pcf.h. Each
 // copies its Armadillo inputs into C order, calls the kernel and
 // returns an Armadillo container with the same physical axes.

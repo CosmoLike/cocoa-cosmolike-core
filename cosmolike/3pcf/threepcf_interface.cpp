@@ -2435,9 +2435,7 @@ static py::array_t<double> nla_power_rows_3pcf(
 // the shape and strides of each result before passing its storage to
 // native code.
 // ---------------------------------------------------------------------------
-void bind_threepcf(
-    py::module_& module // project extension receiving both interfaces
-  )
+static void bind_threepcf_impl(py::module_& module, const bool include_production)
 {
   // Shared integration rules and spectrum selectors. Each function's
   // header above documents its contract.
@@ -2457,96 +2455,98 @@ void bind_threepcf(
     "Return isolated NLA shear power [pair, multipole] for the model.");
 
 
-  // Joint measurement state. These bindings publish the IP3PCF
-  // singleton documented above: init_joint_data installs a fully
-  // validated dataset (a refused call leaves no dataset),
-  // reset_joint_data clears it, and the remaining
-  // entries select rows, score a theory vector and expose the stored
-  // quantities.
-  module.def("init_joint_data", [](const py::object& raw_data,
-      const py::object& raw_covariance, const py::object& raw_indices,
-      const py::object& raw_compression, const int mock_count,
-      const int parameter_count) {
-    const array_3pcf data = checked_float_3pcf(raw_data);
-    const array_3pcf covariance = checked_float_3pcf(raw_covariance);
-    reject_masked_3pcf(raw_indices);
-    const py::array indices_array = py::array::ensure(raw_indices);
-    if (!indices_array) {
-      throw py::type_error("Joint indices must be an integer array");
-    }
-    if (1 != indices_array.ndim() || 0 == indices_array.size()) {
-      throw py::value_error("Joint indices need a nonempty vector");
-    }
-    const int_array_3pcf indices = input_array_3pcf<int>(
-        indices_array, 1, true);
-    const array_3pcf compression = checked_float_3pcf(raw_compression);
-    IP3PCF::get_instance().set_data(data, covariance, indices, compression,
-      mock_count, parameter_count);
-  }, py::arg("data"), py::arg("covariance"), py::arg("indices"),
-    py::arg("compression"), py::arg("mock_count") = 0,
-    py::arg("parameter_count") = 0,
-    "Validate and store a joint data vector, covariance, row indices and "
-    "compression.");
-  module.def("reset_joint_data", &reset_threepcf_joint_data,
-    "Clear the stored joint data and its covariance factorization.");
+  if (include_production) {
+    // Joint measurement state. These bindings publish the IP3PCF
+    // singleton documented above: init_joint_data installs a fully
+    // validated dataset (a refused call leaves no dataset),
+    // reset_joint_data clears it, and the remaining
+    // entries select rows, score a theory vector and expose the stored
+    // quantities.
+    module.def("init_joint_data", [](const py::object& raw_data,
+        const py::object& raw_covariance, const py::object& raw_indices,
+        const py::object& raw_compression, const int mock_count,
+        const int parameter_count) {
+      const array_3pcf data = checked_float_3pcf(raw_data);
+      const array_3pcf covariance = checked_float_3pcf(raw_covariance);
+      reject_masked_3pcf(raw_indices);
+      const py::array indices_array = py::array::ensure(raw_indices);
+      if (!indices_array) {
+        throw py::type_error("Joint indices must be an integer array");
+      }
+      if (1 != indices_array.ndim() || 0 == indices_array.size()) {
+        throw py::value_error("Joint indices need a nonempty vector");
+      }
+      const int_array_3pcf indices = input_array_3pcf<int>(
+          indices_array, 1, true);
+      const array_3pcf compression = checked_float_3pcf(raw_compression);
+      IP3PCF::get_instance().set_data(data, covariance, indices, compression,
+        mock_count, parameter_count);
+    }, py::arg("data"), py::arg("covariance"), py::arg("indices"),
+      py::arg("compression"), py::arg("mock_count") = 0,
+      py::arg("parameter_count") = 0,
+      "Validate and store a joint data vector, covariance, row indices and "
+      "compression.");
+    module.def("reset_joint_data", &reset_threepcf_joint_data,
+      "Clear the stored joint data and its covariance factorization.");
 
-  // Scoring a full prediction: select (and compress) its rows, then
-  // contract the residual with the stored Cholesky factor. reshape
-  // flattens CARMA's column export to a 1-D vector.
-  module.def("select_joint_data_vector", [](const py::object& raw_prediction) {
-    const array_3pcf prediction = checked_float_3pcf(raw_prediction);
-    auto result = carma::col_to_arr(IP3PCF::get_instance().select(prediction));
-    return result.reshape({result.size()});
-  }, py::arg("prediction"),
-    "Select and compress prediction rows in the stored joint-data order.");
-  module.def("compute_joint_chi2", [](const py::object& raw_prediction) {
-    const array_3pcf prediction = checked_float_3pcf(raw_prediction);
-    const auto& ip = IP3PCF::get_instance();
-    return ip.get_chi2(ip.select(prediction));
-  }, py::arg("prediction"),
-    "Return the chi-squared of a full prediction against the stored joint "
-    "data.");
-  module.def("compute_joint_loglike", [](const py::object& raw_prediction) {
-    const array_3pcf prediction = checked_float_3pcf(raw_prediction);
-    const auto& ip = IP3PCF::get_instance();
-    const auto selected = ip.select(prediction);
-    const double chi2 = ip.get_chi2(selected);
-    return ip.get_loglike(chi2);
-  }, py::arg("prediction"),
-    "Return the normalized log likelihood of a full prediction.");
+    // Scoring a full prediction: select (and compress) its rows, then
+    // contract the residual with the stored Cholesky factor. reshape
+    // flattens CARMA's column export to a 1-D vector.
+    module.def("select_joint_data_vector", [](const py::object& raw_prediction) {
+      const array_3pcf prediction = checked_float_3pcf(raw_prediction);
+      auto result = carma::col_to_arr(IP3PCF::get_instance().select(prediction));
+      return result.reshape({result.size()});
+    }, py::arg("prediction"),
+      "Select and compress prediction rows in the stored joint-data order.");
+    module.def("compute_joint_chi2", [](const py::object& raw_prediction) {
+      const array_3pcf prediction = checked_float_3pcf(raw_prediction);
+      const auto& ip = IP3PCF::get_instance();
+      return ip.get_chi2(ip.select(prediction));
+    }, py::arg("prediction"),
+      "Return the chi-squared of a full prediction against the stored joint "
+      "data.");
+    module.def("compute_joint_loglike", [](const py::object& raw_prediction) {
+      const array_3pcf prediction = checked_float_3pcf(raw_prediction);
+      const auto& ip = IP3PCF::get_instance();
+      const auto selected = ip.select(prediction);
+      const double chi2 = ip.get_chi2(selected);
+      return ip.get_loglike(chi2);
+    }, py::arg("prediction"),
+      "Return the normalized log likelihood of a full prediction.");
 
-  // Scoring a mean that is already selected (and compressed).
-  module.def("score_joint_mean", [](const py::object& raw_mean) {
-    const array_3pcf mean = checked_float_3pcf(raw_mean);
-    if (1 != mean.ndim()) {
-      throw py::value_error("Selected mean must be one-dimensional.");
-    }
-    aligned_3pcf(mean, alignof(double), "selected mean");
-    const arma::vec prediction(mean.data(), mean.size());
-    const auto& ip = IP3PCF::get_instance();
-    const double chi2 = ip.get_chi2(prediction);
-    return py::make_tuple(ip.get_loglike(chi2), chi2);
-  }, py::arg("mean"),
-    "Return (log likelihood, chi-squared) for a selected mean vector.");
+    // Scoring a mean that is already selected (and compressed).
+    module.def("score_joint_mean", [](const py::object& raw_mean) {
+      const array_3pcf mean = checked_float_3pcf(raw_mean);
+      if (1 != mean.ndim()) {
+        throw py::value_error("Selected mean must be one-dimensional.");
+      }
+      aligned_3pcf(mean, alignof(double), "selected mean");
+      const arma::vec prediction(mean.data(), mean.size());
+      const auto& ip = IP3PCF::get_instance();
+      const double chi2 = ip.get_chi2(prediction);
+      return py::make_tuple(ip.get_loglike(chi2), chi2);
+    }, py::arg("mean"),
+      "Return (log likelihood, chi-squared) for a selected mean vector.");
 
-  // Independent copies of the stored quantities.
-  module.def("get_joint_data", []() {
-    auto result = carma::col_to_arr(IP3PCF::get_instance().data());
-    return result.reshape({result.size()});
-  },
-    "Return an independent copy of the selected joint data vector.");
-  module.def("get_joint_covariance", []() {
-    return carma::mat_to_arr(IP3PCF::get_instance().covariance());
-  },
-    "Return an independent copy of the selected joint covariance matrix.");
-  module.def("get_joint_exponent", []() {
-    return IP3PCF::get_instance().exponent();
-  },
-    "Return the finite-sample exponent used by the joint likelihood.");
-  module.def("get_joint_log_normalization", []() {
-    return IP3PCF::get_instance().normalization();
-  },
-    "Return the stored normalization of the joint log likelihood.");
+    // Independent copies of the stored quantities.
+    module.def("get_joint_data", []() {
+      auto result = carma::col_to_arr(IP3PCF::get_instance().data());
+      return result.reshape({result.size()});
+    },
+      "Return an independent copy of the selected joint data vector.");
+    module.def("get_joint_covariance", []() {
+      return carma::mat_to_arr(IP3PCF::get_instance().covariance());
+    },
+      "Return an independent copy of the selected joint covariance matrix.");
+    module.def("get_joint_exponent", []() {
+      return IP3PCF::get_instance().exponent();
+    },
+      "Return the finite-sample exponent used by the joint likelihood.");
+    module.def("get_joint_log_normalization", []() {
+      return IP3PCF::get_instance().normalization();
+    },
+      "Return the stored normalization of the joint log likelihood.");
+  }
 
   // Accuracy resolution. The helpers in the section above turn a
   // boost dictionary and a saved baseline into resolved counts that
@@ -2602,29 +2602,32 @@ void bind_threepcf(
   }, "Return the maximum OpenMP team size for subsequent C calls.");
 
   // Production route: the aperture kernels on borrowed arrays.
-  py::module_ production = module.def_submodule("production",
-      "Interface for float64/int32 NumPy arrays in one unbroken C-order "
-      "block; the bindings read the caller's arrays without copying.");
+  py::module_ production;
+  if (include_production) {
+    production = module.def_submodule("production",
+        "Interface for float64/int32 NumPy arrays in one unbroken C-order "
+        "block; the bindings read the caller's arrays without copying.");
 
-  production.def("aperture_weights", &aperture_weights_production_3pcf,
-      "Finite triangle-bin aperture weights. The pair (wr, wi) holds "
-      "the real and imaginary parts of the integration weights "
-      "[filter, 4, triangle], including both mirrored triangle "
-      "configurations and the factor 1/4. d2, d3, phi and the "
-      "[filter, 3] aperture radii are in radians.",
-      py::arg("d2").noconvert(), py::arg("d3").noconvert(),
-      py::arg("phi").noconvert(), py::arg("dlnd"), py::arg("dphi"),
-      py::arg("filters").noconvert());
+    production.def("aperture_weights", &aperture_weights_production_3pcf,
+        "Finite triangle-bin aperture weights. The pair (wr, wi) holds "
+        "the real and imaginary parts of the integration weights "
+        "[filter, 4, triangle], including both mirrored triangle "
+        "configurations and the factor 1/4. d2, d3, phi and the "
+        "[filter, 3] aperture radii are in radians.",
+        py::arg("d2").noconvert(), py::arg("d3").noconvert(),
+        py::arg("phi").noconvert(), py::arg("dlnd"), py::arg("dphi"),
+        py::arg("filters").noconvert());
 
-  production.def("aperture_apply", &aperture_apply_production_3pcf,
-      "Contract prepared aperture weights with natural components. wr "
-      "and wi hold the real and imaginary parts of the integration "
-      "weights [filter, 4, triangle]; gr and gi hold the real and "
-      "imaginary parts of the natural-component grid "
-      "[sample, 4, triangle]. The result [sample, filter] is the real "
-      "part of the product, with neither factor conjugated.",
-      py::arg("wr").noconvert(), py::arg("wi").noconvert(),
-      py::arg("gr").noconvert(), py::arg("gi").noconvert());
+    production.def("aperture_apply", &aperture_apply_production_3pcf,
+        "Contract prepared aperture weights with natural components. wr "
+        "and wi hold the real and imaginary parts of the integration "
+        "weights [filter, 4, triangle]; gr and gi hold the real and "
+        "imaginary parts of the natural-component grid "
+        "[sample, 4, triangle]. The result [sample, filter] is the real "
+        "part of the product, with neither factor conjugated.",
+        py::arg("wr").noconvert(), py::arg("wi").noconvert(),
+        py::arg("gr").noconvert(), py::arg("gi").noconvert());
+  }
 
   // Notebook route: the same kernels on Armadillo copies.
   py::module_ notebook = module.def_submodule("notebook",
@@ -2635,6 +2638,9 @@ void bind_threepcf(
   // compute a signal mean, so they stay available when covariance
   // generation is compiled out.
   for (const bool copying : {false, true}) {
+    if (!copying && !include_production) {
+      continue;
+    }
     py::module_ target = copying ? notebook : production;
     target.def("xi_from_power",
       [copying](
@@ -2753,7 +2759,19 @@ void bind_threepcf(
   // PhysicsModel owner type that bind_threepcf_physics registers at
   // import, and pybind only needs that class registered before the
   // first call, not before this def.
-  bind_threepcf_core_bridge(module);
+  if (include_production) {
+    bind_threepcf_core_bridge(module);
+  }
+}
+
+void bind_threepcf(py::module_& module)
+{
+  bind_threepcf_impl(module, true);
+}
+
+void bind_threepcf_notebook(py::module_& module)
+{
+  bind_threepcf_impl(module, false);
 }
 
 }
