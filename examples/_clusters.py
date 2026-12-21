@@ -162,6 +162,8 @@ def initialize_catalogs(threads, lens, source, cluster, *, n_probes, covariance=
 
 def native_signal(layout, n_probes):
     """Read the same native real-space observables as the MCMC likelihood."""
+    if n_probes not in (4, 6):
+        raise ValueError(f"n_probes={n_probes!r} must be 4 or 6")
     raw = cl.raw
     nl = len(LENS_DENSITY)
     nr = len(RICHNESS_EDGES)-1
@@ -182,23 +184,37 @@ def native_signal(layout, n_probes):
     if n_probes == 6:
         xp, xm = raw.xi_pm_tomo()
         gs = raw.w_gammat_tomo()
+    first_source = nl + nc
+    end = first_source + len(SOURCE_DENSITY)
     for (kind, i, j), indices in zip(layout["rows"], positions, strict=True):
-        if i < nl:
-            if kind == 3:
-                signal[indices] = gg[:, i, j]
-            elif n_probes == 6:
-                signal[indices] = gs[:, i, j-nl-nc]
-        elif i >= nl+nc:
+        # Both examples use the full covariance layout. Optical shear and
+        # galaxy-shear rows are removed from the four-probe result below.
+        if not (0 <= i < end and 0 <= j < end):
+            raise ValueError(f"Field indices outside the catalog in row {(kind, i, j)}")
+        if kind == 3 and i < nl and j < nl:
+            signal[indices] = gg[:, i, j]
+        elif kind == 2 and i < nl and j >= first_source:
             if n_probes == 6:
-                signal[indices] = (xp if kind == 0 else xm)[:, i-nl-nc, j-nl-nc]
-        else:
+                signal[indices] = gs[:, i, j-first_source]
+        elif kind in (0, 1) and min(i, j) >= first_source:
+            if n_probes == 6:
+                shear = xp if kind == 0 else xm
+                signal[indices] = shear[:, i-first_source, j-first_source]
+        elif nl <= i < first_source:
             z, richness = divmod(i-nl, nr)
-            if kind == 2:
-                signal[indices] = cs[:, richness, z, j-nl-nc]
-            elif j < nl:
+            if kind == 2 and j >= first_source:
+                signal[indices] = cs[:, richness, z, j-first_source]
+            elif kind == 3 and j < nl:
                 signal[indices] = selection[z]*cg[:, richness, z, j]
+            elif kind == 3 and nl <= j < first_source:
+                other_z, other_richness = divmod(j-nl, nr)
+                if other_z != z:
+                    raise ValueError(f"Cluster pair {(i, j)} crosses redshift bins")
+                signal[indices] = selection[z]**2*cc[:, richness, other_richness, z]
             else:
-                signal[indices] = selection[z]**2*cc[:, richness, (j-nl)%nr, z]
+                raise ValueError(f"Unexpected cluster row {(kind, i, j)}")
+        else:
+            raise ValueError(f"Unexpected forecast row {(kind, i, j)}")
     signal[layout["count_positions"]] = raw.N_cluster_tomo().T.ravel()
     return signal
 

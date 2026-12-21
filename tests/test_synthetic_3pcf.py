@@ -13,6 +13,41 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
+@pytest.mark.parametrize("window", [False, True])
+def test_reflection_matches_both_signed_modes(window):
+    """Check the installed FFTW transform with and without a frequency taper.
+
+    Symmetry under interchange of the two legs lets us reconstruct negative
+    angular modes by reflection. The untapered transform retains the highest
+    (Nyquist) frequency, where a real inverse FFT needs special care.
+    """
+    from cosmolike_core import raw
+
+    ell = np.geomspace(0.03, 30.0, 24)
+    plane = np.exp(-0.4*ell[:, None] - 0.2*ell[None, :])
+    multipoles = (-0.2)**np.arange(4)[:, None, None] * (0.5*(plane + plane.T))
+    settings = dict(
+        ell=ell, phi=np.array([0.4, 1.1, 2.5]),
+        indices=np.array([7, 11, 15], dtype=np.int32),
+        lmax=3, mmax=5, npsi=0, projection="centroid", ordered_legs=True,
+        window=window, window_width=0.25, nu1=1.01,
+    )
+
+    # Move the second bias by one representable step. Unequal biases
+    # force an independent transform for each sign of the angular mode.
+    plan = raw.threepcf.notebook.TransformPlan
+    reflected = plan(nu2=1.01, **settings)
+    independent = plan(nu2=np.nextafter(1.01, 2.0), **settings)
+    for actual, expected in zip(
+        reflected.natural_components(b_l=multipoles),
+        independent.natural_components(b_l=multipoles),
+        strict=True,
+    ):
+        scale = np.max(np.abs(expected))
+        assert np.isfinite(scale) and scale > 0.0
+        np.testing.assert_allclose(actual, expected, rtol=3e-11, atol=3e-13*scale)
+
+
 @pytest.fixture(scope="module")
 def prediction(tmp_path_factory):
     pytest.importorskip("camb")

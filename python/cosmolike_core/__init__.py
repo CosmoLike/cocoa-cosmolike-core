@@ -15,6 +15,7 @@ inputs change. Reusable transform plans own their FFT scratch.
 """
 
 import math
+import re
 import sys
 
 from cosmolike_notebook_utils import covariance, fisher
@@ -64,8 +65,18 @@ def get_camb_cosmology(
         raise ValueError("w0pwa and wa must agree with w0pwa = w + wa")
     try:
         import camb
-        if not (1, 5) <= tuple(map(int, camb.__version__.split(".")[:2])) < (2, 0):
-            raise RuntimeError("The standalone CAMB adapter requires camb>=1.5,<2")
+        version_match = re.match(r"^(\d+)\.(\d+)", camb.__version__)
+        if version_match is None:
+            raise RuntimeError(
+                f"CAMB version {camb.__version__!r} has no numeric major.minor; "
+                "install camb>=1.5,<2"
+            )
+        version = (int(version_match.group(1)), int(version_match.group(2)))
+        if not (1, 5) <= version < (2, 0):
+            raise RuntimeError(
+                f"CAMB version {camb.__version__!r} is unsupported; "
+                "install camb>=1.5,<2"
+            )
         values = _get_camb_tables(
             omegam=omegam, omegab=omegab, H0=H0, ns=ns, As_1e9=As_1e9,
             w=w, w0pwa=w0pwa, mnu=mnu, **options,
