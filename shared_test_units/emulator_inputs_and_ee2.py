@@ -33,7 +33,11 @@ from .common import (
     EE2_ORIGINAL_SHIM,
     build_original_ee2,
 )
-from .fisher import _matter_emulator_contours, _matter_emulator_plot_columns
+from .fisher import (
+    _matter_emulator_contours,
+    _matter_emulator_plot_columns,
+    _read_fom_target_shifts,
+)
 from .worker_process import RANK_CPUS, run_worker
 from .projection_suites import _interface, _masked_vector_fn
 from .plot_style import set_figure_style
@@ -192,13 +196,21 @@ def freeze_matter_emulator_reference(
         if single_step:
             gate = (fisher_dir
                 / "refined_accuracy/selected_noise_definition.txt").read_text()
-            shift_path = fisher_dir / "refined_accuracy/estimated_fom_shift.txt"
-            saved_shift = np.loadtxt(shift_path)
-            shift = float(saved_shift)
-            max_change = abs(shift)
+            folder = fisher_dir / "refined_accuracy"
             quality = "approximate" if include_contours else "unreliable"
+            if (folder / "estimated_fom_shift_targets.txt").is_file():
+                shifts = _read_fom_target_shifts(folder)["targets"]
+                if not shifts or not all(np.isfinite(value) for _, value in shifts.values()):
+                    raise ValueError("Missing or nonfinite Fisher target shifts.")
+                label = max(shifts, key=lambda name: abs(shifts[name][1]))
+                max_change = abs(shifts[label][1])
+                suffix = f" ({label})"
+            else:
+                # Older screens measured just one plane.
+                max_change = abs(float(np.loadtxt(folder / "estimated_fom_shift.txt")))
+                suffix = ""
             quality_note = (
-                f"Saved Fisher reference {quality}, estimated FoM shift {max_change:.2%}."
+                f"Saved Fisher reference {quality}, estimated FoM shift {max_change:.2%}{suffix}."
             )
         else:
             status_path = fisher_dir / "fom_convergence_status.txt"
@@ -300,6 +312,7 @@ def freeze_matter_emulator_reference(
             "selected_noise_definition.txt",
             "selected_noise_h.txt",
             "estimated_fom_shift.txt",
+            "estimated_fom_shift_targets.txt",
         ):
             settings = directory / name
             if settings.is_file():
