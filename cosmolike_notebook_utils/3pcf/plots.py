@@ -2150,17 +2150,21 @@ def plot_ia_operator_placement(
         if (bounds.x0 < figure.bbox.x0 or bounds.x1 > figure.bbox.x1
                 or bounds.y0 < figure.bbox.y0 or bounds.y1 > figure.bbox.y1):
             plt.close(figure)
-            raise ValueError("An IA legend leaves the figure; enlarge the layout.")
+            raise ValueError("An IA legend leaves the fixed 10 x 5.2 inch figure; "
+                             "reset rcParams font-family, legend and subplot overrides.")
         # Disjoint rectangles guarantee clearance for every curve, even
         # between plotted samples. The legends have their own lower band.
         for panel in axes:
             if bounds.overlaps(panel.get_window_extent(renderer=renderer)):
                 plt.close(figure)
-                raise ValueError("An IA legend overlaps the data; enlarge the layout.")
+                raise ValueError("An IA legend overlaps the data in the fixed 10 x 5.2 "
+                                 "inch figure; reset rcParams font-family, legend and "
+                                 "subplot overrides.")
             if bounds.overlaps(panel.xaxis.label.get_window_extent(renderer=renderer)):
                 plt.close(figure)
                 raise ValueError(
-                    "An IA legend overlaps an axis label. Enlarge the layout."
+                    "An IA legend overlaps an axis label. Reduce rcParams "
+                    "axes.labelsize and xtick.labelsize."
                 )
     if show is not None:
         plt.show()
