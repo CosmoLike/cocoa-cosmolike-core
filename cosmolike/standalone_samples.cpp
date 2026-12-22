@@ -55,15 +55,17 @@ arma::mat histogram(py::handle input, bool source)
   int bins = source ? redshift.shear_nbin : redshift.clustering_nbin;
   auto data = owned_matrix(input, "nofz");
   require(bins > 0 && data.n_cols == static_cast<arma::uword>(bins + 1) &&
-          data.n_rows >= 2 && data.n_rows <= INT_MAX,
+          data.n_rows <= INT_MAX,
           "Set the sample size first, then supply columns z, n_1(z), ..., n_B(z)");
+  require(data.n_rows >= 3, "n(z) needs at least three redshift rows");
   const arma::vec z = data.col(0);
   require(z.min() >= 0.0 && z.is_sorted("strictascend"),
           "Redshifts must be nonnegative and strictly increasing");
   if (0 == Ntable.photoz_histogram_akima) {
     require(first_uneven_redshift_row(z.memptr(), z.n_elem) == z.n_elem,
             "The default n(z) reader needs uniform z rows. Resample on a "
-            "uniform z grid or set photoz_histogram_akima: 1");
+            "uniform z grid, or call init_photoz_histogram_akima(1) "
+            "before you declare the bin count");
   }
   for (int j = 1; j <= bins; ++j) {
     const auto density = data.col(j);
@@ -139,8 +141,10 @@ void bind_sampling(py::module_& m)
     init_binning_fourier_ells(std::move(x), cut);
   }, arg("ells"), arg("lmax_shear") = -1);
 
-  m.def("init_adopt_limber_gg", [](int x) { init_adopt_limber_gg(toggle(x)); });
-  m.def("init_adopt_limber_gs", [](int x) { init_adopt_limber_gs(toggle(x)); });
+  m.def("init_adopt_limber_gg", [](int x) { init_adopt_limber_gg(toggle(x)); },
+        arg("adopt_limber_gg"));
+  m.def("init_adopt_limber_gs", [](int x) { init_adopt_limber_gs(toggle(x)); },
+        arg("adopt_limber_gs"));
   m.def("init_nonlimber_zmax", [](double z) {
     require(z >= 4 && std::isfinite(z) && 1./(1.+z) >= limits.a_min,
             "Non-Limber zmax must lie between 4 and the distance grid limit");
@@ -175,7 +179,14 @@ void bind_samples(py::module_& m)
 {
   m.def("init_photoz_conventions", [](int interpolation, int zmid) {
     require(interpolation >= 0, "Invalid photo-z interpolation type");
-    init_photoz_conventions(interpolation, toggle(zmid));
+    zmid = toggle(zmid);
+    if (interpolation != Ntable.photoz_interpolation_type ||
+        zmid != Ntable.photoz_zmid_convention) {
+      if (const char* reason = histogram_reload_error(1)) {
+        throw py::value_error(reason);
+      }
+      init_photoz_conventions(interpolation, zmid);
+    }
   }, arg("interpolation_type"), arg("zmid_convention"));
   m.def("init_photoz_histogram_akima", [](int flag, int factor) {
     require(factor == 3 || factor == 5 || factor == 7, "Expected factor 3, 5 or 7");
@@ -192,13 +203,28 @@ void bind_samples(py::module_& m)
   }, arg("enabled"), arg("preparation_factor") = 3);
   m.def("init_source_sample_size", [](int n) { set_source_sample_size(sample_size(n)); },
         arg("Ntomo"));
-  m.def("init_lens_sample_size", [](int n) { set_lens_sample_size(sample_size(n)); },
-        arg("Ntomo"));
-  m.def("set_source_sample", [](py::handle x) { set_source_sample(histogram(x, true)); },
-        arg("nofz"));
-  m.def("set_lens_sample", [](py::handle x) { set_lens_sample(histogram(x, false)); },
-        arg("nofz"));
-  m.def("init_ntomo_powerspectra", &init_ntomo_powerspectra);
+  m.def("init_lens_sample_size", [](int n) {
+    n = sample_size(n);
+    for (int pair = 0; pair < gg_cross_npairs; ++pair) {
+      require(gg_cross_j[pair] < n,
+              "Installed gg cross pair exceeds the new lens bin count");
+    }
+    set_lens_sample_size(n);
+  }, arg("Ntomo"));
+  m.def("set_source_sample", [](py::handle x) {
+    standalone::accuracy();
+    install_source_sample(histogram(x, true));
+  }, arg("nofz"));
+  m.def("set_lens_sample", [](py::handle x) {
+    standalone::accuracy();
+    install_lens_sample(histogram(x, false));
+  }, arg("nofz"));
+  m.def("init_ntomo_powerspectra", []() {
+    require(redshift.shear_nbin > 0, "Declare the source sample first");
+    require(redshift.clustering_nbin > 0 || !(like.probe[1] || like.probe[2]),
+            "Galaxy probes require a lens sample");
+    init_ntomo_powerspectra();
+  });
   m.def("init_ggl_exclude", [](py::handle x) { init_ggl_exclude(pairs(x, false)); },
         arg("ggl_exclude"));
   m.def("init_gg_cross_pairs", [](py::handle x) { init_gg_cross_pairs(pairs(x, true)); },

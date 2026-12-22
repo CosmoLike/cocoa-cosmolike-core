@@ -157,7 +157,7 @@ void reset_gg_cross_pairs(void);
 // momenta of a one-loop kernel (bias or TATT) are not re-cut.
 //
 // Fields:
-//   active  - 0 = no window, 1 = window on
+//   active  - 0 = off, 1 = galaxy thresholds ready, 2 = shear only
 //   keep_ir - 1 = keep k <= K (the IR part), 0 = keep k > K (UV)
 //   kmax    - the cut at z = 0, in h/Mpc
 //   per_bin - Limber nodes: 0 = node threshold, 1 = bin (pair) one

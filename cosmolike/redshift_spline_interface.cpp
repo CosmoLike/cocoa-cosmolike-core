@@ -10,6 +10,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 // "..."sv (std::literals) makes a std::string_view of a string literal,
@@ -24,6 +25,34 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// Python can retain the table and views into it across many predictions.
+// NumPy supplies column order. Only our private copy belongs to Armadillo.
+static matrix copy_redshift_table(const RedshiftArray& input)
+{
+  if (1 != input.ndim() && 2 != input.ndim()) {
+    throw py::value_error("Expected a one- or two-dimensional n(z) array");
+  }
+  const auto cols = 1 == input.ndim() ? 1 : input.shape(1);
+  if (input.shape(0) > INT_MAX || cols > INT_MAX) {
+    throw py::value_error("n(z) dimensions exceed INT_MAX");
+  }
+  matrix table(input.shape(0), cols, arma::fill::none);
+  if (table.n_elem > 0) {
+    std::memcpy(table.memptr(), input.data(), input.nbytes());
+  }
+  return table;
+}
+
+void set_lens_sample(const RedshiftArray& input)
+{
+  install_lens_sample(copy_redshift_table(input));
+}
+
+void set_source_sample(const RedshiftArray& input)
+{
+  install_source_sample(copy_redshift_table(input));
+}
+
 // The default reader reconstructs the uniform grid from the endpoints.
 // Return the first misplaced row, or rows if all positions agree within
 // a tenth of a cell. Call after checking that z has at least two entries.
@@ -54,7 +83,9 @@ const char* histogram_reload_error(int enabled)
     const int bins = source ? redshift.shear_zdist_table_nbin
                             : redshift.clustering_zdist_table_nbin;
     if (bins != (source ? redshift.shear_nbin : redshift.clustering_nbin)) {
-      return "Bin count changed. Load the new n(z) before changing readers.";
+      return "Bin count changed. Load the new n(z) before changing readers. "
+             "If the new n(z) needs Akima, declare the old bin count again, "
+             "enable Akima, then declare the new count.";
     }
     const int rows = source ? Ntable.shear_nzbins : Ntable.clustering_nzbins;
     if (0 == enabled && rows >= 2 &&
@@ -147,9 +178,9 @@ static void reload_loaded_redshift_samples()
     // This is the same path a newly supplied histogram takes, so a live
     // selection change cannot leave any derived quantity behind.
     if (0 == sample) {
-      set_source_sample(input);
+      install_source_sample(input);
     } else {
-      set_lens_sample(input);
+      install_lens_sample(input);
     }
   }
 }
@@ -278,7 +309,7 @@ void init_photoz_conventions(
 // A bin that fails here would leave empty integration bounds later.
 //
 // Validation, each failure critical() + exit(1):
-//   - 2 <= rows <= INT_MAX and at least nbins + 1 columns;
+//   - 3 <= rows <= INT_MAX and at least nbins + 1 columns;
 //   - a finite, nonnegative, strictly increasing z column;
 //   - z rows within 0.1 cell of a uniform grid in the default reader;
 //   - in every bin, finite densities, a positive maximum and a support
@@ -298,9 +329,9 @@ static void validate_redshift_table(
     const std::string_view fname    // caller name for diagnostic errors
   )
 {
-  if (table.n_rows < 2 || table.n_rows > INT_MAX ||
+  if (table.n_rows < 3 || table.n_rows > INT_MAX ||
       table.n_cols < static_cast<arma::uword>(nbins + 1)) {
-    critical("{}: n(z) needs 2..{} rows and at least {} columns",
+    critical("{}: n(z) needs 3..{} rows and at least {} columns",
              fname, INT_MAX, nbins + 1);
     exit(1);
   }
@@ -411,7 +442,7 @@ static void init_lens_sample(
   static constexpr std::string_view fname = "init_lens_sample"sv;
   debug("{}: {}", fname, errbegins);
   set_lens_sample_size(Ntomo);
-  set_lens_sample(read_nz_sample(multihisto_file, Ntomo));
+  install_lens_sample(read_nz_sample(multihisto_file, Ntomo));
   debug("{}: Ends", "init_lens_sample");
   return;
 }
@@ -431,7 +462,7 @@ static void init_source_sample(
   static constexpr std::string_view fname = "init_source_sample"sv;
   debug("{}: {}", fname, errbegins);
   set_source_sample_size(Ntomo);
-  set_source_sample(read_nz_sample(multihisto_file, Ntomo));
+  install_source_sample(read_nz_sample(multihisto_file, Ntomo));
   debug("{}: Ends", "init_source_sample");
   return;
 }
@@ -450,8 +481,7 @@ static void init_source_sample(
 // the static pair maps of redshift_spline.c rebuild here on one thread,
 // never inside an OpenMP region.
 //
-// Validation: redshift.shear_nbin and redshift.clustering_nbin must already
-// be set, else critical() + exit(1).
+// All setups need source bins. Galaxy probes also require lens bins.
 //
 // Parameters:
 //   (none)
@@ -467,7 +497,7 @@ void init_ntomo_powerspectra()
     critical(missing_initialization, fname, "redshift.shear_nbin");
     exit(1);
   }
-  if (0 == redshift.clustering_nbin) [[unlikely]] {
+  if (0 == redshift.clustering_nbin && (like.probe[1] || like.probe[2])) {
     critical(missing_initialization, fname, "redshift.clustering_nbin");
     exit(1);
   }
@@ -482,6 +512,17 @@ void init_ntomo_powerspectra()
   // pair count also keys on Ntable.random
   Ntable.random = RandomNumber::get_instance().get();
   int n = 0;
+  // The list can arrive before the counts. A nonexistent pair removes
+  // no rows, so the mask may no longer match the predicted vector.
+  for (int k=0; k<tomo.N_ggl_exclude; k++) {
+    const int lens = tomo.ggl_exclude[2*k];
+    const int source = tomo.ggl_exclude[2*k+1];
+    if (lens >= redshift.clustering_nbin || source >= redshift.shear_nbin) {
+      spdlog::warn("{}: excluded pair L{}-S{} does not exist ({} lens and "
+                   "{} source bins)", fname, lens, source,
+                   redshift.clustering_nbin, redshift.shear_nbin);
+    }
+  }
   for (int i=0; i<redshift.clustering_nbin; i++) {
     for (int j=0; j<redshift.shear_nbin; j++) {
       const int admitted = test_zoverlap(i, j);
@@ -498,16 +539,16 @@ void init_ntomo_powerspectra()
     (void) ZS(0);
     (void) N_ggl(ZL(0), ZS(0));
   }
-  // N_ggl is also queried for excluded pairs. Warm its -1 map even
-  // when every GGL pair is excluded, before an OpenMP reader sees it.
-  (void) N_ggl(0, 0);
-  // rebuild the shear and clustering pair maps too: they follow the bin counts
   (void) Z1(0);
   (void) Z2(0);
   (void) N_shear(0, 0);
-  (void) ZCL1(0);
-  (void) ZCL2(0);
-  (void) N_CL(0, 0);
+  if (redshift.clustering_nbin > 0) {
+    // Warm the -1 map even when every GGL pair is excluded.
+    (void) N_ggl(0, 0);
+    (void) ZCL1(0);
+    (void) ZCL2(0);
+    (void) N_CL(0, 0);
+  }
 
   debug("{}: tomo.shear_Npowerspectra = {}", fname, tomo.shear_Npowerspectra);
   debug("{}: tomo.ggl_Npowerspectra = {}", fname, tomo.ggl_Npowerspectra);
@@ -532,7 +573,10 @@ py::tuple read_redshift_distributions_from_files(
     const int source_ntomo              // number of source bins
   )
 {
-  matrix lens_table = read_nz_sample(lens_multihisto_file,lens_ntomo);
+  matrix lens_table;
+  if (0 != lens_ntomo) {
+    lens_table = read_nz_sample(lens_multihisto_file, lens_ntomo);
+  }
   matrix source_table = read_nz_sample(source_multihisto_file,source_ntomo);
   // mat_to_arr on a non-const local matrix moves its buffer (up to 16
   // entries are copied) into a heap Mat the numpy array owns and frees
@@ -554,7 +598,12 @@ void init_redshift_distributions_from_files(
     const int source_ntomo              // number of source bins
   )
 {
-  init_lens_sample(lens_multihisto_file, lens_ntomo);
+  if (0 != lens_ntomo) {
+    init_lens_sample(lens_multihisto_file, lens_ntomo);
+  } else if (0 != redshift.clustering_nbin) {
+    critical("Call initial_setup before removing an existing lens sample");
+    exit(1);
+  }
   init_source_sample(source_multihisto_file, source_ntomo);
   init_ntomo_powerspectra();
 }
@@ -752,7 +801,7 @@ void set_lens_sample_size(const int Ntomo)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_lens_sample(arma::Mat<double> input_table)
+void install_lens_sample(const arma::Mat<double>& input_table)
 {
   static constexpr std::string_view fname = "set_lens_sample"sv;
   debug("{}: {}", fname, errbegins);
@@ -926,7 +975,7 @@ void set_source_sample_size(const int Ntomo)
 // Returns:
 //   void
 // ---------------------------------------------------------------------------
-void set_source_sample(arma::Mat<double> input_table)
+void install_source_sample(const arma::Mat<double>& input_table)
 {
   static constexpr std::string_view fname = "set_source_sample"sv;
   debug("{}: {}", fname, errbegins);

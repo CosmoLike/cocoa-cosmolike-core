@@ -409,6 +409,11 @@ void append_cmb_blocks(
 {
   const int64_t bins = Space::real == space ? Ntable.Ntheta : like.Ncl;
   const auto& bands = IPCMB::get_instance();
+  if (cmb.probe[CMB_PROBE_GK] && 0 == redshift.clustering_nbin) {
+    critical(missing_initialization, "append_cmb_blocks",
+             "redshift.clustering_nbin");
+    exit(1);
+  }
   layout.append("gk", bins*redshift.clustering_nbin, cmb.probe[CMB_PROBE_GK]);
   layout.append("ks", bins*redshift.shear_nbin, cmb.probe[CMB_PROBE_KS]);
   if (bands.kk_bandpower_failed()) {

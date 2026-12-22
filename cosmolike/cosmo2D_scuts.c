@@ -55,7 +55,7 @@ static void validate_shear_response(const char* where)
 static void validate_real_space_shear_response(const char* where)
 {
   validate_shear_response(where);
-  if (1 == gg_kwin.active) {
+  if (0 != gg_kwin.active) {
     log_fatal("%s: the k window is on (Fourier scale cuts only)", where);
     exit(1);
   }
@@ -2198,6 +2198,23 @@ void gg_scale_cuts_tomo_ells_work(
 // under TATT is outside the scope of these drivers).
 // ---------------------------------------------------------------------------
 
+// Shear uses the growth factor at each integration node. It needs
+// neither lens means nor thresholds for galaxy pairs.
+static void set_ss_kwindow(const double kmax, const int keep_ir)
+{
+  unset_gg_kwindow();
+  if (kmax <= 0.0) {
+    return;
+  }
+  if (0 != keep_ir && 1 != keep_ir) {
+    log_fatal("invalid k window keep_ir = %d (0 or 1)", keep_ir);
+    exit(1);
+  }
+  gg_kwin.kmax = kmax;
+  gg_kwin.keep_ir = keep_ir;
+  gg_kwin.active = 2;
+}
+
 // ---------------------------------------------------------------------------
 // The Fourier cosmic-shear EE spectra of every source pair with or
 // without the k window. It runs the call of the data-vector assembly
@@ -2206,7 +2223,7 @@ void gg_scale_cuts_tomo_ells_work(
 // mask. The BB output of the engine goes into scratch and is discarded.
 //
 // Side effects: for kmax > 0 it turns the global k window gg_kwin on
-// (set_gg_kwindow, cosmo2D.c) around the engine calls; the window is
+// (set_ss_kwindow above) around the engine calls; the window is
 // off when it returns. Each set and unset advances gg_kwin.nonce, the
 // key of the cross-pair stash (structs.h).
 //
@@ -2240,9 +2257,7 @@ void C_ss_kwindow_tomo_ells(
     exit(1);
   }
   double** out_BB = (double**) malloc2d(NSIZE, nell);
-  if (kmax > 0.0) {
-    set_gg_kwindow(kmax, keep_ir);
-  }
+  set_ss_kwindow(kmax, keep_ir);
   C_ss_tomo_limber_nointerp_ells(ells, nell, NSIZE, out_EE, out_BB);
   unset_gg_kwindow();
   free(out_BB);

@@ -1924,6 +1924,12 @@ void append_3x2pt_blocks(
     Space space               // real or Fourier observation space
   )
 {
+  // Probes may have been selected after the pair counts were built.
+  if (0 == redshift.clustering_nbin && (like.probe[1] || like.probe[2])) {
+    critical(missing_initialization, "append_3x2pt_blocks",
+             "redshift.clustering_nbin");
+    exit(1);
+  }
   const bool real = Space::real == space;
   const int64_t bins = real ? Ntable.Ntheta : like.Ncl;
   std::vector<int> above_cut;

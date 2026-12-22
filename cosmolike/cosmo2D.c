@@ -255,7 +255,7 @@ void set_include_halo_IA(const int flag)
 // real-space prediction, even when no projection needs recomputing.
 static inline void require_unwindowed_spectrum(const char* name)
 {
-  if (1 == gg_kwin.active) {
+  if (0 != gg_kwin.active) {
     log_fatal("%s: the k window is on (Fourier scale cuts only)", name);
     exit(1);
   }
@@ -2711,7 +2711,7 @@ static void C_ss_tomo_limber_work(
     exit(1);
   }
   // the 1-halo IA spectra (KHI) do not pass through the window's step
-  if (1 == gg_kwin.active) {
+  if (0 != gg_kwin.active) {
     if (1 == halo_ia) {
       log_fatal("the k window of the scale cuts needs include_halo_IA = 0");
       exit(1);
@@ -2847,7 +2847,7 @@ static void C_ss_tomo_limber_work(
   // The step has its own loop, so the precompute above is the same with
   // and without a window.
   // -----------------------------------------------------------------------
-  if (1 == gg_kwin.active) {
+  if (0 != gg_kwin.active) {
     #pragma omp parallel for collapse(2) schedule(static)
     for (int i = 0; i < nell; i++) {
       for (int p = 0; p < cn->npts; p++) {

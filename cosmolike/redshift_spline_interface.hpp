@@ -4,6 +4,7 @@
 #include <armadillo>
 #include <cstddef>
 #include <string>
+#include <pybind11/numpy.h>
 #include <pybind11/pytypes.h>
 
 namespace cosmolike_interface
@@ -58,17 +59,22 @@ void init_gg_cross_pairs(
     arma::Col<int> pairs_flat
   );
 
+using RedshiftArray = pybind11::array_t<
+    double, pybind11::array::f_style | pybind11::array::forcecast>;
+
 // number of lens tomographic bins
 void set_lens_sample_size(const int Ntomo);
 
 // install the lens n(z): column 0 = z, column k+1 = bin k
-void set_lens_sample(arma::Mat<double> input_table);
+void set_lens_sample(const RedshiftArray& input);
+void install_lens_sample(const arma::Mat<double>& input_table);
 
 // number of source tomographic bins
 void set_source_sample_size(const int Ntomo);
 
 // install the source n(z): column 0 = z, column k+1 = bin k
-void set_source_sample(arma::Mat<double> input_table);
+void set_source_sample(const RedshiftArray& input);
+void install_source_sample(const arma::Mat<double>& input_table);
 
 // count the shear, ggl and clustering spectra; warm the pair maps
 void init_ntomo_powerspectra();
