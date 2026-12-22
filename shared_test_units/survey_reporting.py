@@ -785,15 +785,15 @@ def _translate_working_rows(
         target = path
         target_block = block_text
         separate = separate_examples is not None and example in separate_examples
-        if block_text.startswith("likelihood/") and not separate:
+        if block_text.startswith("likelihood/"):
             name = block_text.split("/", 1)[1]
             source = yaml_load_file(path)
             stated = (source.get("likelihood") or {}).get(name) or {}
-            use_class = True
+            use_class = not separate
             if separate_examples is None:
                 dark = source.get("params", {}).get("w", {})
                 use_class = isinstance(dark, dict) and "prior" in dark
-            if key not in stated and not use_class:
+            if key not in stated and not use_class and "None" != current:
                 class_path = os.path.join(project, "likelihood", name.split(".")[-1] + ".yaml")
                 defaults = yaml_load_file(class_path)
                 expected = _read_yaml_text(f"{key}: {current}\n", class_path)[key]
@@ -850,9 +850,14 @@ def apply_report(
     """
     with open(report) as handle:
         rows = handle.read().splitlines()
+    reported_keys = set()
     if 2 <= len(rows) and rows[0].split("\t") == WORKING_REPORT_COLUMNS:
         if project is None:
             raise ValueError("Applying a run report requires the project folder")
+        for row in rows[1:]:
+            fields = row.split("\t")
+            if len(fields) == 6:
+                reported_keys.add((fields[0], fields[2]))
         translated = _translate_working_rows(
             rows=rows[1:],
             project=project,
@@ -864,6 +869,7 @@ def apply_report(
             "file", "block", "key", "current", "recommended"]:
         raise ValueError(f"{report} is not a report of recommended settings "
                          "(or recommends nothing)")
+    report_targets = {os.path.abspath(row.split("\t", 1)[0]) for row in rows[1:]}
     # (file, block, selection) -> {key: value}, in the order of the report
     groups = {}
     refused = set()
@@ -923,6 +929,53 @@ def apply_report(
         block_text = "/".join(block) or "(top level)"
         for key, old, new in changes:
             made.append((_record_path(path), block_text, key, old, new))
+    if project is not None and made:
+        from cobaya.yaml import yaml_load_file
+
+        class_folder = (Path(project) / "likelihood").resolve()
+        class_changes = [(path, key, old, new) for path, _, key, old, new in made
+                         if Path(path).resolve().parent == class_folder]
+        if not class_changes:
+            return made, sorted(refused)
+        baseline = Path(project) / "tests" / "baseline_yamls"
+        examples_by_stem = {}
+        examples = sorted(baseline.rglob("*.yaml")) if baseline.is_dir() else []
+        for example_path in examples:
+            example = example_path.relative_to(baseline)
+            live = Path(project) / example
+            if not live.is_file():
+                continue
+            source = yaml_load_file(str(live)) or {}
+            likelihood = source.get("likelihood") or {}
+            if not isinstance(likelihood, dict):
+                continue
+            for name, stated in likelihood.items():
+                stem = name.split(".")[-1]
+                examples_by_stem.setdefault(stem, []).append((example, live, stated))
+        for path, key, old, new in class_changes:
+            target = Path(path).resolve()
+            for example, live, stated in examples_by_stem.get(target.stem, ()):
+                if (str(example), key) in reported_keys:
+                    continue
+                if key not in (stated if isinstance(stated, dict) else {}):
+                    print(f"INHERITS: {_record_path(live)} uses {key}={new} from "
+                          f"{_record_path(target)}; the prior class value was {old}.",
+                          flush=True)
+            if target.stem != "combo_3x2pt":
+                continue
+            selected_value = yaml_load_file(str(target)).get(key)
+            for sibling_name in ("combo_2x2pt", "combo_xi_gg", "combo_xi_ggl",
+                                 "combo_2x2pt_ss_sg"):
+                sibling = target.with_name(sibling_name + ".yaml")
+                if not sibling.is_file() or str(sibling.resolve()) in report_targets:
+                    continue
+                if sibling_name in examples_by_stem:
+                    continue
+                sibling_value = yaml_load_file(str(sibling)).get(key)
+                if sibling_value != selected_value:
+                    print(f"NOTE: {_record_path(sibling)} keeps {key}={sibling_value}; "
+                          f"{_record_path(target)} uses {key}={selected_value}. "
+                          "This sibling has no separate example selection.", flush=True)
     return made, sorted(refused)
 
 

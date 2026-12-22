@@ -4558,9 +4558,11 @@ def _project(folder):
 
 
 @pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("absent_current", [False, True])
 def test_inherited_keys_follow_selection_owner(
     tmp_path,  # private directory supplied by pytest
     separate,  # use distinct dark-energy selections
+    absent_current,  # report uses None for an unstated independent key
 ):
     """Write a shared accuracy choice once and keep an independent override.
 
@@ -4590,10 +4592,7 @@ def test_inherited_keys_follow_selection_owner(
         examples = None
     # Separate w0wa selections report absent overrides as None. Joint
     # selections report the effective inherited value for the same key.
-    if separate:
-        current = "None"
-    else:
-        current = "1"
+    current = "None" if separate and absent_current else "1"
     report = tmp_path / "recommended_settings.tsv"
     report.write_text(
         "\t".join(settings.WORKING_REPORT_COLUMNS) + "\n"
@@ -4615,6 +4614,77 @@ def test_inherited_keys_follow_selection_owner(
             assert 3 == block["accuracyboost"]
         else:
             assert "accuracyboost" not in block
+
+
+def test_report_names_unmeasured_inheritance(tmp_path, capsys):
+    """Name an unmeasured inheritor after a real class write."""
+    _project(tmp_path)
+    baseline = tmp_path / "tests/baseline_yamls"
+    baseline.mkdir(parents=True)
+    for name in ("fixed.yaml", "other.yaml"):
+        (tmp_path / name).write_text((tmp_path / "fixed.yaml").read_text())
+        (baseline / name).write_text((tmp_path / name).read_text())
+    (tmp_path / "other.yaml").write_text(
+        "params:\n  w:\n    value: -1\nlikelihood:\n  survey.shear:\n"
+    )
+    report = tmp_path / "recommended_settings.tsv"
+    report.write_text(
+        "\t".join(settings.WORKING_REPORT_COLUMNS) + "\n"
+        "fixed.yaml\tlikelihood/survey.shear\taccuracyboost\t1\t2\tselection\n"
+    )
+    made, refused = settings.apply_report(report=report, project=tmp_path,
+                                           separate_examples=settings.WORKING_EXCLUDED)
+    assert len(made) == 1 and not refused
+    output = capsys.readouterr().out
+    assert (f"INHERITS: {tmp_path / 'other.yaml'} uses accuracyboost=2 from "
+            f"{tmp_path / 'likelihood/shear.yaml'}") in output
+
+
+def test_report_notes_unselected_sibling_class(tmp_path, capsys):
+    """Warn about a public class sibling after updating the 3x2pt class."""
+    _project(tmp_path)
+    (tmp_path / "likelihood/combo_3x2pt.yaml").write_text("accuracyboost: 1\n")
+    (tmp_path / "likelihood/combo_2x2pt.yaml").write_text("accuracyboost: 1\n")
+    (tmp_path / "fixed.yaml").write_text(
+        "params:\n  w:\n    value: -1\n"
+        "likelihood:\n  survey.combo_3x2pt:\n    lmax: 50000\n"
+    )
+    report = tmp_path / "recommended_settings.tsv"
+    report.write_text(
+        "\t".join(settings.WORKING_REPORT_COLUMNS) + "\n"
+        "fixed.yaml\tlikelihood/survey.combo_3x2pt\taccuracyboost\t1\t2\tselection\n"
+    )
+    made, refused = settings.apply_report(report=report, project=tmp_path,
+                                           separate_examples=settings.WORKING_EXCLUDED)
+    assert len(made) == 1 and not refused
+    output = capsys.readouterr().out
+    assert (f"NOTE: {tmp_path / 'likelihood/combo_2x2pt.yaml'} "
+            "keeps accuracyboost=1") in output
+
+
+@pytest.mark.parametrize("live_value, expected", [(2, "unchanged"), (4, "refused")])
+def test_report_warnings_require_written_class(tmp_path, capsys, live_value, expected):
+    """Suppress inheritance and sibling notices when no class value was written."""
+    _project(tmp_path)
+    baseline = tmp_path / "tests/baseline_yamls"
+    baseline.mkdir(parents=True)
+    (baseline / "fixed.yaml").write_text((tmp_path / "fixed.yaml").read_text())
+    (baseline / "other.yaml").write_text((tmp_path / "fixed.yaml").read_text())
+    (tmp_path / "other.yaml").write_text((tmp_path / "fixed.yaml").read_text())
+    (tmp_path / "likelihood/shear.yaml").write_text(f"accuracyboost: {live_value}\n")
+    report = tmp_path / "recommended_settings.tsv"
+    report.write_text(
+        "\t".join(settings.WORKING_REPORT_COLUMNS) + "\n"
+        "fixed.yaml\tlikelihood/survey.shear\taccuracyboost\t1\t2\tselection\n"
+    )
+    made, refused = settings.apply_report(
+        report=report, project=tmp_path,
+        separate_examples=settings.WORKING_EXCLUDED,
+    )
+    assert not made
+    assert bool(refused) == (expected == "refused")
+    output = capsys.readouterr().out
+    assert "INHERITS:" not in output and "NOTE:" not in output
 
 
 def test_conflicting_class_defaults_write_nothing(tmp_path):
