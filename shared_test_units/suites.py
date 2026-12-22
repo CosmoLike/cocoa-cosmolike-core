@@ -872,7 +872,9 @@ def accuracy_suite(
                         reference_angular=pushed_camb["lAccuracyBoost"],
                     ),
                     msg=f"{score_file}: CAMB angular settings differ from the "
-                        "focused check; rerun the broad N-models score check first.",
+                        "focused check. Run the broad N-models check again with "
+                        "COCOA_ACCURACY_NMODELS_FIGURES="
+                        f"{os.path.dirname(score_file)}, so that it writes this file.",
                 )
                 broad_scores = np.loadtxt(score_file)
                 self.assertEqual((len(broad), 3), broad_scores.shape)
