@@ -79,6 +79,49 @@ import matplotlib
 from matplotlib import pyplot as plt
 
 
+def _angular_curves_match(
+    curves,  # (theta, values) pairs or (theta, xi_plus, xi_minus) triples
+    reference,  # a common denominator, if plotting ratios
+    ndim,  # number of axes including the angular grid
+    components=1,  # two for xi_plus and xi_minus
+    minimum=1,  # Sigma loses the final angular node
+):
+    """Check each angular grid before using it to size or limit a panel.
+
+    Absolute curves can have different angular resolutions. They must
+    describe the same tomographic bins. Ratios also require coincident
+    angular samples, so no interpolation is implicit in a figure.
+    """
+    entries = list(curves)
+    if reference is not None:
+        entries.append(reference)
+    bins = None
+    for entry in entries:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 1 + components:
+            return False
+        grid = entry[0]
+        if 1 != np.ndim(grid) or len(grid) < minimum:
+            return False
+        for values in entry[1:]:
+            shape = np.shape(values)
+            if ndim != len(shape) or len(grid) != shape[0] or 0 in shape:
+                return False
+            if bins is None:
+                bins = shape[1:]
+            elif bins != shape[1:]:
+                return False
+        if reference is not None and not np.array_equal(grid, curves[0][0]):
+            return False
+    return bool(curves)
+
+
+def _angular_range(curves):
+    """Cover every model grid, including curves with more bins than the first."""
+    lower = min(np.min(curve[0]) for curve in curves)
+    upper = max(np.max(curve[0]) for curve in curves)
+    return [lower, upper]
+
+
 def _curve_labels_match(
     nentry,  # number of curves supplied to the plot
     param,  # parameter value per curve, if given
@@ -959,27 +1002,18 @@ def plot_xi(
         legend=legend,
     ):
         return 0
-    for theta_entry, xip_entry, xim_entry in xi:
-        if np.shape(xip_entry) != np.shape(xim_entry):
-            print(f"Bad Input (xi: plus shape {np.shape(xip_entry)} and minus shape "
-                  f"{np.shape(xim_entry)} differ; use matching arrays)")
-            return 0
-        if np.shape(xip_entry) != np.shape(xi[0][1]) or len(theta_entry) != len(xi[0][0]):
-            print("Bad Input (xi: shapes or theta lengths differ; match bins)")
-            return 0
+    if not _angular_curves_match(
+        curves=xi,
+        reference=xi_ref,
+        ndim=3,
+        components=2,
+    ):
+        print("Bad Input (xi needs matching bins and a grid for each curve)")
+        return 0
     if xi_ref is not None:
         theta_ref, xip_ref, xim_ref = xi_ref
-        if (np.shape(xip_ref) != np.shape(xi[0][1])
-                or np.shape(xim_ref) != np.shape(xi[0][2])):
-            print("Bad Input (xi_ref: reference shape differs; use matching bins)")
-            return 0
-        if any(not np.array_equal(t, theta_ref) for t, _, _ in xi):
-            print("Bad Input (theta: curve and reference grids differ; use one grid)")
-            return 0
 
-    
-    # unpack the first curve's tuple to size the panels; every other
-    # entry must share the same theta grid and bin count
+    # The first curve sets the panel count. Each curve has its own grid.
     (
         theta,
         xip,
@@ -2296,13 +2330,12 @@ def plot_gammat_tomo_limber(
     if 0 == len(theta_gammat):
         print("Bad Input (theta_gammat: at least one curve is required)")
         return 0
-    if any(np.shape(values) != np.shape(theta_gammat[0][1])
-           or len(grid) != len(theta_gammat[0][0]) for grid, values in theta_gammat):
-        print("Bad Input (theta_gammat: shapes or theta lengths differ; match bins)")
-        return 0
-    if gammat_ref is not None and any(
-            not np.array_equal(grid, gammat_ref[0]) for grid, _ in theta_gammat):
-        print("Bad Input (theta: curve and reference grids differ; use one grid)")
+    if not _angular_curves_match(
+        curves=theta_gammat,
+        reference=gammat_ref,
+        ndim=3,
+    ):
+        print("Bad Input (theta_gammat needs matching bins and a grid for each curve)")
         return 0
     if not _curve_labels_match(
         nentry=len(theta_gammat),
@@ -2325,7 +2358,7 @@ def plot_gammat_tomo_limber(
         return 0
 
     if thetashow is None:
-        thetashow = [np.min(theta), np.max(theta)]
+        thetashow = _angular_range(theta_gammat)
 
     if not (gammat_ref is None):
         (theta1, gammat2) = gammat_ref
@@ -2742,13 +2775,12 @@ def plot_wtheta_tomo(
     if 0 == len(theta_wtheta):
         print("Bad Input (theta_wtheta: at least one curve is required)")
         return 0
-    if any(np.shape(values) != np.shape(theta_wtheta[0][1])
-           or len(grid) != len(theta_wtheta[0][0]) for grid, values in theta_wtheta):
-        print("Bad Input (theta_wtheta: shapes or theta lengths differ; match bins)")
-        return 0
-    if theta_wtheta_ref is not None and any(
-            not np.array_equal(grid, theta_wtheta_ref[0]) for grid, _ in theta_wtheta):
-        print("Bad Input (theta: curve and reference grids differ; use one grid)")
+    if not _angular_curves_match(
+        curves=theta_wtheta,
+        reference=theta_wtheta_ref,
+        ndim=3,
+    ):
+        print("Bad Input (theta_wtheta needs matching bins and a grid for each curve)")
         return 0
     if not _curve_labels_match(
         nentry=len(theta_wtheta),
@@ -2774,7 +2806,7 @@ def plot_wtheta_tomo(
         return 0
 
     if thetashow is None:
-        thetashow = [np.min(theta), np.max(theta)]
+        thetashow = _angular_range(theta_wtheta)
 
     if not (theta_wtheta_ref is None):
         (theta1, wtheta2) = theta_wtheta_ref

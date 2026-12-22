@@ -97,7 +97,8 @@ import numpy as np
 import matplotlib
 from matplotlib import pyplot as plt
 
-from .plot_datavectors import (_align_log_ticklabels, _entry_colors, _glued_supylabel,
+from .plot_datavectors import (_angular_curves_match, _angular_range,
+                               _align_log_ticklabels, _entry_colors, _glued_supylabel,
                                _hide_glued_edge_ticklabels, _styles_valid)
 
 
@@ -111,8 +112,10 @@ def _check_unsliced_shapes(
         print("Bad Input (curves: no arrays supplied; provide at least one)")
         return False
     shape = np.shape(entries[0])
-    if 4 != len(shape) or any(np.shape(entry) != shape for entry in entries):
-        print(f"Bad Input (curves: expected matching 4D arrays of shape {shape})")
+    if 4 != len(shape) or any(
+        4 != np.ndim(entry) or np.shape(entry)[1:] != shape[1:] for entry in entries
+    ):
+        print("Bad Input (curves need matching 4D bin axes)")
         return False
     if reference is not None and np.shape(reference) != shape:
         print(f"Bad Input (reference: shape {np.shape(reference)}; expected {shape})")
@@ -1240,6 +1243,13 @@ def _lensing_panels(
     if not theta_y:
         print("Bad Input (curves: no arrays supplied; provide at least one)")
         return 0
+    if not _angular_curves_match(
+        curves=theta_y,
+        reference=y_ref,
+        ndim=4,
+    ):
+        print("Bad Input (cluster lensing needs one grid per curve and matching bins)")
+        return 0
     reference = None if y_ref is None else y_ref[1]
     if not _check_unsliced_shapes([pair[1] for pair in theta_y], reference, data):
         return 0
@@ -1264,7 +1274,7 @@ def _lensing_panels(
         return 0
 
     if thetashow is None:
-        thetashow = [np.min(theta), np.max(theta)]
+        thetashow = _angular_range(theta_y)
 
     # the panel layout (n_x, n_curve, n_col, n_row) is the array's
     # own axis order: richness curves, cluster z columns, source
@@ -1640,50 +1650,36 @@ def plot_sigma_cluster_tomo(
         alphatextpos = [0.05, 0.12]
 
     # The outermost Y row is constructed zero and is not a measurement.
-    # Leave malformed shapes for _lensing_panels to report as before.
-    def trim_pair(pair):
-        """Drop the final angle from one valid Sigma pair."""
-        if not isinstance(pair, (tuple, list)) or 2 != len(pair):
-            return pair
-        theta, values = pair
-        theta = np.asarray(theta)
-        values = np.asarray(values)
-        if (1 != theta.ndim or 4 != values.ndim
-                or len(theta) != values.shape[0] or len(theta) < 2):
-            return pair
-        return theta[:-1], values[:-1]
-
-    if theta_sigma and isinstance(theta_sigma[0], (tuple, list)):
-        first = theta_sigma[0]
-        if (2 == len(first) and np.shape(first[1])[:1] == (1,)
-                and np.shape(first[0]) == (1,)):
-            print("Bad Input (Sigma needs at least two angular bins)")
+    if not theta_sigma or not _angular_curves_match(
+        curves=theta_sigma,
+        reference=sigma_ref,
+        ndim=4,
+        minimum=2,
+    ):
+        print("Bad Input (Sigma needs at least two angles per curve and matching bins)")
+        return 0
+    trimmed = [(theta[:-1], values[:-1]) for theta, values in theta_sigma]
+    reference = None
+    if sigma_ref is not None:
+        reference = (sigma_ref[0][:-1], sigma_ref[1][:-1])
+    plotted_data = None
+    if data is not None:
+        if (not isinstance(data, (tuple, list)) or 3 != len(data)
+                or 1 != np.ndim(data[0]) or len(data[0]) < 2
+                or not _check_unsliced_shapes(entries=[theta_sigma[0][1]], data=data)):
+            print("Bad Input (Sigma data need at least two angles and matching bins)")
             return 0
-    trimmed = [trim_pair(pair) for pair in theta_sigma] if theta_sigma else theta_sigma
-    reference = None if sigma_ref is None else trim_pair(sigma_ref)
-    plotted_data = data
-    if isinstance(data, (tuple, list)) and 3 == len(data):
-        data_theta = np.asarray(data[0])
-        data_values = np.asarray(data[1])
-        errors = data[2]
-        error_shape_ok = (errors is None or
-                          np.shape(errors) == data_values.shape)
-        if (1 == data_theta.ndim and 4 == data_values.ndim
-                and len(data_theta) == data_values.shape[0]
-                and len(data_theta) >= 2 and error_shape_ok):
-            plotted_data = (
-                data_theta[:-1], data_values[:-1],
-                None if errors is None else np.asarray(errors)[:-1],
-            )
-    if (isinstance(thetashow, (tuple, list, np.ndarray))
-            and len(thetashow) == 2 and trimmed):
-        first_theta = np.asarray(trimmed[0][0])
-        if 1 == first_theta.ndim and first_theta.size:
-            upper = min(thetashow[1], first_theta[-1])
-            if not (thetashow[0] < upper):
-                print("Bad Input (thetashow has no retained angular range)")
-                return 0
-            thetashow = [thetashow[0], upper]
+        errors = None if data[2] is None else data[2][:-1]
+        plotted_data = (data[0][:-1], data[1][:-1], errors)
+    if thetashow is not None:
+        if (2,) != np.shape(thetashow):
+            print("Bad Input (thetashow needs two bounds)")
+            return 0
+        upper = min(thetashow[1], _angular_range(trimmed)[1])
+        if not thetashow[0] < upper:
+            print("Bad Input (thetashow has no retained angular range)")
+            return 0
+        thetashow = [thetashow[0], upper]
     return _lensing_panels(
         trimmed,
         reference,
@@ -1966,13 +1962,15 @@ def plot_wcc_tomo(
         print("Bad Input (theta_wcc: supply at least one curve)")
         return 0
 
-    (theta, wcc) = theta_wcc[0]
-    if np.shape(wcc)[0] != len(theta):
-        ngrid = np.shape(wcc)[0]
-        print(f"Bad Input (theta: {len(theta)} values for {ngrid} samples)")
+    if not _angular_curves_match(
+        curves=theta_wcc,
+        reference=theta_wcc_ref,
+        ndim=4,
+    ):
+        print("Bad Input (theta_wcc needs one grid per curve and matching bins)")
         return 0
     if thetashow is None:
-        thetashow = [np.min(theta), np.max(theta)]
+        thetashow = _angular_range(theta_wcc)
 
     return _cc_panels(
         [np.asarray(t) for (t, w) in theta_wcc],
@@ -2284,13 +2282,15 @@ def plot_wcg_tomo(
         print("Bad Input (theta_wcg: supply at least one curve)")
         return 0
 
-    (theta, wcg) = theta_wcg[0]
-    if np.shape(wcg)[0] != len(theta):
-        ngrid = np.shape(wcg)[0]
-        print(f"Bad Input (theta: {len(theta)} values for {ngrid} samples)")
+    if not _angular_curves_match(
+        curves=theta_wcg,
+        reference=theta_wcg_ref,
+        ndim=4,
+    ):
+        print("Bad Input (theta_wcg needs one grid per curve and matching bins)")
         return 0
     if thetashow is None:
-        thetashow = [np.min(theta), np.max(theta)]
+        thetashow = _angular_range(theta_wcg)
 
     return _cg_panels(
         [np.asarray(t) for (t, w) in theta_wcg],
@@ -2652,7 +2652,8 @@ def plot_C_cc_tomo_limber(
         print("Bad Input (C_cc: supply at least one curve)")
         return 0
 
-    if np.shape(C_cc[0])[0] != len(ell):
+    if (1 != np.ndim(ell) or 0 == len(ell) or 1 > np.ndim(C_cc[0])
+            or np.shape(C_cc[0])[0] != len(ell)):
         print("Bad Input (number of ell)")
         return 0
 
@@ -2827,7 +2828,8 @@ def plot_C_cg_tomo_limber(
         print("Bad Input (C_cg: supply at least one curve)")
         return 0
 
-    if np.shape(C_cg[0])[0] != len(ell):
+    if (1 != np.ndim(ell) or 0 == len(ell) or 1 > np.ndim(C_cg[0])
+            or np.shape(C_cg[0])[0] != len(ell)):
         print("Bad Input (number of ell)")
         return 0
 
