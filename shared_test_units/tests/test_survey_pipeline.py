@@ -5231,23 +5231,37 @@ def test_saved_score_noise_bound():
     assert not _saved_score_matches(-1.0, 1.0)
 
 
-def test_table1_current_setting_digests():
-    """Keep the two covariance postprocessing setting digests stable."""
-    from shared_test_units import covariance_fom_and_checks as common
-    from shared_test_units.w0wa_scoring import table1_setting
-    from projects.lsst_y1.tests.data_vector.test_w0wa_accuracy import accuracy_driver as y1
-    from projects.roman_real.tests.data_vector.test_w0wa_accuracy import accuracy_driver as roman
+@pytest.mark.parametrize(
+    "project,expected",
+    [
+        ("lsst_y1", "0e997c6c270f43f8b98f7307ef424c5f9b60009e6178f5ee6777fde81d289aa8"),
+        ("roman_real", "16abc1980f655b826cb57db213c946c4154286844406673d938e0d18757a8c0d"),
+    ],
+)
+def test_table1_current_setting_digests(
+    project,  # survey whose committed 3x2pt settings are checked
+    expected,  # digest used in the survey covariance study
+):
+    """Read the saved ladder without importing a different project's likelihood."""
+    from shared_test_units.covariance_fom_and_checks import archived_angular
+    from shared_test_units.w0wa_scoring import W0waAccuracyDriver, table1_setting
 
-    for project, driver, expected in (
-        ("lsst_y1", y1, "0e997c6c270f43f8b98f7307ef424c5f9b60009e6178f5ee6777fde81d289aa8"),
-        ("roman_real", roman, "16abc1980f655b826cb57db213c946c4154286844406673d938e0d18757a8c0d"),
-    ):
-        output = Path(__file__).resolve().parents[5] / "projects" / project / "tests/data_vector/w0wa_accuracy"
-        _, _, _, _, digest = common.table1_selection(
-            accuracy=driver, table1_setting=table1_setting,
-            output_root=output, probe="3x2pt",
-        )
-        assert digest == expected
+    folder = Path(__file__).resolve().parents[5] / "projects" / project
+    if not folder.is_dir():
+        pytest.skip(f"{project} is not installed in this checkout")
+    output = folder / "tests/data_vector/w0wa_accuracy"
+    record = json.loads((output / "3x2pt/results.json").read_text())
+    setting, _ = table1_setting(
+        probe="3x2pt",
+        ladder=record["candidate_settings"].items(),
+        output_root=output,
+    )
+    setting["camb"]["lAccuracyBoost"] = archived_angular(
+        output_root=output,
+        probe="3x2pt",
+        table1=True,
+    )
+    assert expected == W0waAccuracyDriver().canonical(setting)
 
 
 def test_table1_keeps_equal_integer_controls(tmp_path):
@@ -5283,7 +5297,9 @@ def test_table1_keeps_equal_integer_controls(tmp_path):
 
 def test_post_rung_accepts_float_round_trip():
     """Preserve the physical CAMB range across a one-ULP round trip."""
-    from projects.lsst_y1.tests.data_vector.test_w0wa_accuracy import accuracy_driver
+    from shared_test_units.w0wa_scoring import W0waAccuracyDriver
+
+    accuracy_driver = W0waAccuracyDriver()
 
     mcmc = {"likelihood": {"kmax_boltzmann": 50, "accuracyboost": 1},
             "camb": {}}
