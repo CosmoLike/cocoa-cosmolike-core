@@ -1622,13 +1622,14 @@ static void covariance_prepare_geometry_3pcf(
   }
 
   work->nt = (int)source_triples;
-  work->ngeometry = covariance_product_3pcf(
-    covariance_product_3pcf(nmultipole, nmultipole), in->nphi);
-  const size_t ngeometry = work->ngeometry; // Fourier triangles (q, p, phi)
-
   for (int row=0; row<in->nrow; row++) {
     work->has_cubic = work->has_cubic || 1 == in->row_kind[row];
   }
+  if (work->has_cubic || !in->large_area) {
+    work->ngeometry = covariance_product_3pcf(
+      covariance_product_3pcf(nmultipole, nmultipole), in->nphi);
+  }
+  const size_t ngeometry = work->ngeometry; // Fourier triangles (q, p, phi)
 
   work->lens = calloc1d((int)covariance_product_3pcf(nsource, nz));
   work->triples = malloc1d_int((int)covariance_product_3pcf(work->nt, 3));
@@ -1668,27 +1669,27 @@ static void covariance_prepare_geometry_3pcf(
   // equal Fourier vectors, so the small [nrow, nl] quadratic_zero table
   // below suffices for it. The full [shape, ng] kernel tables here are
   // built only for a finite window, where every triangle contributes.
-  if (!in->large_area) {
-    work->quadratic_index = malloc1d_int(in->nrow);
-    memset(work->quadratic_index, 0, sizeof(int)*(size_t)in->nrow);
-    work->quadratic_representative = malloc1d_int(in->nrow);
-    memset(work->quadratic_representative, 0, sizeof(int)*(size_t)in->nrow);
-    for (int row=0; row<in->nrow; row++) {
-      work->quadratic_index[row] = -1;
-      if (1 == in->row_kind[row]) {
-        continue;
-      }
-      int shape = 0;
-      while (shape < work->nquadratic
-        && !covariance_quadratic_equal_3pcf(in, row,
-          work->quadratic_representative[shape])) {
-        shape++;
-      }
-      if (shape == work->nquadratic) {
-        work->quadratic_representative[work->nquadratic++] = row;
-      }
-      work->quadratic_index[row] = shape;
+  work->quadratic_index = malloc1d_int(in->nrow);
+  memset(work->quadratic_index, 0, sizeof(int)*(size_t)in->nrow);
+  work->quadratic_representative = malloc1d_int(in->nrow);
+  memset(work->quadratic_representative, 0, sizeof(int)*(size_t)in->nrow);
+  for (int row=0; row<in->nrow; row++) {
+    work->quadratic_index[row] = -1;
+    if (1 == in->row_kind[row]) {
+      continue;
     }
+    int shape = 0;
+    while (shape < work->nquadratic
+      && !covariance_quadratic_equal_3pcf(in, row,
+        work->quadratic_representative[shape])) {
+      shape++;
+    }
+    if (shape == work->nquadratic) {
+      work->quadratic_representative[work->nquadratic++] = row;
+    }
+    work->quadratic_index[row] = shape;
+  }
+  if (!in->large_area) {
     work->geometry_window = calloc1d((int)ngeometry);
     if (work->nquadratic > 0) {
       const size_t quadratic_count = covariance_product_3pcf(
@@ -1751,14 +1752,27 @@ static void covariance_prepare_geometry_3pcf(
   // Quadratic kernels at antiparallel equal vectors: the large-area
   // limit and the zero-mode halo response only ever need Q(l, l, pi),
   // where the mixed E/B kernel vanishes identically.
+  #pragma omp parallel for if(!omp_in_parallel()) schedule(static)
+  for (int shape=0; shape<work->nquadratic; shape++) {
+    const int row = work->quadratic_representative[shape];
+    for (int multipole=0; multipole<nmultipole; multipole++) {
+      double unused;
+      covariance_quadratic_3pcf(in, row, in->ell[multipole],
+        in->ell[multipole], M_PI,
+        work->quadratic_zero + (size_t)row*nmultipole + multipole, &unused);
+    }
+  }
+  // Rows of the same shape differ only in their source bins.
   for (int row=0; row<in->nrow; row++) {
-    if (1 != in->row_kind[row]) {
-      for (int multipole=0; multipole<nmultipole; multipole++) {
-        double unused;
-        covariance_quadratic_3pcf(in, row, in->ell[multipole],
-          in->ell[multipole], M_PI,
-          work->quadratic_zero + (size_t)row*nmultipole + multipole, &unused);
-      }
+    if (1 == in->row_kind[row]) {
+      continue;
+    }
+    const int shared = work->quadratic_representative[
+      work->quadratic_index[row]];
+    if (shared != row) {
+      memcpy(work->quadratic_zero + (size_t)row*nmultipole,
+        work->quadratic_zero + (size_t)shared*nmultipole,
+        sizeof(double)*nmultipole);
     }
   }
 
