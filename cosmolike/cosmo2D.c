@@ -2180,6 +2180,12 @@ static cosmo_nodes shear_nodes(
   // The cap bounds memory and runtime; keep a larger caller-supplied
   // order rather than reducing it.
   const int limit = 32768;
+  // A retry only changes the order of the Gauss-Legendre rule. GSL
+  // computes large rules from scratch, so keep one per doubling. From
+  // one node, 15 doublings reach the cap. Only the unmodified rules
+  // persist. Each call still sets its own bounds and corrects its weights.
+  static gsl_integration_glfixed_table* finer[16] = {NULL};
+  int level = 0;
   int unresolved = 0;
   while (nedge > 0) {
     const int at_limit = cn.npts >= limit;
@@ -2239,9 +2245,14 @@ static cosmo_nodes shear_nodes(
     // over transfers made on the old nodes would describe another rule.
     const int order = cn.npts > limit/2 ? limit : 2*cn.npts;
     free_cosmo_nodes(&cn);
-    gsl_integration_glfixed_table* finer = malloc_gslint_glfixed(order);
-    cn = create_cosmo_nodes(amin, amax, finer);
-    gsl_integration_glfixed_table_free(finer);
+    if (NULL == finer[level] || finer[level]->n != (size_t) order) {
+      if (NULL != finer[level]) {
+        gsl_integration_glfixed_table_free(finer[level]);
+      }
+      finer[level] = malloc_gslint_glfixed(order);
+    }
+    cn = create_cosmo_nodes(amin, amax, finer[level]);
+    level++;
   }
   if (unresolved) {
     log_warn("Shear cutoffs unresolved at %d nodes. Keeping the finest "
