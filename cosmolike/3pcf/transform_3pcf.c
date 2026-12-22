@@ -173,8 +173,8 @@ struct fftlog_workspace_3pcf {
 // with x rising from 0 at the Nyquist frequency to 1 at the inner edge
 // of the taper region; W joins both ends with zero slope. width sets
 // the tapered fraction of the half spectrum. enabled=0 returns one for
-// every frequency (the untapered upstream fastnc window), so comparison
-// runs reproduce fastnc's coefficients exactly.
+// every frequency, the untapered window of upstream fastnc. The des_3pcf
+// likelihood uses it, and comparison runs reproduce fastnc's coefficients.
 // ---------------------------------------------------------------------------
 static double taper_fftlog_3pcf(
   const int frequency, // signed or nonnegative discrete frequency
