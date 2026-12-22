@@ -113,8 +113,9 @@ $`\sqrt{(\ell-1)\ell(\ell+1)(\ell+2)}/(\ell+1/2)^2`$ for a shear field.
   their intrinsic alignment. Only the linear alignment amplitude enters,
   under every alignment model; the one-loop TATT terms have no
   convergence counterpart in the code.
-- **kk**, one spectrum: the convergence auto spectrum over the whole
-  line of sight, with no tomographic index.
+- **kk** gives the convergence auto spectrum from today to the
+  last-scattering surface, with no tomographic index. The part behind
+  z = 40 is a closed form that assumes matter domination.
 
 The gk code has a redshift-space row, gated by the file-scope switch
 `include_RSD_GK`. The switch is 0 and has no setter, so the gk spectra
