@@ -5347,6 +5347,48 @@ def test_three_way_check_and_derived_outputs(tmp_path):
         changed_paths(project=project, run=run, extra_outputs=outputs)
 
 
+def test_snapshot_pins_uncopied_targets_on_second_publication(tmp_path):
+    """A new run may replace outputs that its test-copy step omits."""
+    import hashlib
+
+    project = tmp_path / "project"
+    target = project / "tests/data_vector/survey_accuracy/shear/results.json"
+    target.parent.mkdir(parents=True)
+    target.write_text("first\n")
+    uncopied = project / "tests/data_vector/accuracy_nmodels_example2.txt"
+    uncopied.write_text("first\n")
+    (project / "tests/copied.txt").write_text("checkout\n")
+
+    for number in (1, 2):
+        run = tmp_path / f"run{number}"
+        (run / "tests").mkdir(parents=True)
+        (run / "yamls").mkdir()
+        (run / "tests/copied.txt").write_text("run copy\n")
+        snapshot_run(project=project, run=run)
+        before = json.loads((run / "publication_start.json").read_text())
+        assert before["tests/copied.txt"] == hashlib.sha256(b"run copy\n").hexdigest()
+        assert "tests/data_vector/survey_accuracy/shear/results.json" in before
+        assert "tests/data_vector/accuracy_nmodels_example2.txt" in before
+        output = run / "survey_accuracy/shear"
+        output.mkdir(parents=True)
+        (output / "results.json").write_text(f"run{number}\n")
+        record = run / uncopied.relative_to(project)
+        record.parent.mkdir(parents=True)
+        record.write_text(f"run{number}\n")
+        assert changed_paths(
+            project=project, run=run, extra_outputs=((output, target.parent),),
+        ) == {
+            "tests/data_vector/survey_accuracy/shear/results.json",
+            "tests/data_vector/accuracy_nmodels_example2.txt",
+        }
+        target.write_text(f"run{number}\n")
+        uncopied.write_text(record.read_text())
+
+    uncopied.write_text("independent update")
+    with pytest.raises(ValueError, match="accuracy_nmodels_example2"):
+        changed_paths(project=project, run=run)
+
+
 def test_replacement_preserves_later_records(tmp_path):
     """The E5 publisher would delete a new file absent from the old run."""
     project, run = _working_copies(tmp_path)

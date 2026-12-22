@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -31,7 +32,9 @@ def _ignored(relative):
     """Skip code and the two reference-store indexes, which are merged."""
     if relative.suffix in (".py", ".pyc"):
         return True
-    if relative.name == ".DS_Store" or "__pycache__" in relative.parts:
+    if relative.name == ".DS_Store" or any(
+        part in ("__pycache__", ".pytest_cache") for part in relative.parts
+    ):
         return True
     if relative.parts[:3] == REFERENCE_STORE:
         return relative.name in ("manifest.json", "checks.json")
@@ -68,24 +71,22 @@ def snapshot_run(project, run):
     for relative, source in _copied_files(run):
         digests[str(relative)] = _digest(source)
 
-    # Survey publications also copy output folders created later in the run.
-    # Pin their target files as they stood when the run began.
+    # Pin all published targets already in the checkout. A run need not
+    # copy every tests/ folder that its publisher can update.
     tests = project / "tests"
-    derived = [
-        tests / "fisher_reference/survey_fisher",
-        tests / "data_vector/references",
-    ]
-    derived.extend(tests.glob("data_vector/figures/e5_*"))
-    derived.extend(tests.glob("fisher_reference/fom_*"))
-    derived.extend(tests.glob("fisher_reference/forecast_*"))
-    for folder in derived:
-        if not folder.is_dir():
-            continue
-        for source in sorted(folder.rglob("*")):
-            if source.is_file() and not source.is_symlink():
-                relative = source.relative_to(project)
-                if not _ignored(relative):
-                    digests[str(relative)] = _digest(source)
+    for folder, dirs, files in os.walk(tests, followlinks=False):
+        dirs[:] = sorted(
+            name for name in dirs
+            if not (Path(folder) / name).is_symlink()
+            and not _ignored((Path(folder) / name).relative_to(project))
+        )
+        for name in sorted(files):
+            source = Path(folder) / name
+            relative = source.relative_to(project)
+            key = str(relative)
+            if (key not in digests and not _ignored(relative)
+                    and source.is_file() and not source.is_symlink()):
+                digests[key] = _digest(source)
     target.write_text(json.dumps(digests, sort_keys=True, indent=2) + "\n")
 
 
