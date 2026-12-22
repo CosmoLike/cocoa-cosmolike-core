@@ -14,6 +14,9 @@ void init_include_HOD_GX(
 // bias.h), passed as doubles and converted to int
 void init_bias(arma::Col<double> bias_z_evol_model);
 
+// Reason that the current model cannot derive bs2 from B1, or nullptr.
+const char* derived_tidal_bias_error(const arma::Col<double>& B2);
+
 // Sampler update of every clustering bin: b1, b2 (bs2 derived from b1),
 // b_mag, b3 and bK; all dimensionless except bK, in (c/H0)^2
 void set_nuisance_bias_fastpt(

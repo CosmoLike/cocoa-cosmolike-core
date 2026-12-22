@@ -255,14 +255,37 @@ void bind_nuisance(py::module_& m)
   }, arg("bias_model"));
   m.def("set_nuisance_bias", [](py::handle b1, py::handle b2, py::handle mag,
                                py::handle b3, py::handle k) {
-    set_nuisance_bias_fastpt(lens_values(b1,"B1"), lens_values(b2,"B2"),
-        lens_values(mag,"B_MAG"), lens_values(b3,"B3nl"), lens_values(k,"BK"));
+    const auto linear = lens_values(b1, "B1");
+    const auto quadratic = lens_values(b2, "B2");
+    const auto magnification = lens_values(mag, "B_MAG");
+    const auto third = lens_values(b3, "B3nl");
+    const auto nonlocal = lens_values(k, "BK");
+    if (const char* reason = derived_tidal_bias_error(quadratic)) {
+      throw py::value_error(reason);
+    }
+    set_nuisance_bias_fastpt(linear, quadratic, magnification, third, nonlocal);
   }, arg("B1"), arg("B2"), arg("B_MAG"), arg("B3nl"), arg("BK"));
   m.def("set_nuisance_bias_tidal", [](py::handle b1, py::handle b2, py::handle s2,
                                      py::handle mag, py::handle b3, py::handle k) {
-    set_nuisance_bias_fastpt_tidal(lens_values(b1,"B1"), lens_values(b2,"B2"),
-        lens_values(s2,"BS2"), lens_values(mag,"B_MAG"), lens_values(b3,"B3nl"),
-        lens_values(k,"BK"));
+    const auto linear = lens_values(b1, "B1");
+    const auto quadratic = lens_values(b2, "B2");
+    const auto tidal = lens_values(s2, "BS2");
+    const auto magnification = lens_values(mag, "B_MAG");
+    const auto third = lens_values(b3, "B3nl");
+    const auto nonlocal = lens_values(k, "BK");
+    require(like.galaxy_bias_model[GB_BS2] == BS2_PER_BIN,
+            "Free BS2 needs a per-bin tidal bias model");
+    bool any_b2 = false;
+    bool any_bs2 = false;
+    for (int i = 0; i < redshift.clustering_nbin; ++i) {
+      any_b2 = any_b2 || !almost_equal(quadratic(i), 0.0);
+      any_bs2 = any_bs2 || !almost_equal(tidal(i), 0.0);
+    }
+    require(like.galaxy_bias_model[GB_B2] == B2_FROM_B1 ||
+            any_b2 || !any_bs2,
+            "BS2 needs nonzero B2 in some bin or b2 from b1");
+    set_nuisance_bias_fastpt_tidal(linear, quadratic, tidal,
+                                  magnification, third, nonlocal);
   }, arg("B1"), arg("B2"), arg("BS2"), arg("B_MAG"), arg("B3nl"), arg("BK"));
 }
 

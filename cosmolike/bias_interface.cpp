@@ -184,6 +184,22 @@ static void set_nuisance_linear_bias(const vector& B1)
 }
 
 // ---------------------------------------------------------------------------
+// For growth scaling and the power law, B1 contains global parameters,
+// not one amplitude per lens bin. Only gbs2 can evaluate b1(z) there.
+// With the one-loop terms off, the prediction never reads bs2.
+const char* derived_tidal_bias_error(const vector& B2)
+{
+  const int model = like.galaxy_bias_model[GB_B1];
+  if ((B1_GROWTH_SCALING == model || B1_POWER_LAW == model) &&
+      BS2_PER_BIN == like.galaxy_bias_model[GB_BS2] &&
+      (B2_FROM_B1 == like.galaxy_bias_model[GB_B2] || arma::any(B2 != 0.0))) {
+    return "b1 codes 3 and 4 have no b1 per lens bin. Set the bs2 code "
+           "(third entry of bias_model) to 1 to derive bs2 from b1(z)";
+  }
+  return nullptr;
+}
+
+// ---------------------------------------------------------------------------
 // Set the per-bin quadratic bias b2 = nuisance.gb[GB_B2][i] and derive the
 // coevolution tidal bias gb[2][i] = bs2 = -(4/7)(b1 - 1). Both are written
 // for every bin whose b2 or derived bs2 changed
@@ -219,13 +235,19 @@ void set_nuisance_nonlinear_bias(
     exit(1);
   }
 
-  // store each changed (b2, bs2) pair, rows 1 and 2; a nonfinite entry stops
-  int cache_update = 0;
+  // Validate all entries before checking the model or changing any state.
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B1(i)) || !std::isfinite(B2(i))) [[unlikely]] {
       critical(nonfinite_element, fname, i, missing_parameter_hint);
       exit(1);
     }
+  }
+  if (const char* reason = derived_tidal_bias_error(B2)) [[unlikely]] {
+    critical("{}: {}", fname, reason);
+    exit(1);
+  }
+  int cache_update = 0;
+  for (int i=0; i<redshift.clustering_nbin; i++) {
     // bs2 = -(4/7)(b_1 - 1) depends on B1 alone: recompute the
     // candidate first, so a B1-only change with B2 fixed still updates
     // the derived tidal bias.
@@ -389,7 +411,7 @@ void set_nuisance_bias_fastpt(
 // unchanged input leaves the key alone.
 //
 // Validation: clustering_nbin set, both inputs of that size, finite
-// entries, and no bs2 without b2, else critical() + exit(1).
+// entries, a per-bin tidal model, and no bs2 without b2, else exit(1).
 //
 // ---------------------------------------------------------------------------
 void set_nuisance_nonlinear_bias_tidal(
@@ -431,6 +453,11 @@ void set_nuisance_nonlinear_bias_tidal(
     if (!almost_equal(BS2(i), 0.)) {
       any_bs2 = 1;
     }
+  }
+
+  if (BS2_PER_BIN != like.galaxy_bias_model[GB_BS2]) [[unlikely]] {
+    critical("{}: free BS2 needs a per-bin tidal bias model", fname);
+    exit(1);
   }
 
   // bs2 without any b2 would be dropped by has_b2_galaxies (header)
