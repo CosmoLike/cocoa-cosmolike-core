@@ -2466,6 +2466,7 @@ static void bind_threepcf_impl(py::module_& module, const bool include_productio
         const py::object& raw_covariance, const py::object& raw_indices,
         const py::object& raw_compression, const int mock_count,
         const int parameter_count) {
+      IP3PCF::get_instance().reset();
       const array_3pcf data = checked_float_3pcf(raw_data);
       const array_3pcf covariance = checked_float_3pcf(raw_covariance);
       reject_masked_3pcf(raw_indices);
