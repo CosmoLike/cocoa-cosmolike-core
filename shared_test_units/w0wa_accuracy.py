@@ -1855,8 +1855,7 @@ class W0waAccuracyCore:
                     first = measured
                 vectors.update(more)
         else:
-            if (reference_store.precision_digest(precision=first['precision'])
-                    != reused['precision_sha256']
+            if (not reference_store.same_precision(entry=reused, precision=first['precision'])
                     or not np.array_equal(np.asarray(first['mask']).astype('int8'),
                                           reused['mask'])):
                 raise ValueError(f'{label}: {reused["file"]} belongs to other data')

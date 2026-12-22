@@ -2998,8 +2998,7 @@ def look_up_references(
                 new_points=points,
             )
             if reused is not None:
-                if (reused["precision_sha256"]
-                        != reference_store.precision_digest(precision=precision)
+                if (not reference_store.same_precision(entry=reused, precision=precision)
                         or not np.array_equal(
                             reused["mask"],
                             reference_store.mask_from_precision(precision=precision))):

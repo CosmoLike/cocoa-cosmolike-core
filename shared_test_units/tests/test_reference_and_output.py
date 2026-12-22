@@ -945,6 +945,47 @@ def test_pending_entry_without_check_misses(tmp_path):
     assert "runs no row check" in again["reason"]
 
 
+def test_precision_roundoff_and_changed_correlations(tmp_path):
+    """Reuse a rounded inversion, then change only a cross-bin weight."""
+    context, setting, points, vectors, matrix, mask, key, name = _saved_toy(tmp_path)
+    changed = _context(tmp_path, sources=OTHER_SOURCES)
+    again = _key(
+        context=changed,
+        setting=setting,
+        points=points,
+    )
+    entry = store.lookup(
+        context=changed,
+        key=again,
+        check=True,
+    )
+    rounded = matrix * (1. + 1.e-13)
+    assert store.check_stored_row(
+        context=changed,
+        key=again,
+        entry=entry,
+        precision=rounded,
+        evaluate_row=_RowEvaluator(vectors=vectors, offset=0.),
+    )
+    store.check_entry(
+        entry=entry,
+        precision=rounded,
+        mask=mask,
+        count=len(points),
+    )
+    other = matrix.copy()
+    other[0, 1] = other[1, 0] = 0.05
+    assert not store.same_precision(entry=entry, precision=other)
+    assert not store.same_precision(entry=entry, precision=rounded[:, 0])
+    assert not store.same_precision(entry=entry, precision=rounded[:, :-1])
+    for bad in (np.ones(1), np.full(len(matrix), np.nan)):
+        invalid = dict(entry, precision_probe=bad)
+        assert not store.same_precision(entry=invalid, precision=rounded)
+    legacy = {"precision_sha256": entry["precision_sha256"]}
+    assert store.same_precision(entry=legacy, precision=matrix)
+    assert not store.same_precision(entry=legacy, precision=rounded)
+
+
 def test_other_precision_misses(tmp_path):
     """Check that a pending entry is never row-checked with another precision.
 
@@ -1453,6 +1494,7 @@ def test_reuse_rows_of_replaced_sample(tmp_path):
         new_points=new_points,
     )
     assert sorted(reused["rows"]) == [0, 2]
+    assert store.same_precision(entry=reused, precision=precision * (1. + 1.e-13))
     np.testing.assert_array_equal(reused["rows"][0], vectors[2])
     np.testing.assert_array_equal(reused["rows"][2], vectors[0])
     # computed with other sources: a miss without a row check, reused after one

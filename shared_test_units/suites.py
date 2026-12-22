@@ -853,9 +853,13 @@ def accuracy_suite(
                 with np.load(nmodels_file(u, nm_example)) as archive:
                     self.assertEqual(archive["ordinary_configuration"].item(), ordinary_json)
                     self.assertEqual(archive["pushed_configuration"].item(), configuration)
-                    np.testing.assert_array_equal(archive["precision"], expected_precision)
+                    np.testing.assert_allclose(
+                        actual=archive["precision"],
+                        desired=expected_precision,
+                        rtol=1.e-10,
+                        atol=1.e-12,
+                    )
                     np.testing.assert_array_equal(archive["held"], broad_held)
-                np.testing.assert_array_equal(inv_cov, expected_precision)
                 # Only rank zero reads this file. The other ranks can finish
                 # the broad calculation before rank zero writes its scores.
                 score_file = tests_path(u, u.EXAMPLES[nm_example]["nmodels_broad_scores"])

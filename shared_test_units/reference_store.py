@@ -312,6 +312,52 @@ def precision_digest(
     return hasher.hexdigest()
 
 
+def same_precision(
+    entry,  # stored reference or subset of its rows
+    precision,  # inverse covariance used to score the live prediction
+):
+    """Check whether two inversions give the same survey weights.
+
+    An exact match works for every archive. When rounding differs, compare
+    both the diagonal and the action on a fixed vector. The latter also
+    samples off-diagonal weights. These two tests detect changes without
+    storing a second full matrix, but cannot prove elementwise equality.
+    """
+    matrix = np.asarray(precision, dtype="float64")
+    if 2 != matrix.ndim or matrix.shape[0] != matrix.shape[1]:
+        return False
+    if not np.isfinite(matrix).all():
+        return False
+    if precision_digest(precision=matrix) == entry["precision_sha256"]:
+        return True
+
+    # Older files only store an exact fingerprint.
+    diagonal = entry.get("precision_diagonal")
+    probe = entry.get("precision_probe")
+    if diagonal is None or probe is None:
+        return False
+    diagonal = np.asarray(diagonal, dtype="float64")
+    probe = np.asarray(probe, dtype="float64")
+    if diagonal.shape != (len(matrix),) or probe.shape != diagonal.shape:
+        return False
+    if not np.isfinite(diagonal).all() or not np.isfinite(probe).all():
+        return False
+    if not np.allclose(
+        a=np.diag(matrix),
+        b=diagonal,
+        rtol=1.e-10,
+        atol=0.,
+    ):
+        return False
+
+    # A sum with cancelling terms can be near zero. Measure its error
+    # relative to the sum of the absolute contributions in that row.
+    fixed = np.cos(np.arange(len(matrix), dtype="float64"))
+    scale = np.abs(matrix) @ np.abs(fixed)
+    difference = np.abs(matrix @ fixed - probe)
+    return bool(np.isfinite(scale).all() and np.all(difference <= 1.e-10 * scale))
+
+
 def mask_from_precision(
     precision,  # masked inverse covariance, shape (n_data, n_data)
 ):
@@ -822,6 +868,8 @@ def lookup(
             vectors = np.array(saved["vectors"], dtype="float64")
             mask = np.array(saved["mask"], dtype="int8")
             precision_sha256 = str(saved["precision_sha256"])
+            diagonal = saved.get("precision_diagonal")
+            probe = saved.get("precision_probe")
             stored_key = str(saved["key_sha256"])
     except READ_ERRORS as error:
         key["reason"] = f"{entry['file']} cannot be read ({type(error).__name__})"
@@ -871,6 +919,8 @@ def lookup(
         "vectors": vectors,
         "mask": mask,
         "precision_sha256": precision_sha256,
+        "precision_diagonal": diagonal,
+        "precision_probe": probe,
         "file": entry["file"],
         "store": store,
         "manifest_key": manifest_key,
@@ -1165,6 +1215,8 @@ def reuse_rows(
         "rows": rows,
         "mask": entry["mask"],
         "precision_sha256": entry["precision_sha256"],
+        "precision_diagonal": entry.get("precision_diagonal"),
+        "precision_probe": entry.get("precision_probe"),
         "file": entry["file"],
     }
 
@@ -1246,9 +1298,10 @@ def check_stored_row(
     matrix = np.asarray(precision, dtype="float64")
     # the survey data are among the computation sources: a new covariance
     # or mask gives another precision, and the entry is computed again
-    if precision_digest(precision=matrix) != entry["precision_sha256"]:
+    if not same_precision(entry=entry, precision=matrix):
         key["reason"] = (f"{entry['file']} was scored with another precision "
-                         "(the survey data changed); computed again")
+                         "(changed data or an older archive requiring an exact match). "
+                         "The reference will be computed again.")
         return False
     row = check_row_index(vectors=entry["vectors"], precision=matrix)
     fresh = np.asarray(evaluate_row(row), dtype="float64")
@@ -1317,13 +1370,13 @@ def check_entry(
       ValueError naming the stored file, the part that differs and the
       corrective action (--recompute-references).
     """
-    actual = precision_digest(precision=precision)
-    if actual != entry["precision_sha256"]:
+    if not same_precision(entry=entry, precision=precision):
+        actual = precision_digest(precision=precision)
         raise ValueError(
             f"Stored reference {entry['file']}: its precision digest "
             f"{entry['precision_sha256']} differs from the model's {actual}. "
-            "The store and the computation disagree; rerun with "
-            "--recompute-references.")
+            "The survey data changed or the older file requires an exact "
+            "match. Rerun with --recompute-references.")
 
     # Equal row counts do not guarantee the same observables. Compare the actual mask
     # before scoring a stored vector.
@@ -1383,6 +1436,10 @@ def save(
             f"{np.shape(precision)}, the mask {retained.size} entries.")
     if not np.isfinite(rows).all():
         raise ValueError(f"Reference {key['name']}: a vector has a nonfinite entry.")
+    matrix = np.asarray(precision, dtype="float64")
+    if not np.isfinite(matrix).all():
+        raise ValueError(f"Reference {key['name']} has a nonfinite precision matrix.")
+    fixed = np.cos(np.arange(len(matrix), dtype="float64"))
     store = Path(context["path"])
     store.mkdir(parents=True, exist_ok=True)
     file_name = _entry_file_name(key=key)
@@ -1395,6 +1452,8 @@ def save(
             "vectors": rows,
             "mask": retained,
             "precision_sha256": np.array(digest_of_precision),
+            "precision_diagonal": np.diag(matrix),
+            "precision_probe": matrix @ fixed,
             "key_sha256": np.array(key["key_sha256"]),
         },
     )
