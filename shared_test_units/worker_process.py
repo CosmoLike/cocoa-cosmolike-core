@@ -508,11 +508,10 @@ def distribute_classes(
         def finish_together():
             sys.stdout.flush()
             sys.stderr.flush()
-            from mpi4py import MPI
-
-            if not MPI.Is_finalized():
+            mpi = sys.modules.get("mpi4py.MPI")
+            if mpi is not None and mpi.Is_initialized() and not mpi.Is_finalized():
                 comm.Barrier()
-                clear_abort = getattr(MPI, "_set_abort_status", None)
+                clear_abort = getattr(mpi, "_set_abort_status", None)
                 if clear_abort is not None:
                     clear_abort(0)
 
