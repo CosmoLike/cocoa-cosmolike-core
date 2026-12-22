@@ -1315,6 +1315,10 @@ def freeze_main(
       --baryons
           add the per-method frozen baryon vectors and re-pin the
           manifest (projects with the baryonic-feedback suites);
+      --refresh-predictions example [example ...]
+          regenerate the selected synthetic vectors and reference chi2
+          from the existing frozen models. Leave every configuration,
+          point table, and other example's chi2 untouched.
       --refreeze example
           write one example's frozen configuration module again from
           its source yaml, evaluate that example's reference chi2
@@ -1405,6 +1409,32 @@ def freeze_main(
         return 2
     if "--help" in argv or "-h" in argv:
         print(usage)
+        print("--refresh-predictions EXAMPLE [EXAMPLE ...] regenerates "
+              "synthetic vectors and chi2 at the existing frozen settings.")
+        return 0
+    if "--refresh-predictions" in argv:
+        # Validate the whole request before writing anything. In particular,
+        # never mix a prediction update with a change of the frozen inputs.
+        names = argv[1:]
+        if ("--refresh-predictions" != argv[0] or not names
+                or len(set(names)) != len(names)
+                or not set(names).issubset(u.EXAMPLES)):
+            raise ValueError(f"Name each example once from {sorted(u.EXAMPLES)}")
+        u.require_cocoa_environment()
+        u.verify_frozen()
+        stamp = time.strftime(STAMP_FORMAT, time.gmtime())
+        # Several probes can share one model vector. Generate it once,
+        # before scoring any probe, in its own native process.
+        for dataset, (source, _) in vectors.items():
+            if source in names:
+                _run_worker(
+                    os.path.abspath(script_file),
+                    ["--vector-one", dataset],
+                    f"generate {dataset}",
+                )
+        for example in names:
+            refresh_references(u, example, stamp)
+        write_manifest(u)
         return 0
     if "--write-baseline-yamls" in argv and hasattr(u, "BASELINE_YAMLS"):
         from .baseline_yamls import baseline_main
