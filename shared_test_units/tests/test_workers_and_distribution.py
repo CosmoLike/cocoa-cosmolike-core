@@ -1798,8 +1798,15 @@ print(REQUIRED_OMP_THREADS)
 """
         for value, expected in [(None, "4"), ("2", "2"), ("6", "6")]:
             with self.subTest(value=value):
+                too_large = (value is not None and RANK_CPUS is not None
+                             and int(value) > len(RANK_CPUS))
+                if too_large and os.environ.get("COCOA_TEST_RUN"):
+                    with self.assertRaisesRegex(
+                            RuntimeError, f"Requested {value} OpenMP threads.*with CPUs"):
+                        self.run_python(value=value, program=program)
+                    continue
                 result = self.run_python(value=value, program=program)
-                if value is not None and RANK_CPUS is not None and int(value) > len(RANK_CPUS):
+                if too_large:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("the rank has only CPUs", result.stderr)
                     continue
