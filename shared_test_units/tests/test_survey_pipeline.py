@@ -1069,8 +1069,11 @@ def test_publish_preserves_science_records_and_excludes_paired_times(tmp_path):
     run = tmp_path / "run"
     (run / "yamls").mkdir(parents=True)
     (run / "summary.txt").write_text("complete\n")
+    from shared_test_units.publication_guard import snapshot_run
+
     source = run / "tests/data_vector/survey_accuracy/shear"
     source.mkdir(parents=True)
+    snapshot_run(project=project, run=run)
     for name in ("points.json", "grid_selection.json", "distances.json",
                  "results.json"):
         (source / name).write_text(name + "\n")

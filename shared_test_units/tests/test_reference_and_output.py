@@ -72,6 +72,12 @@ from shared_test_units import fisher
 from shared_test_units import readme_tables_dv as nonlimber
 from shared_test_units import readme_tables_w0wa_native as table_rules
 from shared_test_units import reference_store as store
+from shared_test_units.publication_guard import (
+    changed_paths,
+    check_replacement,
+    publish_yamls,
+    snapshot_run,
+)
 from shared_test_units import survey_reporting as settings
 from shared_test_units.baseline_yamls import baseline_main, check_baseline_yamls
 from shared_test_units.emulator_inputs_and_ee2 import report_measurements
@@ -5147,3 +5153,135 @@ def test_gaussian_contours_reject_nonfinite_covariance():
             plane={"columns": [0, 1], "transform": np.eye(2)},
             color="black",
         )
+
+
+def _working_copies(tmp_path):
+    """Start with the same survey and YAML inputs in both locations."""
+    project = tmp_path / "project"
+    run = tmp_path / "run"
+    (project / "tests/baseline_yamls").mkdir(parents=True)
+    (project / "tests/data_vector/figures/e5_shear").mkdir(parents=True)
+    (run / "tests").mkdir(parents=True)
+    (run / "yamls").mkdir()
+    (project / "tests/record.txt").write_text("start")
+    (project / "tests/baseline_yamls/settings.yaml").write_text("start")
+    (project / "tests/data_vector/figures/e5_shear/result.txt").write_text("start")
+    (run / "tests/record.txt").write_text("start")
+    (run / "yamls/settings.yaml").write_text("start")
+    snapshot_run(project=project, run=run)
+    return project, run
+
+
+def test_three_way_check_and_derived_outputs(tmp_path):
+    """Publish changed results only when nobody changed the destination."""
+    project, run = _working_copies(tmp_path)
+    (run / "tests/record.txt").write_text("run")
+    (run / "yamls/settings.yaml").write_text("run")
+    generated = run / "e5_shear"
+    generated.mkdir()
+    (generated / "result.txt").write_text("run")
+    published = project / "tests/data_vector/figures/e5_shear"
+    outputs = ((generated, published),)
+    changed = changed_paths(project=project, run=run, extra_outputs=outputs)
+    assert changed == {
+        "tests/record.txt",
+        "tests/baseline_yamls/settings.yaml",
+        "tests/data_vector/figures/e5_shear/result.txt",
+    }
+    publish_yamls(project=project, run=run)
+    assert (project / "tests/baseline_yamls/settings.yaml").read_text() == "run"
+    (published / "result.txt").write_text("newer")
+    with pytest.raises(ValueError, match="e5_shear/result.txt"):
+        changed_paths(project=project, run=run, extra_outputs=outputs)
+
+
+def test_replacement_preserves_later_records(tmp_path):
+    """The E5 publisher would delete a new file absent from the old run."""
+    project, run = _working_copies(tmp_path)
+    target = project / "tests/data_vector/figures/e5_shear"
+    source = run / "e5_shear"
+    source.mkdir()
+    (source / "result.txt").write_text("new result")
+    check_replacement(project=project, source=source, target=target)
+    (target / "later.txt").write_text("written after the run started")
+    with pytest.raises(ValueError, match="later.txt"):
+        check_replacement(project=project, source=source, target=target)
+
+
+def test_legacy_lfs_pointer_and_missing_summary(tmp_path):
+    """Older runs compare with the start commit and the LFS data it names."""
+    import hashlib
+    import subprocess
+
+    project, run = _working_copies(tmp_path)
+    (run / "publication_start.json").unlink()
+    with pytest.raises(ValueError, match="summary.txt"):
+        changed_paths(project=project, run=run)
+
+    data = b"large archive payload"
+    digest = hashlib.sha256(data).hexdigest()
+    pointer = ("version https://git-lfs.github.com/spec/v1\n"
+               f"oid sha256:{digest}\nsize {len(data)}\n")
+    (project / "tests/record.txt").write_text(pointer)
+    run_worker(["git", "init", "-q", str(project)], check=True)
+    run_worker(
+        ["git", "-C", str(project), "add", "tests/record.txt"], check=True,
+    )
+    run_worker(
+        ["git", "-C", str(project), "-c", "user.name=Test",
+         "-c", "user.email=test@example.invalid", "commit", "-qm", "base"],
+        check=True,
+    )
+    commit = subprocess.check_output(
+        ["git", "-C", str(project), "rev-parse", "HEAD"], text=True,
+    ).strip()
+    (run / "summary.txt").write_text(f"# today project {commit} core unused\n")
+    (project / "tests/record.txt").write_bytes(data)
+    (run / "tests/record.txt").write_bytes(data)
+    assert changed_paths(project=project, run=run) == set()
+    (project / "tests/record.txt").write_text("newer")
+    (run / "tests/record.txt").write_text("run")
+    with pytest.raises(ValueError, match="tests/record.txt"):
+        changed_paths(project=project, run=run)
+
+
+
+@pytest.mark.parametrize("extra", ["--recompute-references", "--with-regression"])
+def test_resume_preserves_run_options(
+    tmp_path,  # initial run directory
+    extra,  # second option accepted by this kind of driver
+):
+    """A resume restores both choices and rejects a conflicting request."""
+    script = Path(__file__).parents[1] / "run_options.sh"
+    # Use the same sourced file as the drivers in a clean Bash process.
+    commands = '''
+        error() { printf '%s\n' "$1"; }
+        RUN_DIR=$1
+        WITH_FISHER=$2
+        RESUME=$3
+        WITH_REGRESSION=$4
+        RECOMPUTE_OPTION=
+        if [[ $4 == 1 ]]; then RECOMPUTE_OPTION=--recompute-references; fi
+        source "$5" "$6" || exit 1
+        printf '%s %s %s\n' "$WITH_FISHER" "$WITH_REGRESSION" "$RECOMPUTE_OPTION"
+    '''
+
+    def launch(fisher, resume, requested):
+        return run_worker(
+            args=["bash", "-c", commands, "driver", str(tmp_path), fisher,
+                  resume, requested, str(script), extra],
+            text=True,
+            capture_output=True,
+        )
+
+    assert 0 != launch("0", "resume", "0").returncode
+    assert 0 == launch("1", "", "1").returncode
+    restored = launch("0", "resume", "0")
+    assert 0 == restored.returncode
+    if "--with-regression" == extra:
+        assert "1 1" == restored.stdout.strip()
+    else:
+        assert "1 0 --recompute-references" == restored.stdout.strip()
+    (tmp_path / "options.txt").write_text("0 0\n")
+    assert 0 != launch("1", "resume", "0").returncode
+    assert 0 != launch("0", "resume", "1").returncode
