@@ -470,6 +470,11 @@ void fill_cmb_blocks(
     exit(1);
   }
 
+  if ((gk.enabled || ks.enabled) && cmb.lk_wxk[RANGE_MAX] <= 0) {
+    critical("Call init_cmb_cross_correlation before predicting gk or ks");
+    exit(1);
+  }
+
   // gk and ks: one Limber w_xk call per retained row, for lens bin nz
   // (gk) or source bin nz (ks) at angular bin i.
   if (gk.enabled) {

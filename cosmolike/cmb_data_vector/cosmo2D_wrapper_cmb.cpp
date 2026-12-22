@@ -6,6 +6,7 @@
 
 #include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
+#include "cosmolike/cmb_data_vector/structs_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 
 namespace cosmolike_interface
@@ -32,6 +33,10 @@ arma::Mat<double> w_ks_tomo_cpp()
 {
   if (Ntable.Ntheta <= 0 || redshift.shear_nbin <= 0) {
     spdlog::critical("w_ks_tomo_cpp: angular or source bins not set");
+    exit(1);
+  }
+  if (cmb.lk_wxk[RANGE_MAX] <= 0) {
+    spdlog::critical("w_ks_tomo_cpp: call init_cmb_cross_correlation first");
     exit(1);
   }
   arma::Mat<double> result(Ntable.Ntheta,

@@ -9,6 +9,7 @@
 
 #include "cosmolike/basics.h"
 #include "cosmolike/structs.h"
+#include "cosmolike/cmb_data_vector/structs_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_scuts_cmb.h"
 
@@ -129,6 +130,10 @@ static void dlnw_ks_dlnk_mat(
     spdlog::critical("dlnw_ks_dlnk_mat: invalid bins or k");
     exit(1);
   }
+  if (cmb.lk_wxk[RANGE_MAX] <= 0) {
+    spdlog::critical("dlnw_ks_dlnk_mat: call init_cmb_cross_correlation first");
+    exit(1);
+  }
   double* tmp = dlnw_ks_dlnk_tomo_nointerp(k);
   // tmp_owner frees the C array with std::free when the function returns
   const FreeGuard tmp_owner(tmp, &std::free);
@@ -198,6 +203,10 @@ static double*** RF_w_ks_grid(
 {
   if (NSIZE <= 0 || nk <= 0 || Ntable.Ntheta <= 0) {
     spdlog::critical("RF_w_ks_grid: empty grid or bins");
+    exit(1);
+  }
+  if (cmb.lk_wxk[RANGE_MAX] <= 0) {
+    spdlog::critical("RF_w_ks_grid: call init_cmb_cross_correlation first");
     exit(1);
   }
   double*** RF = (double***) malloc3d(NSIZE, nk, Ntable.Ntheta);
