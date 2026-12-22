@@ -84,6 +84,7 @@ void shear_projection()
 {
   standalone::projection();
   source_pairs();
+  standalone::ia_tables();
   if (include_halo_IA) {
     if (nuisance.IA_MODEL != IA_MODEL_NLA) {
       throw py::value_error("Halo-model IA requires NLA");
@@ -96,6 +97,7 @@ void galaxy_projection(bool limber)
 {
   standalone::projection();
   lens_pairs();
+  standalone::bias_terms();
   check_limber(limber);
   if (include_HOD_GX) {
     if (!limber) {

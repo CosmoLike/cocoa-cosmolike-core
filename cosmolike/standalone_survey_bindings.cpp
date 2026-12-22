@@ -2,6 +2,9 @@
 #include "standalone_inputs.hpp"
 #include "standalone_checks.hpp"
 #include "cosmolike/basics.h"
+#include "cosmolike/IA.h"
+#include "cosmolike/bias.h"
+#include "cosmolike/structs.h"
 #include "cosmolike/cmb_data_vector/cosmo2D_cmb.h"
 #include "cosmolike/cmb_data_vector/generic_interface_cmb.hpp"
 #include "cosmolike/cmb_data_vector/cosmo2D_wrapper_cmb.hpp"
@@ -62,10 +65,23 @@ void check_cmb_filter()
   }
 }
 
+void cmb_galaxy()
+{
+  cmb_projection();
+  standalone::lens();
+  if (get_include_HOD_GX()) {
+    throw py::value_error("Galaxy-CMB convergence needs perturbative bias");
+  }
+  standalone::bias_terms();
+}
+
 void cmb_shear(bool realspace = false)
 {
   cmb_projection();
   standalone::source();
+  if (get_include_halo_IA()) {
+    throw py::value_error("CMB shear does not support halo-model IA");
+  }
   if (realspace) {
     check_cmb_filter();
   }
@@ -99,6 +115,10 @@ arma::Col<double> positive_column(py::handle values, const char* name)
 
 void cluster_zdist()
 {
+  standalone::accuracy();
+  if (Ntable.nz_fine_sampling_factor < 1) {
+    throw std::runtime_error("Initialize the redshift grid first");
+  }
   if (cluster.zdist_nbin <= 0 || !cluster.zdist_table) {
     throw std::runtime_error("Install the cluster redshift selection first");
   }
@@ -123,6 +143,21 @@ void cluster_shear(bool realspace = false, bool ytransform = false)
 {
   cluster_projection();
   standalone::source();
+  if (CLUSTER_IA_MATCH == cluster.include_ia) {
+    if (get_include_halo_IA()) {
+      throw py::value_error("Cluster shear does not support halo-model IA");
+    }
+    if (IA_MODEL_TATT == nuisance.IA_MODEL) {
+      const int n = IA_REDSHIFT_EVOLUTION == nuisance.IA
+          ? 1 : redshift.shear_nbin;
+      for (int i = 0; i < n; ++i) {
+        if (0.0 != nuisance.ia[1][i] || 0.0 != nuisance.ia[2][i]) {
+          throw py::value_error("Cluster shear has only the NLA A1 term. "
+              "Set A2 and B_TA to zero or use include_ia=2");
+        }
+      }
+    }
+  }
   if (realspace) {
     check_theta(ytransform && cluster.ytransform ? 5 : 1);
   }
@@ -132,6 +167,14 @@ void cluster_galaxy(bool realspace = false)
 {
   cluster_projection();
   standalone::lens();
+  if (get_include_HOD_GX()) {
+    throw py::value_error("Cluster-galaxy clustering needs perturbative bias");
+  }
+  for (int i = 0; i < redshift.clustering_nbin; ++i) {
+    if (0.0 != nuisance.gb[GB_ASEL][i]) {
+      throw py::value_error("Cluster-galaxy clustering has no selection term");
+    }
+  }
   if (realspace) {
     check_theta();
   }
@@ -223,15 +266,13 @@ void bind_standalone_surveys(py::module_& m)
     "pixel window indexed by integer multipole. None uses no pixel smoothing.");
 
   m.def("C_gk_tomo_limber", [](double l, int ni) {
-    cmb_projection();
-    standalone::lens();
+    cmb_galaxy();
     standalone::bin(ni, redshift.clustering_nbin);
     cmb_multipole(l);
     return C_gk_tomo_limber_cpp(l, ni);
   }, py::arg("l"), py::arg("ni"), "Galaxy-CMB convergence angular power.");
   m.def("C_gk_tomo_limber", [](py::object l) {
-    cmb_projection();
-    standalone::lens();
+    cmb_galaxy();
     return C_gk_tomo_limber_cpp(cmb_multipoles(l));
   }, py::arg("l"), "Galaxy-CMB convergence angular power [ell, lens bin].");
   m.def("C_ks_tomo_limber", [](double l, int ni) {
@@ -270,12 +311,8 @@ void bind_standalone_surveys(py::module_& m)
     return result;
   }, py::arg("l"), "CMB convergence auto-power using the likelihood interpolation.");
   m.def("w_gk_tomo", []() {
-    cmb_projection();
-    standalone::lens();
+    cmb_galaxy();
     check_cmb_filter();
-    if (get_include_HOD_GX()) {
-      throw py::value_error("Galaxy-CMB convergence requires perturbative galaxy bias");
-    }
     arma::mat result(Ntable.Ntheta, redshift.clustering_nbin);
     for (int lens = 0; lens < redshift.clustering_nbin; ++lens) {
       for (int bin = 0; bin < Ntable.Ntheta; ++bin) {
@@ -378,6 +415,10 @@ void bind_standalone_surveys(py::module_& m)
   }, py::arg("lambda_min"), py::arg("lambda_max"));
   m.def("set_cluster_zdist", [](py::object nofz, py::object lower,
       py::object upper, int convention) {
+    standalone::accuracy();
+    if (Ntable.nz_fine_sampling_factor < 1) {
+      throw std::runtime_error("Initialize the redshift grid first");
+    }
     const auto table = owned_matrix(nofz,"nofz");
     const auto lo = owned_column(lower,"zbin_min");
     const auto hi = owned_column(upper,"zbin_max");

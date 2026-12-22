@@ -49,6 +49,7 @@ void set_accuracy(double boost, int level, double ss, double gs, double gg,
                   double cg, double cc, double cs, double n, double gk,
                   double ks, double kk, std::optional<double> internal)
 {
+  check::accuracy();
   check::positive(boost, "accuracy_boost");
   if (boost < 1.0 || boost > 1024.0 || boost*Ntable.NL_Nchi_boost > 1024.0 ||
       level < -126 || level > 126) {
@@ -212,6 +213,7 @@ PYBIND11_MODULE(_cosmolike_core, m)
         py::arg("integration_accuracy_gk") = 1., py::arg("integration_accuracy_ks") = 1.,
         py::arg("integration_accuracy_kk") = 1., py::arg("internal_accuracyboost") = py::none());
   m.def("init_nonlimber_accuracy_boost", [](double x) {
+    check::accuracy();
     check::positive(x, "nonlimber_boost");
     const double factor = x*Ntable.accuracy_boost;
     if (factor > 1024. || factor*512 < 32.) {

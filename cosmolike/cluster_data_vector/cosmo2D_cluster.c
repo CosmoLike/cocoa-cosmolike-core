@@ -1441,6 +1441,10 @@ static void validate_cg_state(void)
       redshift.clustering_nbin);
     exit(1);
   }
+  if (get_include_HOD_GX()) {
+    log_fatal("cluster-galaxy clustering requires perturbative galaxy bias");
+    exit(1);
+  }
   // The galaxy leg carries b1 and no selection term.
   selection_unsupported("the cluster-galaxy spectra");
 }

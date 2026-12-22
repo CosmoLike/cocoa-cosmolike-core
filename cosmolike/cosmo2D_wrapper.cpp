@@ -648,6 +648,8 @@ arma::Cube<double> C_gs_tomo_cpp(const arma::Col<double>& l)
   standalone::projection();
   standalone::source();
   standalone::lens();
+  standalone::ia_tables();
+  standalone::bias_terms();
   if (tomo.clustering_Npowerspectra != redshift.clustering_nbin ||
       tomo.shear_Npowerspectra != redshift.shear_nbin*(redshift.shear_nbin+1)/2 ||
       tomo.ggl_Npowerspectra < 0 ||
@@ -685,6 +687,7 @@ arma::Cube<double> C_gg_cross_tomo_cpp(const arma::Col<double>& l)
   standalone::multipoles(l);
   standalone::projection();
   standalone::lens();
+  standalone::bias_terms();
   if (tomo.clustering_Npowerspectra != redshift.clustering_nbin) {
     throw std::runtime_error("Initialize tomographic power spectra first");
   }

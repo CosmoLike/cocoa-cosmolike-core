@@ -15,6 +15,7 @@
 #include "cosmolike/pt_cfastpt_wrapper.hpp"
 #include "cosmolike/structs.h"
 #include "cosmolike/standalone_inputs.hpp"
+#include "cosmolike/standalone_checks.hpp"
 
 namespace py = pybind11;
 namespace cosmolike_interface
@@ -202,6 +203,22 @@ py::dict FPT_IA_templates_cpp(
   return result;
 }
 
+// A notebook can request templates before installing the power tables.
+static void check_fastpt_inputs(bool need_linear_power)
+{
+  standalone::accuracy();
+  if (!(cosmology.coverH0 > 0.0) || !std::isfinite(cosmology.coverH0) ||
+      Ntable.FPTboost < 0 || Ntable.FPT_refinement < 1 ||
+      !valid_fpt_grid(Ntable.FPT_internal_accuracy_boost, Ntable.FPTboost,
+                      Ntable.FPT_refinement)) {
+    throw std::runtime_error("Initialize cosmology and the FAST-PT grid first");
+  }
+  if (need_linear_power &&
+      (!cosmology.lnPL || Ntable.lnPL_nk < 2 || Ntable.lnPL_nz < 2)) {
+    throw std::runtime_error("Install linear matter power first");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Shared pybind11 bindings, with the existing bias signature preserved.
 // ---------------------------------------------------------------------------
@@ -211,8 +228,8 @@ void bind_pt_cfastpt(py::module_& module, bool interactive)
   // Catch setup errors here so a missing input cannot close their session.
   const auto snapshot = [interactive](auto read) {
     return [interactive, read]() {
-      if (interactive && !cosmology.lnPL) {
-        throw std::runtime_error("Install linear matter power first");
+      if (interactive) {
+        check_fastpt_inputs(true);
       }
       return read();
     };
@@ -272,11 +289,12 @@ void bind_pt_cfastpt(py::module_& module, bool interactive)
       return;
     }
     module.def(name, [read, installed](py::handle k, double a) {
+      check_fastpt_inputs(!nuisance.IA_code);
       auto x = owned_column(k, "k");
       if (x.min() <= 0.0 || !(a > 0 && a <= 1) || !std::isfinite(1.0/a)) {
         throw py::value_error("Expected positive k and 0 < a <= 1");
       }
-      if (!cosmology.G || (nuisance.IA_code ? !installed() : !cosmology.lnPL)) {
+      if (!cosmology.G || (nuisance.IA_code && !installed())) {
         throw std::runtime_error("Install growth and the selected FAST-PT inputs first");
       }
       return read(std::move(x), a);
