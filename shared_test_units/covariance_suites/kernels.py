@@ -2730,6 +2730,15 @@ def build_ssc(
             # edge = cos(cap radius); mp.workdps(60) sets mpmath to 60 digits
             area = area_deg2*(np.pi/180)**2
             mask = self.reference.cap_mask(area_sr=area, ell_max=128)
+            # Include the production harmonics used by the survey forecasts.
+            from cosmolike_notebook_utils import covariance as cov
+
+            np.testing.assert_allclose(
+                actual=cov.cap_mask(area_sr=area, ell_max=128),
+                desired=mask,
+                rtol=1.e-13,
+                atol=1.e-15 * mask[0],
+            )
             with mp.workdps(60):
                 edge = 1-mp.mpf(area)/(2*mp.pi)
                 for ell in (
