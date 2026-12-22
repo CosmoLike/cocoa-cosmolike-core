@@ -470,13 +470,15 @@ class RealSettingsScan:
                 example=example,
             )
             table_name, _ = self.u.NMODELS_POINT_TABLES[example]
-        archive = os.path.join(self.TESTS_DIR, table_name)
+        from shared_test_units.baseline_yamls import tests_path
+
+        archive = tests_path(self.u, table_name)
         return {
             "example": example,
             "info": info,
             "likelihood": likelihood_name,
             "configuration": configuration,
-            "archive": self.project_relative(archive),
+            "archive": os.path.join("tests", table_name),
             "archive_sha256": sha256_of_file(archive),
             "bank": bank,
             "points": points,
