@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_NOTEBOOK_BINDINGS_COV_HPP
 #define COSMOLIKE_NOTEBOOK_BINDINGS_COV_HPP
 
+#include "../interactive_failure.hpp"
 #include <algorithm>
 #include <climits>
 #include <cstdint>
@@ -102,14 +103,12 @@ Array notebook_input_cov(
   const py::object masked_array =
       py::module_::import("numpy.ma").attr("MaskedArray");
   if (py::isinstance(value, masked_array)) {
-    spdlog::critical("notebook_input_cov: masked values are not supported");
-    std::exit(1);
+    fail_interactive("notebook_input_cov: masked values are not supported");
   }
   const py::object input = py::module_::import("numpy").attr("asarray")(value);
   if (py::cast<int>(input.attr("ndim")) != rank) {
-    spdlog::critical("{}: covariance input has the wrong array rank",
+    fail_interactive("{}: covariance input has the wrong array rank",
       "notebook_input_cov");
-    std::exit(1);
   }
 
   // Step 2, dtype rules. if constexpr picks the branch at compile time:
@@ -124,8 +123,7 @@ Array notebook_input_cov(
     const py::object dtype = input.attr("dtype");
     const std::string kind = py::cast<std::string>(dtype.attr("kind"));
     if (kind != "i" && kind != "u") {
-      spdlog::critical("notebook_input_cov: indices require an integer dtype");
-      std::exit(1);
+      fail_interactive("notebook_input_cov: indices require an integer dtype");
     }
     const py::object lower = py::int_(INT_MIN);
     const py::object upper = py::int_(INT_MAX);
@@ -141,9 +139,8 @@ Array notebook_input_cov(
         throw py::error_already_set();
       }
       if (below || above) {
-        spdlog::critical(
+        fail_interactive(
             "notebook_input_cov: integer index exceeds int32 range");
-        std::exit(1);
       }
     }
   }
@@ -151,8 +148,7 @@ Array notebook_input_cov(
     const py::object dtype = input.attr("dtype");
     const std::string kind = py::cast<std::string>(dtype.attr("kind"));
     if (kind != "f" && kind != "i" && kind != "u") {
-      spdlog::critical("notebook_input_cov: values require real numeric dtype");
-      std::exit(1);
+      fail_interactive("notebook_input_cov: values require real numeric dtype");
     }
   }
 
@@ -166,8 +162,7 @@ Array notebook_input_cov(
   if (buffer.ndim != rank ||
       buffer.itemsize != sizeof(typename Array::elem_type)
       || (buffer.size > 0 && nullptr == buffer.ptr)) {
-    spdlog::critical("notebook_input_cov: invalid converted buffer");
-    std::exit(1);
+    fail_interactive("notebook_input_cov: invalid converted buffer");
   }
   // The copy must be Fortran-contiguous and aligned for its element
   // type. The test reads NumPy's F_CONTIGUOUS flag instead of comparing
@@ -180,8 +175,7 @@ Array notebook_input_cov(
       // uintptr_t holds a pointer address for the alignment remainder.
       || (buffer.size && reinterpret_cast<std::uintptr_t>(buffer.ptr)
                              % alignof(typename Array::elem_type))) {
-    spdlog::critical("notebook_input_cov: expected aligned Fortran storage");
-    std::exit(1);
+    fail_interactive("notebook_input_cov: expected aligned Fortran storage");
   }
 
   // Keep the physical axes unchanged. Storage order alone changes: a

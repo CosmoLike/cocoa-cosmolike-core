@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include "dimensions_cov.hpp"
 #include <algorithm>
 #include <climits>
@@ -83,9 +84,8 @@ void vector_cov(
 {
   if (values.is_empty()
       || !values.is_finite()) {
-    critical("{}: {} must be a nonempty finite vector",
+    fail_interactive("{}: {} must be a nonempty finite vector",
       "vector_cov", name);
-    exit(1);
   }
 }
 
@@ -96,9 +96,8 @@ void matrix_cov(
 {
   if (values.is_empty()
       || !values.is_finite()) {
-    critical("{}: {} must be a nonempty finite matrix",
+    fail_interactive("{}: {} must be a nonempty finite matrix",
       "matrix_cov", name);
-    exit(1);
   }
 }
 
@@ -184,9 +183,8 @@ arma::Mat<double> covariance_project_cpp(
   vector_cov(weight, "weight");
   if (left.n_cols != weight.n_elem
       || right.n_cols != weight.n_elem) {
-    critical("{}: left/right columns must match weight length",
+    fail_interactive("{}: left/right columns must match weight length",
       "covariance_project_cpp");
-    exit(1);
   }
   checked_count_cov(left.n_rows, "left rows");
   checked_count_cov(right.n_rows, "right rows");
@@ -263,9 +261,8 @@ arma::Col<double> covariance_gaussian_wick_cpp(
   // vector_cov below refuses it.
   for (arma::uword index=0; index<cross_noise.n_elem; index++) {
     if (cross_noise(index) < 0.0) {
-      critical("{}: cross_noise must be nonnegative",
+      fail_interactive("{}: cross_noise must be nonnegative",
           "covariance_gaussian_wick_cpp");
-      exit(1);
     }
   }
   matrix_cov(cross_spectra, "cross_spectra");
@@ -276,9 +273,8 @@ arma::Col<double> covariance_gaussian_wick_cpp(
       || !std::isfinite(fsky)
       || fsky <= 0.0
       || fsky > 1.0) {
-    critical("{}: need four pairings, ell_min>=0 and 0<fsky<=1",
+    fail_interactive("{}: need four pairings, ell_min>=0 and 0<fsky<=1",
       "covariance_gaussian_wick_cpp");
-    exit(1);
   }
   checked_count_cov(cross_spectra.n_cols, "multipoles");
 
@@ -331,9 +327,8 @@ arma::Cube<double> covariance_realspace_operator_cpp(
 
   // The row length ell_max+1 must fit an int, so INT_MAX is refused.
   if (ell_max < 2 || ell_max == INT_MAX) {
-    critical("{}: ell_max must be at least 2",
+    fail_interactive("{}: ell_max must be at least 2",
       "covariance_realspace_operator_cpp");
-    exit(1);
   }
   const arma::uword nbin = edges_rad.n_elem-1;
   arma::Cube<double> output(4, nbin, ell_max+1);
@@ -380,9 +375,8 @@ arma::Mat<double> covariance_bandpower_operator_cpp(
       || first.n_elem != last.n_elem
       || ell_min < 0
       || nell < 1) {
-    critical("{}: need equal 1D band bounds and a valid ell grid",
+    fail_interactive("{}: need equal 1D band bounds and a valid ell grid",
       "covariance_bandpower_operator_cpp");
-    exit(1);
   }
 
   // Each band must be nonempty and lie on the supplied grid, whose last
@@ -392,9 +386,8 @@ arma::Mat<double> covariance_bandpower_operator_cpp(
     if (first(band) < ell_min
         || last(band) < first(band)
         || last(band) >= (static_cast<long long>(ell_min)+nell)) {
-      critical("{}: band bounds must lie inside the ell grid",
+      fail_interactive("{}: band bounds must lie inside the ell grid",
         "covariance_bandpower_operator_cpp");
-      exit(1);
     }
   }
   checked_count_cov(first.n_elem, "bands");
@@ -449,25 +442,22 @@ double covariance_noise_pair_cpp(
       || probe_right > 3
       || !std::isfinite(pair_area_sr2)
       || pair_area_sr2 <= 0.0) {
-    critical("{}: invalid estimator, catalog or pair-area input",
+    fail_interactive("{}: invalid estimator, catalog or pair-area input",
       "covariance_noise_pair_cpp");
-    exit(1);
   }
 
   // Catalog IDs only test equality (the delta factors above), so any
   // nonnegative label works; noise powers are variances.
   for (int index=0; index<4; index++) {
     if (fields(index) < 0) {
-      critical("{}: catalog indices must be nonnegative",
+      fail_interactive("{}: catalog indices must be nonnegative",
         "covariance_noise_pair_cpp");
-      exit(1);
     }
   }
   if (noise_ab(0) < 0.0
       || noise_ab(1) < 0.0) {
-    critical("{}: noise powers must be nonnegative",
+    fail_interactive("{}: noise powers must be nonnegative",
       "covariance_noise_pair_cpp");
-    exit(1);
   }
 
   return gaussian_noise_pair_cov((probe_cov) probe_left,
@@ -517,9 +507,8 @@ arma::Col<double> covariance_mask_pair_area_cpp(
   matrix_cov(scalar_kernel, "scalar_kernel");
   if (scalar_kernel.n_rows != edges_rad.n_elem-1
       || scalar_kernel.n_cols != mask_cl.n_elem) {
-    critical("{}: scalar_kernel must have shape [nbin,nmask]",
+    fail_interactive("{}: scalar_kernel must have shape [nbin,nmask]",
       "covariance_mask_pair_area_cpp");
-    exit(1);
   }
   checked_count_cov(edges_rad.n_elem-1, "angular bins");
   checked_count_cov(mask_cl.n_elem, "mask multipoles");
@@ -617,9 +606,8 @@ static arma::Mat<double> gaussian_matrix_cpp(
       || operators.n_rows != (realspace ? 4 : 1)
       || operators.n_cols < 1
       || operators.n_slices != spectra.n_rows) {
-    critical("{}: inconsistent spectra, fields or bin axes",
+    fail_interactive("{}: inconsistent spectra, fields or bin axes",
       "gaussian_matrix_cpp");
-    exit(1);
   }
 
   // The area sets fsky = area_sr/(4 pi), which must lie in (0,1]. The
@@ -630,8 +618,8 @@ static arma::Mat<double> gaussian_matrix_cpp(
       || area_sr <= 0.0
       || !(area_sr/(4.0*M_PI) > 0.0)
       || area_sr > 4.0*M_PI) {
-    critical("{}: invalid ell_min or survey area", "gaussian_matrix_cpp");
-    exit(1);
+    fail_interactive("{}: invalid ell_min or survey area",
+        "gaussian_matrix_cpp");
   }
 
   // Every value enters C arithmetic; noise powers are variances.
@@ -640,18 +628,16 @@ static arma::Mat<double> gaussian_matrix_cpp(
       || !operators.is_finite()
       || !pair_area.is_finite()
       || arma::any(noise < 0.0)) {
-    critical("{}: need finite inputs and nonnegative noise",
+    fail_interactive("{}: need finite inputs and nonnegative noise",
       "gaussian_matrix_cpp");
-    exit(1);
   }
 
   // The real-space pure-noise term divides by each ordered-pair area.
   if (realspace
       && (pair_area.n_elem != operators.n_cols
           || arma::any(pair_area <= 0.0))) {
-    critical("{}: need one positive pair area per angular bin",
+    fail_interactive("{}: need one positive pair area per angular bin",
       "gaussian_matrix_cpp");
-    exit(1);
   }
 
   // Counts for the C routines. checked_count_cov
@@ -675,17 +661,15 @@ static arma::Mat<double> gaussian_matrix_cpp(
     if (realspace
         && (rows(observable, 0) < XI_PLUS_COV
             || rows(observable, 0) > W_THETA_COV)) {
-      critical("{}: real-space probe IDs must lie in 0..3",
+      fail_interactive("{}: real-space probe IDs must lie in 0..3",
         "gaussian_matrix_cpp");
-      exit(1);
     }
     for (int leg=0; leg<2; leg++) {
       const int field = rows(observable, offset+leg);
       if (field < 0
           || field >= (int) noise.n_elem) {
-        critical("{}: observable field ID exceeds spectra",
+        fail_interactive("{}: observable field ID exceeds spectra",
           "gaussian_matrix_cpp");
-        exit(1);
       }
     }
   }
@@ -695,9 +679,8 @@ static arma::Mat<double> gaussian_matrix_cpp(
           || b_spectra.n_cols != spectra.n_cols
           || b_spectra.n_slices != spectra.n_slices
           || !b_spectra.is_finite())) {
-    critical("{}: b_spectra must be finite and match spectra",
+    fail_interactive("{}: b_spectra must be finite and match spectra",
       "gaussian_matrix_cpp");
-    exit(1);
   }
 
   // --- 2. COPY NOTEBOOK AXES TO THE SHARED C ROW LAYOUT ---
@@ -721,14 +704,14 @@ static arma::Mat<double> gaussian_matrix_cpp(
   // (probe,A,B) triple is contiguous and layout.memptr() is that array.
   arma::Mat<int> layout(3, nobs); // column-major triples, flat (probe,A,B)
 
+  const int nkernel = checked_count_cov(
+      std::uint64_t(nprobe)*nbin, "malloc2d");
   double** power = (double**) malloc2d(nfield2, nell);
   double** b_power = nullptr;
   if (!b_spectra.is_empty()) {
     b_power = (double**) malloc2d(nfield2, nell);
   }
-  double** kernels = (double**) malloc2d(
-    checked_count_cov(std::uint64_t(nprobe)*nbin, "malloc2d"),
-    nell);
+  double** kernels = (double**) malloc2d(nkernel, nell);
   double** result = (double**) malloc2d(ndata, ndata);
 
   // Row A*nfield+B of power holds C_AB at every multipole; the optional
@@ -1006,8 +989,8 @@ void bind_covariance_gaussian_notebook(py::module_& module)
         if (!b_spectra.is_none()) {
           b_input = notebook_input_cov<arma::Cube<double>>(b_spectra, 3);
           if (b_input.is_empty()) {
-            critical("{}: b_spectra cannot be empty", "gaussian_matrix_cpp");
-            exit(1);
+            fail_interactive("{}: b_spectra cannot be empty",
+                "gaussian_matrix_cpp");
           }
         }
         return covariance_gaussian_real_cpp(

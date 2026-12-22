@@ -1,5 +1,6 @@
 #ifndef COSMOLIKE_DIMENSIONS_COV_HPP
 #define COSMOLIKE_DIMENSIONS_COV_HPP
+#include "../interactive_failure.hpp"
 #include <climits>
 #include <cmath>
 #include <cstddef>
@@ -44,8 +45,7 @@ inline void require_quadrature_cov(
   if (64 != nquad && 96 != nquad && 128 != nquad && 256 != nquad &&
       512 != nquad && 1024 != nquad && 2048 != nquad &&
       4096 != nquad && 8192 != nquad) {
-    spdlog::critical("{}: unsupported quadrature rule", context);
-    std::exit(1);
+    fail_interactive("{}: unsupported quadrature rule", context);
   }
 }
 
@@ -58,13 +58,11 @@ inline void require_angle_edges_cov(
   )
 {
   if (count < 2 || edges[0] < 0.0 || edges[count-1] > M_PI) {
-    spdlog::critical("angles_cov: need at least two angle edges inside [0,pi]");
-    std::exit(1);
+    fail_interactive("angles_cov: need at least two angle edges inside [0,pi]");
   }
   for (std::size_t edge=1; edge<count; edge++) {
     if (edges[edge] <= edges[edge-1]) {
-      spdlog::critical("angles_cov: angle edges must increase strictly");
-      std::exit(1);
+      fail_interactive("angles_cov: angle edges must increase strictly");
     }
   }
 }
@@ -82,16 +80,14 @@ inline void require_scale_edges_cov(
   )
 {
   if (count < 2) {
-    spdlog::critical("{}: a_edges needs at least two nodes", context);
-    std::exit(1);
+    fail_interactive("{}: a_edges needs at least two nodes", context);
   }
   for (std::size_t edge=0; edge<count; edge++) {
     if (!std::isfinite(edges[edge]) || edges[edge] <= 0.0 ||
         edges[edge] >= 1.0 || (0 == edge && edges[edge] < a_min) ||
         (edge > 0 && edges[edge] <= edges[edge-1])) {
-      spdlog::critical(
+      fail_interactive(
           "{}: a_edges must increase strictly inside (0,1)", context);
-      std::exit(1);
     }
   }
 }
@@ -108,8 +104,7 @@ inline void require_finite_shift_cov(
 {
   for (std::size_t entry=0; entry<count; entry++) {
     if (!std::isfinite(logk[entry] + shift)) {
-      spdlog::critical("{}: shifted log wavenumbers must be finite", context);
-      std::exit(1);
+      fail_interactive("{}: shifted log wavenumbers must be finite", context);
     }
   }
 }
@@ -136,19 +131,16 @@ inline void require_raw_mask_cov(
       !std::isfinite(area) ||
       area <= 0.0 ||
       area > 4.0*M_PI) {
-    spdlog::critical("raw_mask_cov: area_sr must lie in (0,4*pi]");
-    std::exit(1);
+    fail_interactive("raw_mask_cov: area_sr must lie in (0,4*pi]");
   }
   for (std::size_t ell=0; ell<count; ell++) {
     if (mask[ell] < 0.0) {
-      spdlog::critical("raw_mask_cov: mask_cl must be nonnegative");
-      std::exit(1);
+      fail_interactive("raw_mask_cov: mask_cl must be nonnegative");
     }
   }
   const double monopole = area*area/(4.0*M_PI);
   if (!(monopole > 0.0 && std::fabs(mask[0]/monopole-1.0) <= 1.e-8)) {
-    spdlog::critical("raw_mask_cov: raw mask C0 must equal area_sr^2/(4*pi)");
-    std::exit(1);
+    fail_interactive("raw_mask_cov: raw mask C0 must equal area_sr^2/(4*pi)");
   }
 }
 
@@ -172,8 +164,8 @@ inline std::vector < double> ratio_mode_logs_cov(
     const double tolerance = 1.e-12*std::fabs(step)
                             +8.0*std::numeric_limits < double>::epsilon()*scale;
     if (!(interval > 0.0) || std::fabs(interval-step) > tolerance) {
-      spdlog::critical("{}: K,Q modes must increase uniformly in log k", caller);
-      std::exit(1);
+      fail_interactive("{}: K,Q modes must increase uniformly in log k",
+          caller);
     }
   }
 
@@ -191,8 +183,8 @@ inline void validate_ratio_modes_cov(
         || (mode == 0 && ratio != 1.0)
         || (mode > 0 && ratio <= ratios[mode-1])
         || std::fabs(ratio/expected-1.0) > 1.e-11) {
-      spdlog::critical("{}: canonical ratios disagree with the uniform log grid", caller);
-      std::exit(1);
+      fail_interactive("{}: canonical ratios disagree with the uniform log "
+          "grid", caller);
     }
   }
 }
@@ -206,8 +198,7 @@ inline int checked_count_cov(
   )
 {
   if (count > INT_MAX) {
-    spdlog::critical("{}: dimension exceeds int range", name);
-    std::exit(1);
+    fail_interactive("{}: dimension exceeds int range", name);
   }
   return static_cast<int>(count);
 }

@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include "dimensions_cov.hpp"
 #include <carma.h>
 #include "notebook_bindings_cov.hpp"
@@ -77,15 +78,13 @@ arma::Col<double> covariance_ssc_mask_variance_cpp(
   matrix_cov(power, "power");
   if (power.n_rows != distance.n_elem
       || power.n_cols != mask_cl.n_elem) {
-    critical("{}: power must have shape [nnode,nmask]",
+    fail_interactive("{}: power must have shape [nnode,nmask]",
       "covariance_ssc_mask_variance_cpp");
-    exit(1);
   }
   for (arma::uword node=0; node<distance.n_elem; node++) {
     if (distance(node) <= 0.0) {
-      critical("{}: distance must be positive",
+      fail_interactive("{}: distance must be positive",
         "covariance_ssc_mask_variance_cpp");
-      exit(1);
     }
   }
   checked_count_cov(distance.n_elem, "radial nodes");
@@ -150,15 +149,13 @@ arma::Mat<double> covariance_ssc_shell_response_cpp(
       || pair_window.n_cols != nnode
       || mean_window.n_cols != nnode
       || power_response.n_cols != nnode) {
-    critical("{}: response inputs must have shape [nrow,nnode]",
+    fail_interactive("{}: response inputs must have shape [nrow,nnode]",
       "covariance_ssc_shell_response_cpp");
-    exit(1);
   }
   for (arma::uword node=0; node<nnode; node++) {
     if (distance(node) <= 0.0) {
-      critical("{}: distance must be positive",
+      fail_interactive("{}: distance must be positive",
         "covariance_ssc_shell_response_cpp");
-      exit(1);
     }
   }
   checked_count_cov(nrow, "response rows");
@@ -223,9 +220,8 @@ py::tuple covariance_halo_moments_cpp(
   notebook_quadrature_cov(nquad);
   if (k.n_rows != a.n_elem
       || lnm_edges.n_elem < 2) {
-    critical("{}: k needs na rows and lnm_edges needs two edges",
+    fail_interactive("{}: k needs na rows and lnm_edges needs two edges",
       "covariance_halo_moments_cpp");
-    exit(1);
   }
 
   // The C routine reads the linear power, growth, sigma(M) and NFW
@@ -233,9 +229,8 @@ py::tuple covariance_halo_moments_cpp(
   if (nullptr == cosmology.lnPL
       || nullptr == cosmology.G
       || like.halo_model[3] != HALO_PROFILE_NFW) {
-    critical("{}: initialize cosmology and NFW halo profiles",
+    fail_interactive("{}: initialize cosmology and NFW halo profiles",
       "covariance_halo_moments_cpp");
-    exit(1);
   }
 
   // a must lie in the initialized range [a_min,1) of those tables, and k
@@ -243,16 +238,14 @@ py::tuple covariance_halo_moments_cpp(
   for (arma::uword row=0; row<a.n_elem; row++) {
     if (a(row) < limits.a_min
         || a(row) >= 1.0) {
-      critical("{}: a must lie in the initialized halo range",
+      fail_interactive("{}: a must lie in the initialized halo range",
         "covariance_halo_moments_cpp");
-      exit(1);
     }
   }
   for (arma::uword index=0; index<k.n_elem; index++) {
     if (k(index) < 0.0) {
-      critical("{}: halo wavenumbers must be nonnegative",
+      fail_interactive("{}: halo wavenumbers must be nonnegative",
         "covariance_halo_moments_cpp");
-      exit(1);
     }
   }
 
@@ -262,9 +255,8 @@ py::tuple covariance_halo_moments_cpp(
         || lnm_edges(edge) > std::log(limits.halo_m[RANGE_MAX])
         || (edge > 0
             && lnm_edges(edge) <= lnm_edges(edge-1))) {
-      critical("{}: mass edges must increase inside halo limits",
+      fail_interactive("{}: mass edges must increase inside halo limits",
         "covariance_halo_moments_cpp");
-      exit(1);
     }
   }
 
@@ -276,8 +268,7 @@ py::tuple covariance_halo_moments_cpp(
   // Packed pair moments index the k pairs with an int. nk = 65535 is the
   // largest count whose pair count nk*(nk+1)/2 still fits INT_MAX.
   if (pair_moments && nk > 65535) {
-    critical("{}: packed mode count exceeds int range", "covariance");
-    exit(1);
+    fail_interactive("{}: packed mode count exceeds int range", "covariance");
   }
   const arma::uword npair = nk*(nk+1)/2;
   arma::Mat<double> i11(na, nk);
@@ -356,15 +347,13 @@ arma::Mat<double> covariance_power_cpp(
       || nullptr == cosmology.lnPL
       || (!linear
           && nullptr == cosmology.lnP)) {
-    critical("{}: initialize power tables and use a_min<=a<1",
+    fail_interactive("{}: initialize power tables and use a_min<=a<1",
       "covariance_power_cpp");
-    exit(1);
   }
   for (arma::uword index=0; index<k.n_elem; index++) {
     if (k(index) <= 0.0) {
-      critical("{}: power wavenumbers must be positive",
+      fail_interactive("{}: power wavenumbers must be positive",
         "covariance_power_cpp");
-      exit(1);
     }
   }
   checked_count_cov(k.n_rows, "k rows");
@@ -433,9 +422,8 @@ arma::Mat<double> covariance_power_logk_cpp(
       || a >= 1.0
       || !std::isfinite(shift)
       || nullptr == cosmology.lnPL) {
-    critical("{}: initialize power tables and use a_min<=a<1",
+    fail_interactive("{}: initialize power tables and use a_min<=a<1",
       "covariance_power_logk_cpp");
-    exit(1);
   }
 
   // Two finite addends can still overflow: every shifted log
@@ -501,9 +489,8 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
       || log10s.n_rows != k.n_cols
       || log10s.n_cols != corner.n_elem
       || corner.n_elem != weight.n_elem) {
-    critical("{}: tree input pair and angle dimensions disagree",
+    fail_interactive("{}: tree input pair and angle dimensions disagree",
       "covariance_tree_averages_logk_cpp");
-    exit(1);
   }
 
   // Power-reader inputs, checked as in covariance_power_logk_cpp.
@@ -512,9 +499,8 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
       || a >= 1.0
       || !std::isfinite(shift)
       || nullptr == cosmology.lnPL) {
-    critical("{}: initialize power tables and use a_min<=a<1",
+    fail_interactive("{}: initialize power tables and use a_min<=a<1",
       "covariance_tree_averages_logk_cpp");
-    exit(1);
   }
 
   // Tree inputs, checked as in covariance_tree_averages_cpp: the kernels
@@ -522,9 +508,8 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
   // the weights form a normalized average.
   for (arma::uword point=0; point<k.n_elem; point++) {
     if (k(point) <= 0.0) {
-      critical("{}: tree wavenumbers must be positive",
+      fail_interactive("{}: tree wavenumbers must be positive",
         "covariance_tree_averages_logk_cpp");
-      exit(1);
     }
   }
 
@@ -533,16 +518,14 @@ arma::Mat<double> covariance_tree_averages_logk_cpp(
     if (corner(node) <= 0.0
         || corner(node) > 2.0
         || weight(node) <= 0.0) {
-      critical("{}: need 0<corner<=2 and positive weights",
+      fail_interactive("{}: need 0<corner<=2 and positive weights",
         "covariance_tree_averages_logk_cpp");
-      exit(1);
     }
     normalization += weight(node);
   }
   if (std::fabs(normalization-1.0) > 1.e-10) {
-    critical("{}: angular weights must sum to one",
+    fail_interactive("{}: angular weights must sum to one",
       "covariance_tree_averages_logk_cpp");
-    exit(1);
   }
 
   // Two finite addends can still overflow: every shifted log
@@ -619,18 +602,16 @@ arma::Mat<double> covariance_tree_averages_ratio_cpp(
   if (2 != k.n_rows || 2 != pk.n_rows || pk.n_cols != k.n_cols
       || std::uint64_t(nk)*(std::uint64_t(nk)+1)/2 != std::uint64_t(npair)
       || log10s.n_cols != corner.n_elem || corner.n_elem != weight.n_elem) {
-    critical("{}: tree input pair and angle dimensions disagree", caller);
-    exit(1);
+    fail_interactive("{}: tree input pair and angle dimensions disagree",
+        caller);
   }
   if (!std::isfinite(a) || a < limits.a_min || a >= 1.0
       || !std::isfinite(shift) || nullptr == cosmology.lnPL) {
-    critical("{}: initialize power tables and use a_min<=a<1", caller);
-    exit(1);
+    fail_interactive("{}: initialize power tables and use a_min<=a<1", caller);
   }
   for (arma::uword point=0; point<k.n_elem; point++) {
     if (k(point) <= 0.0) {
-      critical("{}: tree wavenumbers must be positive", caller);
-      exit(1);
+      fail_interactive("{}: tree wavenumbers must be positive", caller);
     }
   }
 
@@ -646,8 +627,8 @@ arma::Mat<double> covariance_tree_averages_ratio_cpp(
   for (int first=0; first<nk; first++) {
     for (int second=first; second<nk; second++, pair++) {
       if (k_rows[0][pair] != modes[first] || k_rows[1][pair] != modes[second]) {
-        critical("{}: K,Q must follow the complete upper-triangle order", caller);
-        exit(1);
+        fail_interactive("{}: K,Q must follow the complete upper-triangle "
+            "order", caller);
       }
     }
   }
@@ -661,8 +642,8 @@ arma::Mat<double> covariance_tree_averages_ratio_cpp(
     if (ratios.n_elem != log10s.n_rows || coeff_a.n_rows != log10s.n_rows
         || coeff_sum.n_rows != log10s.n_rows || coeff_a.n_cols != corner.n_elem
         || coeff_sum.n_cols != corner.n_elem) {
-      critical("{}: ratio_geometry has incorrect mode or angle dimensions", caller);
-      exit(1);
+      fail_interactive("{}: ratio_geometry has incorrect mode or angle "
+          "dimensions", caller);
     }
     validate_ratio_modes_cov(modes, nk, ratios.memptr(), caller);
     const arma::Mat<double> a_storage = coeff_a.t();
@@ -738,17 +719,15 @@ arma::Mat<double> covariance_tree_averages_cpp(
       || ps.n_rows != k.n_cols
       || ps.n_cols != corner.n_elem
       || corner.n_elem != weight.n_elem) {
-    critical("{}: tree input pair and angle dimensions disagree",
+    fail_interactive("{}: tree input pair and angle dimensions disagree",
       "covariance_tree_averages_cpp");
-    exit(1);
   }
 
   // The stable kernel formulas divide by K and Q.
   for (arma::uword point=0; point<k.n_elem; point++) {
     if (k(point) <= 0.0) {
-      critical("{}: tree wavenumbers must be positive",
+      fail_interactive("{}: tree wavenumbers must be positive",
         "covariance_tree_averages_cpp");
-      exit(1);
     }
   }
 
@@ -760,16 +739,14 @@ arma::Mat<double> covariance_tree_averages_cpp(
     if (corner(node) <= 0.0
         || corner(node) > 2.0
         || weight(node) <= 0.0) {
-      critical("{}: need 0<corner<=2 and positive weights",
+      fail_interactive("{}: need 0<corner<=2 and positive weights",
         "covariance_tree_averages_cpp");
-      exit(1);
     }
     normalization += weight(node);
   }
   if (std::fabs(normalization-1.0) > 1.e-10) {
-    critical("{}: angular weights must sum to one",
+    fail_interactive("{}: angular weights must sum to one",
       "covariance_tree_averages_cpp");
-    exit(1);
   }
 
   checked_count_cov(k.n_cols, "k pairs");
@@ -848,9 +825,8 @@ arma::Mat<double> covariance_halo_trispectrum_cpp(
       || i11.n_cols != npoint
       || moments.n_cols != npoint
       || tree.n_cols != npoint) {
-    critical("{}: trispectrum inputs need 2,2,5,3 matching rows",
+    fail_interactive("{}: trispectrum inputs need 2,2,5,3 matching rows",
       "covariance_halo_trispectrum_cpp");
-    exit(1);
   }
 
   checked_count_cov(npoint, "points");
@@ -916,9 +892,8 @@ arma::Mat<double> covariance_halo_response_cpp(
   if (6 != inputs.n_rows
       || !std::isfinite(growth_coefficient)
       || !std::isfinite(dilation_coefficient)) {
-    critical("{}: need six response rows and finite coefficients",
+    fail_interactive("{}: need six response rows and finite coefficients",
       "covariance_halo_response_cpp");
-    exit(1);
   }
 
   // halo_response_cov requires a positive P_halo = I11^2 P_lin + I02 (the
@@ -929,9 +904,8 @@ arma::Mat<double> covariance_halo_response_cpp(
                          +inputs(3, point);
     if (!std::isfinite(phalo)
         || phalo <= 0.0) {
-      critical("{}: supplied moments must give positive halo P",
+      fail_interactive("{}: supplied moments must give positive halo P",
         "covariance_halo_response_cpp");
-      exit(1);
     }
   }
 
@@ -1001,18 +975,16 @@ arma::Mat<double> covariance_project_connected_cpp(
       || !pair_window.is_finite()
       || !projected.is_finite()
       || !measure.is_finite()) {
-    critical("{}: inconsistent connected projection axes",
+    fail_interactive("{}: inconsistent connected projection axes",
       "covariance_project_connected_cpp");
-    exit(1);
   }
 
   // C selects the rows of projected by probe, so an ID outside 0..3
   // would read outside the supplied cube.
   if (arma::any(probes < XI_PLUS_COV)
       || arma::any(probes > W_THETA_COV)) {
-    critical("{}: connected probe IDs must lie in 0..3",
+    fail_interactive("{}: connected probe IDs must lie in 0..3",
       "covariance_project_connected_cpp");
-    exit(1);
   }
 
   // Counts for the C routine. checked_count_cov
@@ -1172,8 +1144,8 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
          const bool linear) -> py::object {
         if (py::isinstance(
             k, py::module_::import("numpy.ma").attr("MaskedArray"))) {
-          critical("notebook_input_cov: masked values are not supported");
-          exit(1);
+          fail_interactive("notebook_input_cov: masked values are not "
+              "supported");
         }
         const py::object array =
             py::module_::import("numpy").attr("asarray")(k);
@@ -1242,13 +1214,13 @@ void bind_covariance_nongaussian_notebook(py::module_& module)
         arma::Mat<double> coeff_a, coeff_sum;
         if (use_geometry) {
           if (!py::isinstance<py::tuple>(raw_ratio_geometry)) {
-            critical("covariance_tree_averages_ratio: ratio_geometry must be a tuple (ratio, A, A+B)");
-            exit(1);
+            fail_interactive("covariance_tree_averages_ratio: "
+                "ratio_geometry must be a tuple (ratio, A, A+B)");
           }
           const auto geometry = py::reinterpret_borrow<py::tuple>(raw_ratio_geometry);
           if (3 != geometry.size()) {
-            critical("covariance_tree_averages_ratio: ratio_geometry must contain three arrays");
-            exit(1);
+            fail_interactive("covariance_tree_averages_ratio: "
+                "ratio_geometry must contain three arrays");
           }
           ratios = notebook_input_cov<arma::Col<double>>(geometry[0], 1);
           coeff_a = notebook_input_cov<arma::Mat<double>>(geometry[1], 2);

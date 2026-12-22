@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include "dimensions_cov.hpp"
 #include <climits>
 #include <carma.h>
@@ -94,19 +95,17 @@ py::dict covariance_counts_shell_cpp(
       || density.n_cols != distance.n_elem
       || derivative.n_rows != density.n_rows
       || derivative.n_cols != density.n_cols) {
-    critical("{}: distance must be nonempty [nnode]; "
+    fail_interactive("{}: distance must be nonempty [nnode]; "
       "density and derivative must both have shape "
       "[ncount,nnode], with ncount > 0", "covariance_counts_shell_cpp");
-    exit(1);
   }
 
   // The shell volume area_sr f_K^2 dchi needs a solid angle in (0,4 pi].
   if (!std::isfinite(area_sr)
       || area_sr <= 0.0
       || area_sr > 4.0*M_PI) {
-    critical("{}: area_sr must be finite and in (0,4*pi]",
+    fail_interactive("{}: area_sr must be finite and in (0,4*pi]",
       "covariance_counts_shell_cpp");
-    exit(1);
   }
 
   // A positive distance gives a physical shell volume. Zero abundances
@@ -115,19 +114,17 @@ py::dict covariance_counts_shell_cpp(
   for (arma::uword node=0; node<distance.n_elem; node++) {
     if (!std::isfinite(distance(node))
         || distance(node) <= 0.0) {
-      critical("{}: distance must be finite and positive",
+      fail_interactive("{}: distance must be finite and positive",
         "covariance_counts_shell_cpp");
-      exit(1);
     }
   }
   for (arma::uword entry=0; entry<density.n_elem; entry++) {
     if (!std::isfinite(density(entry))
         || density(entry) < 0.0
         || !std::isfinite(derivative(entry))) {
-      critical("{}: density must be finite and nonnegative; "
+      fail_interactive("{}: density must be finite and nonnegative; "
         "derivative must be finite and may have either "
         "sign", "covariance_counts_shell_cpp");
-      exit(1);
     }
   }
 
@@ -225,10 +222,9 @@ py::dict covariance_cluster_spectra_cpp(
   if (ell.n_elem < 1
       || distance.n_elem < 1
       || dchi.n_elem != distance.n_elem) {
-    critical("{}: ell/distance/dchi/richness must be "
+    fail_interactive("{}: ell/distance/dchi/richness must be "
       "vectors; base/window/bias/power matrices; profile a 3D "
       "array; ell/distance nonempty", "covariance_cluster_spectra_cpp");
-    exit(1);
   }
 
   // Axis lengths, then the shapes that tie every array to them.
@@ -257,12 +253,11 @@ py::dict covariance_cluster_spectra_cpp(
       || profile.n_cols != nell
       || profile.n_slices != nnode
       || richness.n_elem != ncluster) {
-    critical("{}: need base[nbase,nnode], "
+    fail_interactive("{}: need base[nbase,nnode], "
       "window/bias[ncluster,nnode], power[nell,nnode], "
       "profile[nrichness,nell,nnode], richness[ncluster], "
       "positive field counts and 0<=nlens<=nbase",
       "covariance_cluster_spectra_cpp");
-    exit(1);
   }
 
   // Reject nonfinite values before any output allocation or C operation.
@@ -275,9 +270,8 @@ py::dict covariance_cluster_spectra_cpp(
       || !bias.is_finite()
       || !power.is_finite()
       || !profile.is_finite()) {
-    critical("{}: covariance inputs must be finite",
+    fail_interactive("{}: covariance inputs must be finite",
       "covariance_cluster_spectra_cpp");
-    exit(1);
   }
 
   // limber_cluster_cov requires ell >= 2 (its header in
@@ -287,17 +281,15 @@ py::dict covariance_cluster_spectra_cpp(
   // double (about 1.8e308).
   for (arma::uword index=0; index<nell; index++) {
     if (ell(index) < 2.0 || ell(index) >= 1.e77) {
-      critical("{}: cluster spectrum ell must be >= 2",
+      fail_interactive("{}: cluster spectrum ell must be >= 2",
         "covariance_cluster_spectra_cpp");
-      exit(1);
     }
   }
   for (arma::uword node=0; node<nnode; node++) {
     if (distance(node) <= 0.0
         || dchi(node) <= 0.0) {
-      critical("{}: distance and dchi must be positive",
+      fail_interactive("{}: distance and dchi must be positive",
         "covariance_cluster_spectra_cpp");
-      exit(1);
     }
   }
 
@@ -306,9 +298,8 @@ py::dict covariance_cluster_spectra_cpp(
   for (arma::uword field=0; field<ncluster; field++) {
     if (richness(field) < 0
         || static_cast<arma::uword>(richness(field)) >= nrichness) {
-      critical("{}: richness indices must be in [0,nrichness)",
+      fail_interactive("{}: richness indices must be in [0,nrichness)",
         "covariance_cluster_spectra_cpp");
-      exit(1);
     }
   }
 
@@ -319,9 +310,8 @@ py::dict covariance_cluster_spectra_cpp(
           +std::uint64_t(ncluster)*(std::uint64_t(ncluster)+1)/2,
       "cluster pairs");
   if (npair == INT_MAX) {
-    critical("{}: cluster pair count exceeds C loop range",
+    fail_interactive("{}: cluster pair count exceeds C loop range",
       "covariance_cluster_spectra_cpp");
-    exit(1);
   }
   arma::Cube<double> cross(nell, ncluster, nbase);
   arma::Cube<double> auto_spectra(nell, ncluster, ncluster);
@@ -436,9 +426,8 @@ py::dict covariance_cluster_nonlimber_cpp(
   // The checks of covariance_limber_spectra_cpp for the shared inputs.
   if (a_edges.n_elem < 2
       || nwindow < 2) {
-    critical("{}: need at least two a_edges and nwindow >= 2",
+    fail_interactive("{}: need at least two a_edges and nwindow >= 2",
       "covariance_cluster_nonlimber_cpp");
-    exit(1);
   }
 
   // Each consecutive pair of edges is one Gauss-Legendre panel in scale
@@ -450,8 +439,8 @@ py::dict covariance_cluster_nonlimber_cpp(
   // count must fit an int; nquad > 0 guards the division. Then only the
   // supported Gauss-Legendre sizes are accepted.
   if (nquad > 0 && a_edges.n_elem-1 > INT_MAX/nquad) {
-    critical("{}: radial node count exceeds int range", "radial_inputs_cov");
-    exit(1);
+    fail_interactive("{}: radial node count exceeds int range",
+        "radial_inputs_cov");
   }
   require_quadrature_cov(nquad, "covariance_cluster_nonlimber_cpp");
 
@@ -464,9 +453,8 @@ py::dict covariance_cluster_nonlimber_cpp(
       || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
       || !std::isfinite(nonlimber_chi_min)
       || nonlimber_chi_min <= 0.0) {
-    critical("{}: non-Limber requires lmax >= 2, nchi=2^n+1 >= 65, "
+    fail_interactive("{}: non-Limber requires lmax >= 2, nchi=2^n+1 >= 65, "
       "chi_min > 0", "covariance_cluster_nonlimber_cpp");
-    exit(1);
   }
 
   // The windows read the distance, growth and linear power tables, and
@@ -478,9 +466,8 @@ py::dict covariance_cluster_nonlimber_cpp(
       || redshift.shear_nbin < 1
       || cluster.zdist_nbin < 1
       || cluster.richness_nbin < 1) {
-    critical("{}: initialize lens/source/cluster samples and "
+    fail_interactive("{}: initialize lens/source/cluster samples and "
       "set_cosmology first", "covariance_cluster_nonlimber_cpp");
-    exit(1);
   }
 
   // The separable field D(a) delta(k,1) excludes massive neutrinos, and
@@ -488,9 +475,8 @@ py::dict covariance_cluster_nonlimber_cpp(
   // density window only, with no magnification term.
   if (0.0 != cosmology.Omega_nu
       || 0.0 != cluster.magnification) {
-    critical("{}: non-Limber requires massless neutrinos and zero "
+    fail_interactive("{}: non-Limber requires massless neutrinos and zero "
       "cluster magnification", "covariance_cluster_nonlimber_cpp");
-    exit(1);
   }
 
   // unique_ptr owns the temporary snapshot. Its deleter, of type
@@ -593,27 +579,24 @@ py::dict covariance_cluster_moments_cpp(
       || bias.n_cols != nmass
       || profile.n_rows != na
       || profile.n_slices != nmass) {
-    critical("{}: all counts must be positive; weight, "
+    fail_interactive("{}: all counts must be positive; weight, "
       "bias and profile must share their state and mass "
       "dimensions", "covariance_cluster_moments_cpp");
-    exit(1);
   }
 
   // Every value enters the mass sums.
   if (!weight.is_finite()
       || !bias.is_finite()
       || !profile.is_finite()) {
-    critical("{}: covariance inputs must be finite",
+    fail_interactive("{}: covariance inputs must be finite",
       "covariance_cluster_moments_cpp");
-    exit(1);
   }
 
   // weight is a selected abundance times a quadrature weight: never negative.
   for (arma::uword entry=0; entry<weight.n_elem; entry++) {
     if (weight(entry) < 0.0) {
-      critical("{}: selected mass weights must be nonnegative",
+      fail_interactive("{}: selected mass weights must be nonnegative",
         "covariance_cluster_moments_cpp");
-      exit(1);
     }
   }
 
@@ -622,8 +605,7 @@ py::dict covariance_cluster_moments_cpp(
   const auto nrow = checked_count_cov(
       std::uint64_t(na)*nselection, "moment rows");
   if (nk > 65535) {
-    critical("{}: packed mode count exceeds int range", "covariance");
-    exit(1);
+    fail_interactive("{}: packed mode count exceeds int range", "covariance");
   }
   const int npair = checked_count_cov(
       std::uint64_t(nk)*(nk+1)/2, "mode pairs");
@@ -737,9 +719,9 @@ py::dict covariance_cluster_halo_samples_cpp(
       || k.n_cols < 1
       || lnm.n_elem < 1
       || dlnm.n_elem != lnm.n_elem) {
-    critical("{}: need nonempty a[state], k[state,k], lnm[mass], dlnm[mass]",
+    fail_interactive("{}: need nonempty a[state], k[state,k], lnm[mass], "
+        "dlnm[mass]",
       "covariance_cluster_halo_samples_cpp");
-    exit(1);
   }
 
   // The C routine supports only this initialized model: massless
@@ -763,18 +745,16 @@ py::dict covariance_cluster_halo_samples_cpp(
       || cluster.mor_pivot_1pz <= 0.0
       || nullptr == cosmology.lnPL
       || nullptr == cosmology.G) {
-    critical("{}: initialize massless cosmology, NFW "
+    fail_interactive("{}: initialize massless cosmology, NFW "
       "halos, richness bins and a lognormal MOR with positive "
       "scatter and selection_model=0", "covariance_cluster_halo_samples_cpp");
-    exit(1);
   }
 
   // hmf_alpha_mode sets the amplitude convention of the mass function.
   if (cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_FIXED
       && cluster.hmf_alpha_mode != CLUSTER_HMF_ALPHA_NORMALIZED) {
-    critical("{}: cluster hmf_alpha_mode must be 0 or 1",
+    fail_interactive("{}: cluster hmf_alpha_mode must be 0 or 1",
       "covariance_cluster_halo_samples_cpp");
-    exit(1);
   }
 
   // NaN passes every range comparison below, so test finiteness first.
@@ -782,9 +762,8 @@ py::dict covariance_cluster_halo_samples_cpp(
       || !k.is_finite()
       || !lnm.is_finite()
       || !dlnm.is_finite()) {
-    critical("{}: covariance inputs must be finite",
+    fail_interactive("{}: covariance inputs must be finite",
       "covariance_cluster_halo_samples_cpp");
-    exit(1);
   }
 
   // Sample points inside the core tables: a in [a_min,1), k >= 0, and
@@ -792,17 +771,15 @@ py::dict covariance_cluster_halo_samples_cpp(
   for (arma::uword state=0; state<a.n_elem; state++) {
     if (a(state) < limits.a_min
         || a(state) >= 1.0) {
-      critical("{}: a must lie in [limits.a_min,1)",
+      fail_interactive("{}: a must lie in [limits.a_min,1)",
         "covariance_cluster_halo_samples_cpp");
-      exit(1);
     }
   }
 
   for (arma::uword entry=0; entry<k.n_elem; entry++) {
     if (k(entry) < 0.0) {
-      critical("{}: k must be nonnegative in core units",
+      fail_interactive("{}: k must be nonnegative in core units",
         "covariance_cluster_halo_samples_cpp");
-      exit(1);
     }
   }
 
@@ -810,9 +787,8 @@ py::dict covariance_cluster_halo_samples_cpp(
     if (lnm(node) < std::log(limits.halo_m[RANGE_MIN])
         || lnm(node) > std::log(limits.halo_m[RANGE_MAX])
         || dlnm(node) <= 0.0) {
-      critical("{}: lnm must lie in the core sigma mass "
+      fail_interactive("{}: lnm must lie in the core sigma mass "
         "range; dlnm must be > 0", "covariance_cluster_halo_samples_cpp");
-      exit(1);
     }
   }
 

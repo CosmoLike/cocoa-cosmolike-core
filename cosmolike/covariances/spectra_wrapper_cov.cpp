@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include "dimensions_cov.hpp"
 #include <climits>
 #include <carma.h>
@@ -124,16 +125,14 @@ py::dict covariance_limber_spectra_cpp(
   // process for a curved cosmology.
   if (ell.n_elem < 1
       || a_edges.n_elem < 2) {
-    critical("{}: covariance_limber_spectra needs 1D ell "
+    fail_interactive("{}: covariance_limber_spectra needs 1D ell "
       "and a_edges arrays, with at least one multipole and two "
       "scale-factor edges", "covariance_limber_spectra_cpp");
-    exit(1);
   }
 
   if (nwindow < 2) {
-    critical("{}: nwindow must be at least 2",
+    fail_interactive("{}: nwindow must be at least 2",
       "covariance_limber_spectra_cpp");
-    exit(1);
   }
 
   // set_cosmology fills the distance, growth and power tables; the
@@ -145,18 +144,16 @@ py::dict covariance_limber_spectra_cpp(
           && nullptr == cosmology.lnP)
       || redshift.clustering_nbin < 1
       || redshift.shear_nbin < 1) {
-    critical("{}: initialize lens/source samples and "
+    fail_interactive("{}: initialize lens/source samples and "
       "set_cosmology before spectra", "covariance_limber_spectra_cpp");
-    exit(1);
   }
 
   // Only the NLA and TATT alignment models have covariance spectra.
   if (include_ia
       && nuisance.IA_MODEL != IA_MODEL_NLA
       && nuisance.IA_MODEL != IA_MODEL_TATT) {
-    critical("{}: covariance_spectra supports NLA or "
+    fail_interactive("{}: covariance_spectra supports NLA or "
       "TATT; initialize IA model 0 or 1", "covariance_limber_spectra_cpp");
-    exit(1);
   }
 
   // Limber reads P at k=(ell+1/2)/f_K, and the shear spin factor
@@ -167,9 +164,8 @@ py::dict covariance_limber_spectra_cpp(
     if (!std::isfinite(ell(index))
         || ell(index) < 1.0
         || ell(index) >= 1.e77) {
-      critical("{}: ell must contain finite values >= 1",
+      fail_interactive("{}: ell must contain finite values >= 1",
         "covariance_limber_spectra_cpp");
-      exit(1);
     }
   }
 
@@ -185,8 +181,8 @@ py::dict covariance_limber_spectra_cpp(
   // accepted (GSL stores the rules through 1024 nodes and generates
   // 2048-8192 when the descriptor is allocated).
   if (nquad > 0 && a_edges.n_elem-1 > INT_MAX/nquad) {
-    critical("{}: radial node count exceeds int range", "radial_inputs_cov");
-    exit(1);
+    fail_interactive("{}: radial node count exceeds int range",
+        "radial_inputs_cov");
   }
   require_quadrature_cov(nquad, "covariance_limber_spectra_cpp");
 
@@ -205,17 +201,15 @@ py::dict covariance_limber_spectra_cpp(
       || 0 != ((nonlimber_nchi-1) & (nonlimber_nchi-2))
       || !std::isfinite(nonlimber_chi_min)
       || nonlimber_chi_min <= 0.0) {
-    critical("{}: non-Limber requires lmax=0 or >=2, "
+    fail_interactive("{}: non-Limber requires lmax=0 or >=2, "
       "nchi=2^n+1 >=65, chi_min>0", "covariance_limber_spectra_cpp");
-    exit(1);
   }
   if (nonlimber_lmax > 0) {
     // The separable field D(a) delta(k,1) does not describe the
     // scale-dependent growth that massive neutrinos introduce.
     if (0.0 != cosmology.Omega_nu) {
-      critical("{}: non-Limber covariance currently requires mnu=0",
+      fail_interactive("{}: non-Limber covariance currently requires mnu=0",
         "covariance_limber_spectra_cpp");
-      exit(1);
     }
 
     // The correction is tabulated at integer multipoles 2..lmax and C
@@ -226,9 +220,8 @@ py::dict covariance_limber_spectra_cpp(
       if (value <= nonlimber_lmax
           && value >= 2.0
           && value != std::floor(value)) {
-        critical("{}: non-Limber correction requires integer "
+        fail_interactive("{}: non-Limber correction requires integer "
           "ell below its cutoff", "covariance_limber_spectra_cpp");
-        exit(1);
       }
     }
   }
@@ -238,45 +231,41 @@ py::dict covariance_limber_spectra_cpp(
   if (include_ia
       && nuisance.IA_MODEL == IA_MODEL_TATT
       && include_rsd) {
-    critical("{}: Gaussian TATT currently requires no RSD",
+    fail_interactive("{}: Gaussian TATT currently requires no RSD",
       "covariance_limber_spectra_cpp");
-    exit(1);
   }
 
   // The one-loop bias terms complete the nonlinear galaxy spectrum; added
   // to linear power they would describe no consistent field.
   if (include_oneloop
       && linear) {
-    critical("{}: include_oneloop requires linear = false",
+    fail_interactive("{}: include_oneloop requires linear = false",
       "covariance_limber_spectra_cpp");
-    exit(1);
   }
 
   // Low-rank SVD gg: check the rank, then the setup that the SVD
   // projection supports (nonlinear power, the non-Limber range, no
   // one-loop terms, no RSD, zero lens magnification bias).
   if (nonlimber_lowrank_rank < 0 || nonlimber_lowrank_rank > 16) {
-    critical("{}: nonlimber_lowrank_rank must be 0 or an integer from 1 to 16",
+    fail_interactive("{}: nonlimber_lowrank_rank must be 0 or an integer "
+        "from 1 to 16",
       "covariance_limber_spectra_cpp");
-    exit(1);
   }
   if (nonlimber_lowrank_rank > 0) {
     if (linear ||
         0 == nonlimber_lmax ||
         include_oneloop ||
         include_rsd) {
-      critical("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
+      fail_interactive("{}: SVD gg requires linear=false, nonlimber_lmax>=2, "
         "include_oneloop=false and include_rsd=false",
         "covariance_limber_spectra_cpp");
-      exit(1);
     }
 
     // nuisance.gb[4] holds the magnification bias of each lens bin.
     for (int lens=0; lens<redshift.clustering_nbin; lens++) {
       if (0.0 != nuisance.gb[4][lens]) {
-        critical("{}: SVD gg requires zero lens magnification bias",
+        fail_interactive("{}: SVD gg requires zero lens magnification bias",
           "covariance_limber_spectra_cpp");
-        exit(1);
       }
     }
   }

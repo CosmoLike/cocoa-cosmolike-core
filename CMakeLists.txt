@@ -64,6 +64,7 @@ pybind11_add_module(_cosmolike_core MODULE NO_EXTRAS ${core_sources}
   log.c/src/log.c cosmolike/pk_1loop/rept.c
   cosmolike/pk_1loop/rept_interface.cpp cosmolike/pk_1loop/rept_wrapper.cpp)
 target_link_libraries(_cosmolike_core PRIVATE core_options cosmolike_dependencies)
+target_compile_definitions(_cosmolike_core PRIVATE COSMOLIKE_STANDALONE_EXCEPTIONS)
 
 pybind11_add_module(_native MODULE NO_EXTRAS
   theory/bihalofit/bihalofit_table.c theory/bihalofit/interface.cpp)
