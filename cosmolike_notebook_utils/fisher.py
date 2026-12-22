@@ -470,7 +470,12 @@ def fisher_from_derivatives(
     """
     # @ is numpy matrix multiplication: D^T (C^-1 D), with C^-1 D formed
     # first (n_data x n_params), so the large matrix multiplies a thin one.
-    return D.T @ (invcov @ D)
+    checked_invcov = symmetric_matrix(
+        invcov,
+        name="fisher_from_derivatives invcov",
+    )
+    fisher = D.T @ (checked_invcov @ D)
+    return 0.5 * (fisher + fisher.T)
 
 
 def _check_fisher_inputs(CV, invcov, priors, caller):
@@ -604,6 +609,7 @@ def get_Fisher2(
 def _scaled_fisher_solve(
     fisher,  # symmetric positive-definite information matrix
     right,  # vector or matrix of right-hand sides
+    name="Fisher matrix",  # input name in validation errors
 ):
     """Solve a positive Fisher system in unit-diagonal coordinates.
 
@@ -620,19 +626,19 @@ def _scaled_fisher_solve(
     Raises:
       ValueError when the matrix or right-hand side is invalid.
     """
-    matrix = symmetric_matrix(fisher, name="Fisher matrix")
+    matrix = symmetric_matrix(fisher, name=name)
     values = np.asarray(right, dtype=float)
     if values.ndim not in (1, 2) or values.shape[0] != len(matrix) or not np.all(np.isfinite(values)):
         raise ValueError("Fisher right-hand side must be finite and match matrix rows.")
     diagonal = np.diag(matrix)
     if np.any(0 >= diagonal):
-        raise ValueError("Fisher matrix is not positive definite.")
+        raise ValueError(f"{name} is not positive definite.")
     scales = np.sqrt(diagonal)
     normalized = matrix / scales[:, None] / scales[None, :]
     try:
         factor = np.linalg.cholesky(normalized)
     except np.linalg.LinAlgError as error:
-        raise ValueError("Fisher matrix is not positive definite.") from error
+        raise ValueError(f"{name} is not positive definite.") from error
     from scipy.linalg import cho_solve
     scaled_right = values / scales if 1 == values.ndim else values / scales[:, None]
     solution = cho_solve((factor, True), scaled_right)
@@ -647,8 +653,36 @@ def _scaled_fisher_solve(
 
 def _fisher_covariance(fisher):
     """The inverse is symmetric, but solving its columns separately introduces roundoff."""
-    covariance = _scaled_fisher_solve(fisher, np.eye(len(fisher)))
-    return 0.5*(covariance + covariance.T)
+    return invert_symmetric_positive(matrix=fisher, name="Fisher matrix")
+
+
+def invert_symmetric_positive(
+    matrix,  # symmetric positive-definite matrix to invert
+    name="covariance",  # description used in an invalid-input error
+):
+    """Invert a positive matrix after scaling its diagonal to unity.
+
+    Covariance entries can use very different physical units. The scaled
+    Cholesky solve limits round-off, and averaging the two inverse triangles
+    removes the small asymmetry introduced by independent column solves.
+
+    Arguments:
+      matrix = finite symmetric positive-definite 2D square matrix.
+      name   = matrix description included in a validation error.
+
+    Returns:
+      A symmetric inverse with the same shape as matrix.
+
+    Raises:
+      ValueError if matrix is malformed or is not positive definite.
+    """
+    checked = symmetric_matrix(matrix, name=name)
+    inverse = _scaled_fisher_solve(
+        fisher=checked,
+        right=np.eye(len(checked)),
+        name=name,
+    )
+    return 0.5 * (inverse + inverse.T)
 
 
 def get_FoM(
