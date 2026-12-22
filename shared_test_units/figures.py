@@ -878,7 +878,12 @@ def summary_ellipses(
     if str(path).endswith(".npz"):
         with np.load(path, allow_pickle=False) as table:
             names = table["names"].tolist()
-            full_covariance = table["bounded_covariance"]
+            if "bounded_covariance" in table.files:
+                full_covariance = table["bounded_covariance"]
+            else:
+                from cosmolike_notebook_utils.fisher import _fisher_covariance
+
+                full_covariance = _fisher_covariance(table["fisher_precision"])
             full_center = table["center"]
     else:
         with open(path, encoding="utf-8") as stream:

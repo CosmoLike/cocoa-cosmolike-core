@@ -624,6 +624,7 @@ def bias_points(output, tests_input, bias_folder, last_bin):
         names = table["names"].tolist()
         values = table["values"]
         group = table["group"]
+        bounded = table["bounded_covariance"] if "bounded_covariance" in table.files else None
     with np.load(os.path.join(folder, "fisher.npz"), allow_pickle=False) as fisher:
         fisher_names = [str(n) for n in fisher["names"]]
         center_all = fisher["center"]
@@ -638,6 +639,8 @@ def bias_points(output, tests_input, bias_folder, last_bin):
     # selects those rows and those columns together.
     covariance = np.linalg.inv(precision)[np.ix_(index, index)]
     columns = [names.index(p) for p in params]
+    if bounded is not None:
+        covariance = bounded[np.ix_(columns, columns)]
     # a comparison with the group array gives a boolean row mask: the
     # broad draws are the rows of group "prior"
     sets = [(values["prior" == group][:, columns], BROAD),
@@ -736,7 +739,7 @@ def fisher_contours(
     Returns:
       {'68': [x, y] pairs, '95': [x, y] pairs}.
     """
-    from scipy.stats import chi2
+    from shared_test_units.figures import summary_ellipses
 
     resolve_pairs, _ = accuracy.figure_helpers()
     spec = ':'.join(tokens)
@@ -744,33 +747,14 @@ def fisher_contours(
         metadata = json.loads((accuracy.REFERENCE / '3x2pt' / 'reference.json').read_text())
         plane = resolve_pairs(names=metadata['names'], spec=spec)[0]
         return accuracy.contours('3x2pt', metadata, plane)
-    summary = json.loads((accuracy.TESTS / 'fisher_reference/lcdm_forecast/3x2pt.json').read_text())
-    plane = resolve_pairs(names=summary['names'], spec=spec)[0]
-    indices = list(plane['columns'])
-    # Marginalizing over the other parameters of the summary: invert the
-    # whole precision matrix first, then keep the 2x2 sub-block of the
-    # plane. The sub-block of the precision, inverted, would instead give
-    # the conditional covariance (the other parameters held fixed), which
-    # is smaller. np.ix_(indices, indices) selects those rows and those
-    # columns together.
-    covariance = np.linalg.inv(np.array(summary['precision']))[np.ix_(indices, indices)]
-    center = np.array(summary['center'])[indices]
-    # The ellipse of probability p of a 2D Gaussian: the points x with
-    # (x - c)^T C^-1 (x - c) = r^2, where r^2 = chi2.ppf(p, df=2) is the
-    # chi-squared quantile with 2 degrees of freedom (2.28 at 68%, 5.99 at
-    # 95%). With the Cholesky factor L (C = L L^T), x = c + r L u maps the
-    # unit circle u onto that ellipse.
-    root = np.linalg.cholesky(covariance)
-    # 257 angles from 0 to 2 pi, both ends included, close the curve
-    angle = np.linspace(0, 2 * np.pi, 257)
-    circle = np.array([np.cos(angle), np.sin(angle)])
-    result = {}
-    for probability in ('68', '95'):
-        radius = np.sqrt(chi2.ppf(float(probability) / 100, df=2))
-        # center[:, None] is a (2, 1) column, added to each of the 257
-        # columns of r L u (2, 257); .T gives one [x, y] row per angle
-        result[probability] = (center[:, None] + radius * root @ circle).T.tolist()
-    return result
+    source = accuracy.test_input('nmodels_focused_example2.npz')
+    with np.load(source, allow_pickle=False) as table:
+        if 'bounded_covariance' not in table.files:
+            source = accuracy.test_input('fisher_reference/lcdm_forecast/3x2pt.json')
+    levels = summary_ellipses(path=source, pair=tokens)
+    if levels is None:
+        raise ValueError(f"{source} lacks a parameter of the plane {tokens}")
+    return {'95': levels[0][0], '68': levels[1][0]}
 
 
 @close_created_figures
