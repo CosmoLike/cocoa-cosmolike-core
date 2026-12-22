@@ -2054,27 +2054,27 @@ double int_for_zmean_source(
   return z * nz_source_photoz(z, ni);
 }
 
+static double norm_for_zmean_source(double z, void* params)
+{
+  return nz_source_photoz(z, (int) *(double*) params);
+}
+
 // ---------------------------------------------------------------------------
 // Mean true redshift of source galaxies in tomography bin ni.
 //
-//   zmean_source(ni) = int_{zmin[ni]}^{zmax[ni]} z * n_i(z) dz
+//   zmean_source(ni) = int z n_i(z) dz / int n_i(z) dz
 //
 // over the bin's shifted range, with n_i = nz_source_photoz. All bins
 // are tabulated at once with fixed-order Gauss-Legendre quadrature,
 // refined by |Ntable.high_def_integration|.
 //
-// The input histogram is normalized before smoothing; unlike zmean_all,
-// this function does not divide by the fitted curve's area. The source
-// mean integrates z*n(z) directly; it is not the normalized mean of the
-// smoothed curve if that curve's total area differs from one.
+// Smoothing and clipping at z = 0 can change the normalization. Use the
+// same shifted support for the numerator and the denominator.
 //
 // Cache invalidation:
 // rebuild on a new source sample, photo-z shift, grid or bin count.
 // nz_source_photoz is warmed single-threaded before the parallel loop
 // over bins.
-//
-// Translate the limits with the same shift as the density. Negative
-// redshifts are excluded without renormalizing this first moment.
 //
 // Parameters:
 //   ni - source tomographic bin index (0 .. shear_nbin-1)
@@ -2094,6 +2094,13 @@ double zmean_source(int ni)
       fdiff2(cache[1], redshift.random_shear) ||
       fdiff2(cache[2], nuisance.random_photoz_shear))
   {    
+    require_serial_redshift_build("source means");
+    for (int i=0; i<redshift.shear_nbin; i++) {
+      if (!isfinite(nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i])) {
+        log_fatal("Non-finite source redshift shift in bin %d", i);
+        exit(1);
+      }
+    }
     if (NULL != table) {
       free(table);
     }
@@ -2120,8 +2127,15 @@ double zmean_source(int ni)
       const double dz = nuisance.photoz[PHOTOZ_SOURCE][PHOTOZ_SHIFT][i];
       const double lower = fmax(0.0, redshift.shear_zdist_z[RANGE_MIN][i] + dz);
       const double upper = redshift.shear_zdist_z[RANGE_MAX][i] + dz;
-      table[i] =
-          upper > lower ? gsl_integration_glfixed(&F, lower, upper, w) : 0.0;
+      table[i] = 0.0;
+      if (upper > lower) {
+        const double num = gsl_integration_glfixed(&F, lower, upper, w);
+        F.function = norm_for_zmean_source;
+        const double den = gsl_integration_glfixed(&F, lower, upper, w);
+        if (den > 0.0) {
+          table[i] = num/den;
+        }
+      }
     }
     cache[0] = Ntable.random;
     cache[1] = redshift.random_shear;
@@ -2698,9 +2712,10 @@ static double fiducial_lens_moment(double z, void* params)
 // boundary. Integrate the numerator and the norm over the same interval.
 static void integrate_lens_means(
     double* out,       // mean true redshift of each lens bin
-    const int fiducial // 1 for the stretch pivot, 0 for the current sample
+    const double* clipped_hi // NULL for pivots, otherwise upper edges
   )
 {
+  const int fiducial = NULL == clipped_hi;
   const int hdi = abs(Ntable.high_def_integration);
   // Refine the moment rule up to the shared maximum. Sharper reconstructed
   // edges must be refinable here too. The lens mean is the stretch
@@ -2708,7 +2723,7 @@ static void integrate_lens_means(
   const size_t szint = redshift_moment_gl_order(hdi);
   gsl_integration_glfixed_table* w = malloc_gslint_glfixed(szint);
 
-  (void) lens_photoz_value(0., 0, fiducial); // warm before threading
+  (void) lens_photoz_value(0., 0, 1); // warm before threading
   int bad_bin = redshift.clustering_nbin;
   #pragma omp parallel for schedule(static) reduction(min:bad_bin)
   for (int i=0; i<redshift.clustering_nbin; i++) {
@@ -2716,15 +2731,22 @@ static void integrate_lens_means(
     gsl_function F;
     F.params = ar;
 
+    // Unclipped bins already have their exact means, including the shift.
+    if (!fiducial && 0.0 == clipped_hi[i]) {
+      continue;
+    }
+    const double lo = fiducial ? redshift.clustering_zdist_z[RANGE_MIN][i] : 0.;
+    const double hi = fiducial ? redshift.clustering_zdist_z[RANGE_MAX][i]
+                               : clipped_hi[i];
     F.function = fiducial ? fiducial_lens_moment : int_for_zmean;
-    const double num = gsl_integration_glfixed(&F,
-                redshift.clustering_zdist_z[RANGE_MIN][i],
-                redshift.clustering_zdist_z[RANGE_MAX][i], w);
+    const double num = gsl_integration_glfixed(&F, lo, hi, w);
     F.function = fiducial ? fiducial_lens_density : norm_for_zmean;
-    const double den = gsl_integration_glfixed(&F,
-                redshift.clustering_zdist_z[RANGE_MIN][i],
-                redshift.clustering_zdist_z[RANGE_MAX][i], w);
+    const double den = gsl_integration_glfixed(&F, lo, hi, w);
     if (!(den > 0.0)) {
+      if (!fiducial) {
+        out[i] = NAN;
+        continue;
+      }
       if (i < bad_bin) {
         bad_bin = i;
       }
@@ -2753,7 +2775,7 @@ static void refresh_lens_means(void)
       cache[2] != (uint64_t) redshift.clustering_nbin ||
       cache[3] != (uint64_t) Ntable.clustering_nzbins) {
     require_serial_redshift_build("fiducial lens means");
-    integrate_lens_means(redshift.clustering_zdist_z[ZDIST_MEAN], 1);
+    integrate_lens_means(redshift.clustering_zdist_z[ZDIST_MEAN], NULL);
     cache[0] = Ntable.random;
     cache[1] = redshift.random_clustering;
     cache[2] = (uint64_t) redshift.clustering_nbin;
@@ -2766,7 +2788,33 @@ static void refresh_lens_means(void)
 void zmean_all(double* out)
 {
   refresh_lens_means();
-  integrate_lens_means(out, 0);
+  double clipped_hi[MAX_SIZE_ARRAYS] = {0};
+  int clipped = 0;
+  for (int i=0; i<redshift.clustering_nbin; i++) {
+    const double m = redshift.clustering_zdist_z[ZDIST_MEAN][i];
+    const double dz = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][i];
+    const double s = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][i];
+    if (!isfinite(dz) || !isfinite(s) || !(s > 0.0)) {
+      log_fatal("Invalid lens photo-z shift or stretch in bin %d", i);
+      exit(1);
+    }
+    // Stretch about the fiducial mean preserves that mean. Only a shift
+    // or stretch moving galaxies below z = 0 requires renormalization.
+    out[i] = m + dz;
+    if (m + s*(redshift.clustering_zdist_z[RANGE_MIN][i] - m) + dz < 0.) {
+      const double hi =
+          m + s*(redshift.clustering_zdist_z[RANGE_MAX][i] - m) + dz;
+      if (!(hi > 0.) || !isfinite(hi)) {
+        out[i] = NAN; // no physical interval, reported by the Python wrapper
+        continue;
+      }
+      clipped_hi[i] = hi;
+      clipped = 1;
+    }
+  }
+  if (clipped) {
+    integrate_lens_means(out, clipped_hi);
+  }
 }
 
 // ---------------------------------------------------------------------------

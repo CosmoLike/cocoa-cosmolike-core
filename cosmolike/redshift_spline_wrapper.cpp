@@ -89,6 +89,9 @@ arma::Col<double> zmean_lens_cpp()
   standalone::lens();
   arma::Col<double> means(redshift.clustering_nbin, arma::fill::none);
   zmean_all(means.memptr());
+  if (!means.is_finite()) {
+    throw std::invalid_argument("Lens bin has no finite mean at z >= 0");
+  }
   return means;
 }
 }
