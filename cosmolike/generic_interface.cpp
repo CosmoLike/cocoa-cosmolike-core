@@ -1908,7 +1908,8 @@ vector IP::sqzd_theory_data_vector(const vector& input) const
 //
 // An enabled Fourier ss block needs like.lmax_shear > 0 (else critical()
 // + exit(1)) and records it in layout.shear_band_limit, so a different
-// shear cut also changes the layout.
+// shear cut also changes the layout. The mask drops all bands whose
+// centers reach or exceed this cut, matching fill_3x2pt_blocks.
 //
 // Parameters:
 //   layout - the layout to extend; the CMB and cluster interfaces append
@@ -1925,15 +1926,25 @@ void append_3x2pt_blocks(
 {
   const bool real = Space::real == space;
   const int64_t bins = real ? Ntable.Ntheta : like.Ncl;
+  std::vector<int> above_cut;
   if (!real && like.probe[0]) {
     if (like.lmax_shear <= 0) {
       critical("Set a positive shear multipole limit for Fourier shear");
       exit(1);
     }
     layout.shear_band_limit = like.lmax_shear;
+    if (nullptr != like.ell) {
+      for (int nz=0; nz<tomo.shear_Npowerspectra; nz++) {
+        for (int i=0; i<like.Ncl; i++) {
+          if (like.ell[i] >= like.lmax_shear) {
+            above_cut.push_back(like.Ncl*nz + i);
+          }
+        }
+      }
+    }
   }
   layout.append("ss", (real ? 2 : 1)*bins*tomo.shear_Npowerspectra,
-    like.probe[0]);
+    like.probe[0], std::move(above_cut));
   layout.append("gs", bins*tomo.ggl_Npowerspectra, like.probe[1]);
   if (like.probe[1]) {
     for (int n=0; n<tomo.ggl_Npowerspectra; n++) {
