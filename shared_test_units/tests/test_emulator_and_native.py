@@ -461,13 +461,31 @@ def test_hybrid_minfile_requires_identity_and_finite_score():
             )
 
 
-@pytest.mark.parametrize("slurm", [
+def _launcher_environment(variables):
+    """Give the child only the rank and size hints of the case under test."""
+    environment = os.environ.copy()
+    for key in (
+        "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
+        "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
+        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS", "SLURM_NTASKS",
+    ):
+        environment.pop(key, None)
+    environment.update(variables)
+    return environment
+
+
+@pytest.mark.parametrize("launcher", [
     {},
     {"SLURM_NTASKS": "8"},
+    {"SLURM_NTASKS": "8", "SLURM_PROCID": "0"},
+    {"SLURM_PROCID": "0", "SLURM_STEP_NUM_TASKS": "1", "PMIX_RANK": "0"},
+    {"PMI_RANK": "0", "PMI_SIZE": "1"},
+    {"OMPI_COMM_WORLD_SIZE": "1", "OMPI_COMM_WORLD_RANK": "0"},
+    {"MV2_COMM_WORLD_SIZE": "1", "MV2_COMM_WORLD_RANK": "0"},
     {"SLURM_PROCID": "0", "SLURM_NTASKS": "1"},
     {"SLURM_PROCID": "0", "SLURM_NTASKS": "8", "SLURM_STEP_NUM_TASKS": "1"},
 ])
-def test_hybrid_mpi_world_is_serial_without_launcher(slurm):
+def test_hybrid_mpi_world_stays_serial(launcher):
     """Serial Python and a one-task Slurm step must not initialize MPI."""
     core = Path(__file__).resolve().parents[2]
     code = (
@@ -476,18 +494,10 @@ def test_hybrid_mpi_world_is_serial_without_launcher(slurm):
         "assert _mpi_world() == (0, 1)\n"
         "assert 'mpi4py' not in sys.modules\n"
     )
-    environment = os.environ.copy()
-    for key in (
-        "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
-        "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
-        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS", "SLURM_NTASKS",
-    ):
-        environment.pop(key, None)
-    environment.update(slurm)
     completed = run_worker(
         args=[sys.executable, "-c", code],
         cwd=core,
-        env=environment,
+        env=_launcher_environment(variables=launcher),
         capture_output=True,
         text=True,
         timeout=10,
@@ -495,41 +505,37 @@ def test_hybrid_mpi_world_is_serial_without_launcher(slurm):
     assert 0 == completed.returncode, completed.stdout + completed.stderr
 
 
-@pytest.mark.parametrize("size_key", [
-    "OMPI_COMM_WORLD_SIZE",
-    "PMI_SIZE",
-    "PMIX_SIZE",
-    "MV2_COMM_WORLD_SIZE",
-    "SLURM_STEP_NUM_TASKS",
-    "SLURM_NTASKS",
+@pytest.mark.parametrize("launcher", [
+    {"OMPI_COMM_WORLD_SIZE": "4"},
+    {"PMI_SIZE": "4"},
+    {"PMIX_SIZE": "4"},
+    {"MV2_COMM_WORLD_SIZE": "4"},
+    {"SLURM_STEP_NUM_TASKS": "4"},
+    {"SLURM_STEP_NUM_TASKS": "4", "PMI_SIZE": "1"},
+    {"SLURM_STEP_NUM_TASKS": "1", "OMPI_COMM_WORLD_SIZE": "4"},
+    {"SLURM_STEP_NUM_TASKS": "1", "SLURM_PROCID": "1"},
+    {"PMI_SIZE": "1", "PMI_RANK": "1"},
 ])
-def test_hybrid_mpi_world_refuses_mismatched_launcher(size_key):
+def test_hybrid_mpi_world_refuses_mismatched_launcher(launcher):
     """A multi-rank environment cannot launch independent serial masters."""
     core = Path(__file__).resolve().parents[2]
     code = (
         "from cocoa_hybrid_sampling import _mpi_world\n"
         "_mpi_world()\n"
     )
-    environment = os.environ.copy()
-    for key in (
-        "OMPI_COMM_WORLD_SIZE", "OMPI_COMM_WORLD_RANK", "PMI_SIZE", "PMI_RANK",
-        "PMIX_SIZE", "PMIX_RANK", "MV2_COMM_WORLD_SIZE",
-        "MV2_COMM_WORLD_RANK", "SLURM_PROCID", "SLURM_STEP_NUM_TASKS", "SLURM_NTASKS",
-    ):
-        environment.pop(key, None)
-    environment[size_key] = "4"
-    if size_key == "SLURM_NTASKS":
-        environment["SLURM_PROCID"] = "0"
     completed = run_worker(
         args=[sys.executable, "-c", code],
         cwd=core,
-        env=environment,
+        env=_launcher_environment(variables=launcher),
         capture_output=True,
         text=True,
         timeout=10,
     )
     assert 0 != completed.returncode
-    assert "MPI launcher advertises 4 ranks" in completed.stderr
+    if "4" in launcher.values():
+        assert "MPI launcher advertises 4 ranks" in completed.stderr
+    else:
+        assert "nonzero rank" in completed.stderr
 
 
 def test_hybrid_worker_skips_reference_start(tmp_path):

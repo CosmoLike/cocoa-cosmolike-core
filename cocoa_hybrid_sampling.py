@@ -158,51 +158,56 @@ _MODEL = None
 
 def _mpi_world():
     """Return rank and world size without initializing MPI for serial use."""
+    # SLURM_NTASKS describes the allocation. Plain Python in an eight-task
+    # batch script can still be the only process. Use the step or MPI world
+    # size, checking all hints before accepting a singleton.
     size_keys = (
         "OMPI_COMM_WORLD_SIZE",
         "PMI_SIZE",
         "PMIX_SIZE",
         "MV2_COMM_WORLD_SIZE",
+        "SLURM_STEP_NUM_TASKS",
     )
+    advertised_size = None
+    for key in size_keys:
+        if key in os.environ:
+            advertised_size = int(os.environ[key])
+            if 1 < advertised_size:
+                break
+
+    # Some MPI launchers supply a rank without a size. In that case even
+    # rank zero must ask MPI, or it could start an independent sampler.
+    # A zero rank in an explicitly one-task step needs no MPI runtime.
     rank_keys = (
         "OMPI_COMM_WORLD_RANK",
         "PMI_RANK",
         "PMIX_RANK",
         "MV2_COMM_WORLD_RANK",
     )
-    advertised_size = 1
-    for key in size_keys:
-        value = os.environ.get(key)
-        if value is not None and int(value) > 1:
-            advertised_size = int(value)
-            break
-    # A single srun step can use only one task of a larger allocation.
-    # SLURM_PROCID=0 then describes a serial process. The allocation size
-    # alone says nothing about a plain Python process inside that job.
-    step_size = os.environ.get("SLURM_STEP_NUM_TASKS")
-    slurm_rank = os.environ.get("SLURM_PROCID")
-    if step_size is None and slurm_rank is not None:
-        step_size = os.environ.get("SLURM_NTASKS")
-    if advertised_size == 1 and step_size is not None:
-        advertised_size = int(step_size)
-    in_mpi = advertised_size > 1
-    if not in_mpi and slurm_rank is not None:
-        # Keep probing if the launcher supplied a rank but no task count.
-        in_mpi = step_size is None or int(slurm_rank) != 0
-    if not in_mpi:
-        for key in rank_keys:
-            if key in os.environ:
-                in_mpi = True
-                break
-    if not in_mpi:
-        return 0, 1
+    mpi_rank_seen = False
+    nonzero_rank = 0 < int(os.environ.get("SLURM_PROCID", "0"))
+    for key in rank_keys:
+        if key in os.environ:
+            mpi_rank_seen = True
+            if 0 < int(os.environ[key]):
+                nonzero_rank = True
+    if not nonzero_rank:
+        if 1 == advertised_size or (advertised_size is None and not mpi_rank_seen):
+            return 0, 1
+
     from mpi4py import MPI
     world = MPI.COMM_WORLD
     size = world.Get_size()
-    if advertised_size > 1 and size != advertised_size:
+    if (advertised_size is not None and 1 < advertised_size
+            and advertised_size != size):
         raise RuntimeError(
             f"MPI launcher advertises {advertised_size} ranks, but "
             f"mpi4py sees {size}; use a matching MPI installation"
+        )
+    if nonzero_rank and 1 == size:
+        raise RuntimeError(
+            "The launcher reports a nonzero rank but mpi4py sees one process. "
+            "Use a matching MPI installation."
         )
     return world.Get_rank(), size
 
