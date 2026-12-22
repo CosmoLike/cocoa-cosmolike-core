@@ -225,6 +225,7 @@ arma::Mat<double> read_table(const std::string& file_name)
   boost::trim_if(tmp, boost::is_any_of("\n"));
 
   boost::split(lines, tmp, boost::is_any_of("\n"), boost::token_compress_on);
+  std::string().swap(tmp); // lines now owns a copy of the file text
 
   // The split combines consecutive newlines. The predicate trims tabs,
   // spaces and '\r' before testing for a blank or commented line.
