@@ -259,6 +259,7 @@ int IPCMB::get_lmax_kk_bandpower() const
 //
 // Validation, each failure critical() + exit(1):
 // - the window file (checks in IPCMB::set_wxk_healpix_window)
+// - the window has a row for every multipole up to and including lmax
 // - fwhm finite and >= 0; 0 is valid (no smoothing)
 // - 0 <= lmin <= lmax; lmin = 0 is valid (the beam and the window cover
 //   the monopole)
@@ -297,6 +298,11 @@ void init_cmb_cross_correlation (
   cmb_iface.set_wxk_healpix_window(healpixwin_filename);
   cmb_iface.set_wxk_beam_size(fwhm*ARCMIN_TO_RAD);
   cmb_iface.set_wxk_lminmax(lmin, lmax);
+  if (cmb.healpixwin_ncls <= lmax) [[unlikely]] {
+    critical("{}: the pixel window has {} rows (l = 0, 1, ...) and must "
+             "reach lmax = {}", fname, cmb.healpixwin_ncls, lmax);
+    exit(1);
+  }
   cmb_iface.update_cache(RandomNumber::get_instance().get());
   debug("{}: {}", fname, errends);
   return;
