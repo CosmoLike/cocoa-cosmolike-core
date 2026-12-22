@@ -36,6 +36,7 @@ tests by shared test setup so the same rank can reuse a model.
 """
 
 import os
+import atexit
 from pathlib import Path
 import re
 import subprocess
@@ -500,6 +501,22 @@ def distribute_classes(
     if 0 == rank:
         counts = [owners.count(worker) for worker in range(comm.Get_size())]
         print(f"Fiducial tests per rank: {counts}", flush=True)
+
+    if comm.Get_size() > 1 and hasattr(comm, "Barrier"):
+        # Wait after pytest has flushed its summary, before mpi4py handles a
+        # failing rank's exit status. Idle ranks must wait as well.
+        def finish_together():
+            sys.stdout.flush()
+            sys.stderr.flush()
+            from mpi4py import MPI
+
+            if not MPI.Is_finalized():
+                comm.Barrier()
+                clear_abort = getattr(MPI, "_set_abort_status", None)
+                if clear_abort is not None:
+                    clear_abort(0)
+
+        atexit.register(finish_together)
 
     local = []
     others = []
