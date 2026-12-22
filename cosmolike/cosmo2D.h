@@ -77,7 +77,8 @@ cosmo_nodes create_cosmo_nodes_lens(
     const gsl_integration_glfixed_table* w  // quadrature rule
   );
 
-// 1 if any lens bin has a nonzero b2 (one-loop bias kernels needed), else 0.
+// 1 for b2 derived from b1 or a nonzero b2 in any bin. With neither,
+// an independent nonzero b3 or bK is fatal. A b3 tied to b1 is allowed.
 int has_b2_galaxies(void);
 
 // ----------------------------------------------------------------------------

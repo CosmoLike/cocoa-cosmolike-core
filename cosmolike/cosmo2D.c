@@ -337,22 +337,36 @@ static void halo_IA_unsupported(const char* where)
 }
 
 // ---------------------------------------------------------------------------
-// Check whether any lens bin has nonzero second-order galaxy bias (b2).
+// A quadratic bias b2 derived from b1 needs the one-loop kernels even
+// when all explicit b2 inputs are zero. With no quadratic bias, reject
+// a nonzero bK or independent b3 here, after the bias model is known.
+// A b3 tied to b1 is inactive in the linear model by convention.
 //
 // Used to guard the allocation and computation of FPTbias one-loop kernels
 // (d1d2, d1s2, d1p3) and the higher-derivative counterterm (bk*k^2*PK) in
 // the GS and GG probes.
 //
 // Returns:
-//   1 if one-loop galaxy bias corrections should be computed (at least
-//   one bin has nuisance.gb[GB_B2][i] != 0), 0 otherwise
+//   1 if b2 follows b1 or any bin supplies a nonzero b2, 0 otherwise
 // ---------------------------------------------------------------------------
 int has_b2_galaxies(void) {
   int res = 0;
+  int needs_b2 = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
-    if (nuisance.gb[GB_B2][i]) {
+    if (B2_FROM_B1 == like.galaxy_bias_model[GB_B2] ||
+        0.0 != nuisance.gb[GB_B2][i]) {
       res = 1;
     }
+    if (0.0 != nuisance.gb[GB_BK][i] ||
+        (B3_PER_BIN == like.galaxy_bias_model[GB_B3NL] &&
+         0.0 != nuisance.gb[GB_B3NL][i])) {
+      needs_b2 = 1;
+    }
+  }
+  if (0 == res && 1 == needs_b2) {
+    log_fatal("bK or a per-bin b3 is nonzero, but b2 = 0 in every bin: "
+              "the one-loop terms are off and would drop it");
+    exit(1);
   }
   return res;
 }

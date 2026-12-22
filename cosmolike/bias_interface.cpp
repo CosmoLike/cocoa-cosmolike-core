@@ -380,10 +380,9 @@ void set_nuisance_bias_fastpt(
 // departs from co-evolution, such as one with a free offset per tracer
 // sample, must pass bs2 itself. This setter does exactly that.
 //
-// The one-loop terms switch on only when some bin has b2 != 0
-// (has_b2_galaxies in cosmo2D.c). A nonzero bs2 with b2 = 0 in every
-// bin would therefore be dropped without a trace, so that input is
-// fatal.
+// The one-loop terms require b2 derived from b1 or a nonzero b2 in
+// at least one bin (has_b2_galaxies in cosmo2D.c). Without either,
+// those terms would silently drop a free tidal bias.
 //
 // Cache invalidation:
 // bumps nuisance.random_galaxy_bias when any b2 or bs2 changed;
@@ -435,7 +434,8 @@ void set_nuisance_nonlinear_bias_tidal(
   }
 
   // bs2 without any b2 would be dropped by has_b2_galaxies (header)
-  if (1 == any_bs2 && 0 == any_b2) [[unlikely]] {
+  if (1 == any_bs2 && 0 == any_b2 &&
+      B2_FROM_B1 != like.galaxy_bias_model[GB_B2]) [[unlikely]] {
     critical("{}: bs2 != 0 with b2 = 0 in every bin: the one-loop terms "
              "would be off and bs2 ignored", fname);
     exit(1);
