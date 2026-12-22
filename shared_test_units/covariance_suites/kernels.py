@@ -533,7 +533,7 @@ def build_halo(
                 with self.subTest(a=a, shift=shift):
                     assert_aborts(lambda: power_rows(
                         a, 1, 1, rows(logk), shift, rows(output),
-                    ))
+                    ), "a_min <= a < 1 and a finite log shift")
 
         def test_power_row_batch(self):
             """Batched reads preserve serial interpolation bits at every thread count."""
@@ -2464,18 +2464,21 @@ def build_primitives(ci):
                 len(probes),
                 4,
                 dtype=np.int32,
-            )),
-            ("pair_window", window[:, :-1].copy()),
-            ("projected", projected[:-1].copy()),
-            ("measure", np.full(7, np.nan)),
+            ), "connected probe IDs must lie in 0..3"),
+            ("pair_window", window[:, :-1].copy(),
+             "inconsistent connected projection axes"),
+            ("projected", projected[:-1].copy(),
+             "inconsistent connected projection axes"),
+            ("measure", np.full(7, np.nan),
+             "inconsistent connected projection axes"),
         ]
-        for name, value in invalid:
+        for name, value, message in invalid:
             arguments = dict(valid)
             arguments[name] = value
             def attempt():
                 """Pass invalid connected projection inputs to the native binding."""
                 ci.covariance_project_connected(**arguments)
-            assert_aborts(attempt)
+            assert_aborts(attempt, message)
 
         # The production binding must inspect the Python object before
         # pybind11's typed-array conversion removes its mask subclass.
@@ -2490,11 +2493,14 @@ def build_primitives(ci):
             def attempt():
                 """Pass masked inputs to the nested production binding."""
                 ci.covariance.covariance_project_connected(**arguments)
-            assert_aborts(attempt)
+            assert_aborts(attempt, f"{name} must be an aligned")
 
         # The high-level helper must not truncate fractional or overflowing
         # probe IDs while converting an integer array to the C int32 type.
-        for dtype, value in ((float, 0.5), (np.int64, 2**32)):
+        for dtype, value, message in (
+            (float, 0.5, "rows must be an integer"),
+            (np.int64, 2**32, "row probe IDs must lie in 0..3"),
+        ):
             rows = np.zeros((len(probes), 3), dtype=dtype)
             rows[:, 0] = value
             def attempt():
@@ -2506,7 +2512,7 @@ def build_primitives(ci):
                     projected=projected,
                     measure=measure,
                 )
-            assert_aborts(attempt)
+            assert_aborts(attempt, message)
 
     return (
         CovariancePrimitives,

@@ -693,11 +693,13 @@ def build_fftlog(
                 ell,
                 edges,
                 nquad,
+                message,
             ) in (
                 (
                     np.array([np.nan]),
                     self.edges,
                     128,
+                    "ell must contain finite values",
                 ),
 
                 # Reversed scale-factor edges must be rejected before entering C.
@@ -705,6 +707,7 @@ def build_fftlog(
                     self.ell,
                     self.edges[::-1].copy(),
                     128,
+                    "a_edges must increase strictly",
                 ),
 
                 # An unsupported quadrature order must fail by the same boundary.
@@ -712,6 +715,7 @@ def build_fftlog(
                     self.ell,
                     self.edges,
                     63,
+                    "unsupported quadrature rule",
                 ),
             ):
                 def attempt():
@@ -723,7 +727,7 @@ def build_fftlog(
                     )
 
                 # A child process is needed because native rejection may terminate Python.
-                assert_aborts(attempt)
+                assert_aborts(attempt, message)
 
         def test_native_limber_blocks_keep_the_last_multipole(self):
             """Use a complete pair of 256-mode blocks and a one-mode tail."""
@@ -2538,7 +2542,7 @@ def build_operators(
                 def attempt():
                     """Pass an unsupported quadrature count to the native boundary."""
                     ci.covariance_integration_rule(nquad=count)
-                assert_aborts(attempt)
+                assert_aborts(attempt, "unsupported quadrature rule")
 
         def test_thread_and_geometry_roundtrip(self):
             """Bitwise outputs at 1/4/8 threads, with changed/restored angular bins."""

@@ -1203,14 +1203,14 @@ def build_cluster_input_tests(
 
             malformed = content.replace(b"'descr':", b"'descr';", 1)
             self.assertNotEqual(malformed, content)
-            for label, invalid in (
-                ("malformed dictionary", malformed),
-                ("truncated data", content[:-1]),
-                ("trailing byte", content + b"\x00"),
+            for label, invalid, message in (
+                ("malformed dictionary", malformed, "is not a 1-D"),
+                ("truncated data", content[:-1], "incorrect number of covariance bytes"),
+                ("trailing byte", content + b"\x00", "incorrect number of covariance bytes"),
             ):
                 with self.subTest(case=label):
                     bad.write_bytes(invalid)
-                    assert_aborts(load)
+                    assert_aborts(load, message)
 
             # A rank-two table with the correct number of doubles is
             # still invalid. The header must describe one packed vector.
@@ -1218,15 +1218,15 @@ def build_cluster_input_tests(
             nonfinite[1] = np.nan
             negative = values.copy()
             negative[diagonal] = -1.0
-            for label, invalid in (
-                ("rank two", values.reshape(1, -1)),
-                ("short triangle", values[:-1]),
-                ("nonfinite value", nonfinite),
-                ("negative required variance", negative),
+            for label, invalid, message in (
+                ("rank two", values.reshape(1, -1), "is not a 1-D"),
+                ("short triangle", values[:-1], "is not a 1-D"),
+                ("nonfinite value", nonfinite, "has non-finite entry"),
+                ("negative required variance", negative, "non-positive variance"),
             ):
                 with self.subTest(case=label):
                     np.save(bad, invalid)
-                    assert_aborts(load)
+                    assert_aborts(load, message)
 
         @own_process(test_file)
         def test_malformed_inputs_are_refused(self):
@@ -1251,10 +1251,13 @@ def build_cluster_input_tests(
                     mask, data, covariance = (
                         self.mask.copy(), self.data.copy(), self.covariance.copy())
                     if target == "mask":
+                        message = "invalid mask at row"
                         mask[index] = value
                     elif target in ("data", "data_masked"):
+                        message = "non-finite data at row"
                         data[index] = value
                     else:
+                        message = "has non-finite entry"
                         if "cov_masked" == target:
                             covariance[0, index] = value
                         else:
@@ -1264,7 +1267,7 @@ def build_cluster_input_tests(
                     paths = self.write(mask=mask, data=data, covariance=covariance)
                     assert_aborts(lambda paths=paths: ci.init_data_cluster(
                         COV=str(paths[0]), MASK=str(paths[1]),
-                        DATA=str(paths[2])))
+                        DATA=str(paths[2])), message)
 
             cov_file, mask_file, data_file = self.write()
             for label, row in (("fractional covariance index", "0.5 0 1\n"),
@@ -1275,24 +1278,26 @@ def build_cluster_input_tests(
                         stream.write(row)
                     assert_aborts(lambda: ci.init_data_cluster(
                         COV=str(cov_file), MASK=str(mask_file),
-                        DATA=str(data_file)))
+                        DATA=str(data_file)), "outside [0,")
                     cov_file, mask_file, data_file = self.write()
 
             # Refuse truncated length fields and impossible allocations
             # before trying to read the covariance entries.
-            for label, header_bytes in (
-                ("truncated NumPy lead", b"\x93NUMPY\x02"),
-                ("truncated v1 length", b"\x93NUMPY\x01\x00\x01"),
-                ("truncated NumPy header length", b"\x93NUMPY\x02\x00\x01\x00"),
+            for label, header_bytes, message in (
+                ("truncated NumPy lead", b"\x93NUMPY\x02", "truncated .npy lead bytes"),
+                ("truncated v1 length", b"\x93NUMPY\x01\x00\x01", "truncated .npy header length"),
+                ("truncated NumPy header length", b"\x93NUMPY\x02\x00\x01\x00",
+                 "truncated .npy header length"),
                 ("oversized NumPy header",
-                 b"\x93NUMPY\x02\x00" + (2**30).to_bytes(4, "little")),
+                 b"\x93NUMPY\x02\x00" + (2**30).to_bytes(4, "little"),
+                 "invalid .npy header length"),
             ):
                 with self.subTest(case=label):
                     bad = self.folder / "bad.npy"
                     bad.write_bytes(header_bytes)
                     assert_aborts(lambda: ci.init_data_cluster(
                         COV=str(bad), MASK=str(mask_file),
-                        DATA=str(data_file)))
+                        DATA=str(data_file)), message)
 
             ci.init_data_cluster(COV=str(cov_file), MASK=str(mask_file),
                                  DATA=str(data_file))
@@ -1301,7 +1306,8 @@ def build_cluster_input_tests(
                 with self.subTest(theory=value):
                     theory = np.zeros(self.n)
                     theory[0] = value
-                    assert_aborts(lambda: ci.compute_chi2_cluster(theory.tolist()))
+                    assert_aborts(lambda: ci.compute_chi2_cluster(theory.tolist()),
+                                  "IP::get_chi2: chi2 =")
 
         @own_process(test_file)
         def test_cluster_kernels(self):
@@ -1314,31 +1320,36 @@ def build_cluster_input_tests(
                 with self.subTest(redshift=redshift):
                     assert_aborts(lambda redshift=redshift:
                                   ci.prob_richness_bin_given_m(
-                                      lnM=np.log(2.e14), z=redshift, nl=0))
+                                      lnM=np.log(2.e14), z=redshift, nl=0),
+                                  "z must exceed -1")
                     assert_aborts(lambda redshift=redshift:
                                   ci.prob_richness_bin_given_m(
                                       lnM=np.array([np.log(2.e14)]),
-                                      z=np.array([redshift])))
+                                      z=np.array([redshift])), "z must exceed -1")
 
             for value in (0.0, -1.0, np.nan, np.inf):
                 with self.subTest(k=value):
                     assert_aborts(lambda value=value: ci.pcm_1h_richness(
-                        k=value, a=0.5, nl=0))
+                        k=value, a=0.5, nl=0), "not positive")
                     assert_aborts(lambda value=value: ci.pcm_1h_richness(
-                        k=np.array([value]), a=np.array([0.5])))
+                        k=np.array([value]), a=np.array([0.5])),
+                        "k needs finite samples" if not np.isfinite(value) else "not positive")
             assert_aborts(lambda: ci.pcm_1h_richness(
-                k=1.0, a=np.nan, nl=0))
+                k=1.0, a=np.nan, nl=0), "expected a finite input")
             for method in (ci.ncl_richness, ci.bcl_richness):
                 with self.subTest(method=method.__name__):
-                    assert_aborts(lambda method=method: method(a=np.nan, nl=0))
-            assert_aborts(lambda: ci.phi_cluster(z=np.nan, ni=0))
-            assert_aborts(lambda: ci.nz_cluster(z=np.nan, ni=0, nl=0))
+                    assert_aborts(lambda method=method: method(a=np.nan, nl=0),
+                                  "expected a finite input")
+            assert_aborts(lambda: ci.phi_cluster(z=np.nan, ni=0),
+                          "expected a finite input")
+            assert_aborts(lambda: ci.nz_cluster(z=np.nan, ni=0, nl=0),
+                          "expected a finite input")
             for value in (0.0, 1.0, np.nan, np.inf):
                 with self.subTest(a=value):
                     assert_aborts(lambda value=value: ci.W_cluster(
-                        a=value, ni=0, nl=0))
+                        a=value, ni=0, nl=0), "outside (0, 1)")
                     assert_aborts(lambda value=value: ci.W_mag_cluster(
-                        a=value, ni=0, nl=0))
+                        a=value, ni=0, nl=0), "outside (0, 1)")
             for value in (-0.5, 0.0, np.nan, np.inf):
                 with self.subTest(ell=value):
                     for method, indices in (
@@ -1347,15 +1358,17 @@ def build_cluster_input_tests(
                         (ci.C_cs_tomo_limber, {"nl": 0, "ni": 0, "ns": 0}),
                     ):
                         assert_aborts(lambda method=method, indices=indices:
-                                      method(l=value, **indices))
+                                      method(l=value, **indices), "need finite l > 0")
                         assert_aborts(lambda method=method: method(
-                            l=np.array([value])))
+                            l=np.array([value])),
+                            "multipoles must be positive and finite")
 
             for sigma in (0.0, -0.1, 1.e-180, 1.e180):
                 with self.subTest(sigma_int=sigma):
                     assert_aborts(lambda sigma=sigma:
                                   ci.set_nuisance_cluster_mor(
-                                      MOR=[4.26, 0.943, sigma, 0.207]))
+                                      MOR=[4.26, 0.943, sigma, 0.207]),
+                                  "needs a finite positive variance")
 
             _check_area_reset(ci=ci, directory=self.folder)
             # A representable scatter below the ordinary absolute comparison
@@ -1374,7 +1387,8 @@ def build_cluster_input_tests(
                 include_ia=0,
                 magnification=0.,
             )
-            assert_aborts(ci.get_cluster_selection_factor)
+            assert_aborts(ci.get_cluster_selection_factor,
+                          "initialize cluster and angular bins and distances")
 
     return TestClusterInput
 
@@ -1646,27 +1660,34 @@ def _check_cluster_c_guards(ci):
     probability.argtypes = [c_double, c_double, c_int]
     probability.restype = c_double
     assert 0. <= probability(np.log(2.e14), 0.3, 0) <= 1.
-    assert_aborts(lambda: probability(np.log(2.e14), -1.0, 0))
-    assert_aborts(lambda: probability(np.nan, 0.3, 0))
+    assert_aborts(lambda: probability(np.log(2.e14), -1.0, 0),
+                  "invalid MOR inputs")
+    assert_aborts(lambda: probability(np.nan, 0.3, 0), "invalid MOR inputs")
     for name in ("ncl_richness", "bcl_richness", "phi_cluster", "nz_cluster"):
         function = getattr(library, name)
         bins = (0, 0) if "nz_cluster" == name else (0,)
         function.argtypes = [c_double] + [c_int]*len(bins)
         function.restype = c_double
         assert np.isfinite(function(0.75, *bins))
-        assert_aborts(lambda function=function, bins=bins: function(np.nan, *bins))
+        message = ("invalid redshift z" if name in ("phi_cluster", "nz_cluster")
+                   else "invalid scale factor a")
+        assert_aborts(lambda function=function, bins=bins: function(np.nan, *bins),
+                      message)
 
     for probe in ("cs", "cc", "cg"):
         scalar = getattr(library, f"C_{probe}_tomo_limber")
         scalar.argtypes = [c_double, c_int, c_int, c_int]
         scalar.restype = c_double
         assert np.isfinite(scalar(100., 0, 0, 0))
-        assert_aborts(lambda scalar=scalar: scalar(np.nan, 0, 0, 0))
-        assert_aborts(lambda scalar=scalar: scalar(0., 0, 0, 0))
+        assert_aborts(lambda scalar=scalar: scalar(np.nan, 0, 0, 0),
+                      "invalid cluster multipole l")
+        assert_aborts(lambda scalar=scalar: scalar(0., 0, 0, 0),
+                      "invalid cluster multipole l")
         if "cg" == probe:
             # Lens bin one is not paired. Invalid multipoles must still fail.
             assert 0. == scalar(100., 0, 0, 1)
-            assert_aborts(lambda: scalar(np.nan, 0, 0, 1))
+            assert_aborts(lambda: scalar(np.nan, 0, 0, 1),
+                          "invalid cluster multipole l")
 
 
 
@@ -1691,15 +1712,8 @@ def _check_cluster_batch_rejections(ci):
             (None, 1, output),
         )
         for arguments in cases:
-            with tempfile.TemporaryFile() as diagnostic:
-                def invalid_batch():
-                    """Send the malformed multipole batch to the native boundary."""
-                    os.dup2(diagnostic.fileno(), 2)
-                    batch(*arguments)
-
-                assert_aborts(invalid_batch)
-                diagnostic.seek(0)
-                assert b"invalid cluster multipole batch" in diagnostic.read()
+            assert_aborts(lambda batch=batch, arguments=arguments: batch(*arguments),
+                          "invalid cluster multipole batch")
 
 
 def _check_disabled_alignment(

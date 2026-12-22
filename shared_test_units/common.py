@@ -31,9 +31,13 @@ the same covariance, so a value below 0.2 means the numerical change is
 far below the survey's statistical power.
 """
 
+import ctypes
 import hashlib
 import logging
 import os
+import signal
+import sys
+import tempfile
 
 from .worker_process import RANK_CPUS, run_worker
 
@@ -803,76 +807,127 @@ def timing_record_problem(
     return None
 
 
-def assert_aborts(attempt):
-    """Run attempt() in a forked child; require the expected refusal status.
+def _flush_refusal_streams(libc):
+    """Drain Python and C buffers before the fork and before the child exits."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not getattr(stream, "closed", False):
+            try:
+                stream.flush()
+            except (OSError, ValueError):
+                pass
+    if libc is not None:
+        libc.fflush(None)
 
-    The compiled layers validate their inputs by printing one line
-    through the shared logger ([critical] with the function name and
-    the reason) and ending the whole process with exit(1). They never
-    raise a Python exception, so pytest.raises cannot observe a
-    refusal - the exit would take the test runner down with it.
 
-    assert_aborts therefore runs the call in a forked copy of the
-    test process. os.fork() duplicates the process at the call site,
-    so the child inherits the already-initialized interface, tables
-    and test inputs at no cost; only the one malformed call runs
-    there. The child must exit with status 1:
+def _write_refusal(text):
+    """Write the Python error directly to the file shared with the C loggers."""
+    try:
+        remaining = memoryview(text.encode("utf-8", errors="replace"))
+        while remaining:
+            written = os.write(2, remaining)
+            if not written:
+                break
+            remaining = remaining[written:]
+    except BaseException:
+        # Even a broken diagnostic must not let the child return to pytest.
+        pass
 
-      - compiled layer: the validation prints [critical] and calls
-        exit(1);
-      - an explicit Python ValueError: the child maps it to status 1.
 
-    SystemExit keeps its exit code; a successful SystemExit(0) fails
-    the test. Unexpected Python errors, including TypeError from a
-    broken call signature, exit 2 and fail the parent assertion.
+def assert_aborts(
+    attempt,  # one argument-free call using the prepared survey
+    message,  # literal words from the expected validation error
+):
+    """Require refusal for the specified reason, with exit status one.
 
-    Forking a process that already started OpenMP threads is safe
-    here because a refused call ends before any parallel region
-    starts; an accepted call could misbehave in the child, but
-    acceptance is already the failure this check exists to catch.
+    A fork gives the child the survey already loaded by the parent. Native
+    checks write to stdout or stderr and exit. For a Python ValueError the
+    child writes the reason and exits with the same status. SystemExit(1)
+    also needs a matching message. A signal or a normal return always fails.
+
+    Some surveys have already run OpenMP code. The child has a 60 second
+    alarm so a stall after the fork is reported as a failure.
 
     Arguments:
-      attempt = argument-free function performing exactly one call with one malformed
-                input. It runs only in the child process.
+      attempt = function taking no arguments, with one deliberately bad input.
+      message = nonempty literal substring expected in the diagnostic.
 
     Returns:
-      nothing; an AssertionError in the parent fails the test unless
-      the child exits normally with status 1.
+      None. The parent raises AssertionError on a wrong status or message.
     """
-    child = os.fork()
-    if 0 == child:
-        # Child: the expected [critical] line is noise in the test
-        # log, so stdout and stderr go to /dev/null before the call.
-        quiet = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(quiet, 1)
-        os.dup2(quiet, 2)
-        # The child must never return into the test runner it
-        # inherited from the fork: every outcome of attempt() ends in
-        # os._exit, which leaves immediately without unwinding into
-        # pytest. Only an explicit ValueError represents a Python
-        # validation refusal; programming errors get a different status.
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("assert_aborts requires a non-empty string message")
+
+    # A native exit flushes inherited buffers. Empty them now so an older
+    # message from the parent cannot satisfy the new check.
+    try:
+        libc = ctypes.CDLL(None)
+        libc.fflush.argtypes = [ctypes.c_void_p]
+        libc.fflush.restype = ctypes.c_int
+    except (OSError, AttributeError):
+        libc = None
+    _flush_refusal_streams(libc)
+
+    # A pipe can fill while the parent waits. Both loggers write to the
+    # same temporary file, which the parent rewinds after the child exits.
+    with tempfile.TemporaryFile() as capture:
+        child = os.fork()
+        if 0 == child:
+            code = 2
+            try:
+                fd = capture.fileno()
+                os.dup2(fd, 1)
+                os.dup2(fd, 2)
+                if fd not in (1, 2):
+                    os.close(fd)
+                signal.signal(signal.SIGALRM, signal.SIG_DFL)
+                if hasattr(signal, "pthread_sigmask"):
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+                signal.alarm(60)
+                try:
+                    attempt()
+                    code = 0
+                except SystemExit as error:
+                    if error.code is None:
+                        code = 0
+                    elif type(error.code) is int and 0 <= error.code <= 255:
+                        code = error.code
+                    else:
+                        _write_refusal(f"SystemExit: {error.code!r}\n")
+                except ValueError as error:
+                    _write_refusal(f"{error}\n")
+                    code = 1
+                except BaseException as error:
+                    _write_refusal(f"{type(error).__name__}: {error}\n")
+            finally:
+                # os._exit skips normal interpreter cleanup and stdio flushes.
+                try:
+                    _flush_refusal_streams(libc)
+                finally:
+                    os._exit(code)
+
         try:
-            attempt()
-        except SystemExit as error:
-            if error.code is None:
-                os._exit(0)
-            if type(error.code) is int and 0 <= error.code <= 255:
-                os._exit(error.code)
-            os._exit(2)
-        except ValueError:
-            os._exit(1)
+            _, status = os.waitpid(child, 0)
         except BaseException:
-            os._exit(2)
-        os._exit(0)
-    status = os.waitpid(child, 0)[1]
-    # WIFEXITED is False when a signal killed the child (for example
-    # a crash inside the call): that is a bug, not a refusal.
-    assert os.WIFEXITED(status), \
-        "malformed-input child died by a signal"
-    assert 1 == os.WEXITSTATUS(status), (
-        f"malformed input exited {os.WEXITSTATUS(status)}; expected "
-        "a native stop or ValueError"
-    )
+            # An interrupted parent must not leave a running child behind.
+            try:
+                os.kill(child, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                os.waitpid(child, 0)
+            except ChildProcessError:
+                pass
+            raise
+        capture.seek(0)
+        output = capture.read().decode("utf-8", errors="replace")
+
+    if not os.WIFEXITED(status):
+        number = os.WTERMSIG(status)
+        reason = " (60 s timeout)" if number == signal.SIGALRM else ""
+        raise AssertionError(f"Malformed-input child died by signal {number}{reason}\n{output}")
+    exit_code = os.WEXITSTATUS(status)
+    assert 1 == exit_code, f"Malformed input exited {exit_code}, expected 1\n{output}"
+    assert message in output, f"Expected refusal containing {message!r}\n{output}"
 
 
 # The cosmolike C layer keeps the data-vector dimensions in C globals

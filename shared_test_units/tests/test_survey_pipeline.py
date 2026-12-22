@@ -27,6 +27,7 @@ import os
 import unittest
 from pathlib import Path
 import re
+import signal
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -4968,9 +4969,14 @@ def test_native_postprocessing_refuses_invalid_distances(invalid):
 
 
 def test_assert_aborts_distinguishes_programming_errors():
-    """Only native status one or an explicit ValueError counts as refusal."""
+    """A refusal needs the right status and the right physical reason."""
     if not hasattr(os, "fork"):
         pytest.skip("assert_aborts requires fork")
+
+    def native_refusal():
+        os.write(1, b"native check: ")
+        os.write(2, b"outside [0, 1]\n")
+        os._exit(1)
 
     def value_refusal():
         raise ValueError("invalid numerical input")
@@ -4978,14 +4984,32 @@ def test_assert_aborts_distinguishes_programming_errors():
     def wrong_signature():
         raise TypeError("unexpected argument")
 
-    def successful_exit():
-        raise SystemExit(0)
+    def signaled():
+        os.write(2, b"before signal\n")
+        os.kill(os.getpid(), signal.SIGKILL)
 
-    assert_aborts(value_refusal)
-    with pytest.raises(AssertionError, match="exited 2"):
-        assert_aborts(wrong_signature)
-    with pytest.raises(AssertionError, match="exited 0"):
-        assert_aborts(successful_exit)
+    assert_aborts(native_refusal, "native check: outside [0, 1]")
+    assert_aborts(value_refusal, "invalid numerical input")
+    for invalid in ("", "  ", b"invalid"):
+        with pytest.raises(ValueError, match="non-empty string"):
+            assert_aborts(value_refusal, invalid)
+    for attempt in (native_refusal, value_refusal):
+        with pytest.raises(AssertionError, match="wrong reason"):
+            assert_aborts(attempt, "wrong reason")
+    with pytest.raises(AssertionError, match="invalid numerical input"):
+        assert_aborts(value_refusal, "ValueError")
+    with pytest.raises(AssertionError, match="exited 2") as failure:
+        assert_aborts(wrong_signature, "unexpected argument")
+    assert "TypeError" in str(failure.value)
+    for code in (None, 0):
+        with pytest.raises(AssertionError, match="exited 0"):
+            assert_aborts(lambda: sys.exit(code), "rejected")
+    for code in (True, "message", 257):
+        with pytest.raises(AssertionError, match="exited 2"):
+            assert_aborts(lambda: sys.exit(code), "SystemExit")
+    with pytest.raises(AssertionError, match=f"signal {signal.SIGKILL}") as failure:
+        assert_aborts(signaled, "before signal")
+    assert "before signal" in str(failure.value)
 
 
 class _OneRankComm:

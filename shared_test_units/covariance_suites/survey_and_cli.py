@@ -1091,7 +1091,7 @@ np.testing.assert_allclose(weights @ (nodes**2), 2./3., rtol=1.e-13)
                     right=np.ascontiguousarray(right[:, :-1]),
                     weight=np.ones(shape=17),
                 )
-            assert_aborts(attempt)
+            assert_aborts(attempt, "columns must match weight length")
 
         def test_public_operators_and_pair_noise(self):
             """The Python operator ordering gives analytic full-sky pair variance."""
@@ -2518,7 +2518,7 @@ def build_wrappers(ci):
 
 
     def test_wrapper_rejects_invalid_shapes_and_fields():
-        """Malformed notebook arrays raise Python errors before entering C."""
+        """Reject malformed notebook arrays before the C calculation."""
         # Invalid dimensions and fields must be rejected before the C call.
         (
             spectra,
@@ -2533,29 +2533,22 @@ def build_wrappers(ci):
             "ell_min": 2,
             "area_sr": 0.8,
         }
-        for key, value in (
-            ("pairs", np.array([[0, np.nan]])),
-            ("pairs", np.array([[0, 2**32]], dtype=np.int64)),
-            ("pairs", np.ma.array([[0, 2]], mask=[[True, False]])),
-            ("spectra", spectra.astype(complex) + 1j),
-            ("pairs", np.array([[0, 4]], dtype=np.int32)),
-            ("operators", np.ones((2, len(ell)-1))),
-            ("noise", np.array([
-                -1.,
-                0.,
-                0.,
-                0.,
-            ])),
-            ("area_sr", 0.0),
-            ("spectra", np.full_like(spectra, np.nan)),
+        masked_pair = np.ma.array([[0, 2]], mask=[[True, False]])
+        invalid_noise = "need finite inputs and nonnegative noise"
+        for key, value, message in (
+            ("pairs", np.array([[0, np.nan]]), "require an integer dtype"),
+            ("pairs", np.array([[0, 2**32]], dtype=np.int64), "exceeds int32 range"),
+            ("pairs", masked_pair, "masked values"),
+            ("spectra", spectra.astype(complex) + 1j, "real numeric dtype"),
+            ("pairs", np.array([[0, 4]], dtype=np.int32), "field ID exceeds spectra"),
+            ("operators", np.ones((2, len(ell)-1)), "inconsistent spectra"),
+            ("noise", np.array([-1., 0., 0., 0.]), invalid_noise),
+            ("area_sr", 0.0, "invalid ell_min or survey area"),
+            ("spectra", np.full_like(spectra, np.nan), invalid_noise),
         ):
             invalid = dict(kwargs)
             invalid[key] = value
-            def attempt():
-                """Pass invalid Gaussian Fourier inputs to the native boundary."""
-                ci.covariance_gaussian_fourier(**invalid)
-            assert_aborts(attempt)
-
+            assert_aborts(lambda: ci.covariance_gaussian_fourier(**invalid), message)
 
         # A length-one axis can have a different stride without
         # changing any address. Keep the sign of the cross spectrum.
@@ -2573,28 +2566,37 @@ def build_wrappers(ci):
         # before reading the four noise powers.
         noise = np.frombuffer(bytearray(33), dtype=np.float64, count=4, offset=1)
         assert not noise.flags.aligned
-        assert_aborts(lambda: ci.covariance.covariance_gaussian_wick(
-            np.ones((4, 1)), noise, 2, 0.5, True,
-        ))
+        assert_aborts(
+            lambda: ci.covariance.covariance_gaussian_wick(
+                np.ones((4, 1)), noise, 2, 0.5, True,
+            ),
+            "cross_noise must be an aligned, ordinary NumPy array",
+        )
 
         first = np.array([2, 3], dtype=np.int32)
         last = np.array([2, 3], dtype=np.int32)
         fields = np.array([0, 1, 0, 1], dtype=np.int32)
         noise_ab = np.array([0.1, 0.2])
-        for masked_first, masked_last in (
-            (np.ma.array(first, mask=[True, False]), last),
-            (first, np.ma.array(last, mask=[False, True])),
+        for masked_first, masked_last, name in (
+            (np.ma.array(first, mask=[True, False]), last, "first"),
+            (first, np.ma.array(last, mask=[False, True]), "last"),
         ):
-            assert_aborts(lambda: ci.covariance.covariance_bandpower_operator(
-                masked_first, masked_last, 2, 2,
-            ))
-        for masked_fields, masked_noise in (
-            (np.ma.array(fields, mask=[True, False, False, False]), noise_ab),
-            (fields, np.ma.array(noise_ab, mask=[False, True])),
+            assert_aborts(
+                lambda: ci.covariance.covariance_bandpower_operator(
+                    masked_first, masked_last, 2, 2,
+                ),
+                f"{name} must be an aligned, ordinary NumPy array",
+            )
+        for masked_fields, masked_noise, name in (
+            (np.ma.array(fields, mask=[True, False, False, False]), noise_ab, "fields"),
+            (fields, np.ma.array(noise_ab, mask=[False, True]), "noise_ab"),
         ):
-            assert_aborts(lambda: ci.covariance.covariance_noise_pair(
-                3, 3, masked_fields, masked_noise, 1.0,
-            ))
+            assert_aborts(
+                lambda: ci.covariance.covariance_noise_pair(
+                    3, 3, masked_fields, masked_noise, 1.0,
+                ),
+                f"{name} must be an aligned, ordinary NumPy array",
+            )
 
 
     @pytest.mark.parametrize('layout', [

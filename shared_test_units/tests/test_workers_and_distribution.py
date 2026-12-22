@@ -2653,8 +2653,8 @@ COCOA = SHARED.parents[3]
 def violations(source):
     """Return launch line numbers, including calls through imported aliases.
 
-    Git revision lookups read text only. The existing os.fork abort
-    control neither execs a worker nor starts an OpenMP region.
+    Git revision lookups read text only. The refusal check forks without
+    launching another interpreter. The parent may already have used OpenMP.
     """
     tree = ast.parse(source)
     modules = {"subprocess"}

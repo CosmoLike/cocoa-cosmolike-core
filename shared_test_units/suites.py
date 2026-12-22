@@ -3134,7 +3134,7 @@ def setting_sequence_suite(
 
                 assert_aborts(lambda: ci.init_baryons_contamination(
                     sim="sample-1", allsims=library,
-                ))
+                ), "invalid grid size in dataset")
 
         TestSettingSequences.test_baryon_table_shape = test_baryon_table_shape
 
