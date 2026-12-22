@@ -1,5 +1,6 @@
 #include "cosmolike/basics_interface.hpp"
 #include "cosmolike/baryons_interface.hpp"
+#include "cosmolike/generic_interface.hpp"
 
 #include "cosmolike/structs.h"
 #include "cosmolike/baryons.h"
@@ -72,6 +73,24 @@ void BaryonScenario::set_pcs(const arma::Mat<double>& eigenvectors)
   if (eigenvectors.is_empty() || !eigenvectors.is_finite()) {
     critical("BaryonScenario::set_pcs: PCs must be nonempty and finite");
     exit(1);
+  }
+  const IP& survey = IP::get_instance();
+  if (survey.get_ndata_sqzd() > 0 &&
+      eigenvectors.n_rows == static_cast<arma::uword>(survey.get_ndata())) {
+    int missing = 0;
+    for (int j=0; j<survey.get_ndata(); j++) {
+      if (1 == survey.get_mask(j) && !arma::any(eigenvectors.row(j))) {
+        missing++;
+      }
+    }
+    if (missing > 0) {
+      spdlog::warn("BaryonScenario::set_pcs: {} of {} retained rows are 0 in "
+                   "every baryon PC and get no baryon correction. If these "
+                   "rows depend on the matter power spectrum, the PC file "
+                   "was made with another mask: make it again "
+                   "(create_baryon_pca: True)",
+                   missing, survey.get_ndata_sqzd());
+    }
   }
   this->eigenvectors_ = eigenvectors;
   this->is_pcs_set_ = true;
