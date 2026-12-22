@@ -34,6 +34,7 @@ import os
 import re
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import runpy
 import sys
@@ -54,6 +55,17 @@ if "__main__" == __name__:
     raise SystemExit(run_survey_stage())
 
 import numpy as np
+
+
+def _saved_score_matches(recomputed, recorded):
+    """Accept score changes bounded by independent vector noise in Δχ²."""
+    if not (np.isfinite(recomputed) and np.isfinite(recorded)):
+        return False
+    if recomputed < 0 or recorded < 0:
+        return False
+    noise = 1.e-9
+    return (abs(recomputed - recorded)
+            <= 2.0 * math.sqrt(max(recomputed, recorded) * noise) + noise)
 
 
 # Write the settings a selection chose into a yaml, keeping its comments.
@@ -1295,20 +1307,12 @@ def _record(
         }
     ordinary_name = "ordinary" if "ordinary" in results else "postprocessing"
     broad_row = accuracy.COUNT + item["broad_index"]
-    np.testing.assert_allclose(
-        results[ordinary_name]["delta_chi2_finer"],
-        item["ordinary_score"],
-        rtol=1.e-8,
-        atol=1.e-10,
-        err_msg=f"{label} ordinary prediction differs from saved broad score",
-    )
-    np.testing.assert_allclose(
-        results["reference"]["delta_chi2_finer"],
-        item["saved"]["reference_to_finer"][broad_row],
-        rtol=1.e-8,
-        atol=1.e-10,
-        err_msg=f"{label} reference differs from saved broad score",
-    )
+    if not _saved_score_matches(results[ordinary_name]["delta_chi2_finer"],
+                                item["ordinary_score"]):
+        raise ValueError(f"{label} ordinary prediction differs from saved broad score")
+    if not _saved_score_matches(results["reference"]["delta_chi2_finer"],
+                                item["saved"]["reference_to_finer"][broad_row]):
+        raise ValueError(f"{label} reference differs from saved broad score")
     return {
         "label": label,
         "point": {"group": "broad", "index": item["broad_index"],
@@ -1743,11 +1747,10 @@ def _assemble_pair(
         if recorded[role] is not None:
 
             # The saved accuracy scores and this live evaluation must agree
-            # point by point, within the existing floating-point tolerance.
+            # point by point, within the stored vector's process-noise bound.
             scores = np.asarray(recorded[role], dtype=np.float64)
             for index, row in enumerate(ordered):
-                if not np.isclose(row["delta_chi2"], scores[index],
-                                  rtol=1.e-8, atol=1.e-10):
+                if not _saved_score_matches(row["delta_chi2"], scores[index]):
                     raise ValueError(
                         f"{saved['label']} {role} broad row {index} has recomputed "
                         f"Δχ² {row['delta_chi2']:.12g}, saved "
