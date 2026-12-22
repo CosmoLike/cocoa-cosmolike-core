@@ -1724,18 +1724,28 @@ static std::unique_ptr<transform_owner_3pcf> aperture_plan_3pcf(
     settings["prepare_multipoles"] = 1;
   }
 
-  // Filled defaults pass by construction; the check catches explicit
-  // caller values and an unknown projection_mode.
-  if (!std::isfinite(dphi) || dphi <= 0.0
-      || !std::isfinite(py::cast<double>(settings["ell_min"]))
-      || !std::isfinite(py::cast<double>(settings["ell_max"]))
-      || py::cast<int>(settings["lmax"]) != lmax
-      || 1 != py::cast<int>(settings["prepare_multipoles"])
-      || py::cast<double>(settings["ell_min"]) > ell.data()[0]
-      || py::cast<double>(settings["ell_max"]) < ell.data()[ell.size()-1]
-      || (projection_mode != "prepared" && projection_mode != "direct")) {
+  const int settings_lmax = py::cast<int>(settings["lmax"]);
+  if (settings_lmax != lmax) {
+    throw py::value_error("projection_settings lmax = "
+        + std::to_string(settings_lmax) + " must equal the lmax of the "
+        "plan, " + std::to_string(lmax) + ".");
+  }
+  if (1 != py::cast<int>(settings["prepare_multipoles"])) {
     throw py::value_error(
-        "Finite-SAS projection must cover its FFT multipoles.");
+        "An aperture plan needs projection_settings prepare_multipoles = 1.");
+  }
+  if (projection_mode != "prepared" && projection_mode != "direct") {
+    throw py::value_error("projection_mode must be prepared or direct.");
+  }
+  const double settings_min = py::cast<double>(settings["ell_min"]);
+  const double settings_max = py::cast<double>(settings["ell_max"]);
+  if (!std::isfinite(settings_min) || !std::isfinite(settings_max)
+      || settings_min <= 0.0 || settings_min > ell.data()[0]
+      || settings_max < ell.data()[ell.size()-1]) {
+    throw py::value_error(spdlog::fmt_lib::format(
+        "projection_settings must cover the FFT grid: choose 0 < ell_min "
+        "<= {} and ell_max >= {}, or leave both out.",
+        ell.data()[0], ell.data()[ell.size()-1]));
   }
 
   // The opening-angle representatives must march uniformly at width
