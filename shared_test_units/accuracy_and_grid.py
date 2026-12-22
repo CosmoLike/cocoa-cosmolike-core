@@ -487,8 +487,8 @@ def _focused_choice(
       The candidate tuple, or None when no candidate passed. Missing or
       repeated choice lines indicate an incomplete or corrupt record.
     """
-    # Only the exact printed candidate is accepted, so a stale selection cannot silently
-    # choose another grid.
+    # Only the exact printed candidate is accepted, so an out-of-date
+    # selection cannot silently choose another grid.
     choices = []
     for line in path.read_text().splitlines():
         if line.startswith(MCMC_PREFIX):

@@ -109,43 +109,74 @@
 // SIMD vocabulary for every vector loop of this file.
 //
 // SIMD (single instruction, multiple data) applies one operation to several
-// numbers at once. A v2d holds two doubles side by side; each position is a
-// lane, numbered 0 and 1 (one SSE2 register on x86-64, one NEON register on
-// arm64). SIMDe translates the x86-named simde_mm_* calls to either
-// instruction set.
+// numbers at once. Two register widths appear here. A v2d holds two doubles
+// side by side (one SSE2 register on x86-64, one NEON register on arm64).
+// A v4d holds four doubles (one 256-bit register on x86-64 with AVX2;
+// elsewhere SIMDe splits it across two narrower registers, as the Platform
+// SIMD note above says). Each position is a lane, numbered from 0. SIMDe
+// translates the x86-named calls to either instruction set: simde_mm_*
+// acts on the two lanes of a v2d, simde_mm256_* on the four lanes of a
+// v4d. Both types come from simd4.h.
 //
-// No SIMD call in this file moves a value from one lane to the other. What
-// the two lanes hold differs from loop to loop:
+// No SIMD call in this file moves a value from one lane to another. What
+// the lanes hold differs from loop to loop:
 //
-//   lensing_efficiency_cov   - the two cumulative integrals A and B
-//   limber_spectra_cov       - two independent field-pair spectra
-//   oneloop_bias_spectra_cov - the even and the odd radial nodes of one sum
-//   nonlimber_pairs_cov      - two independent field-pair spectra
-//   apply_svd_gg_cov         - the even and the odd k samples of one sum
-//   fftlog_execute_cov       - two adjacent output wavenumbers
-//   tatt_spectra_cov         - the E-mode and B-mode integrals of one pair
+//   linear_power_logk_rows_cov (v4d) - four angular samples of one row;
+//                                      the tree_averages_*_logk_cov
+//                                      readers share these row loops
+//   ratio_group_cov            (v4d) - four K,Q pairs of one tree-average
+//                                      separation group
+//   limber_spectra_cov         (v4d) - four independent field-pair spectra
+//   lensing_efficiency_cov     (v2d) - the two cumulative integrals A and B
+//   oneloop_bias_spectra_cov   (v2d) - the even and the odd radial nodes
+//                                      of one sum
+//   nonlimber_pairs_cov        (v2d) - two independent field-pair spectra
+//   apply_svd_gg_cov           (v2d) - the even and the odd k samples of
+//                                      one sum
+//   fftlog_execute_cov         (v2d) - two adjacent output wavenumbers
+//   tatt_spectra_cov           (v2d) - the E-mode and B-mode integrals of
+//                                      one pair
 //
-// Where the two lanes hold parts of one sum, ordinary scalar code adds
-// them after the store.
+// Where the lanes hold parts of one sum, ordinary scalar code adds them
+// after the store. Where a count is not a multiple of the lane width, a
+// scalar tail finishes the loop, or the final group repeats its last
+// valid element in the unused lanes and never writes those lanes back.
 //
-// The calls used here, without their simde_mm_ prefix:
+// The calls used here, without their simde_mm_ or simde_mm256_ prefix
+// (the same name acts on every lane of its width):
 //
-//   setzero_pd()      - both lanes = 0.0
-//   set1_pd(x)        - both lanes = x
-//   set_pd(high, low) - lane 0 = low, lane 1 = high (the high lane first)
-//   loadu_pd(p)       - lane 0 = p[0], lane 1 = p[1]
-//   add/mul/div_pd    - lane-by-lane arithmetic, each result rounded once
+//   setzero_pd()      - every lane = 0.0
+//   set1_pd(x)        - every lane = x
+//   set_pd(...)       - one scalar per lane, the highest lane first
+//   loadu_pd(p)       - lane j = p[j]
+//   add/sub/mul/div_pd - lane-by-lane arithmetic, each result rounded once
 //   fmadd_pd(a, b, c) - a*b + c in each lane (see below)
-//   storeu_pd(p, v)   - p[0] = lane 0, p[1] = lane 1
+//   storeu_pd(p, v)   - p[j] = lane j
 //
 // The u (unaligned) of loadu and storeu means p may be any address, not
-// only a multiple of 16 bytes; p[0] and p[1] must both exist.
+// only a multiple of the register size; every p[j] read or written must
+// exist.
+//
+// The four-lane table reader ratio_power4_cov also selects lanes without
+// branching:
+//
+//   max/min_pd        - lane-by-lane maximum or minimum, used to clamp
+//   cmp_pd(a, b, op)  - lane-by-lane comparison; a true lane has all bits
+//                       set, a false lane is all zeros
+//   and/andnot_pd     - bitwise masks; andnot with the sign bit gives |x|
+//   movemask_pd       - collect each lane's sign bit into one integer
+//   cvttpd_epi32      - truncate each lane toward zero to a 32-bit
+//                       integer, four results in one 128-bit register
 //
 // simde_mm_fmadd_pd(a, b, c) returns a*b + c in each lane. On arm64 (NEON)
 // and on x86 builds with FMA enabled it is one fused instruction: the exact
 // product is added to c and the sum is rounded once. Without such an
 // instruction SIMDe multiplies and then adds, rounding twice. The scalar
-// examples below write this step as fma(a, b, c).
+// examples below write this step as fma(a, b, c). The four-lane form,
+// cosmo_fmadd4 (simd4.h), splits into two fused two-lane operations where
+// no four-lane instruction exists. cosmolike_exp4 (exp4.h) exponentiates
+// the four lanes of a v4d: on native AVX2 with a vector polynomial, off
+// it with one libm exp per lane.
 // ---------------------------------------------------------------------------
 
 
@@ -442,7 +473,7 @@ static inline int eval_logk_slope_row_cov(
 // It holds 2 * lnPL_nk doubles, about 190 KB at the production refinement,
 // and stays cache resident across the millions of samples of one call.
 //
-// Two deviations from p_lin_at_a's arithmetic, neither bitwise:
+// Three deviations from p_lin_at_a's arithmetic, none bitwise:
 //
 //   1. the sum log10k + shift is not the single rounded log10(k/coverH0),
 //      so the weight dx (and, within one ulp of a cell edge, the index i)
@@ -451,12 +482,18 @@ static inline int eval_logk_slope_row_cov(
 //   2. the slice regroups the bilinear combination,
 //        (1-dx)[(1-dy) t00 + dy t01] + dx[(1-dy) t10 + dy t11],
 //      instead of the four-term sum, which rounds differently in the last
-//      bits.
+//      bits;
+//   3. on native AVX2, each full group of four samples restores P from
+//      ln P with cosmolike_exp4 (exp4.h): a Cody-Waite range reduction
+//      and a degree-14 Taylor polynomial, not the libm exp p_lin_at_a
+//      calls, so those lanes differ from it in the last bits. Off native
+//      AVX2 cosmolike_exp4 itself calls libm exp per lane, and the final
+//      1 to 3 samples of a row use scalar libm exp on every platform.
 //
 // A caller that requires bitwise agreement with p_lin_at_a keeps the
-// standard reader. The clamp, the exp and the unit factor are
-// p_lin_at_a's. The linear table is stateless (no lazy first-call build),
-// so the parallel rows only read initialized memory.
+// standard reader. The clamp and the unit factor are p_lin_at_a's. The
+// linear table is stateless (no lazy first-call build), so the parallel
+// rows only read initialized memory.
 //
 // Parameters:
 //   a      - scale factor shared by every sample

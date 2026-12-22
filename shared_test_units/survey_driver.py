@@ -1926,7 +1926,8 @@ def distribute_with_references(
     if comm is not None:
         retry = comm.bcast(retry, root=0)
 
-    # A stale pair costs two trials. All other predictions remain valid.
+    # An out-of-date pair costs two trials. All other predictions remain
+    # valid.
     if retry:
         targets = {name: comparison.trials[name] for name in names}
         fresh, fresh_identity, fresh_precision = checked_score_distribution(
@@ -2369,7 +2370,8 @@ def verify_thread_checks(
     """Require a cache-and-thread preflight for every current trial.
 
     The receipt binds trial order, the first points, survey identity and
-    OpenMP thread count. A stale receipt cannot certify this score run.
+    OpenMP thread count. An out-of-date receipt cannot certify this score
+    run.
 
     Arguments:
       path = JSON receipt written by the preflight.

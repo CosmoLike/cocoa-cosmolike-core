@@ -212,6 +212,14 @@ static void check_four_dimensions(
 }
 
 #ifdef CHECK_CANDIDATE_ONLY
+// Verify the row stride of pad_row_bytes in cosmolike/basics.c. The
+// allocators pad every data row to a 64-byte boundary; when the padded
+// row fills a whole number of 4096-byte pages, they add 128 more bytes
+// so consecutive rows do not start at the same page offset (128 is a
+// multiple of 64, so the alignment survives). The pointer tables and
+// the number of samples per row do not change. The row sizes below
+// (512, 1024 and 2048 doubles) fill exactly 1, 2 and 4 pages, so each
+// stride must be the page total plus 128 bytes.
 static void check_page_stride(void)
 {
   double** a2 = (double**) malloc2d(3, 512);

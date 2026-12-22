@@ -20,7 +20,9 @@
 // Halo-model quantities of galaxy clusters selected in observed richness:
 // the cluster analog of halo.c for the DES cluster analyses (model of
 // arXiv 2503.13631, equation numbers below; Y1 switches from arXiv
-// 2008.10757). Its counterpart in the lighthouse code is cluster_util.c.
+// 2008.10757). Its counterpart in the lighthouse code (the reference
+// implementation the DES analyses ran; the README introduces it) is
+// cluster_util.c.
 //
 // Physics. A cluster is a dark-matter halo of mass M (M200m) whose
 // observed richness lambda scatters around a mean set by M and z, the

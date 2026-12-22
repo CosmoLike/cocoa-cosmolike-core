@@ -1966,9 +1966,10 @@ def build_survey(
 # (shared_test_units/covariance_suites/).
 #
 # Tests create these files in a temporary directory and remove them afterward.
-# The order of use: create_inputs writes the files once per test class,
-# initialize installs them in the compiled interface, and panel_edges
-# returns the radial integration panels the spectrum tests share.
+# The order of use: each test calls create_inputs once, into its own
+# temporary directory; initialize installs them in the compiled
+# interface, and panel_edges returns the radial integration panels the
+# spectrum tests share.
 
 
 def create_inputs(

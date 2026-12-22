@@ -843,15 +843,16 @@ void fftlog_forward_3pcf(
 //
 // That pairing covers interior frequencies only. On the stored last
 // axis the m = 0 and m = N/2 (Nyquist) entries have no stored partner,
-// and with the taper off (window=0, the fastnc-comparison setting) the
+// and with the taper off (window=0, both the fastnc-comparison setting
+// and the des_3pcf production setting, window: false in its yaml) the
 // combined coefficients need not be Hermitian there. The code then
 // relies on FFTW's multidimensional complex-to-real transform using
 // only the real part of those self-conjugate entries. The FFTW manual
 // does not specify c2r output for non-Hermitian input, so re-verify
 // this behavior after an FFTW upgrade or an FFT-backend change; the
 // transpose_radial_mode_3pcf header names the project test that
-// exercises it. The tapered production window zeroes the Nyquist
-// coefficient and does not depend on this behavior.
+// exercises it. The tapered window zeroes the Nyquist coefficient and
+// does not depend on this behavior.
 //
 // Returns the worker's private output: [n,n], or [ntheta,ntheta] after
 // fftlog_select_3pcf. The next inverse on this worker overwrites it;

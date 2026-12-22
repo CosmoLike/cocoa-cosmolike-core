@@ -111,8 +111,9 @@ def compare_akima_preparation(
     changes its numerical evaluation. Keep the cosmology, signed histogram
     cells, mask and covariance fixed. Switch the live C preparation from
     its factor 3 to the alternative and back to 3; requiring the original
-    vector again detects a stale cache. Compare the alternative vector
-    with a separately initialized YAML model at the same factor.
+    vector again detects a cache left from the alternative setting.
+    Compare the alternative vector with a separately initialized YAML
+    model at the same factor.
 
     Arguments:
       harness = project's cocoa_test_utils helper with frozen example paths
@@ -1115,7 +1116,8 @@ def main(
 # then read the sample-node checks for interpolation at known coordinates.
 # Skip synthetic histogram writers on a first reading. A round trip means
 # switching one live n(z) mode away and back, then requiring the original
-# prediction bit for bit so stale C cache state is exposed.
+# prediction bit for bit, so C cache state left from the other mode is
+# exposed.
 #
 # Live n(z) selection changes must behave like any other cache
 # invalidation. Flipping the z-column reading (Z_LOW left edges, Z_MID
@@ -1286,7 +1288,8 @@ def build_nz_cache_tests(ci):
             coarse = pivots()
             ci.init_accuracy_boost(accuracy_boost=2, integration_accuracy=2)
             # Ask for the pivot first. Reading the curve or sending the
-            # sample again could otherwise hide a stale value in zmean.
+            # sample again could otherwise hide a zmean value left from
+            # the coarse settings.
             refined = pivots()
             state = _state(library)
             _load_sample(ci, filename)

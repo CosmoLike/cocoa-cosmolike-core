@@ -1732,7 +1732,8 @@ begin_stage() { stage=$1; [ "$stage" = 2 ]; }
 step_done() { [ "$1" = nonlimber_joint ]; }
 step_environment() { :; }
 check_record() {
-  # Simulate a stale record. The runner must invalidate it before dispatch.
+  # Simulate an out-of-date record. The runner must invalidate it
+  # before dispatch.
   printf '%s\n' "$@" > "$PWD/verification"
   return 1
 }
@@ -1753,7 +1754,7 @@ def test_joint_follows_final_mcmc_selections(
     pytestconfig,  # survey selection made by the calling runner
     tmp_path,  # each script receives its own working directory
 ):
-    """Check the expanded step order and force the stale-record branch.
+    """Check the expanded step order and force the invalid-record branch.
 
     Reading the recorded calls includes both iterations of each grid loop
     and ignores edits to shell comments, indentation and stage titles.
@@ -2173,7 +2174,7 @@ def test_point_stage_uses_bounded_joint_metric(tmp_path):
         assert points["bounded_method"].item() == BOUNDED_BIAS_METHOD
         covariance = points["bounded_covariance"]
         # A nontrivial truncation must change the covariance, or the test
-    #     would not distinguish bounded and unbounded distances.
+        # would not distinguish bounded and unbounded distances.
         assert not np.allclose(covariance, raw_covariance)
         assert _check_bounded_points(points, tmp_path, names, center)
         inner = check_focused_groups(
@@ -2182,8 +2183,9 @@ def test_point_stage_uses_bounded_joint_metric(tmp_path):
             label="analytic bias points",
             inner=points["focused_inner"],
         )
-        # Of 25 focused points, the fixed-seed draw puts 13 inside the
-    #     prescribed inner radius; both bias coordinates must still vary.
+        # Of 25 focused points, the draw puts 13 inside the prescribed
+        # inner radius: the design constant FOCUSED_INNER of common.py,
+        # enforced for every seed. Both bias coordinates must still vary.
         assert sum(inner) == 13
         assert np.ptp(points["values"][25:], axis=0).min() > 0
         assert points["bounded_covariance_sha256"].item() == hashlib.sha256(

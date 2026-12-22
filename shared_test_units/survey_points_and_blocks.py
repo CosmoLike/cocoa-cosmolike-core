@@ -82,8 +82,8 @@ def _read_masked_vector(
     """Read one native vector and check its raw and retained layouts.
 
     The native likelihood fills removed rows with zeros. Checking them on
-    every trial catches a prediction whose changed shape or stale mask could
-    otherwise make a block comparison look plausible.
+    every trial catches a prediction whose changed shape or out-of-date
+    mask could otherwise make a block comparison look plausible.
 
     Arguments:
       read_vector = callable returning one full-length masked prediction.
@@ -937,7 +937,8 @@ def variants(
                 )
         finally:
             # Restoration must also happen after an invalid trial vector.
-            # A stale grid would contaminate every later comparison.
+            # A grid left from the trial would contaminate every later
+            # comparison.
             like.z_interp_2D = redshift_grid
             like.log10k_interp_2D = wavenumber_grid
             like.len_z_interp_2D = redshift_count
@@ -2228,7 +2229,8 @@ def run_native_post(
 
     Returns: None; only rank zero writes a native_postprocessing.json for
       each w0wa case.
-    Raises: ValueError on stale inputs, unstable targets or no focused pass.
+    Raises: ValueError on out-of-date inputs, unstable targets or no
+      focused pass.
     Side effects: evaluates CAMB-backed predictions and writes run-local JSON.
     """
     from .survey_driver import (

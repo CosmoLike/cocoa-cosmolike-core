@@ -706,8 +706,8 @@ def integration_sweep(
         if not np.isfinite(vector).all() or not np.isfinite(loglike):
             raise ValueError(f"Nonfinite integration trial {target}.")
 
-        # Replay the likelihood with the original precision to catch a changed vector
-        # layout or stale native state.
+        # Replay the likelihood with the original precision to catch a
+        # changed vector layout or native state left from an earlier call.
         residual = vector - data
         np.testing.assert_allclose(
             -2.0 * loglike,

@@ -2858,9 +2858,10 @@ static double** legendre_kernel_cluster(const int spin)
 //      the exact projection (a spherical Bessel function j_l(k chi) in
 //      each leg instead of Limber's single k = (l + 1/2)/f_K) and the
 //      redshift-space distortions (the Kaiser term, -f d^2 j_l/dx^2, of
-//      every leg). In the Cardinal setup of the lighthouse comparison the
-//      two together move w_cg and w_cc of the 0.55-0.65 bin by 45% at
-//      177 arcmin; the Limber-only data vector misses them.
+//      every leg). In the Cardinal setup of the lighthouse comparison
+//      (the README introduces the Cardinal simulation and the lighthouse
+//      code) the two together move w_cg and w_cc of the 0.55-0.65 bin by
+//      45% at 177 arcmin; the Limber-only data vector misses them.
 //   2. Radial rows on the log-chi grid of C_cl_tomo (the grid in Mpc, the
 //      rows' own chi in c/H0, as there), three slots each:
 //        cluster row (cluster bin ni, richness nl):

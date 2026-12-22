@@ -3477,7 +3477,8 @@ def test_integration_exports():
     """Survey wrappers and shared scans must use the same objects.
 
     The identity comparison below catches a copied settings table even if
-    its values initially agree. A later update could leave the copy stale.
+    its values initially agree. A later update could leave the copy out
+    of date.
     """
     names = (
         "NATIVE_KEYS",

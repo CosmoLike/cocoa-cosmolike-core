@@ -11,7 +11,7 @@ same nuisance parameters must be used throughout a comparison.
 pytest supplies tmp_path as an empty private directory. capsys collects
 printed results. A pytest.raises block succeeds only if the tested call
 rejects the input with the specified exception. A fingerprint is a hash
-of the calculation inputs, used to reject stale survey records.
+of the calculation inputs, used to reject out-of-date survey records.
 
 From the activated Cocoa directory run the grid subset with
 
@@ -943,8 +943,48 @@ def test_thread_receipt_rejects_missing_or_changed_candidates(tmp_path):
     ("changed", 1, False),
 ])
 def test_survey_threads_resume(tmp_path, group, receipt, apply_state, reset):
-    # Test the actual sourced guard with the same progress-file contract
-    # as run_end_to_end.sh, without running the numerical steps.
+    """Check the sourced thread guard on every resume state, 18 cases in all.
+
+    verify_survey_threads.sh runs before the numerical stages of a resumed
+    survey run and decides whether the thread-dependent steps of one group
+    (ordinary or w0wa) must repeat. The test sources the actual script
+    through a small bash harness that supplies the step_done and error
+    helpers and the PROGRESS, RUN_DATA_VECTOR_DIR and PYTHON variables the
+    run scripts normally set, so the guard sees the real progress-file
+    contract without running any numerical step.
+
+    The cases are the product of the two groups with nine rows of
+    (receipt, apply_state, reset):
+
+      - fresh: the group's thread checks are not marked done, so the
+        guard returns at once and the progress file keeps its text;
+      - matching: both probes' thread_checks.json certify the expected 9
+        threads, so nothing is reset even though an apply row is present;
+      - changed, mixed, missing, empty, malformed: a receipt disagrees
+        with the expected thread count, disagrees between candidates, is
+        absent, is an empty list, or is unreadable JSON. With no
+        apply_<group> row in the progress file the guard appends the
+        reset markers (accuracy per probe, w0wa_native_post for the w0wa
+        group, then block_checks, paired_times and thread_checks last)
+        so those steps repeat, and exits with status 0;
+      - changed with an apply_<group> row (state 0 or 1): apply may have
+        written run-local YAMLs already, so a thread change is no longer
+        safe. The guard must fail with status 1 and the "USE THE
+        ORIGINAL LAYOUT OR A NEW RUN" message, leaving the progress file
+        untouched.
+
+    The reset cases assert the exact appended marker text, so the marker
+    order (thread_checks written last, which makes an interrupted reset
+    safe to repeat) is also pinned.
+
+    Arguments:
+      tmp_path = temporary directory holding the progress file and the
+                 survey_accuracy receipt folders.
+      group = the survey group under test, ordinary or w0wa.
+      receipt = the prepared state of the two probes' receipts.
+      apply_state = value of an apply_<group> progress row, or None.
+      reset = whether the guard must append the reset markers.
+    """
     helper = Path(__file__).resolve().parents[1] / "verify_survey_threads.sh"
     progress = tmp_path / "progress.txt"
     rows = ["survey_draws 1", "projections_a 1"]
@@ -2594,7 +2634,8 @@ class FakeSurvey:
         Arguments:
           leak        = whether the first control also changes the second block.
           converged   = whether the first block is insensitive to its control.
-          reset_fails = whether a changed trial leaves a stale value after reset.
+          reset_fails = whether a changed trial leaves a leftover value
+                        after reset.
 
         Returns:
           None.
@@ -2668,7 +2709,8 @@ class FakeSurvey:
           factors = mapping of all three probe names to positive multipliers.
 
         Returns: None.
-        Side effects: changes local factors and, optionally, stale state.
+        Side effects: changes local factors and, optionally, the flag
+        that makes read_vector return a leftover value.
         """
         if self.reset_fails and self.factors["ss"] > 1.0:
             self.stale = True
