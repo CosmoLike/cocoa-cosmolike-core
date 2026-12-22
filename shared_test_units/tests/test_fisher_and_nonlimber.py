@@ -2281,7 +2281,7 @@ def test_published_seed_omits_large_sampling_cloud(tmp_path):
     (published / "fisher.npz").write_bytes(b"small input")
     (published / "fisher_config.yaml").write_text("fixed: true")
     for engine in ("fkem", "svd16_cap600", "mixed_svd16"):
-        (published / f"{engine}_config.yaml").write_text("stale: true")
+        (published / f"{engine}_config.yaml").write_text("previous: true")
     (published / "bounded_samples.npz").write_bytes(b"obsolete cloud")
     target = tmp_path / "seeded"
     seed_study(output=target, published=published)
