@@ -1614,13 +1614,30 @@ def freeze_main(
             return 1
         example = sys.argv[position + 1]
         u.verify_frozen()
-        # The refreeze leaves two dependents of the example as they are;
+        # The refreeze leaves the dependents of the example as they are;
         # name them, so the maintainer decides about each.
         for dataset_name, (source_example, unused_tatt) in vectors.items():
             if source_example == example:
                 print(f"WARNING: the generated vector {dataset_name} was built "
                       f"from {example} and keeps the old configuration; "
                       "--overwrite regenerates it", flush=True)
+        source = u.EXAMPLES[example].get("provenance")
+        for other, entry in u.EXAMPLES.items():
+            if other == example:
+                continue
+            shared = source is not None and entry.get("provenance") == source
+            if shared or entry.get("exact_example") == example:
+                print(
+                    f"WARNING: {other} shares the source configuration of {example} "
+                    f"and keeps its old settings. Use --refreeze {other} to update it.",
+                    flush=True,
+                )
+        if baryons and "example1" == example:
+            print(
+                "WARNING: the baryon vectors keep the previous example1 settings. "
+                "Use --baryons to regenerate them.",
+                flush=True,
+            )
         nmodels_examples = []
         for nm_example, unused_label in getattr(u, "NMODELS_EXAMPLES", ()):
             nmodels_examples.append(nm_example)
