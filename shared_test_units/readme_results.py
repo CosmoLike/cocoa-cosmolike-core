@@ -688,6 +688,7 @@ def main(
         run = extract_run(archive=run, project_dir=project_dir, runs=runs)
     if not os.path.isfile(os.path.join(run, "summary.txt")):
         raise ValueError(f"{run} is not a run folder: it has no summary.txt")
+    _warn_failed_steps(Path(run) / "summary.txt")
     name = os.path.basename(os.path.normpath(run))
     output = args.output or os.path.join(project_dir, "chains", "readme_results", name)
     output = os.path.abspath(output)
@@ -1366,6 +1367,53 @@ def table_photoz_conventions(records):
     )
 
 
+def _warn_failed_steps(summary):
+    """Report the last status of each step, including steps run again on resume."""
+    states = {}
+    for line in summary.read_text().splitlines():
+        fields = line.split()
+        if not fields or fields[0] in ("stage", "#") or line.lstrip().startswith("#"):
+            continue
+        if len(fields) >= 3:
+            states[fields[1]] = fields[2]
+    for step, status in states.items():
+        if "0" != status:
+            print(f"WARNING: {step} failed. Its record may be the committed one.")
+
+
+def check_nonlinear_pair(paths):
+    """Check the two HMCode records before drawing either the figure or table.
+
+    The first header names the probe, mask and frozen configuration.
+    Two legacy files can be redrawn together, with an explicit warning
+    that their common settings cannot be verified.
+    """
+    import warnings
+
+    settings = []
+    for path, (source, _) in zip(paths, NONLINEAR_PROBES, strict=True):
+        with open(path) as stream:
+            line = stream.readline().removeprefix("#").strip()
+        if line.split()[-2:] == list(NONLINEAR_COLUMNS):
+            settings.append(None)
+            continue
+        first, _, rest = line.partition("; ")
+        if f"source={source}" != first or not rest.startswith("mask="):
+            raise ValueError(f"{path}: expected source={source} and a survey mask.")
+        settings.append(rest)
+    if settings[0] != settings[1]:
+        raise ValueError(
+            f"{paths[0]} and {paths[1]} do not identify the same mask and "
+            "frozen settings. Recompute both nonlinear comparisons together."
+        )
+    if settings[0] is None:
+        warnings.warn(
+            f"{paths[0]} and {paths[1]} have no source headers. "
+            "Their mask and frozen settings cannot be verified.",
+            stacklevel=2,
+        )
+
+
 def read_nonlinear_record(
     path,  # a nonlinear_<example>.txt record
     source,  # the frozen example the record must hold
@@ -1406,11 +1454,11 @@ def read_nonlinear_record(
                     settings[key] = value
         else:
             names = text.split()
-    if source != settings.get("source"):
+    if settings and source != settings.get("source"):
         raise ValueError(f"{path}: the record holds source={settings.get('source')}, "
                          f"not {source}")
     # the README table states the frozen survey mask
-    if "frozen" != settings.get("mask"):
+    if settings and "frozen" != settings.get("mask"):
         raise ValueError(f"{path}: the record uses mask={settings.get('mask')}; "
                          "the table states the frozen mask")
     if names is None:
@@ -1448,9 +1496,10 @@ def table_hmcode2020_vs_ee2(records):
       FileNotFoundError (from records) when a record is missing;
       ValueError as read_nonlinear_record.
     """
+    paths = [records(f"{FIGURES}/nonlinear_{source}.txt") for source, _ in NONLINEAR_PROBES]
+    check_nonlinear_pair(paths)
     rows = []
-    for source, label in NONLINEAR_PROBES:
-        path = records(f"{FIGURES}/nonlinear_{source}.txt")
+    for path, (source, label) in zip(paths, NONLINEAR_PROBES, strict=True):
         columns = read_nonlinear_record(
             path=path,
             source=source,

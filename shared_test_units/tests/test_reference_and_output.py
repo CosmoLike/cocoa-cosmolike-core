@@ -5060,6 +5060,88 @@ def test_curve_limits_preserve_sign_and_ignore_log_zeros(rescale):
             plt.close(figure)
 
 
+def test_angular_curves_share_bins_but_not_resolution():
+    """Compare five and nine angles while keeping the same tomographic bins."""
+    import matplotlib.pyplot as plt
+    from cosmolike_notebook_utils import plot_datavectors as plots
+    from cosmolike_notebook_utils import plot_datavectors_cluster as cluster
+
+    a = np.geomspace(4., 100., 5)
+    b = np.geomspace(3., 200., 9)
+    first = np.ones((5, 1, 1))
+    second = np.ones((9, 1, 1))
+    curves = [(a, first), (b, second)]
+    shear = [(a, first, first), (b, second, second)]
+    cases = [
+        (plots.plot_xi, {"xi": shear, "pm": 1}),
+        (plots.plot_wtheta_tomo, {"theta_wtheta": curves}),
+        (plots.plot_gammat_tomo_limber, {"theta_gammat": curves}),
+    ]
+    for draw, options in cases:
+        figure, axes = draw(show=None, **options)
+        try:
+            panel = np.ravel(axes)[0]
+            assert [5, 9] == [len(line.get_xdata()) for line in panel.lines]
+            assert panel.get_xlim()[1] >= b[-1]
+        finally:
+            plt.close(figure)
+    # The reference is a denominator, so it must match every grid.
+    assert 0 == plots.plot_xi(
+        pm=1,
+        xi=shear,
+        xi_ref=shear[0],
+        show=None,
+    )
+    wrong = np.ones((9, 2, 2))
+    for bad in ((b, wrong), (b, 0.), (0., second), (b[:0], second[:0]), (b, first)):
+        assert 0 == plots.plot_wtheta_tomo(theta_wtheta=[curves[0], bad], show=None)
+
+    short = first[..., None]
+    long = second[..., None]
+    assert cluster._check_unsliced_shapes(entries=[short, long])
+    assert not cluster._check_unsliced_shapes(entries=[short, wrong[..., None]])
+    sigma = [(a, short), (b, long)]
+    figure, axes = cluster.plot_sigma_cluster_tomo(
+        theta_sigma=sigma,
+        thetashow=[3., 300.],
+        show=None,
+    )
+    try:
+        assert np.ravel(axes)[0].get_xlim()[1] == pytest.approx(b[-2])
+    finally:
+        plt.close(figure)
+    assert 0 == cluster.plot_sigma_cluster_tomo(
+        theta_sigma=[sigma[0], (b[:1], long[:1])],
+        show=None,
+    )
+    assert 0 == cluster.plot_sigma_cluster_tomo(
+        theta_sigma=sigma,
+        data=(a[:1], short[:1], None),
+        show=None,
+    )
+
+
+def test_nonlinear_records_must_share_the_frozen_model(tmp_path):
+    """Reject a mixed pair before plotting or reporting either distance."""
+    from shared_test_units.readme_results import check_nonlinear_pair
+
+    paths = [tmp_path / "shear", tmp_path / "joint"]
+    header = "# source=example{}; mask=frozen; frozen={}\n"
+    paths[0].write_text(header.format(1, "a"))
+    paths[1].write_text(header.format(2, "a"))
+    check_nonlinear_pair(paths)
+    paths[1].write_text(header.format(2, "b"))
+    with pytest.raises(ValueError, match="frozen settings"):
+        check_nonlinear_pair(paths)
+    legacy = "# omegam ns As_1e9 delta_chi2_hmcode2020 delta_chi2_hmcode2020_feedback\n"
+    paths[1].write_text(legacy)
+    with pytest.raises(ValueError, match="frozen settings"):
+        check_nonlinear_pair(paths)
+    paths[0].write_text(legacy)
+    with pytest.warns(UserWarning, match="no source headers"):
+        check_nonlinear_pair(paths)
+
+
 def test_cluster_data_can_use_fewer_angular_bins_than_theory():
     """Measured angles have their own axis, with matching errors and bin IDs."""
     from cosmolike_notebook_utils.plot_datavectors_cluster import _check_unsliced_shapes

@@ -1557,11 +1557,15 @@ def nonlinear_suite(
             directory = chains / "nonlinear_comparison" / mask
             directory.mkdir(parents=True, exist_ok=True)
             path = directory / f"nonlinear_{example}.txt"
+            from .common import sha256_of
+
+            frozen = sha256_of(u.MANIFEST_FILE)[:12]
             np.savetxt(
                 fname=path,
                 X=np.column_stack(columns),
                 header=(
-                    f"source={example}; mask={mask}; HMCode2020 versus EuclidEmulator2; "
+                    f"source={example}; mask={mask}; frozen={frozen}; "
+                    "HMCode2020 versus EuclidEmulator2; "
                     f"{getattr(u, 'NONLINEAR_COMPARISON_PHYSICS', 'physics from frozen configuration')}\n"
                     "omegam ns As_1e9 delta_chi2_hmcode2020 "
                     "delta_chi2_hmcode2020_feedback"

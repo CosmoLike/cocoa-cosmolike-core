@@ -2044,9 +2044,12 @@ def redraw_nonlinear_comparison(directory, *, survey_label=None, joint_probe="3Ã
     for point in NONLINEAR_COMPARISON_POINTS:
         coordinates.append([point[name] for name in parameters])
     expected = np.array(coordinates)
+    from .readme_results import check_nonlinear_pair
+
+    paths = [directory / f"nonlinear_{name}.txt" for name in ("example1", "example2")]
+    check_nonlinear_pair(paths)
     tables = []
-    for example in ("example1", "example2"):
-        path = directory / f"nonlinear_{example}.txt"
+    for path in paths:
         with path.open() as stream:
             names = ()
             for line in stream:
