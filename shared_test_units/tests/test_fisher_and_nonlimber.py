@@ -2697,6 +2697,108 @@ def test_factory_writes_only_on_rank_zero_and_keeps_both_settings(tmp_path):
         assert both == json.loads(record_path.read_text())
 
 
+def test_tilted_draws_follow_truncated_gaussian():
+    """A thin distant box keeps the exact conditional Gaussian mean.
+
+    A one-dimensional truncated normal has a known mean. The fixed seed and
+    ten thousand draws make a missed rejection correction visible without
+    tying the test to the proposal's internal parameter choices.
+    """
+    from scipy.stats import truncnorm
+    from cosmolike_notebook_utils.fisher import _draws_inside_boxes
+
+    fisher = np.array([[1.0]])
+    mean = np.array([2.0])
+    boxes = {0: (-0.2, 0.5)}
+    rng = np.random.default_rng(70)
+    draws = _draws_inside_boxes(
+        rng=rng,
+        fisher=fisher,
+        indices=[0],
+        mean=mean,
+        boxes=boxes,
+    )
+    expected = truncnorm.mean(
+        a=-2.2,
+        b=-1.5,
+        loc=2.0,
+        scale=1.0,
+    )
+    assert len(draws) >= 10000
+    assert np.all((-0.2 <= draws[:, 0]) & (draws[:, 0] <= 0.5))
+    assert abs(np.mean(draws[:, 0]) - expected) < 0.015
+
+
+def test_inverse_and_fisher_are_exactly_symmetric():
+    """Mixed parameter units keep an accurate symmetric inverse and Fisher matrix.
+
+    Diagonal scaling makes a covariance with many orders of magnitude in its
+    entries a suitable Cholesky problem. Symmetrization removes the separate
+    solve columns' round-off while keeping the quadratic form accurate.
+    """
+    from cosmolike_notebook_utils.fisher import (
+        fisher_from_derivatives,
+        invert_symmetric_positive,
+    )
+
+    base = np.array([[2.0, 0.3], [0.3, 1.0]])
+    scales = np.array([1e-5, 1e4])
+    covariance = scales[:, None] * base * scales[None, :]
+    precision = invert_symmetric_positive(covariance)
+    derivatives = np.array([[1.0, 2.0], [3.0, 4.0]])
+    fisher = fisher_from_derivatives(derivatives, precision)
+    assert np.array_equal(precision, precision.T)
+    assert np.array_equal(fisher, fisher.T)
+    residual = covariance @ precision - np.eye(2)
+    unit_residual = residual / scales[:, None] * scales[None, :]
+    np.testing.assert_allclose(
+        actual=unit_residual,
+        desired=np.zeros((2, 2)),
+        atol=1e-12,
+    )
+
+
+def test_fisher_rejects_an_asymmetric_precision():
+    """A wrong precision triangle is rejected before Fisher symmetrization.
+
+    Averaging only the final Fisher product could conceal a covariance row
+    ordering error. The input check must reject the asymmetric precision.
+    """
+    from cosmolike_notebook_utils.fisher import fisher_from_derivatives
+
+    derivatives = np.eye(2)
+    precision = np.array([[1.0, 0.2], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="asymmetric"):
+        fisher_from_derivatives(derivatives, precision)
+
+
+def test_tilted_draws_keep_marginal_correlations():
+    """A hard cut on one observable must also shift a correlated nuisance."""
+    from scipy.stats import truncnorm
+    from cosmolike_notebook_utils.fisher import _draws_inside_boxes
+
+    # Drop the middle coordinate. For the retained pair E[Y|X] = 0.7 X.
+    covariance = np.array([
+        [1., 0.5, 0.7],
+        [0.5, 1., 0.3],
+        [0.7, 0.3, 1.],
+    ])
+    sample = _draws_inside_boxes(
+        rng=np.random.default_rng(58),
+        fisher=np.linalg.inv(covariance),
+        indices=[2, 0],
+        mean=np.zeros(2),
+        boxes={1: (1.4, 1.7)},
+    )
+    expected = truncnorm.mean(1.4, 1.7)
+    np.testing.assert_allclose(
+        actual=sample.mean(axis=0),
+        desired=[0.7 * expected, expected],
+        atol=0.025,
+        rtol=0.,
+    )
+
+
 def test_notebook_fisher_rejects_bad_inputs_before_derivatives():
     """Invalid steps or absent precision fail before any model evaluation."""
     from cosmolike_notebook_utils import fisher as notebook_fisher

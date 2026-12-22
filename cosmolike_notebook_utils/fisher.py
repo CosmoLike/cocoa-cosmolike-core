@@ -1299,6 +1299,96 @@ def predict_fom_noise(
     }
 
 
+def _draws_inside_boxes(
+    rng,  # NumPy random generator
+    fisher,  # full information matrix, before marginalizing
+    indices,  # full coordinates retained for the plot
+    mean,  # fiducial values in the retained coordinates
+    boxes,  # retained column -> (lower, upper)
+    wanted=10000,  # minimum number of independent samples
+):
+    """Draw independent Fisher Gaussian samples inside every selected box.
+
+    A positive diagonal precision centered on each box midpoint guides draws
+    toward thin intersections. Rejection with the exact density ratio removes
+    the guide, so every retained draw has the original truncated distribution.
+    """
+    covariance = _fisher_covariance(fisher)[np.ix_(indices, indices)]
+    first = rng.multivariate_normal(mean, covariance, size=40000)
+    inside = np.ones(len(first), dtype=bool)
+    for column, (low, high) in boxes.items():
+        inside &= (low <= first[:, column]) & (first[:, column] <= high)
+    if wanted <= np.count_nonzero(inside):
+        return first[inside]
+
+    tilted = []
+    for column, (low, high) in boxes.items():
+        sigma = np.sqrt(covariance[column, column])
+        if (sigma > 0.5 * (high - low)
+                or mean[column] - 2.0 * sigma < low
+                or mean[column] + 2.0 * sigma > high):
+            tilted.append(column)
+    if not tilted:
+        tilted = list(boxes)
+    widths = np.array([boxes[j][1] - boxes[j][0] for j in tilted])
+    midpoints = np.array([0.5 * sum(boxes[j]) for j in tilted])
+    offsets = mean[tilted] - midpoints
+    block = covariance[np.ix_(tilted, tilted)]
+    # The zero tilt has log gain zero. For a nonzero tilt, the
+    # determinant and mean shift give the change in normalization.
+    # The last factor in the rejection bound is exp(k * alpha^2 / 8)
+    # because a draw is at most half a box width from each midpoint.
+    best_gain = 0.0
+    best_alpha = 0.0
+    for alpha in (1.0, np.sqrt(2.0), 2.0):
+        extra = alpha**2 / widths**2
+        roots = np.sqrt(extra)
+        normalized = np.eye(len(tilted)) + roots[:, None] * block * roots[None, :]
+        sign, log_det = np.linalg.slogdet(normalized)
+        if sign <= 0:
+            raise ValueError("plot_Fisher tilt covariance is not positive definite")
+        shifted = np.linalg.solve(block + np.diag(1.0 / extra), offsets)
+        gain = (-0.125 * alpha**2 * len(tilted) + 0.5 * log_det
+                + 0.5 * offsets @ shifted)
+        if gain > best_gain:
+            best_gain = gain
+            best_alpha = alpha
+    extra = best_alpha**2 / widths**2
+    # Add the guide in the full space, then marginalize. Solving for
+    # the displacement avoids subtracting two large, nearly equal means.
+    proposal = np.array(fisher, dtype=float, copy=True)
+    right = np.zeros(len(fisher))
+    for item, column in enumerate(tilted):
+        full_index = indices[column]
+        proposal[full_index, full_index] += extra[item]
+        right[full_index] = extra[item] * (midpoints[item] - mean[column])
+    proposal_mean = mean + _scaled_fisher_solve(proposal, right)[indices]
+    proposal_covariance = _fisher_covariance(proposal)[np.ix_(indices, indices)]
+    factor = np.linalg.cholesky(proposal_covariance)
+    max_log = 0.125 * np.sum(extra * widths**2)
+    kept = []
+    count = 0
+    for _ in range(2000):
+        draws = proposal_mean + rng.normal(size=(40000, len(indices))) @ factor.T
+        inside = np.ones(len(draws), dtype=bool)
+        for column, (low, high) in boxes.items():
+            inside &= (low <= draws[:, column]) & (draws[:, column] <= high)
+        draws = draws[inside]
+        if not len(draws):
+            continue
+        distances = draws[:, tilted] - midpoints
+        log_weights = 0.5 * np.sum(extra * distances**2, axis=1) - max_log
+        accepted = draws[rng.random(len(draws)) <= np.exp(log_weights)]
+        kept.append(accepted)
+        count += len(accepted)
+        if wanted <= count:
+            return np.concatenate(kept)[:wanted]
+    raise ValueError(
+        f"plot_Fisher accepted only {count} of {wanted} required draws. "
+        "Check the fiducial point and its prior bounds."
+    )
+
+
 def plot_Fisher(
     F,  # Fisher matrix, or a list of them
     mu,  # fiducial vector (the Gaussian mean), full length
@@ -1408,101 +1498,34 @@ def plot_Fisher(
     F = F if isinstance(F, (list, tuple)) else [F]
     if not F:
         raise ValueError("plot_Fisher needs at least one Fisher matrix in F.")
+    if F2 is not None:
+        second = F2 if isinstance(F2, (list, tuple)) else [F2]
+        F = list(F) + list(second)
+    ranges = {names[j]: [lo, hi] for j, (lo, hi) in flat_priors.items()}
     samples = []
     for Fi in F:
         Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix")
         if Fi.shape[0] != full_size:
             raise ValueError("plot_Fisher Fisher dimension must match full mu")
-        C = _fisher_covariance(Fi)
-        # np.ix_ selects the (idx x idx) block: marginalizing a
-        # Gaussian over the dropped parameters is taking the
-        # covariance sub-block
-        C = C[np.ix_(idx, idx)]
-        # 40000 draws from the Gaussian the Fisher matrix defines
-        y = rng.multivariate_normal(
-            mu,
-            C,
-            size=40000,
+        y = _draws_inside_boxes(
+            rng=rng,
+            fisher=Fi,
+            indices=idx,
+            mean=mu,
+            boxes=flat_priors,
         )
-        # one boolean mask per flat prior, one entry per draw: True
-        # where column j of y (position j in select) sits inside the
-        # box
-        conds = [(y[:,j] >= lo) & (y[:,j] <= hi) for j, (lo, hi) in flat_priors.items()]
-        # np.all(conds, axis=0) stacks the masks as rows and ands them
-        # draw by draw: a draw survives only when every box contains
-        # it; with no boxes, np.ones(..., dtype=bool) keeps every draw
-        valid = np.all(conds, axis=0) if conds else np.ones(y.shape[0], dtype=bool)
-        if 2 > np.count_nonzero(valid):
-            raise ValueError(
-                "plot_Fisher flat priors retained fewer than two samples; widen the "
-                "bounds or draw a covariance consistent with the priors",
-            )
-        # {name: [lo, hi]} tells getdist where hard prior edges sit,
-        # so its density estimate does not smooth across them
-        ranges = {names[j]: [lo, hi] for j, (lo, hi) in flat_priors.items()}
-        x = MCSamples(
-            samples=y[valid],
+        samples.append(MCSamples(
+            samples=y,
             names=names,
             ranges=ranges,
             labels=labels,
-        )
-        samples.append(x)
-    # getdist analysis settings: smooth_scale_1D/2D = 0.1 smooth with
-    # a Gaussian kernel 0.1 standard deviations wide (getdist's default
-    # -1 picks the width automatically); ignore_rows 0 keeps every draw
-    # (independent samples, no burn-in); range_confidence 0.005 is the
-    # 1D tail probability that sets each parameter's plotted range;
-    # fine_bins_2D is the 2D density grid. getdist 1.7 has no settings
-    # named bins_2D, fine_bins_1D or bins_1D and ignores those entries.
-    analysissettings={
-        'smooth_scale_1D':0.1,
-        'smooth_scale_2D':0.1,
-        'ignore_rows': u'0.0',
-        'range_confidence' : u'0.005',
-        'fine_bins_2D': 2048,
-        'bins_2D': 1024,
-        'fine_bins_1D': 512,
-        'bins_1D': 256,
-    }
-    if F2 is not None:
-        F2 = F2 if isinstance(F2, (list, tuple)) else [F2]
-        for Fi in F2:
-            Fi = symmetric_matrix(Fi, name="plot_Fisher Fisher matrix")
-            if Fi.shape[0] != full_size:
-                raise ValueError("plot_Fisher Fisher dimension must match full mu")
-            C = _fisher_covariance(Fi)
-            # keep the rows and columns of idx (np.ix_ builds the index
-            # mesh): the marginal covariance of the drawn parameters
-            C = C[np.ix_(idx, idx)]
-            y = rng.multivariate_normal(
-                mu,
-                C,
-                size=40000,
-            )
-            conds = [
-                (y[:,j] >= lo) & (y[:,j] <= hi)
-                for j, (lo, hi) in flat_priors.items()
-            ]
-            valid = np.all(conds, axis=0) if conds else np.ones(y.shape[0], dtype=bool)
-            if 2 > np.count_nonzero(valid):
-                raise ValueError(
-                    "plot_Fisher flat priors retained fewer than two samples; widen the "
-                    "bounds or draw a covariance consistent with the priors",
-                )
-            ranges = {names[j]: [lo, hi] for j, (lo, hi) in flat_priors.items()}
-            x = MCSamples(
-                samples=y[valid],
-                names=names,
-                ranges=ranges,
-                labels=labels,
-            )
-            samples.append(x)
+        ))
     # ignore_rows 0.0 removes no burn-in: the chain at root is used as
     # stored
     if root:
         samples.append(loadMCSamples(root,settings={'ignore_rows': u'0.0'}))
 
-    g = plots.get_subplot_plotter(width_inch=10.5,analysis_settings=analysissettings)
+    g = plots.get_subplot_plotter(width_inch=10.5)
     g.settings.axis_tick_x_rotation=65
     g.settings.lw_contour=1.0
     g.settings.legend_rect_border = False
