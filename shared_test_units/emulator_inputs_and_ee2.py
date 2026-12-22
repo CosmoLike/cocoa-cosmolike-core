@@ -412,6 +412,53 @@ def fisher_yaml_options(
     return options
 
 
+def _dark_energy_value(
+    info,  # benchmark after removing the sampler
+    name,  # w, w0, wa or w0pwa
+):
+    """Read a fixed value, leaving a sampled parameter unspecified."""
+    params = info["params"]
+    if name in params:
+        spec = params[name]
+        if isinstance(spec, dict):
+            if "prior" in spec:
+                return None
+            return spec.get("value")
+        return spec
+    camb = info.get("theory", {}).get("camb") or {}
+    extra = camb.get("extra_args") or {}
+    if name in ("w", "w0"):
+        return extra.get(name, extra.get("w", -1.))
+    return extra.get(name, 0. if "wa" == name else None)
+
+
+def _cpl_difference(
+    wa,  # expression for the evolution parameter
+    today,  # benchmark name for the present equation of state
+):
+    """Recognize both argument orders of the shipped CPL expression."""
+    if not isinstance(wa, str):
+        return False
+    return "".join(wa.split()) in {
+        f"lambdaw0pwa,{today}:w0pwa-{today}",
+        f"lambda{today},w0pwa:w0pwa-{today}",
+    }
+
+
+def _is_fixed_lcdm(info):
+    """Require w = -1 and wa = 0, independent of the sampler's starting point."""
+    today = "w0" if "w0" in info["params"] else "w"
+    if -1. != _dark_energy_value(info=info, name=today):
+        return False
+    wa = _dark_energy_value(info=info, name="wa")
+    if _cpl_difference(wa=wa, today=today):
+        total = _dark_energy_value(info=info, name="w0pwa")
+        if isinstance(total, str):
+            return "".join(total.split()) == f"lambda{today}:{today}"
+        return -1. == total
+    return 0. == wa
+
+
 def _matter_emulator_configuration(source):
     """Read the benchmark YAML and apply its fixed cosmology test box.
 
@@ -490,18 +537,9 @@ def _matter_emulator_configuration(source):
         if name in info["params"]:
             test_bounds[name] = bounds
     camb_extra = (info.get("theory", {}).get("camb") or {}).get("extra_args", {})
-    wa = info["params"].get("wa", camb_extra.get("wa", 0.))
-    wa = wa.get("value") if isinstance(wa, dict) else wa
+    wa = _dark_energy_value(info=info, name="wa")
     sum_coordinate, offset = w_today, 0.
-    # CPL with w0pwa sampled: wa is Cobaya's lambda w0pwa - w
-    cpl = (
-        isinstance(wa, str)
-        and "".join(wa.split()) in {
-            f"lambdaw0pwa,{w_today}:w0pwa-{w_today}",
-            f"lambda{w_today},w0pwa:w0pwa-{w_today}",
-        }
-        and "w0pwa" in info["params"]
-    )
+    cpl = _cpl_difference(wa=wa, today=w_today) and "w0pwa" in info["params"]
     if isinstance(wa, (int, float)) and np.isfinite(wa):
         offset = wa
     elif cpl:
@@ -591,7 +629,8 @@ def _matter_emulator_emul2_example(
 
     Search the baseline YAML folder (or test-run copies), then mcmc/, in numerical
     order. A candidate must have only the benchmark likelihood. Its H(z) network must
-    read w and wa if they vary, or omit them for w=-1.
+    read w and wa unless the benchmark fixes w=-1 and wa=0. At that
+    point either a CPL network or a LambdaCDM network can be used.
 
     Arguments:
       project         = project directory below Cocoa/projects.
@@ -656,7 +695,7 @@ def _matter_emulator_emul2_example(
         for group in theory["emulbaosn"]["extra_args"]["ord"]:
             if isinstance(group, list):
                 inputs.update(group)
-        if ({"w", "wa"} <= inputs) == varies_dark_energy:
+        if {"w", "wa"} <= inputs or (not varies_dark_energy and _is_fixed_lcdm(info)):
             return (
                 path,
                 example,
@@ -717,6 +756,17 @@ def _matter_emulator_support(
                     argument,
                     spec.get("value") if isinstance(spec, dict) else spec,
                 )
+                # Some benchmarks send w and wa separately to CAMB.
+                # The network's support may instead be stated in their sum.
+                if "w0pwa" == argument and argument not in point:
+                    today = "w0" if "w0" in info["params"] else "w"
+                    w = point.get(today, _dark_energy_value(info=info, name=today))
+                    if argument not in info["params"]:
+                        wa = point.get("wa", _dark_energy_value(info=info, name="wa"))
+                        if isinstance(w, (int, float)) and isinstance(wa, (int, float)):
+                            value = w + wa
+                    elif isinstance(value, str) and "".join(value.split()) == f"lambda{today}:{today}":
+                        value = w
                 if not isinstance(value, (int, float)):
                     raise ValueError(
                         f"The EMUL2 support cut {name} needs a value of {argument}.",

@@ -1360,14 +1360,52 @@ def test_excluded_finite_row_cannot_inflate_e5_pass_count():
     assert counts["passed"] == 1
     assert counts["below"][0.2] == 1
     assert counts["at_least_four"] == 0
-    complete = _matter_emulator_reference_complete(
-        scored,
-        finite_reference=np.array([True, True, True, False]),
-        camb_sigma8=np.array([0.8, 0.8, 0.9, np.nan]),
-        sigma8_window=WINDOW,
+    # Isolate a missing CAMB prediction from a missing sigma8. Either
+    # failure must be detected even if the other column is finite.
+    finite = np.array([True, True, False, True])
+    for window, last_ok in ((WINDOW, False), (None, True)):
+        complete = _matter_emulator_reference_complete(
+            scored=scored,
+            finite_reference=finite,
+            camb_sigma8=np.array([0.8, 0.8, 0.9, np.nan]),
+            sigma8_window=window,
+        )
+        assert complete.tolist() == [True, False, False, last_ok]
+
+
+def test_hubble_network_at_fixed_dark_energy(tmp_path):
+    """A CPL network covers LambdaCDM. The reverse fails even for fixed w."""
+    from shared_test_units.emulator import _matter_emulator_support
+
+    folder = tmp_path / "tests/baseline_yamls"
+    folder.mkdir(parents=True)
+    path = folder / "EXAMPLE_EMUL2_EVALUATE1.yaml"
+    info = {
+        "params": {"w": {"value": -1.}, "wa": 0.},
+        "theory": {"camb": {"extra_args": {"dark_energy_model": "ppf"}}},
+    }
+    for inputs in (["H0", "w", "wa"], ["H0"]):
+        example = {
+            "likelihood": {"toy.survey": {}},
+            "theory": {"emulbaosn": {"extra_args": {"ord": [inputs]}}},
+        }
+        path.write_text(yaml_dump(example))
+        for w in (-1., -0.9):
+            info["params"]["w"] = {"value": w}
+            _, _, matched = _matter_emulator_emul2_example(
+                project=tmp_path,
+                info=info,
+                likelihood_name="toy.survey",
+            )
+            assert matched == (-1. == w or "wa" in inputs)
+
+    example["prior"] = {"emulator_w0pwa_cap": "lambda w0pwa: 0. if w0pwa < -0.7 else -np.inf"}
+    inside, _ = _matter_emulator_support(
+        example=example,
+        points=[{}, {"wa": 0.4}],
+        info=info,
     )
-    assert complete.tolist() == [True, False, True, False]
-    assert not complete.all()
+    assert [True, False] == inside.tolist()
 
 
 def test_unknown_dark_energy_model_has_no_implicit_emul2_match(tmp_path):
