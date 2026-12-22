@@ -343,6 +343,13 @@ def test_fisher_point_derivatives():
         return np.array([x*x*y, np.sin(x-y), 1.e9+x*y, 0.1])
 
     reference = predict(center)
+    # Both implementations call the same stencil. Compare them to the
+    # derivatives of the analytic model as well as to each other.
+    x, y = center["x"], center["y"]
+    exact = {
+        "x": np.array([2*x*y, np.cos(x-y), y, 0.]),
+        "y": np.array([x*x, -np.cos(x-y), x, 0.]),
+    }
     predictions = {(None, 0): reference}
     # Deliberately scramble arrival order; MPI completion order is not the
     # parameter or shift order used in the five-point derivative.
@@ -357,8 +364,7 @@ def test_fisher_point_derivatives():
         absolute_steps=steps,
     )
     for name in center:
-        # The serial path evaluates the same stencil independently. Exact
-        # bytes should match because no approximation differs between paths.
+        # The serial calculation checks how the rows were assembled.
         error, columns = fisher._evaluate_fisher_column(
             job=name,
             single_step=True,
@@ -372,6 +378,19 @@ def test_fisher_point_derivatives():
         derivative, _, stencils = columns[name]
         assert results[name][0].tobytes() == derivative.tobytes()
         assert results[name][1][0].tobytes() == stencils[0].tobytes()
+        # Only the 1e9 offset loses enough digits to need a larger tolerance.
+        np.testing.assert_allclose(
+            actual=derivative[[0, 1, 3]],
+            desired=exact[name][[0, 1, 3]],
+            rtol=0.,
+            atol=1.e-7,
+        )
+        np.testing.assert_allclose(
+            actual=derivative[2],
+            desired=exact[name][2],
+            rtol=0.,
+            atol=1.e-4,
+        )
 
 
 def test_fisher_points_refuse_incomplete_or_duplicate_results(tmp_path):
