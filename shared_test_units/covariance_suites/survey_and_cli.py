@@ -54,14 +54,8 @@ from ..worker_process import (
     omp_max_threads,
     required_omp_threads,
 )
-from ..plot_style import use_agg
 from .. import assert_aborts
 from . import preserve_omp_threads, reference
-
-# Choose a file-only backend before importing pyplot on a compute node.
-use_agg()
-from matplotlib import pyplot as plt
-from cosmolike_notebook_utils import plot_covariances as plots
 
 
 # Reusable production command-line checks for project covariance drivers.
@@ -544,17 +538,9 @@ def build_gaussian_limber(
         np.testing.assert_allclose(limber["signal"][2, 0], expected, rtol=2.e-13)
 
 
-    def test_limber_spectra_against_data_vector(tmp_path, native_threads):
-        """Compare all three projection types with the data-vector integrals.
-
-        Both integrators use the same input power, zero IA and linear galaxy
-        bias. The data vector includes redshift-space distortions only in gg.
-        Compare that pair with a separate complete RSD calculation. Never
-        combine entries of the two matrices to construct a covariance.
-        """
-
-        ci = native_threads
-        setup.create_inputs(directory=tmp_path)
+    def compare_linear_bias(tmp_path):
+        """Compare gg, gs and ss with alignment and magnification off."""
+        # Only galaxy clustering includes redshift-space distortions (RSD).
         survey = setup.initialize(ci=ci, directory=tmp_path)
         edges = setup.panel_edges(configuration=survey)
         ci.init_accuracy_boost(accuracy_boost=2, integration_accuracy=2)
@@ -601,6 +587,78 @@ def build_gaussian_limber(
             error = np.max(np.abs(signal[:, first, second] - reference)) / scale
             assert error < 5.e-4, (probe, error)
 
+    def compare_source_edges(directory, shift):
+        """Compare all shear and galaxy-shear pairs with IA and magnification."""
+        # Reload the nonzero alignment and magnification amplitudes. The
+        # magnification term sees foreground matter below the first source.
+        config = setup.initialize(ci=ci, directory=directory)
+        ci.set_nuisance_shear_photoz(bias=[shift, shift])
+        ci.init_accuracy_boost(accuracy_boost=2, integration_accuracy=2)
+
+        # Put a panel boundary at each shifted kink in the reference integral.
+        survey = config["survey"]
+        survey["source_support_z"] = [
+            [lo + shift, hi + shift] for lo, hi in survey["source_support_z"]
+        ]
+        # Stay inside the cached shear table, which starts near ell = 20.
+        ell = np.array([30., 100., 1000., 5000.])
+        spectra = ci.covariance_spectra(
+            ell=ell,
+            a_edges=setup.panel_edges(configuration=config),
+            nquad=256,
+            nwindow=16385,
+            include_ia=True,
+            include_rsd=False,
+            linear=False,
+        )["spectra"]
+        ee, _ = ci.C_ss_tomo_limber(l=ell)
+        gs = ci.C_gs_tomo_limber(l=ell)
+
+        # Real-space xi uses an interpolated table. The two Python calls
+        # above integrate directly, so test the table at the same multipoles.
+        cached = ctypes.CDLL(ci.__file__).C_ss_tomo_limber
+        cached.argtypes = [ctypes.c_double, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        cached.restype = ctypes.c_double
+        # Three times the largest relative error on the two fixed grids
+        # (4.905e-4), rounded up to one significant digit.
+        limit = 2.e-3
+        for i in range(2):
+            for j in range(2):
+                # Lenses precede the sources in the covariance field order.
+                pairs = [("gs", gs[:, i, j], spectra[:, i, 2+j])]
+                if i <= j:
+                    reference = spectra[:, 2+i, 2+j]
+                    table = np.array([cached(float(l), i, j, 1) for l in ell])
+                    pairs.append(("ss", ee[:, i, j], reference))
+                    pairs.append(("cached ss", table, reference))
+                for probe, values, expected in pairs:
+                    assert np.all(expected > 0.), (probe, i, j, shift)
+                    error = np.abs(values / expected - 1.)
+                    assert np.max(error) < limit, (probe, i, j, shift, ell, error)
+
+
+    def test_limber_spectra_against_data_vector(tmp_path, native_threads):
+        """Check the projection both below and above the tabulated source rows."""
+        try:
+            setup.create_inputs(directory=tmp_path)
+            compare_linear_bias(tmp_path)
+            compare_source_edges(directory=tmp_path, shift=0.)
+
+            # A late first row must not remove foreground lenses. The positive
+            # shift also moves galaxies beyond the last row at z = 2.
+            shifted = tmp_path / "shifted"
+            shifted.mkdir()
+            for name in ("configuration.json", "lens.nz", "camb.npz"):
+                (shifted / name).write_bytes((tmp_path / name).read_bytes())
+            source = np.loadtxt(tmp_path / "source.nz")
+            z = source[:, 0]
+            cropped = source[(z >= 0.35 - 1.e-12) & (z <= 2. + 1.e-12)]
+            assert 1651 == len(cropped)
+            np.savetxt(shifted / "source.nz", cropped, fmt="%.17e")
+            compare_source_edges(directory=shifted, shift=0.3)
+        finally:
+            native_threads.initial_setup()
+
     return (
         test_resolved_levels_are_independent,
         test_cluster_rejects_unresolved_levels_before_using_interface,
@@ -634,6 +692,13 @@ def build_notebook_tools(ci):
         1. NotebookCovariance
         2. test_forecast_archive_preserves_arrays_and_resolved_settings
     """
+    from ..plot_style import use_agg
+
+    # Only notebook checks need a plotting backend.
+    use_agg()
+    from matplotlib import pyplot as plt
+    from cosmolike_notebook_utils import plot_covariances as plots
+
     class NotebookCovariance(unittest.TestCase):
         """Check owned-array bindings and the physical meaning of plotted values."""
 
