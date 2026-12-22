@@ -667,8 +667,8 @@ void IPCMB::set_wxk_healpix_window(std::string healpixwin_filename) {
 // and the bandpower flag), else critical() + exit(1). Sets
 // is_kk_binning_matrix_set_.
 //
-// Validation: at least nbins rows and lmax - lmin + 1 columns, all
-// finite, else critical() + exit(1); extra rows and columns are ignored.
+// Column j weights multipole lmin + j. Extra columns can indicate that
+// the input starts at a different multipole, shifting every band.
 //
 // Parameters:
 //   binned_matrix_filename - file with the nbins x (lmax - lmin + 1) matrix
@@ -691,9 +691,12 @@ void IPCMB::set_kk_binning_mat(std::string binned_matrix_filename)
   const int lmin = this->get_lmin_kk_bandpower();
   const int ncl  = lmax - lmin + 1;
 
-  if (table.n_rows < static_cast<arma::uword>(nbp) ||
-      table.n_cols < static_cast<arma::uword>(ncl) || !table.is_finite()) {
-    critical(incompatible_input, fname, "bandpower binning matrix");
+  if (table.n_rows != static_cast<arma::uword>(nbp) ||
+      table.n_cols != static_cast<arma::uword>(ncl) || !table.is_finite()) {
+    critical("{}: bandpower binning matrix {} has {} x {} entries, but "
+             "{} bands and L = {} to {} need {} x {} finite ones", fname,
+             binned_matrix_filename, table.n_rows, table.n_cols, nbp,
+             lmin, lmax, nbp, ncl);
     exit(1);
   }
   if (NULL != this->params_->binning_matrix_kk) {
