@@ -973,7 +973,13 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         """
         import math
 
-        boost = changes.get('accuracyboost', mcmc['likelihood']['accuracyboost'])
+        high_boost = mcmc['likelihood']['accuracyboost']
+        if not math.isfinite(high_boost) or 0 >= high_boost:
+            raise ValueError(
+                f"MCMC accuracyboost={high_boost!r}. Choose a finite positive "
+                "boost so the CAMB wavenumber range can be preserved."
+            )
+        boost = changes.get('accuracyboost', high_boost)
         if not math.isfinite(boost) or 0 >= boost:
             raise ValueError(
                 f"Postprocessing accuracyboost={boost!r}. Choose a finite positive "
@@ -984,9 +990,10 @@ class W0waAccuracyDriver(W0waAccuracyCore):
 
         # Hold the physical k range fixed when changing the table boost. The interface
         # multiplies the supplied limit by that boost.
-        k_range = mcmc['likelihood']['kmax_boltzmann'] * mcmc['likelihood']['accuracyboost']
+        k_range = mcmc['likelihood']['kmax_boltzmann'] * high_boost
         kmax = k_range / boost
-        if kmax * setting['likelihood']['accuracyboost'] != k_range:
+        if not math.isclose(kmax * setting['likelihood']['accuracyboost'], k_range,
+                            rel_tol=1.e-12, abs_tol=0.0):
             raise ValueError(f'kmax_boltzmann {kmax} does not reproduce the MCMC k range')
         setting['likelihood']['kmax_boltzmann'] = kmax
         return setting
@@ -1921,6 +1928,8 @@ class W0waAccuracyDriver(W0waAccuracyCore):
         labels = []
         for row in rows:
             labels.append(row.get('control', text(setting=row['integration'])))
+        post_records = (self.LCDM_POST_RECORDS[:1] if 'shear' == record['probe']
+                        else self.LCDM_POST_RECORDS)
         # the walk order, the floors and the rule, then the grid table
         lines += [
             '# selection order: the grid rows with the fewest galaxy-rule then shear-rule '
@@ -1933,7 +1942,7 @@ class W0waAccuracyDriver(W0waAccuracyCore):
             'is not eligible',
             '# LCDM postprocessing floor: '
             + ', '.join(f'{key} {value}' for key, value in record['lcdm_floor'].items())
-            + '; read from ' + ', '.join(Path(name).name for name in self.LCDM_POST_RECORDS)
+            + '; read from ' + ', '.join(Path(name).name for name in post_records)
             + ' (the other keys at the LCDM example); a row looser than it in any key is '
             'not eligible (the tolerances no larger, kmax_boltzmann compared as '
             'kmax_boltzmann x accuracyboost)',
@@ -3482,8 +3491,9 @@ def score_broad_baseline(
 
     # The broad reference (the finer setting at the broad rows) comes from
     # the project's reference store, where test_w0wa_accuracy.py --run put
-    # it. Its key holds the setting, the rows and the computation identity,
-    # so a stored entry always belongs to the current computation.
+    # it. Its key holds the setting, the rows and the prior and physics hash.
+    # A changed source digest is an immediate miss here because this lookup
+    # does not recompute a row before reuse.
     from shared_test_units import reference_store
     store = reference_store.open_store(tests_dir=accuracy.TESTS, producer=producer)
     stored = accuracy.stored_references(probe, like, ladder, finer, points, store)
@@ -3665,10 +3675,14 @@ def table1_setting(
     record = json.loads(path.read_text())
     row = record["post_controls"]["likelihood"]
     setting = deepcopy(dict(ladder)["high"])
+    for boost in (setting["likelihood"]["accuracyboost"],
+                  row.get("accuracyboost", setting["likelihood"]["accuracyboost"])):
+        if not math.isfinite(boost) or boost <= 0:
+            raise ValueError(f"Table 1 accuracyboost must be finite and positive: {boost!r}")
     for key in ROW_KEYS:
         # the shear row's non-Limber keys equal those of high (shear does
         # not read them)
-        if key in row:
+        if key in row and setting["likelihood"].get(key) != row[key]:
             setting["likelihood"][key] = row[key]
     differ = []
     for key, value in row.items():
