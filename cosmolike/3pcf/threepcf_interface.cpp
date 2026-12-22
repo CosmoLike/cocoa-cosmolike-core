@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -144,8 +145,7 @@ static py::tuple aperture_weights_production_3pcf(
   rank_3pcf(filters, 2, "filters");
 
   if (!(3 == filters.shape(1))) {
-    spdlog::critical("3pcf interface: filters need three columns");
-    std::exit(1);
+    fail_interactive("3pcf interface: filters need three columns");
   }
 
   finite_3pcf(d2, "d2");
@@ -161,16 +161,14 @@ static py::tuple aperture_weights_production_3pcf(
         && 0.0 < dlnd
         && std::isfinite(dphi)
         && 0.0 < dphi)) {
-    spdlog::critical("3pcf interface: bin widths must be finite and positive");
-    std::exit(1);
+    fail_interactive("3pcf interface: bin widths must be finite and positive");
   }
 
   for (py::ssize_t index=0; index<phi.size(); index++) {
     if (!(0.0 < phi.data()[index]
           && M_PI > phi.data()[index])) {
-      spdlog::critical("3pcf interface: phi must lie strictly between zero "
+      fail_interactive("3pcf interface: phi must lie strictly between zero "
         "and pi");
-      std::exit(1);
     }
   }
 
@@ -182,12 +180,10 @@ static py::tuple aperture_weights_production_3pcf(
   const int nfilter = static_cast<int>(filters.shape(0));
 
   if (!(nd2 <= INT_MAX/nd3)) {
-    spdlog::critical("3pcf interface: triangle count exceeds C int range");
-    std::exit(1);
+    fail_interactive("3pcf interface: triangle count exceeds C int range");
   }
   if (!(nd2*nd3 <= INT_MAX/nphi)) {
-    spdlog::critical("3pcf interface: triangle count exceeds C int range");
-    std::exit(1);
+    fail_interactive("3pcf interface: triangle count exceeds C int range");
   }
 
   const int ntriangle = nd2*nd3*nphi;
@@ -233,9 +229,8 @@ static array_3pcf aperture_apply_production_3pcf(
         && 4 == weights_real.shape(1)
         && 4 == gamma_real.shape(1)
         && weights_real.shape(2) == gamma_real.shape(2))) {
-    spdlog::critical("3pcf interface: aperture component and triangle axes "
+    fail_interactive("3pcf interface: aperture component and triangle axes "
       "disagree");
-    std::exit(1);
   }
 
   finite_3pcf(weights_real, "wr");
@@ -272,20 +267,20 @@ static void set_threads_3pcf(
   )
 {
   if (!(0 < nthreads)) {
-    spdlog::critical("3pcf interface: nthreads must be positive");
-    std::exit(1);
+    fail_interactive("3pcf interface: nthreads must be positive");
   }
+
+#ifndef _OPENMP
+  if (!(1 == nthreads)) {
+    fail_interactive("3pcf interface: this module was built without OpenMP");
+  }
+#endif
 
   openblas_set_num_threads(1);
 
 #ifdef _OPENMP
   omp_set_dynamic(0);
   omp_set_num_threads(nthreads);
-#else
-  if (!(1 == nthreads)) {
-    spdlog::critical("3pcf interface: this module was built without OpenMP");
-    std::exit(1);
-  }
 #endif
 }
 
@@ -347,10 +342,9 @@ static std::shared_ptr<physics_owner_3pcf> model_from_core_3pcf()
     // the guard snapshot exists but this adapter never built: some
     // other caller consumed a refresh without the owner this factory
     // hands out; refuse rather than return an empty owner
-    spdlog::critical("3pcf interface: the bridge guard is committed "
+    fail_interactive("3pcf interface: the bridge guard is committed "
       "but no cached model exists; model_from_core must be the only "
       "threepcf_bridge_refresh consumer in this process");
-    std::exit(1);
   }
   if (NULL != input) {
     // The guard has already committed the new state, so a model that
@@ -361,9 +355,10 @@ static std::shared_ptr<physics_owner_3pcf> model_from_core_3pcf()
       cached_model_3pcf = std::make_shared<physics_owner_3pcf>(*input);
     }
     catch (const std::exception& error) {
-      spdlog::critical("3pcf interface: model_from_core could not build the "
+      cached_model_3pcf.reset();
+      reset_threepcf_core_bridge();
+      fail_interactive("3pcf interface: model_from_core could not build the "
         "model for the new core state ({})", error.what());
-      std::exit(1);
     }
   }
   return cached_model_3pcf;
@@ -412,16 +407,14 @@ static void bridge_sources_3pcf(
 
   // Validation: both arrays present, contiguous float64 and finite.
   if (source_z.is_none() || sources.is_none()) {
-    spdlog::critical("3pcf interface: supplied sources need both "
+    fail_interactive("3pcf interface: supplied sources need both "
       "source_z and sources, or None twice to clear");
-    std::exit(1);
   }
   // check_ tests dtype and C order without converting; reinterpret_borrow
   // then wraps the same Python object, with no copy.
   if (!(array_3pcf::check_(source_z) && array_3pcf::check_(sources))) {
-    spdlog::critical("3pcf interface: supplied sources must be "
+    fail_interactive("3pcf interface: supplied sources must be "
       "contiguous float64 arrays");
-    std::exit(1);
   }
   const array_3pcf axis = py::reinterpret_borrow<array_3pcf>(source_z);
   const array_3pcf density = py::reinterpret_borrow<array_3pcf>(sources);
@@ -433,9 +426,8 @@ static void bridge_sources_3pcf(
   // Shape: one density row per bin, one column per redshift node. The
   // C bridge copies both arrays before it returns.
   if (!(density.shape(1) == axis.size())) {
-    spdlog::critical("3pcf interface: sources must hold one column "
+    fail_interactive("3pcf interface: sources must hold one column "
       "per source_z node");
-    std::exit(1);
   }
   threepcf_bridge_set_sources(axis.data(), density.data(),
       static_cast<int>(density.shape(0)),
@@ -455,9 +447,8 @@ static void bridge_feedback_3pcf(
 {
   if (feedback.empty()) {
     if (0.0 != amplitude) {
-      spdlog::critical("3pcf interface: a feedback amplitude without "
+      fail_interactive("3pcf interface: a feedback amplitude without "
         "response tables has no meaning");
-      std::exit(1);
     }
     threepcf_bridge_set_feedback(NULL, 0, NULL, 0, NULL, 0, NULL, 0,
         NULL, NULL, 0, 0, 0.0);
@@ -470,18 +461,16 @@ static void bridge_feedback_3pcf(
     "log_bispectrum"};
   if (!(8 == feedback.size()
         && feedback.contains("boost") && feedback.contains("clamp"))) {
-    spdlog::critical("3pcf interface: feedback requires six arrays "
+    fail_interactive("3pcf interface: feedback requires six arrays "
       "plus boost and clamp");
-    std::exit(1);
   }
 
   std::vector<array_3pcf> arrays;
   for (int index=0; 6 > index; index++) {
     if (!(feedback.contains(names[index])
           && array_3pcf::check_(feedback[names[index]]))) {
-      spdlog::critical("3pcf interface: feedback arrays must be "
+      fail_interactive("3pcf interface: feedback arrays must be "
         "contiguous float64 vectors");
-      std::exit(1);
     }
     arrays.push_back(py::reinterpret_borrow<array_3pcf>(
       feedback[names[index]]));
@@ -501,9 +490,8 @@ static void bridge_feedback_3pcf(
         && nz*nk*nu <= SIZE_MAX/nv
         && static_cast<size_t>(arrays[4].size()) == nz*nk
         && static_cast<size_t>(arrays[5].size()) == nz*nk*nu*nv)) {
-    spdlog::critical("3pcf interface: flattened feedback arrays "
+    fail_interactive("3pcf interface: flattened feedback arrays "
       "disagree with their axes");
-    std::exit(1);
   }
 
   // The C bridge copies every table before it releases the old ones.
@@ -707,16 +695,14 @@ static py::dict bridge_variance_snapshot_3pcf(
   array_3pcf mass(0);
   if (!mass_values.is_none()) {
     if (!array_3pcf::check_(mass_values)) {
-      spdlog::critical("3pcf variance snapshot: masses must be contiguous "
+      fail_interactive("3pcf variance snapshot: masses must be contiguous "
         "float64 values");
-      std::exit(1);
     }
     mass = py::reinterpret_borrow<array_3pcf>(mass_values);
     if (1 != mass.ndim()
         || INT_MAX < mass.size()) {
-      spdlog::critical("3pcf variance snapshot: masses must be one vector "
+      fail_interactive("3pcf variance snapshot: masses must be one vector "
         "with at most INT_MAX entries");
-      std::exit(1);
     }
     finite_3pcf(mass, "variance masses");
   }
@@ -724,9 +710,8 @@ static py::dict bridge_variance_snapshot_3pcf(
   // The halo block has nz*nmass entries; that count must fit a C int.
   if (0 < mass.size()
       && INT_MAX/mass.size() < z.size()) {
-    spdlog::critical("3pcf variance snapshot: redshift times mass count "
+    fail_interactive("3pcf variance snapshot: redshift times mass count "
       "exceeds INT_MAX");
-    std::exit(1);
   }
 
   // Allocate the outputs the C snapshot fills. Skipping the fit block
@@ -882,9 +867,8 @@ static void bind_threepcf_core_bridge(
       return;
     }
     if (!(array_3pcf::check_(window))) {
-      spdlog::critical("3pcf interface: the pixel window must be a "
+      fail_interactive("3pcf interface: the pixel window must be a "
         "contiguous float64 vector");
-      std::exit(1);
     }
     const array_3pcf values = py::reinterpret_borrow<array_3pcf>(window);
     threepcf_bridge_set_pixel_window(
@@ -933,8 +917,7 @@ static void bind_threepcf_core_bridge(
     finite_3pcf(z, "z");
     finite_3pcf(chi, "chi");
     if (!(z.size() == chi.size())) {
-      spdlog::critical("3pcf interface: z and chi sizes disagree");
-      std::exit(1);
+      fail_interactive("3pcf interface: z and chi sizes disagree");
     }
     threepcf_core_set_distances(z.data(), chi.data(),
         static_cast<int>(z.size()));
@@ -950,8 +933,7 @@ static void bind_threepcf_core_bridge(
     finite_3pcf(z, "z");
     finite_3pcf(G, "G");
     if (!(z.size() == G.size())) {
-      spdlog::critical("3pcf interface: z and G sizes disagree");
-      std::exit(1);
+      fail_interactive("3pcf interface: z and G sizes disagree");
     }
     threepcf_core_set_growth(z.data(), G.data(),
         static_cast<int>(z.size()));
@@ -972,9 +954,8 @@ static void bind_threepcf_core_bridge(
     finite_3pcf(z, "z");
     finite_3pcf(lnP, "lnP");
     if (!(lnP.size() == log10k.size()*z.size())) {
-      spdlog::critical("3pcf interface: lnP must hold nk*nz entries "
+      fail_interactive("3pcf interface: lnP must hold nk*nz entries "
         "flattened as lnP[i*nz + j]");
-      std::exit(1);
     }
 
     // The flag alone picks the core table; layout and units agree.
@@ -1025,9 +1006,8 @@ static void bind_threepcf_core_bridge(
     rank_3pcf(nofz, 2, "nofz");
     finite_3pcf(nofz, "nofz");
     if (!(2 <= nofz.shape(1))) {
-      spdlog::critical("3pcf interface: the n(z) table needs a z "
+      fail_interactive("3pcf interface: the n(z) table needs a z "
         "column plus at least one bin column");
-      std::exit(1);
     }
     threepcf_core_set_source_sample(nofz.data(),
         static_cast<int>(nofz.shape(0)),
@@ -1049,9 +1029,8 @@ static void bind_threepcf_core_bridge(
                          const int ia_redshift_evolution,
                          const int ia_code) {
       if (0 != ia_code) {
-        spdlog::critical("3pcf bridge supports only IA_code = 0 "
+        fail_interactive("3pcf bridge supports only IA_code = 0 "
                          "(C-FAST-PT); got {}", ia_code);
-        std::exit(1);
       }
       threepcf_core_init_ia(ia_model, ia_redshift_evolution, ia_code);
     },
@@ -1072,8 +1051,7 @@ static void bind_threepcf_core_bridge(
     finite_3pcf(A2, "A2");
     finite_3pcf(B_TA, "B_TA");
     if (!(A1.size() == A2.size() && A1.size() == B_TA.size())) {
-      spdlog::critical("3pcf interface: IA amplitude sizes disagree");
-      std::exit(1);
+      fail_interactive("3pcf interface: IA amplitude sizes disagree");
     }
     threepcf_core_set_nuisance_ia(A1.data(), A2.data(), B_TA.data(),
         static_cast<int>(A1.size()));
@@ -1973,40 +1951,35 @@ static py::array_t<double> xi_binding(
         && weight.shape(1) == ntheta && spectra_e.shape(0) == nrow
         && spectra_e.shape(1) == nell && spectra_b.shape(0) == nrow
         && spectra_b.shape(1) == nell && sign.size() == nrow)) {
-    spdlog::critical("3pcf covariance interface: xi input shapes disagree");
-    std::exit(1);
+    fail_interactive("3pcf covariance interface: xi input shapes disagree");
   }
   for (int node=0; node<nell; node++) {
     if (!(0.0 < ell.data()[node] && 0.0 < dell.data()[node]
           && (0 == node || ell.data()[node] > ell.data()[node - 1]))) {
-      spdlog::critical("3pcf covariance interface: xi Fourier nodes must "
+      fail_interactive("3pcf covariance interface: xi Fourier nodes must "
         "increase and have positive weights");
-      std::exit(1);
     }
   }
 
   for (int row=0; row<nrow; row++) {
     if (!(1 == sign.data()[row] || -1 == sign.data()[row])) {
-      spdlog::critical("3pcf covariance interface: xi sign must be +1 or -1");
-      std::exit(1);
+      fail_interactive("3pcf covariance interface: xi sign must be +1 or -1");
     }
 
     double normalization = 0.0;
     for (int node=0; node<ntheta; node++) {
       const size_t index = static_cast<size_t>(row)*ntheta + node;
       if (!(0.0 < theta.data()[index] && 0.0 <= weight.data()[index])) {
-        spdlog::critical("3pcf covariance interface: xi separation nodes "
+        fail_interactive("3pcf covariance interface: xi separation nodes "
           "must be positive and weights nonnegative");
-        std::exit(1);
       }
       normalization += weight.data()[index];
     }
     // A bin average needs weights that sum to one (the same rule and
     // 1.0e-10 roundoff allowance as in covariance_arguments).
     if (!(1.0e-10 >= std::abs(normalization - 1.0))) {
-      spdlog::critical("3pcf covariance interface: xi-bin weights must sum "
+      fail_interactive("3pcf covariance interface: xi-bin weights must sum "
         "to one");
-      std::exit(1);
     }
   }
 

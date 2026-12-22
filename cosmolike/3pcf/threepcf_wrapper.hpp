@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_THREEPCF_WRAPPER_HPP
 #define COSMOLIKE_THREEPCF_WRAPPER_HPP
 
+#include "../interactive_failure.hpp"
 #include <climits>
 #include <cstdlib>
 #include <spdlog/spdlog.h>
@@ -21,8 +22,7 @@ inline int count_3pcf(
 {
   if (1 > count
       || INT_MAX < count) {
-    spdlog::critical("3pcf notebook: invalid {} count", name);
-    std::exit(1);
+    fail_interactive("3pcf notebook: invalid {} count", name);
   }
 
   return static_cast<int>(count);

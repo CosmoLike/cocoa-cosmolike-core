@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include "physics_grid_3pcf.h"
 #include <climits>
 #include <cmath>
@@ -54,8 +55,7 @@ physics_grid_owner_3pcf::physics_grid_owner_3pcf(
       physics_grid_destroy_3pcf), maximum_order(settings.lmax)
 {
   if (!this->grid) {
-    spdlog::critical("3pcf physics wrapper: invalid grid model or bins");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: invalid grid model or bins");
   }
   // All physical projections are complete at construction. The table
   // owns its values and remains valid even after the model is released.
@@ -142,8 +142,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
         && 0 < sources.n_rows && INT_MAX >= sources.n_rows
         && 2 <= nlos
         && 4 <= nsource && INT_MAX >= nsource)) {
-    spdlog::critical("3pcf physics wrapper: invalid model dimensions");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: invalid model dimensions");
   }
 
   // Cross-table shapes of physics_input_3pcf (physics_3pcf.h), in one
@@ -155,8 +154,7 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
         && p_nonlinear.n_rows == z.n_elem && p_nonlinear.n_cols == k.n_elem
         && chi.n_elem == z.n_elem && dz_dchi.n_elem == z.n_elem
         && growth.n_elem == z.n_elem && sources.n_cols == nsource)) {
-    spdlog::critical("3pcf physics wrapper: model table shapes disagree");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: model table shapes disagree");
   }
 
   // Repack both matrices for C. Armadillo stores them column-major
@@ -225,9 +223,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
         || count != variance->rnl.n_elem
         || count != variance->neff.n_elem
         || count != variance->sigma8.n_elem) {
-      spdlog::critical("3pcf physics wrapper: variance arrays must have "
+      fail_interactive("3pcf physics wrapper: variance arrays must have "
         "one common anchor count of at least four");
-      std::exit(1);
     }
   }
 
@@ -239,9 +236,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
           && INT_MAX >= feedback->logk.n_elem
           && INT_MAX >= feedback->logu.n_elem
           && INT_MAX >= feedback->v.n_elem)) {
-      spdlog::critical("3pcf physics wrapper: feedback axis sizes exceed C "
+      fail_interactive("3pcf physics wrapper: feedback axis sizes exceed C "
         "integer storage");
-      std::exit(1);
     }
 
     const size_t nz = feedback->z.n_elem;
@@ -258,9 +254,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
           && nz*nk*nu <= SIZE_MAX/nv
           && feedback->log_power.n_elem == nz*nk
           && feedback->log_bispectrum.n_elem == nz*nk*nu*nv)) {
-      spdlog::critical("3pcf physics wrapper: flattened paired feedback "
+      fail_interactive("3pcf physics wrapper: flattened paired feedback "
         "arrays disagree with their axes");
-      std::exit(1);
     }
 
     response.nz = static_cast<int>(nz);
@@ -283,9 +278,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     // multipoles, so it needs at least two samples.
     if (!(2 <= pixel_window->n_elem
           && INT_MAX >= pixel_window->n_elem && pixel_window->is_finite())) {
-      spdlog::critical("3pcf physics wrapper: pixel window requires a "
+      fail_interactive("3pcf physics wrapper: pixel window requires a "
         "finite vector with at least two samples");
-      std::exit(1);
     }
     input.nwindow = static_cast<int>(pixel_window->n_elem);
     input.window = pixel_window->memptr();
@@ -319,9 +313,8 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
   baseline_input_3pcf supplied = {};
   if (nullptr != baseline) {
     if (!(nullptr != omega_m_z)) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: supplied B needs Omega_m(z)");
-      std::exit(1);
     }
 
     // Axis checks, with the running product for the table-size check.
@@ -330,22 +323,19 @@ std::shared_ptr<physics_owner_3pcf> physics_model_cpp_3pcf(
     size_t size = 1;
     for (int axis=0; 4 > axis; axis++) {
       if (!(4 <= counts[axis])) {
-        spdlog::critical(
+        fail_interactive(
           "3pcf: B axes need four nodes");
-        std::exit(1);
       }
       if (!(counts[axis] <= INT_MAX/size)) {
-        spdlog::critical(
+        fail_interactive(
           "3pcf: B dimensions exceed C storage");
-        std::exit(1);
       }
       size *= counts[axis];
     }
 
     if (!(size == baseline->log_bispectrum.n_elem)) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: B table size disagrees with axes");
-      std::exit(1);
     }
 
     // Lend the Armadillo storage to the C input; physics_create_3pcf copies it.
@@ -404,22 +394,18 @@ arma::Mat<double> physics_points_cpp_3pcf(
 {
   if (!(0 < sides.n_rows && INT_MAX >= sides.n_rows
         && 3 == sides.n_cols)) {
-    spdlog::critical("3pcf physics wrapper: sides must have shape [point,3]");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: sides must have shape [point,3]");
   }
   // NaN or infinity in a side or a redshift would reach every C reader.
   if (!sides.is_finite() || !redshifts.is_finite()) {
-    spdlog::critical("3pcf physics wrapper: nonfinite point input");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: nonfinite point input");
   }
   if (!(0 <= operation && 4 >= operation)) {
-    spdlog::critical("3pcf physics wrapper: unknown point operation");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: unknown point operation");
   }
   if (!(2 == operation ? 3 == bins.n_elem
         : redshifts.n_elem == sides.n_rows)) {
-    spdlog::critical("3pcf physics wrapper: point query shapes disagree");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: point query shapes disagree");
   }
 
   // Operations 1 and 3 fill nineteen columns, the density/E/B leg
@@ -455,8 +441,7 @@ arma::Mat<double> physics_points_cpp_3pcf(
     }
 
     if (!(result.is_finite())) {
-      spdlog::critical("3pcf physics wrapper: nonfinite common-shape IA");
-      std::exit(1);
+      fail_interactive("3pcf physics wrapper: nonfinite common-shape IA");
     }
 
     return result;
@@ -498,9 +483,8 @@ arma::Mat<double> physics_points_cpp_3pcf(
     // the run here, next to the triangle that produced it.
     for (int index=0; index<ncomponent; index++) {
       if (!(std::isfinite(values[index]))) {
-        spdlog::critical("3pcf physics wrapper: physical model returned a "
+        fail_interactive("3pcf physics wrapper: physical model returned a "
           "nonfinite value");
-        std::exit(1);
       }
       result(point, index) = values[index];
     }
@@ -533,8 +517,7 @@ arma::Col<double> physics_feedback_power_cpp_3pcf(
 {
   if (!(k.n_elem == z.n_elem && 0 < k.n_elem
         && k.is_finite() && z.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: power response axes disagree");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: power response axes disagree");
   }
 
   arma::Col<double> result(k.n_elem);
@@ -543,8 +526,7 @@ arma::Col<double> physics_feedback_power_cpp_3pcf(
       z[index], amplitude);
   }
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: power response is not finite");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: power response is not finite");
   }
 
   return result;
@@ -575,8 +557,7 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
 {
   if (!(0 < ell.n_elem && INT_MAX >= ell.n_elem
         && 3 == bins.n_elem && 0 <= lmax && INT_MAX > lmax)) {
-    spdlog::critical("3pcf physics wrapper: invalid multipole dimensions");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: invalid multipole dimensions");
   }
 
   const size_t nell = ell.n_elem;
@@ -589,9 +570,8 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
         && static_cast<size_t>(lmax + 1) <= SIZE_MAX/(nell*nell)
         && static_cast<size_t>(lmax + 1)*nell*nell
         <= SIZE_MAX/sizeof(double))) {
-    spdlog::critical("3pcf physics wrapper: multipole allocation size "
+    fail_interactive("3pcf physics wrapper: multipole allocation size "
       "overflows");
-    std::exit(1);
   }
 
   arma::Col<double> buffer(static_cast<size_t>(lmax + 1)*nell*nell);
@@ -610,9 +590,8 @@ arma::Cube<double> physics_multipoles_cpp_3pcf(
         const double value = buffer[(static_cast<size_t>(order)*nell
           + first)*nell + second];
         if (!(std::isfinite(value))) {
-          spdlog::critical("3pcf physics wrapper: multipole returned a "
+          fail_interactive("3pcf physics wrapper: multipole returned a "
             "nonfinite value");
-          std::exit(1);
         }
         result(order, first, second) = value;
       }
@@ -652,9 +631,8 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
         && 0 < filters.n_rows && INT_MAX >= filters.n_rows
         && 3 == filters.n_cols && 3 == bins.n_elem
         && dell.n_elem == ell.n_elem && dphi.n_elem == phi.n_elem)) {
-    spdlog::critical("3pcf physics wrapper: full-aperture input shapes "
+    fail_interactive("3pcf physics wrapper: full-aperture input shapes "
       "disagree");
-    std::exit(1);
   }
 
   // pack the radii: Armadillo [nfilter,3] column-major to the C
@@ -673,8 +651,7 @@ arma::Col<double> physics_aperture_full_cpp_3pcf(
     static_cast<int>(filters.n_rows), radii.memptr(), result.memptr());
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: nonfinite full-aperture mean");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: nonfinite full-aperture mean");
   }
 
   return result;
@@ -701,8 +678,7 @@ arma::Col<double> physics_grid_projected_cpp_3pcf(
 {
   if (!(0 < sides.n_rows && INT_MAX >= sides.n_rows
         && 3 == sides.n_cols && sides.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: invalid grid-query sides");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: invalid grid-query sides");
   }
 
   arma::Col<double> result(sides.n_rows);
@@ -712,8 +688,7 @@ arma::Col<double> physics_grid_projected_cpp_3pcf(
   }
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: nonfinite interpolated bispectrum");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: nonfinite interpolated bispectrum");
   }
 
   return result;
@@ -738,9 +713,8 @@ arma::Cube<double> physics_grid_multipoles_cpp_3pcf(
 )
 {
   if (!(0 < ell.n_elem && INT_MAX >= ell.n_elem)) {
-    spdlog::critical("3pcf physics wrapper: invalid interpolated-multipole "
+    fail_interactive("3pcf physics wrapper: invalid interpolated-multipole "
       "dimensions");
-    std::exit(1);
   }
 
   const size_t count = ell.n_elem;
@@ -749,9 +723,8 @@ arma::Cube<double> physics_grid_multipoles_cpp_3pcf(
   if (!(count <= SIZE_MAX/count
         && norder <= SIZE_MAX/(count*count)
         && norder*count*count <= SIZE_MAX/sizeof(double))) {
-    spdlog::critical("3pcf physics wrapper: interpolated-multipole "
+    fail_interactive("3pcf physics wrapper: interpolated-multipole "
       "allocation overflows");
-    std::exit(1);
   }
 
   arma::Col<double> packed(norder*count*count);
@@ -772,8 +745,7 @@ arma::Cube<double> physics_grid_multipoles_cpp_3pcf(
   }
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: nonfinite interpolated multipole");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: nonfinite interpolated multipole");
   }
 
   return result;
@@ -803,9 +775,8 @@ physics_grids_cpp_3pcf(
 {
   if (!(0 < bins.n_rows && INT_MAX >= bins.n_rows
         && 3 == bins.n_cols)) {
-    spdlog::critical("3pcf physics wrapper: batch bins must have shape "
+    fail_interactive("3pcf physics wrapper: batch bins must have shape "
       "[ntriplet,3]");
-    std::exit(1);
   }
 
   // pack the triplets: Armadillo [ntriplet,3] column-major to the C
@@ -880,9 +851,8 @@ arma::Col<double> physics_grid_aperture_cpp_3pcf(
         && 0 < filters.n_rows && INT_MAX >= filters.n_rows
         && 3 == filters.n_cols && dell.n_elem == ell.n_elem
         && dphi.n_elem == phi.n_elem)) {
-    spdlog::critical("3pcf physics wrapper: grid aperture input shapes "
+    fail_interactive("3pcf physics wrapper: grid aperture input shapes "
       "disagree");
-    std::exit(1);
   }
 
   // pack the radii: Armadillo [nfilter,3] column-major to the C
@@ -901,8 +871,7 @@ arma::Col<double> physics_grid_aperture_cpp_3pcf(
     result.memptr());
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: nonfinite grid aperture mean");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: nonfinite grid aperture mean");
   }
 
   return result;
@@ -930,8 +899,7 @@ arma::Col<double> physics_nla_power_cpp_3pcf(
 {
   if (!(0 < ell.n_elem && INT_MAX >= ell.n_elem
         && ell.is_finite() && 2 == bins.n_elem)) {
-    spdlog::critical("3pcf physics wrapper: invalid NLA power arrays");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: invalid NLA power arrays");
   }
 
   arma::Col<double> result(ell.n_elem);
@@ -939,8 +907,7 @@ arma::Col<double> physics_nla_power_cpp_3pcf(
     static_cast<int>(ell.n_elem), ell.memptr(), result.memptr());
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf physics wrapper: nonfinite NLA power result");
-    std::exit(1);
+    fail_interactive("3pcf physics wrapper: nonfinite NLA power result");
   }
 
   return result;

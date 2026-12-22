@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include "physics_grid_3pcf.h"
 #include <climits>
 #include <cfloat>
@@ -115,28 +116,24 @@ static void shape_physics(
 )
 {
   if (!(values.ndim() == rank)) {
-    spdlog::critical("3pcf physics interface: wrong input rank");
-    std::exit(1);
+    fail_interactive("3pcf physics interface: wrong input rank");
   }
 
   size_t product = 1;
   for (int axis=0; axis<rank; axis++) {
     if (!(0 < values.shape(axis)
           && INT_MAX >= values.shape(axis))) {
-      spdlog::critical("3pcf physics interface: invalid input dimension");
-      std::exit(1);
+      fail_interactive("3pcf physics interface: invalid input dimension");
     }
     const size_t length = static_cast<size_t>(values.shape(axis));
     if (!(length <= SIZE_MAX/product)) {
-      spdlog::critical("3pcf physics interface: input shape product overflows");
-      std::exit(1);
+      fail_interactive("3pcf physics interface: input shape product overflows");
     }
     product *= length;
   }
 
   if (!(product <= SIZE_MAX/values.itemsize())) {
-    spdlog::critical("3pcf physics interface: input byte count overflows");
-    std::exit(1);
+    fail_interactive("3pcf physics interface: input byte count overflows");
   }
 }
 
@@ -161,9 +158,8 @@ static void aligned_physics(
       // uintptr_t holds a pointer address for the alignment remainder.
       reinterpret_cast<std::uintptr_t>(values.data());
   if (!(0 == address%alignment)) {
-    spdlog::critical("3pcf physics interface: production input buffer is "
+    fail_interactive("3pcf physics interface: production input buffer is "
       "not aligned for its element type");
-    std::exit(1);
   }
 }
 
@@ -186,9 +182,8 @@ static void finite_physics(
 
   for (py::ssize_t index=0; index<values.size(); index++) {
     if (!(std::isfinite(values.data()[index]))) {
-      spdlog::critical("3pcf physics interface: input or result contains a "
+      fail_interactive("3pcf physics interface: input or result contains a "
         "nonfinite value");
-      std::exit(1);
     }
   }
 }
@@ -225,9 +220,8 @@ static arma::Col<Number> copy_column_physics(
     Number value;
     std::memcpy(&value, base + index*values.strides(0), sizeof(Number));
     if (!(std::isfinite(static_cast<double>(value)))) {
-      spdlog::critical("3pcf physics interface: notebook input contains a "
+      fail_interactive("3pcf physics interface: notebook input contains a "
         "nonfinite value");
-      std::exit(1);
     }
     result(index) = value;
   }
@@ -258,9 +252,8 @@ static arma::Mat<Number> copy_matrix_physics(
       std::memcpy(&value, base + row*values.strides(0)
         + column*values.strides(1), sizeof(Number));
       if (!(std::isfinite(value))) {
-        spdlog::critical("3pcf physics interface: notebook matrix contains "
+        fail_interactive("3pcf physics interface: notebook matrix contains "
           "a nonfinite value");
-        std::exit(1);
       }
       result(row, column) = value;
     }
@@ -292,17 +285,15 @@ static py::array_t<int, py::array::forcecast> integer_notebook_physics(
 
   const char kind = values.dtype().kind();
   if ('i' != kind && 'u' != kind) {
-    spdlog::critical("3pcf physics interface: notebook source bins must "
+    fail_interactive("3pcf physics interface: notebook source bins must "
       "have integer dtype");
-    std::exit(1);
   }
 
   const double minimum = py::cast<double>(values.attr("min")());
   const double maximum = py::cast<double>(values.attr("max")());
   if (!(INT_MIN <= minimum && INT_MAX >= maximum)) {
-    spdlog::critical("3pcf physics interface: notebook source bins exceed "
+    fail_interactive("3pcf physics interface: notebook source bins exceed "
       "int32 range");
-    std::exit(1);
   }
 
   return py::array_t<int, py::array::forcecast>(values);
@@ -424,8 +415,7 @@ physics_ia_3pcf parameters_physics(
     } else if (key == "feedback_amplitude") {
       parameters.feedback_amplitude = py::cast<double>(item.second);
     } else {
-      spdlog::critical("3pcf physics interface: unknown IA dictionary key");
-      std::exit(1);
+      fail_interactive("3pcf physics interface: unknown IA dictionary key");
     }
   }
 
@@ -526,17 +516,15 @@ physics_grid_settings_3pcf settings_physics_grid(
     if (real.count(name)) {
       *real.at(name) = py::cast<double>(item.second);
       if (!(std::isfinite(*real.at(name)))) {
-        spdlog::critical("3pcf physics interface: nonfinite interpolation "
+        fail_interactive("3pcf physics interface: nonfinite interpolation "
           "setting");
-        std::exit(1);
       }
     } else {
       // Not a real setting: the key must name an integer field, and the
       // value must be a Python int.
       if (!(0 != integer.count(name))) {
-        spdlog::critical("3pcf physics interface: unknown interpolation "
+        fail_interactive("3pcf physics interface: unknown interpolation "
           "setting");
-        std::exit(1);
       }
       // YAML uses booleans for on/off options, including reference_mode.
       // Counts and refinement factors require actual integers.
@@ -545,9 +533,8 @@ physics_grid_settings_3pcf settings_physics_grid(
           name == "residual_scaling";
       if (!py::isinstance<py::int_>(item.second) ||
           (!toggle && py::isinstance<py::bool_>(item.second))) {
-        spdlog::critical("3pcf physics interface: interpolation counts must "
+        fail_interactive("3pcf physics interface: interpolation counts must "
           "be integers");
-        std::exit(1);
       }
       *integer.at(name) = py::cast<int>(item.second);
     }
@@ -662,9 +649,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   if (!source_z.is_none()) {
     reject_masked_3pcf(source_z);
     if (!(physics_array::check_(source_z))) {
-      spdlog::critical("3pcf physics interface: source_z must be a "
+      fail_interactive("3pcf physics interface: source_z must be a "
         "contiguous float64 NumPy array");
-      std::exit(1);
     }
     source_axis = py::reinterpret_borrow<physics_array>(source_z);
     shape_physics(source_axis, 1);
@@ -681,8 +667,7 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
         && p_nonlinear.shape(1) == k.size()
         && chi.size() == z.size() && dz_dchi.size() == z.size()
         && growth.size() == z.size() && sources.shape(1) == nsource)) {
-    spdlog::critical("3pcf physics interface: model table shapes disagree");
-    std::exit(1);
+    fail_interactive("3pcf physics interface: model table shapes disagree");
   }
 
   finite_physics(k);
@@ -741,9 +726,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
       "log_power", "log_bispectrum"};
     if (!(8 == feedback.size()
           && feedback.contains("boost") && feedback.contains("clamp"))) {
-      spdlog::critical("3pcf physics interface: feedback requires six "
+      fail_interactive("3pcf physics interface: feedback requires six "
         "arrays plus boost and clamp");
-      std::exit(1);
     }
 
     for (int index=0; 6 > index; index++) {
@@ -752,9 +736,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
       }
       if (!(feedback.contains(names[index])
             && physics_array::check_(feedback[names[index]]))) {
-        spdlog::critical("3pcf physics interface: production feedback "
+        fail_interactive("3pcf physics interface: production feedback "
           "arrays must be contiguous float64 vectors");
-        std::exit(1);
       }
       response_arrays.push_back(py::reinterpret_borrow<physics_array>(
         feedback[names[index]]));
@@ -777,9 +760,8 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
           && nz*nk*nu <= SIZE_MAX/nv
           && static_cast<size_t>(response_arrays[4].size()) == nz*nk
           && static_cast<size_t>(response_arrays[5].size()) == nz*nk*nu*nv)) {
-      spdlog::critical("3pcf physics interface: flattened paired feedback "
+      fail_interactive("3pcf physics interface: flattened paired feedback "
         "arrays disagree with their axes");
-      std::exit(1);
     }
 
     response.nz = static_cast<int>(nz);
@@ -804,16 +786,14 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   if (!pixel_window.is_none()) {
     reject_masked_3pcf(pixel_window);
     if (!(physics_array::check_(pixel_window))) {
-      spdlog::critical("3pcf physics interface: production pixel window "
+      fail_interactive("3pcf physics interface: production pixel window "
         "must be a contiguous float64 vector");
-      std::exit(1);
     }
     window = py::reinterpret_borrow<physics_array>(pixel_window);
     shape_physics(window, 1);
     if (!(2 <= window.size())) {
-      spdlog::critical("3pcf physics interface: pixel window needs at least "
+      fail_interactive("3pcf physics interface: pixel window needs at least "
         "two integer-ell samples");
-      std::exit(1);
     }
     finite_physics(window);
     input.nwindow = static_cast<int>(window.size());
@@ -889,19 +869,16 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
   if (!baseline.empty()) {
     const char* names[5] = {"z", "logk", "logu", "v", "log_bispectrum"};
     if (7 != baseline.size()) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: baseline requires five arrays, boost and clamp");
-      std::exit(1);
     }
     if (!(baseline.contains("boost"))) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: baseline boost is missing");
-      std::exit(1);
     }
     if (!(baseline.contains("clamp"))) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: baseline clamp is missing");
-      std::exit(1);
     }
 
     // Borrow and check each array. size accumulates the product of the
@@ -909,41 +886,41 @@ static std::shared_ptr<physics_owner_3pcf> model_physics_common(
     size_t size = 1;
     for (int axis=0; 5 > axis; axis++) {
       if (!(baseline.contains(names[axis]))) {
-        spdlog::critical(
+        fail_interactive(
           "3pcf: baseline array is missing");
-        std::exit(1);
       }
       reject_masked_3pcf(baseline[names[axis]]);
       if (!(physics_array::check_(baseline[names[axis]]))) {
-        spdlog::critical(
+        fail_interactive(
           "3pcf: production baseline arrays must be contiguous float64");
-        std::exit(1);
       }
       baseline_arrays.push_back(py::reinterpret_borrow<physics_array>(
         baseline[names[axis]]));
       shape_physics(baseline_arrays.back(), 1);
-      finite_physics(baseline_arrays.back());
+      if (4 > axis) {
+        finite_physics(baseline_arrays.back());
+      } else {
+        // dense_table checks each value while copying the large table.
+        aligned_physics(baseline_arrays.back(), alignof(double));
+      }
 
       // The first four entries are the axes; the fifth is the table.
       if (4 > axis) {
         const size_t count = baseline_arrays.back().size();
         if (!(4 <= count)) {
-          spdlog::critical("3pcf: B axes need four nodes");
-          std::exit(1);
+          fail_interactive("3pcf: B axes need four nodes");
         }
         if (!(count <= INT_MAX/size)) {
-          spdlog::critical(
+          fail_interactive(
             "3pcf: B dimensions exceed C storage");
-          std::exit(1);
         }
         size *= count;
       }
     }
 
     if (!(size == static_cast<size_t>(baseline_arrays[4].size()))) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: B table size disagrees with axes");
-      std::exit(1);
     }
 
     // Hand the borrowed axes and table to the C input; the arrays stay
@@ -1227,16 +1204,14 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
     const char* names[8] = {"z", "logk", "logu", "v", "log_power",
       "log_bispectrum", "boost", "clamp"};
     if (!(8 == feedback.size())) {
-      spdlog::critical("3pcf physics interface: feedback requires six "
+      fail_interactive("3pcf physics interface: feedback requires six "
         "arrays plus boost and clamp");
-      std::exit(1);
     }
 
     for (const char* name : names) {
       if (!(feedback.contains(name))) {
-        spdlog::critical("3pcf physics interface: missing notebook feedback "
+        fail_interactive("3pcf physics interface: missing notebook feedback "
           "field");
-        std::exit(1);
       }
     }
 
@@ -1287,15 +1262,13 @@ static std::shared_ptr<physics_owner_3pcf> model_notebook_physics_common(
   const char* names[7] = {"z", "logk", "logu", "v", "log_bispectrum",
     "boost", "clamp"};
   if (7 != baseline.size()) {
-    spdlog::critical(
+    fail_interactive(
       "3pcf: baseline requires five arrays, boost and clamp");
-    std::exit(1);
   }
   for (const char* name : names) {
     if (!baseline.contains(name)) {
-      spdlog::critical(
+      fail_interactive(
         "3pcf: missing notebook baseline field");
-      std::exit(1);
     }
   }
 
@@ -1510,24 +1483,21 @@ static physics_array points_physics(
   shape_physics(sides, 2);
   finite_physics(sides);
   if (!(3 == sides.shape(1))) {
-    spdlog::critical("3pcf physics interface: sides must have shape [point,3]");
-    std::exit(1);
+    fail_interactive("3pcf physics interface: sides must have shape [point,3]");
   }
 
   if (2 == operation) {
     shape_physics(bins, 1);
     aligned_physics(bins, alignof(int));
     if (!(3 == bins.size())) {
-      spdlog::critical("3pcf physics interface: three bins are required");
-      std::exit(1);
+      fail_interactive("3pcf physics interface: three bins are required");
     }
   } else {
     shape_physics(redshifts, 1);
     finite_physics(redshifts);
     if (!(redshifts.size() == sides.shape(0))) {
-      spdlog::critical("3pcf physics interface: redshift and triangle "
+      fail_interactive("3pcf physics interface: redshift and triangle "
         "counts disagree");
-      std::exit(1);
     }
   }
 
@@ -1741,8 +1711,7 @@ static physics_array multipoles_physics(
   aligned_physics(bins, alignof(int));
 
   if (!(3 == bins.size() && 0 <= lmax && INT_MAX > lmax)) {
-    spdlog::critical("3pcf physics interface: invalid multipole dimensions");
-    std::exit(1);
+    fail_interactive("3pcf physics interface: invalid multipole dimensions");
   }
 
   if (component < 0 || component > 2) {
@@ -1759,9 +1728,8 @@ static physics_array multipoles_physics(
         && static_cast<size_t>(lmax + 1) <= SIZE_MAX/(nell*nell)
         && static_cast<size_t>(lmax + 1)*nell*nell
         <= static_cast<size_t>(PY_SSIZE_T_MAX)/sizeof(double))) {
-    spdlog::critical("3pcf physics interface: multipole allocation size "
+    fail_interactive("3pcf physics interface: multipole allocation size "
       "overflows");
-    std::exit(1);
   }
 
   physics_array result({static_cast<py::ssize_t>(lmax + 1),
@@ -1862,9 +1830,8 @@ static physics_array aperture_full_physics(
   if (!(ell.size() == dell.size()
         && phi.size() == dphi.size() && 3 == filters.shape(1)
         && 3 == bins.size())) {
-    spdlog::critical("3pcf physics interface: full-aperture input shapes "
+    fail_interactive("3pcf physics interface: full-aperture input shapes "
       "disagree");
-    std::exit(1);
   }
 
   const physics_ia_3pcf ia = parameters_physics(parameters);
@@ -1972,9 +1939,8 @@ static physics_array aperture_grid_physics(
   // each filter row holds three radii.
   if (!(ell.size() == dell.size()
         && phi.size() == dphi.size() && 3 == filters.shape(1))) {
-    spdlog::critical("3pcf physics interface: grid aperture input shapes "
+    fail_interactive("3pcf physics interface: grid aperture input shapes "
       "disagree");
-    std::exit(1);
   }
 
   physics_array output(filters.shape(0));
@@ -2020,9 +1986,8 @@ static physics_array projected_grid_physics(
   shape_physics(sides, 2);
   finite_physics(sides);
   if (!(3 == sides.shape(1))) {
-    spdlog::critical("3pcf physics interface: projected grid sides must "
+    fail_interactive("3pcf physics interface: projected grid sides must "
       "have shape [point,3]");
-    std::exit(1);
   }
 
   // Same component range and triangle rule as points_physics.
@@ -2101,9 +2066,8 @@ static physics_array multipoles_grid_physics(
         && norder <= SIZE_MAX/(nell*nell)
         && norder*nell*nell
         <= static_cast<size_t>(PY_SSIZE_T_MAX)/sizeof(double))) {
-    spdlog::critical("3pcf physics interface: interpolated-multipole output "
+    fail_interactive("3pcf physics interface: interpolated-multipole output "
       "size overflows");
-    std::exit(1);
   }
 
   physics_array output({static_cast<py::ssize_t>(norder),
@@ -2615,9 +2579,8 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
       shape_physics(bins, 1);
       aligned_physics(bins, alignof(int));
       if (!(3 == bins.size())) {
-        spdlog::critical("3pcf physics interface: three source bins are "
+        fail_interactive("3pcf physics interface: three source bins are "
           "required");
-        std::exit(1);
       }
       const physics_ia_3pcf ia = parameters_physics(parameters);
       const physics_grid_settings_3pcf configuration
@@ -2641,9 +2604,8 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
       shape_physics(bins, 2);
       aligned_physics(bins, alignof(int));
       if (!(3 == bins.shape(1))) {
-        spdlog::critical("3pcf physics interface: batch bins must have shape "
+        fail_interactive("3pcf physics interface: batch bins must have shape "
           "[ntriplet,3]");
-        std::exit(1);
       }
       const physics_ia_3pcf ia = parameters_physics(parameters);
       const physics_grid_settings_3pcf configuration
@@ -2721,8 +2683,7 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
     const physics_notebook_int bins = notebook_physics_int(raw_bins);
     const arma::Col<int> source = copy_column_physics(bins);
     if (!(3 == source.n_elem)) {
-      spdlog::critical("3pcf physics interface: three bins are required");
-      std::exit(1);
+      fail_interactive("3pcf physics interface: three bins are required");
     }
     const physics_ia_3pcf ia = parameters_physics(parameters);
     const physics_grid_settings_3pcf configuration
@@ -2808,9 +2769,8 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
       finite_physics(k);
       finite_physics(z);
       if (!(k.size() == z.size())) {
-        spdlog::critical("3pcf physics interface: power k and z arrays must "
+        fail_interactive("3pcf physics interface: power k and z arrays must "
           "have equal length");
-        std::exit(1);
       }
 
       // One table read per (k,z) pair. These calls are cheap, so the
@@ -2841,9 +2801,8 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
       finite_physics(k);
       finite_physics(z);
       if (!(k.size() == z.size())) {
-        spdlog::critical("3pcf physics interface: power-response k and z "
+        fail_interactive("3pcf physics interface: power-response k and z "
           "arrays must have equal length");
-        std::exit(1);
       }
 
       // One serial evaluation per (k,z) pair, as in power above.
@@ -2929,8 +2888,7 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
       finite_physics(ell);
       aligned_physics(bins, alignof(int));
       if (!(2 == bins.size())) {
-        spdlog::critical("3pcf physics interface: two power bins are required");
-        std::exit(1);
+        fail_interactive("3pcf physics interface: two power bins are required");
       }
 
       // Read the dictionary and every raw pointer before the C call; the

@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -47,15 +48,13 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
 
   // Validation: three radii per filter and finite entries.
   if (!(3 == filters.n_cols)) {
-    spdlog::critical("3pcf notebook: filters must have three columns");
-    std::exit(1);
+    fail_interactive("3pcf notebook: filters must have three columns");
   }
   if (!(d2.is_finite()
         && d3.is_finite()
         && phi.is_finite()
         && filters.is_finite())) {
-    spdlog::critical("3pcf notebook: aperture inputs must be finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: aperture inputs must be finite");
   }
 
   // Physical domain: positive bin widths, side lengths and radii, and
@@ -64,32 +63,27 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
         && 0.0 < dlnd
         && std::isfinite(dphi)
         && 0.0 < dphi)) {
-    spdlog::critical("3pcf notebook: bin widths must be positive");
-    std::exit(1);
+    fail_interactive("3pcf notebook: bin widths must be positive");
   }
   if (!(0.0 < d2.min()
         && 0.0 < d3.min()
         && 0.0 < filters.min())) {
-    spdlog::critical("3pcf notebook: side lengths and radii must be positive");
-    std::exit(1);
+    fail_interactive("3pcf notebook: side lengths and radii must be positive");
   }
   if (!(0.0 < phi.min()
         && M_PI > phi.max())) {
-    spdlog::critical("3pcf notebook: phi must lie strictly between zero and "
+    fail_interactive("3pcf notebook: phi must lie strictly between zero and "
       "pi");
-    std::exit(1);
   }
 
   // The C kernel counts triangles in an int, so nd2*nd3*nphi must not
   // exceed INT_MAX. Each test divides INT_MAX instead of multiplying,
   // so the check itself cannot overflow.
   if (!(nd2 <= INT_MAX/nd3)) {
-    spdlog::critical("3pcf notebook: triangle count exceeds C int range");
-    std::exit(1);
+    fail_interactive("3pcf notebook: triangle count exceeds C int range");
   }
   if (!(nd2*nd3 <= INT_MAX/nphi)) {
-    spdlog::critical("3pcf notebook: triangle count exceeds C int range");
-    std::exit(1);
+    fail_interactive("3pcf notebook: triangle count exceeds C int range");
   }
 
   const int ntriangle = nd2*nd3*nphi;
@@ -108,8 +102,7 @@ aperture_weights_result_3pcf aperture_weights_cpp_3pcf(
 
   if (!(weights_real.is_finite()
         && weights_imag.is_finite())) {
-    spdlog::critical("3pcf notebook: aperture weights are not finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: aperture weights are not finite");
   }
 
   aperture_weights_result_3pcf result;
@@ -140,24 +133,21 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
   // shapes on a common triangle axis, and finite entries.
   if (!(4 == weights_real.n_cols
         && 4 == gamma_real.n_cols)) {
-    spdlog::critical("3pcf notebook: aperture cubes must have four natural "
+    fail_interactive("3pcf notebook: aperture cubes must have four natural "
       "components");
-    std::exit(1);
   }
   if (!(arma::size(weights_real) == arma::size(weights_imag)
         && arma::size(gamma_real) == arma::size(gamma_imag)
         && gamma_real.n_slices == weights_real.n_slices)) {
-    spdlog::critical("3pcf notebook: real/imaginary cube shapes and "
+    fail_interactive("3pcf notebook: real/imaginary cube shapes and "
       "triangle counts must agree");
-    std::exit(1);
   }
 
   if (!(weights_real.is_finite()
         && weights_imag.is_finite()
         && gamma_real.is_finite()
         && gamma_imag.is_finite())) {
-    spdlog::critical("3pcf notebook: aperture cubes must be finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: aperture cubes must be finite");
   }
 
   const arma::Col<double> packed_wr = pack_cube_3pcf(weights_real);
@@ -174,8 +164,7 @@ arma::Mat<double> aperture_apply_cpp_3pcf(
       output.memptr());
 
   if (!(output.is_finite())) {
-    spdlog::critical("3pcf notebook: aperture result is not finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: aperture result is not finite");
   }
 
   return unpack_matrix_3pcf(output, nsample, nfilter);

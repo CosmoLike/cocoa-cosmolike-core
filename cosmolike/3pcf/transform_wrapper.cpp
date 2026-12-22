@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include <algorithm>
 #include <climits>
 #include <memory>
@@ -67,8 +68,7 @@ arma::Cube<double> coupling_cpp_3pcf(
         && psi.is_finite() && 0 <= lmax && INT_MAX-1 > lmax
         && 0 <= mmax && INT_MAX-1 > mmax
         && lmax <= INT_MAX-1-mmax)) {
-    spdlog::critical("3pcf transform wrapper: invalid coupling input");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: invalid coupling input");
   }
 
   const size_t mode_count = static_cast<size_t>(mmax)+1;
@@ -95,8 +95,7 @@ arma::Cube<double> coupling_cpp_3pcf(
   }
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: nonfinite coupling");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: nonfinite coupling");
   }
 
   return result;
@@ -138,8 +137,7 @@ arma::Mat<double> bessel_cpp_3pcf(
         && integrand.n_rows == ell.n_elem
         && integrand.n_cols == ell.n_elem && ell.is_finite()
         && integrand.is_finite() && 0 <= order1 && 0 <= order2)) {
-    spdlog::critical("3pcf transform wrapper: invalid two-Bessel input");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: invalid two-Bessel input");
   }
 
   const int nell = static_cast<int>(ell.n_elem);
@@ -188,8 +186,7 @@ void bessel_forward_cpp_3pcf(
         && integrand.n_rows == static_cast<arma::uword>(nell)
         && integrand.n_cols == static_cast<arma::uword>(nell)
         && integrand.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: invalid retained input");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: invalid retained input");
   }
 
   double* packed = fftlog_input_3pcf(work, 0);
@@ -226,8 +223,7 @@ arma::Mat<double> bessel_inverse_cpp_3pcf(
 {
   if (!(nullptr != work
         && 2 <= nell)) {
-    spdlog::critical("3pcf transform wrapper: invalid retained workspace");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: invalid retained workspace");
   }
 
   const double* output = fftlog_inverse_3pcf(work, 0, order1, order2);
@@ -240,8 +236,7 @@ arma::Mat<double> bessel_inverse_cpp_3pcf(
   }
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: nonfinite transform");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: nonfinite transform");
   }
   return result;
 }
@@ -268,8 +263,7 @@ natural_result_cpp_3pcf natural_cpp_3pcf(
   )
 {
   if (!(multipoles.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: nonfinite bispectrum multipoles");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: nonfinite bispectrum multipoles");
   }
 
   // Pack b_L into the row-major order the C transform reads: cell
@@ -319,8 +313,7 @@ natural_result_cpp_3pcf natural_cpp_3pcf(
 
   if (!(result.real.is_finite()
         && result.imag.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: nonfinite natural components");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: nonfinite natural components");
   }
 
   return result;
@@ -358,9 +351,8 @@ arma::Col<double> aperture_grid_cpp_3pcf(
         && imag.n_rows == real.n_rows && imag.n_cols == real.n_cols
         && imag.n_slices == real.n_slices && real.is_finite()
         && imag.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: invalid notebook "
+    fail_interactive("3pcf transform wrapper: invalid notebook "
       "prepared-grid aperture weights");
-    std::exit(1);
   }
 
   // The cubes are dense owned Armadillo copies, stored with the first
@@ -385,8 +377,7 @@ arma::Col<double> aperture_grid_cpp_3pcf(
       packed_real.memptr(), packed_imag.memptr(), result.memptr());
 
   if (!(result.is_finite())) {
-    spdlog::critical("3pcf transform wrapper: nonfinite aperture moment");
-    std::exit(1);
+    fail_interactive("3pcf transform wrapper: nonfinite aperture moment");
   }
 
   return result;

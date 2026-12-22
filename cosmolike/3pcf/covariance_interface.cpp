@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include <climits>
 #include <algorithm>
 #include <pybind11/stl.h>
@@ -122,8 +123,7 @@ static array_3pcf filtered_pair_production_3pcf(
         && power.shape(0) == filters.shape(0)
         && power.shape(1) == filters.shape(0)
         && power.shape(2) == ell.size())) {
-    spdlog::critical("3pcf interface: filtered-pair axes disagree");
-    std::exit(1);
+    fail_interactive("3pcf interface: filtered-pair axes disagree");
   }
 
   finite_3pcf(ell, "ell");
@@ -168,9 +168,8 @@ static array_3pcf connected_gram_production_3pcf(
   rank_3pcf(weights, 1, "weights");
 
   if (!(responses.shape(1) == weights.size())) {
-    spdlog::critical("3pcf interface: response-node and weight counts must "
+    fail_interactive("3pcf interface: response-node and weight counts must "
       "agree");
-    std::exit(1);
   }
 
   finite_3pcf(responses, "responses");
@@ -220,8 +219,7 @@ static array_3pcf gaussian_covariance_production_3pcf(
         && pair_zero.shape(0) == pair.shape(0)
         && pair_zero.shape(1) == pair.shape(0)
         && radial_weights.size() == pair.shape(2))) {
-    spdlog::critical("3pcf interface: Gaussian covariance axes disagree");
-    std::exit(1);
+    fail_interactive("3pcf interface: Gaussian covariance axes disagree");
   }
 
   finite_3pcf(pair, "pair");
@@ -240,14 +238,12 @@ static array_3pcf gaussian_covariance_production_3pcf(
     for (int second=0; second<first; second++) {
       if (!(symmetric_values_3pcf(*pair_zero.data(first, second),
             *pair_zero.data(second, first)))) {
-        spdlog::critical("3pcf interface: pair_zero must be symmetric");
-        std::exit(1);
+        fail_interactive("3pcf interface: pair_zero must be symmetric");
       }
       for (int radial=0; radial<nr; radial++) {
         if (!(symmetric_values_3pcf(*pair.data(first, second, radial),
               *pair.data(second, first, radial)))) {
-          spdlog::critical("3pcf interface: pair must be symmetric");
-          std::exit(1);
+          fail_interactive("3pcf interface: pair must be symmetric");
         }
       }
     }
@@ -278,9 +274,8 @@ static void covariance_finite(
 {
   for (py::ssize_t index=0; index<array.size(); index++) {
     if (!(std::isfinite(array.data()[index]))) {
-      spdlog::critical("3pcf covariance interface: nonfinite numerical "
+      fail_interactive("3pcf covariance interface: nonfinite numerical "
         "input or output");
-      std::exit(1);
     }
   }
 }
@@ -361,9 +356,8 @@ class covariance_arguments {
     // views or copies, and every real array must be finite.
     for (const auto& item : values) {
       if (!(py::isinstance<py::str>(item.first))) {
-        spdlog::critical("3pcf covariance interface: input dictionary keys "
+        fail_interactive("3pcf covariance interface: input dictionary keys "
           "must be strings");
-        std::exit(1);
       }
       const std::string name = py::cast<std::string>(item.first);
 
@@ -393,9 +387,8 @@ class covariance_arguments {
         // Scalars are read later (sections 5 and 7); here the name is
         // only checked against the known set.
         if (!(0 != scalars.count(name))) {
-          spdlog::critical("3pcf covariance interface: unknown covariance "
+          fail_interactive("3pcf covariance interface: unknown covariance "
             "dictionary key");
-          std::exit(1);
         }
       }
     }
@@ -406,33 +399,28 @@ class covariance_arguments {
     // optional. The survey area has no sensible default.
     for (const auto& name : real_vectors) {
       if (!(0 != this->real.count(name))) {
-        spdlog::critical("3pcf covariance interface: missing real input "
+        fail_interactive("3pcf covariance interface: missing real input "
           "vector");
-        std::exit(1);
       }
     }
     for (const auto& name : real_matrices) {
       if (!(0 != this->real.count(name))) {
-        spdlog::critical("3pcf covariance interface: missing real input "
+        fail_interactive("3pcf covariance interface: missing real input "
           "matrix");
-        std::exit(1);
       }
     }
 
     for (const auto& name : integer_vectors) {
       if (!(0 != this->integer.count(name))) {
-        spdlog::critical("3pcf covariance interface: missing integer vector");
-        std::exit(1);
+        fail_interactive("3pcf covariance interface: missing integer vector");
       }
     }
     if (!(0 != this->integer.count("row_fields"))) {
-      spdlog::critical("3pcf covariance interface: missing row_fields matrix");
-      std::exit(1);
+      fail_interactive("3pcf covariance interface: missing row_fields matrix");
     }
 
     if (!(values.contains("area"))) {
-      spdlog::critical("3pcf covariance interface: survey area is required");
-      std::exit(1);
+      fail_interactive("3pcf covariance interface: survey area is required");
     }
 
     // --- 4. SOURCE COUNT FROM THE MODEL ---
@@ -473,16 +461,14 @@ class covariance_arguments {
 
     const auto& field_source = this->integer.at("field_source");
     if (field_source.size() != this->input.nfield) {
-      spdlog::critical("3pcf covariance interface: field_source and "
+      fail_interactive("3pcf covariance interface: field_source and "
         "field_radius lengths disagree");
-      std::exit(1);
     }
     const auto& row_fields = this->integer.at("row_fields");
     const py::ssize_t nrows = row_fields.shape(0);
     if (nrows != this->input.nrow || 3 != row_fields.shape(1)) {
-      spdlog::critical("3pcf covariance interface: row_fields must have "
+      fail_interactive("3pcf covariance interface: row_fields must have "
         "shape [nrow,3]");
-      std::exit(1);
     }
 
     this->matrix_shape("theta", this->input.nrow, this->input.ntheta);
@@ -511,10 +497,9 @@ class covariance_arguments {
 
     if (0 != variance_keys
         && 5 != variance_keys) {
-      spdlog::critical("3pcf covariance interface: supply halo_z, "
+      fail_interactive("3pcf covariance interface: supply halo_z, "
         "halo_mass, halo_sigma2, halo_dlnsigma_dlnm and "
         "halo_reference_rho together");
-      std::exit(1);
     }
 
     // With the full snapshot present, check its shapes against the mass
@@ -535,9 +520,8 @@ class covariance_arguments {
           py::cast<double>(values["halo_reference_rho"]);
       if (!std::isfinite(this->input.halo_reference_rho)
           || 0.0 >= this->input.halo_reference_rho) {
-        spdlog::critical("3pcf covariance interface: halo_reference_rho "
+        fail_interactive("3pcf covariance interface: halo_reference_rho "
           "must be finite and positive");
-        std::exit(1);
       }
     }
 
@@ -634,9 +618,8 @@ class covariance_arguments {
   ) const
   {
     if (!(this->vector_length(name) == expected)) {
-      spdlog::critical("3pcf covariance interface: integration nodes and "
+      fail_interactive("3pcf covariance interface: integration nodes and "
         "weights have different lengths");
-      std::exit(1);
     }
   }
 
@@ -649,9 +632,8 @@ class covariance_arguments {
   {
     const auto& values = this->real.at(name);
     if (!(values.shape(0) == rows && values.shape(1) == columns)) {
-      spdlog::critical("3pcf covariance interface: matrix shape disagrees "
+      fail_interactive("3pcf covariance interface: matrix shape disagrees "
         "with physical labels");
-      std::exit(1);
     }
   }
 
@@ -666,8 +648,7 @@ class covariance_arguments {
     const double result = values.contains(name)
       ? py::cast<double>(values[name]) : fallback;
     if (!(std::isfinite(result))) {
-      spdlog::critical("3pcf covariance interface: scalar input is nonfinite");
-      std::exit(1);
+      fail_interactive("3pcf covariance interface: scalar input is nonfinite");
     }
     return result;
   }
@@ -686,9 +667,8 @@ class covariance_arguments {
       return fallback;
     }
     if (!(py::isinstance<py::int_>(values[name]))) {
-      spdlog::critical("3pcf covariance interface: discrete model settings "
+      fail_interactive("3pcf covariance interface: discrete model settings "
         "must be Python integers");
-      std::exit(1);
     }
     return py::cast<int>(values[name]);
   }
@@ -704,14 +684,12 @@ class covariance_arguments {
     for (int index=0; index<count; index++) {
       if (!(strictly_positive ? 0.0 < values[index]
             : 0.0 <= values[index])) {
-        spdlog::critical("3pcf covariance interface: grid has an invalid "
+        fail_interactive("3pcf covariance interface: grid has an invalid "
           "lower bound");
-        std::exit(1);
       }
       if (!(0 == index || values[index] > values[index - 1])) {
-        spdlog::critical("3pcf covariance interface: integration grid must "
+        fail_interactive("3pcf covariance interface: integration grid must "
           "be strictly increasing");
-        std::exit(1);
       }
     }
   }
@@ -724,9 +702,8 @@ class covariance_arguments {
   {
     for (int index=0; index<count; index++) {
       if (!(0.0 < values[index])) {
-        spdlog::critical("3pcf covariance interface: integration weights "
+        fail_interactive("3pcf covariance interface: integration weights "
           "must be positive");
-        std::exit(1);
       }
     }
   }
@@ -754,21 +731,18 @@ class covariance_arguments {
 
     if (!(3 <= this->input.nprofile &&
           0.0 == this->input.profile_radius[0])) {
-      spdlog::critical("3pcf covariance interface: profile_radius needs at "
+      fail_interactive("3pcf covariance interface: profile_radius needs at "
         "least three nodes and must start at zero");
-      std::exit(1);
     }
     if (!(1 <= this->input.profile_upsample
           && this->input.nprofile - 1 <= (INT_MAX -
               1)/this->input.profile_upsample)) {
-      spdlog::critical("3pcf covariance interface: profile upsampling count "
+      fail_interactive("3pcf covariance interface: profile upsampling count "
         "is invalid or overflows");
-      std::exit(1);
     }
     if (!(2.0*arma::datum::pi >= this->input.phi[this->input.nphi - 1])) {
-      spdlog::critical("3pcf covariance interface: relative angle lies "
+      fail_interactive("3pcf covariance interface: relative angle lies "
         "outside [0,2pi]");
-      std::exit(1);
     }
 
     // The relative-angle weights must close the full circle: their sum
@@ -780,9 +754,8 @@ class covariance_arguments {
       angle_measure += this->input.dphi[index];
     }
     if (!(1.0e-10 > std::abs(angle_measure - 2.0*arma::datum::pi))) {
-      spdlog::critical("3pcf covariance interface: relative-angle "
+      fail_interactive("3pcf covariance interface: relative-angle "
         "quadrature weights must sum to 2pi");
-      std::exit(1);
     }
 
     // Survey footprint: a solid angle in steradians, the shape of the
@@ -790,42 +763,36 @@ class covariance_arguments {
     // switch.
     if (!(0.0 < this->input.area &&
           4.0*arma::datum::pi >= this->input.area)) {
-      spdlog::critical("3pcf covariance interface: survey solid angle must "
+      fail_interactive("3pcf covariance interface: survey solid angle must "
         "lie in (0,4pi]");
-      std::exit(1);
     }
     if (!(1 == this->input.center_window ||
           2 == this->input.center_window)) {
-      spdlog::critical("3pcf covariance interface: center_window must be 1 "
+      fail_interactive("3pcf covariance interface: center_window must be 1 "
         "(circle) or 2 (square)");
-      std::exit(1);
     }
     if (!(0 == this->input.large_area ||
           1 == this->input.large_area)) {
-      spdlog::critical("3pcf covariance interface: large_area must be zero "
+      fail_interactive("3pcf covariance interface: large_area must be zero "
         "or one");
-      std::exit(1);
     }
 
     // Model switches. Only the full-filter estimator with pure
     // gravitational lensing (no intrinsic alignment) is coded, and the
     // analytic xi noise needs the large-area limit and the bin edges.
     if (!(0 == this->input.estimator && 0 == this->input.ia_model)) {
-      spdlog::critical("3pcf covariance interface: only full-filter map "
+      fail_interactive("3pcf covariance interface: only full-filter map "
         "products with gravitational covariance exist");
-      std::exit(1);
     }
     if (!(0 == this->input.noise_mode || 1 == this->input.noise_mode)) {
-      spdlog::critical("3pcf covariance interface: noise_mode must be "
+      fail_interactive("3pcf covariance interface: noise_mode must be "
         "finite-band (0) or uniform-area xi noise (1)");
-      std::exit(1);
     }
     if (!(0 == this->input.noise_mode
           || (1 == this->input.large_area && nullptr !=
               this->input.theta_edges))) {
-      spdlog::critical("3pcf covariance interface: analytic xi noise "
+      fail_interactive("3pcf covariance interface: analytic xi noise "
         "requires large_area=1 and theta_edges[nrow,2]");
-      std::exit(1);
     }
 
     // Halo prescription: the Sheth-Tormen and concentration parameters
@@ -834,14 +801,12 @@ class covariance_arguments {
           && 0.0 < this->input.st_norm && 0.0 < this->input.delta_c
           && 0.0 < this->input.concentration_a && 0.0 <
               this->input.concentration_pivot)) {
-      spdlog::critical("3pcf covariance interface: invalid halo prescription");
-      std::exit(1);
+      fail_interactive("3pcf covariance interface: invalid halo prescription");
     }
     if (!(0 == this->input.collapse_model ||
           1 == this->input.collapse_model)) {
-      spdlog::critical("3pcf covariance interface: collapse_model must "
+      fail_interactive("3pcf covariance interface: collapse_model must "
         "select constant (0) or evolving (1) threshold");
-      std::exit(1);
     }
 
     // Field labels: a valid source bin and a nonnegative aperture
@@ -849,14 +814,12 @@ class covariance_arguments {
     for (int field=0; field<this->input.nfield; field++) {
       if (!(0 <= this->input.field_source[field]
             && this->input.field_source[field] < this->nsource)) {
-        spdlog::critical("3pcf covariance interface: field source index is "
+        fail_interactive("3pcf covariance interface: field source index is "
           "out of range");
-        std::exit(1);
       }
       if (!(0.0 <= this->input.field_radius[field])) {
-        spdlog::critical("3pcf covariance interface: field aperture radius "
+        fail_interactive("3pcf covariance interface: field aperture radius "
           "must be nonnegative");
-        std::exit(1);
       }
     }
 
@@ -868,9 +831,8 @@ class covariance_arguments {
     for (int row=0; row<this->input.nrow; row++) {
       const int kind = this->input.row_kind[row];
       if (!(0 <= kind && 3 >= kind)) {
-        spdlog::critical("3pcf covariance interface: unknown observable row "
+        fail_interactive("3pcf covariance interface: unknown observable row "
           "kind");
-        std::exit(1);
       }
 
       const int legs = 1 == kind ? 3 : 2;
@@ -878,16 +840,14 @@ class covariance_arguments {
         const int field = this->input.row_fields[static_cast<size_t>(row)*3 +
             leg];
         if (!(0 <= field && field < this->input.nfield)) {
-          spdlog::critical("3pcf covariance interface: observable field "
+          fail_interactive("3pcf covariance interface: observable field "
             "index is out of range");
-          std::exit(1);
         }
         if (!(2 > kind ? 0.0 < this->input.field_radius[field]
               : 0.0 == this->input.field_radius[field])) {
-          spdlog::critical("3pcf covariance interface: Map rows need "
+          fail_interactive("3pcf covariance interface: Map rows need "
             "positive filters and xi rows need bare shear "
             "legs");
-          std::exit(1);
         }
       }
 
@@ -901,18 +861,16 @@ class covariance_arguments {
           const double upper = this->input.theta_edges[
             static_cast<size_t>(row)*2 + 1];
           if (!(0.0 < lower && upper > lower)) {
-            spdlog::critical("3pcf covariance interface: analytic xi noise "
+            fail_interactive("3pcf covariance interface: analytic xi noise "
               "needs positive ordered bin edges");
-            std::exit(1);
           }
 
           for (int node=0; node<this->input.ntheta; node++) {
             const double theta = this->input.theta[
               static_cast<size_t>(row)*this->input.ntheta + node];
             if (!(theta >= lower && theta <= upper)) {
-              spdlog::critical("3pcf covariance interface: xi node lies "
+              fail_interactive("3pcf covariance interface: xi node lies "
                 "outside its declared analytic-noise bin");
-              std::exit(1);
             }
           }
         }
@@ -923,9 +881,8 @@ class covariance_arguments {
               node;
           if (!(0.0 < this->input.theta[index]
                 && 0.0 <= this->input.theta_weight[index])) {
-            spdlog::critical("3pcf covariance interface: xi nodes must be "
+            fail_interactive("3pcf covariance interface: xi nodes must be "
               "positive and their weights nonnegative");
-            std::exit(1);
           }
           largest_theta = std::max(largest_theta, this->input.theta[index]);
           normalization += this->input.theta_weight[index];
@@ -934,18 +891,16 @@ class covariance_arguments {
         // would carry a spurious overall scale. 1.0e-10 forgives the
         // roundoff of accumulating ntheta weights, nothing larger.
         if (!(1.0e-10 >= std::abs(normalization - 1.0))) {
-          spdlog::critical("3pcf covariance interface: xi-bin weights must "
+          fail_interactive("3pcf covariance interface: xi-bin weights must "
             "sum to one");
-          std::exit(1);
         }
       }
     }
 
     if (!(this->input.profile_radius[this->input.nprofile - 1]
           >= this->input.radius[this->input.nr - 1] + 0.5*largest_theta)) {
-      spdlog::critical("3pcf covariance interface: profile grid does not "
+      fail_interactive("3pcf covariance interface: profile grid does not "
         "cover shifted xi/shear evaluations");
-      std::exit(1);
     }
 
     // A white-noise power matrix is a covariance between source maps.
@@ -971,9 +926,8 @@ class covariance_arguments {
         // Python while rejecting a transposed or corrupted input.
         if (!(std::abs(value - reverse)
               <= 64.0*std::numeric_limits<double>::epsilon()*scale)) {
-          spdlog::critical("3pcf covariance interface: noise matrix is not "
+          fail_interactive("3pcf covariance interface: noise matrix is not "
             "symmetric");
-          std::exit(1);
         }
         noise(row, column) = value;
         magnitude = std::max(magnitude, std::abs(value));
@@ -982,15 +936,13 @@ class covariance_arguments {
 
     arma::Col<double> eigenvalues;
     if (!(arma::eig_sym(eigenvalues, noise))) {
-      spdlog::critical("3pcf covariance interface: noise eigenvalue check "
+      fail_interactive("3pcf covariance interface: noise eigenvalue check "
         "failed");
-      std::exit(1);
     }
     if (!(eigenvalues.min() >= -64.0*this->nsource
           *std::numeric_limits<double>::epsilon()*magnitude)) {
-      spdlog::critical("3pcf covariance interface: noise matrix is not "
+      fail_interactive("3pcf covariance interface: noise matrix is not "
         "positive semidefinite");
-      std::exit(1);
     }
   }
 };
@@ -1136,17 +1088,15 @@ static py::tuple halos_binding(
   for (py::ssize_t index=0; index<z.size(); index++) {
     if (!(0.0 <= z.data()[index]
           && (0 == index || z.data()[index] > z.data()[index - 1]))) {
-      spdlog::critical("3pcf covariance interface: halo redshifts must be "
+      fail_interactive("3pcf covariance interface: halo redshifts must be "
         "nonnegative and strictly increasing");
-      std::exit(1);
     }
   }
   for (py::ssize_t index=0; index<k.size(); index++) {
     if (!(0.0 <= k.data()[index]
           && (0 == index || k.data()[index] > k.data()[index - 1]))) {
-      spdlog::critical("3pcf covariance interface: profile wavenumbers must "
+      fail_interactive("3pcf covariance interface: profile wavenumbers must "
         "be nonnegative and strictly increasing");
-      std::exit(1);
     }
   }
 
@@ -1256,9 +1206,9 @@ static py::array_t<double> shape_noise_3pcf(
 )
 {
   const py::array_t<double, py::array::c_style> n =
-      input_array_3pcf<double>(real_notebook_array_3pcf(density), 1, true);
+      input_array_3pcf<double>(density, 1, true);
   const py::array_t<double, py::array::c_style> sigma =
-      input_array_3pcf<double>(real_notebook_array_3pcf(dispersion), 1, true);
+      input_array_3pcf<double>(dispersion, 1, true);
   if (n.size() < 1 || sigma.size() != n.size()) {
     throw py::value_error("Shape-noise arrays must have matching source bins.");
   }
@@ -1360,7 +1310,7 @@ static py::dict covariance_inputs_3pcf(
   const py::array_t<int, py::array::c_style> indices =
       input_array_3pcf<int>(original_bins, 2, true);
   const py::array_t<double, py::array::c_style> radii =
-      input_array_3pcf<double>(real_notebook_array_3pcf(angles), 2, true);
+      input_array_3pcf<double>(angles, 2, true);
   if (indices.shape(0) != nrow || 3 != indices.shape(1)
       || radii.shape(0) != nrow || 3 != radii.shape(1) || 0 == nrow) {
     throw py::value_error("Covariance rows need [row,3] bins and angles.");
@@ -1479,7 +1429,7 @@ static py::dict covariance_inputs_3pcf(
   // 2 = xi+, 3 = xi-, the codes of covariance_3pcf.h) and the field
   // labels of its legs.
   const auto noise_array = input_array_3pcf<double>(
-      real_notebook_array_3pcf(noise), 2, true);
+      noise, 2, true);
   covariance_finite(noise_array);
   result["noise"] = noise_array;
 

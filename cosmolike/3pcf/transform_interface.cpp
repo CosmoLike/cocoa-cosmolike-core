@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -165,15 +166,13 @@ static void shape_transform(
   )
 {
   if (!(values.ndim() == rank)) {
-    spdlog::critical("3pcf transform: array has wrong rank");
-    std::exit(1);
+    fail_interactive("3pcf transform: array has wrong rank");
   }
 
   for (int axis=0; axis<rank; axis++) {
     if (!(0 < values.shape(axis)
           && INT_MAX >= values.shape(axis))) {
-      spdlog::critical("3pcf transform: invalid array axis");
-      std::exit(1);
+      fail_interactive("3pcf transform: invalid array axis");
     }
   }
 
@@ -182,8 +181,7 @@ static void shape_transform(
       // uintptr_t holds a pointer address for the alignment remainder.
       reinterpret_cast<std::uintptr_t>(values.data());
   if (!(0 == address%alignof(scalar))) {
-    spdlog::critical("3pcf transform: unaligned array");
-    std::exit(1);
+    fail_interactive("3pcf transform: unaligned array");
   }
 }
 
@@ -195,8 +193,7 @@ static void finite_transform(
 {
   for (py::ssize_t index=0; index<values.size(); index++) {
     if (!(std::isfinite(values.data()[index]))) {
-      spdlog::critical("3pcf transform: array must contain finite values");
-      std::exit(1);
+      fail_interactive("3pcf transform: array must contain finite values");
     }
   }
 }
@@ -229,9 +226,8 @@ static int projection_transform(
     return 1;
   }
   if (!(projection == "centroid_main")) {
-    spdlog::critical("3pcf transform: projection must be X, centroid_tatt, "
+    fail_interactive("3pcf transform: projection must be X, centroid_tatt, "
       "or centroid_main");
-    std::exit(1);
   }
   return 2;
 }
@@ -276,14 +272,12 @@ static Array notebook_transform_input(
   py::array_t<double, py::array::f_style> input(converted);
 
   if (!(input.ndim() == rank)) {
-    spdlog::critical("3pcf transform: wrong notebook array rank");
-    std::exit(1);
+    fail_interactive("3pcf transform: wrong notebook array rank");
   }
   for (int axis=0; axis<rank; axis++) {
     if (!(0 < input.shape(axis)
           && INT_MAX >= input.shape(axis))) {
-      spdlog::critical("3pcf transform: invalid notebook axis");
-      std::exit(1);
+      fail_interactive("3pcf transform: invalid notebook axis");
     }
   }
 
@@ -302,8 +296,7 @@ static Array notebook_transform_input(
   std::copy_n(input.data(), input.size(), output.memptr());
 
   if (!(output.is_finite())) {
-    spdlog::critical("3pcf transform: nonfinite notebook input");
-    std::exit(1);
+    fail_interactive("3pcf transform: nonfinite notebook input");
   }
 
   return output;
@@ -397,8 +390,7 @@ class bessel_owner_3pcf {
     shape_transform(integrand, 2);
     if (!(integrand.shape(0) == this->nell_
           && integrand.shape(1) == this->nell_)) {
-      spdlog::critical("3pcf two-Bessel plan: integrand shape mismatch");
-      std::exit(1);
+      fail_interactive("3pcf two-Bessel plan: integrand shape mismatch");
     }
     finite_transform(integrand);
     std::copy_n(integrand.data(), integrand.size(),
@@ -526,9 +518,8 @@ class bessel_owner_3pcf {
           && order1 <= this->max_order_
           && 0 <= order2
           && order2 <= this->max_order_)) {
-      spdlog::critical("3pcf two-Bessel plan: orders must be in [0, {}]",
+      fail_interactive("3pcf two-Bessel plan: orders must be in [0, {}]",
           this->max_order_);
-      std::exit(1);
     }
   }
 
@@ -541,8 +532,7 @@ class bessel_owner_3pcf {
   {
     this->validate_orders(order1, order2);
     if (!this->ready_) {
-      spdlog::critical("3pcf two-Bessel plan: call forward before inverse");
-      std::exit(1);
+      fail_interactive("3pcf two-Bessel plan: call forward before inverse");
     }
   }
 
@@ -618,12 +608,10 @@ class transform_owner_3pcf {
     finite_transform(phi);
 
     if (!(0 <= lmax && INT_MAX-1 > lmax)) {
-      spdlog::critical("3pcf transform: invalid Legendre cutoff");
-      std::exit(1);
+      fail_interactive("3pcf transform: invalid Legendre cutoff");
     }
     if (!(convention == "fastnc" || convention == "treecorr")) {
-      spdlog::critical("3pcf transform: convention must be fastnc or treecorr");
-      std::exit(1);
+      fail_interactive("3pcf transform: convention must be fastnc or treecorr");
     }
     // The triangle count ntheta*ntheta*nphi is later passed as an int
     // and used in array shapes; refuse a plan whose count does not fit,
@@ -636,9 +624,8 @@ class transform_owner_3pcf {
     const size_t max_rows = static_cast<size_t>(INT_MAX)
       /static_cast<size_t>(phi.size());
     if (max_rows < pair_count) {
-      spdlog::critical("3pcf transform: ntheta = {} and nphi = {} give "
+      fail_interactive("3pcf transform: ntheta = {} and nphi = {} give "
         "more than INT_MAX triangles", indices.size(), phi.size());
-      std::exit(1);
     }
 
     this->ell_.assign(ell.data(), ell.data()+ell.size());
@@ -717,8 +704,7 @@ class transform_owner_3pcf {
     if (!(input.n_rows == static_cast<arma::uword>(this->lmax_+1)
           && input.n_cols == static_cast<arma::uword>(this->nell_)
           && input.n_slices == static_cast<arma::uword>(this->nell_))) {
-      spdlog::critical("3pcf transform: notebook multipoles mismatch plan");
-      std::exit(1);
+      fail_interactive("3pcf transform: notebook multipoles mismatch plan");
     }
 
     auto output = natural_cpp_3pcf(this->plan_.get(), input, this->ntheta_,
@@ -761,15 +747,13 @@ class transform_owner_3pcf {
         static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
     if (!(4 == real.shape(1)
           && static_cast<size_t>(real.shape(2)) == triangles)) {
-      spdlog::critical("3pcf transform: weights do not match this plan's "
+      fail_interactive("3pcf transform: weights do not match this plan's "
         "triangle grid");
-      std::exit(1);
     }
     for (int axis=0; 3 > axis; axis++) {
       if (!(real.shape(axis) == imag.shape(axis))) {
-        spdlog::critical("3pcf transform: real and imaginary weight shapes "
+        fail_interactive("3pcf transform: real and imaginary weight shapes "
           "differ");
-        std::exit(1);
       }
     }
 
@@ -814,15 +798,13 @@ class transform_owner_3pcf {
         static_cast<size_t>(this->ntheta_)*this->ntheta_*this->nphi_;
     if (!(4 == real.shape(1)
           && static_cast<size_t>(real.shape(2)) == triangles)) {
-      spdlog::critical("3pcf transform: weights do not match this plan's "
+      fail_interactive("3pcf transform: weights do not match this plan's "
         "triangle grid");
-      std::exit(1);
     }
     for (int axis=0; 3 > axis; axis++) {
       if (!(real.shape(axis) == imag.shape(axis))) {
-        spdlog::critical("3pcf transform: real and imaginary weight shapes "
+        fail_interactive("3pcf transform: real and imaginary weight shapes "
           "differ");
-        std::exit(1);
       }
     }
 
@@ -941,8 +923,7 @@ class transform_owner_3pcf {
       if (!raw) {
         throw py::value_error("side_keep must be a Boolean array.");
       }
-      const py::dtype expected = py::dtype::of<bool>();
-      if (!raw.dtype().is(expected)) {
+      if (!py::array_t<bool>::check_(raw)) {
         throw py::value_error("side_keep must be a Boolean array.");
       }
       // ensure borrows or converts to a contiguous bool array; an
@@ -1517,8 +1498,7 @@ class transform_owner_3pcf {
     if (!(multipoles.shape(0) == this->lmax_+1
           && multipoles.shape(1) == this->nell_
           && multipoles.shape(2) == this->nell_)) {
-      spdlog::critical("3pcf transform: multipoles mismatch plan shape");
-      std::exit(1);
+      fail_interactive("3pcf transform: multipoles mismatch plan shape");
     }
     finite_transform(multipoles);
   }
@@ -1988,8 +1968,7 @@ static transform_array coupling_production(
   if (!(0 <= lmax && INT_MAX-1 > lmax
         && 0 <= mmax && INT_MAX-1 > mmax
         && lmax <= INT_MAX-1-mmax)) {
-    spdlog::critical("3pcf transform: invalid coupling cutoffs");
-    std::exit(1);
+    fail_interactive("3pcf transform: invalid coupling cutoffs");
   }
 
   const int nquery = static_cast<int>(psi.size());
@@ -2044,12 +2023,10 @@ static transform_array bessel_production(
 
   if (!(integrand.shape(0) == ell.size()
         && integrand.shape(1) == ell.size())) {
-    spdlog::critical("3pcf transform: integrand shape mismatch");
-    std::exit(1);
+    fail_interactive("3pcf transform: integrand shape mismatch");
   }
   if (!(0 <= order1 && 0 <= order2)) {
-    spdlog::critical("3pcf transform: negative Bessel order");
-    std::exit(1);
+    fail_interactive("3pcf transform: negative Bessel order");
   }
 
   const int nell = static_cast<int>(ell.size());

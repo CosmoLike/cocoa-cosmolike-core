@@ -1,3 +1,4 @@
+#include "../interactive_failure.hpp"
 #include <algorithm>
 #include <pybind11/pybind11.h>
 #include "covariance_3pcf.h"
@@ -73,8 +74,7 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
         && power.n_rows == filters.n_rows
         && power.n_cols == filters.n_rows
         && power.n_slices == ell.n_elem)) {
-    spdlog::critical("3pcf notebook: filtered-pair axes disagree");
-    std::exit(1);
+    fail_interactive("3pcf notebook: filtered-pair axes disagree");
   }
 
   if (!(ell.is_finite()
@@ -82,14 +82,12 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
         && radius.is_finite()
         && filters.is_finite()
         && power.is_finite())) {
-    spdlog::critical("3pcf notebook: filtered-pair inputs must be finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: filtered-pair inputs must be finite");
   }
 
   if (!(0.0 <= ell.min()
         && 0.0 <= radius.min())) {
-    spdlog::critical("3pcf notebook: multipoles and separations must be >=0");
-    std::exit(1);
+    fail_interactive("3pcf notebook: multipoles and separations must be >=0");
   }
 
   const arma::Col<double> packed_filters = pack_matrix_3pcf(filters);
@@ -104,8 +102,7 @@ arma::Cube<double> filtered_pair_cpp_3pcf(
       output.memptr());
 
   if (!(output.is_finite())) {
-    spdlog::critical("3pcf notebook: filtered-pair result is not finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: filtered-pair result is not finite");
   }
 
   return unpack_cube_3pcf(output, nfield, nfield, nr);
@@ -125,18 +122,15 @@ arma::Mat<double> connected_gram_cpp_3pcf(
   const int nnode = count_3pcf(responses.n_cols, "response node");
 
   if (!(weights.n_elem == responses.n_cols)) {
-    spdlog::critical("3pcf notebook: response-node and weight counts must "
+    fail_interactive("3pcf notebook: response-node and weight counts must "
       "agree");
-    std::exit(1);
   }
   if (!(responses.is_finite()
         && weights.is_finite())) {
-    spdlog::critical("3pcf notebook: response inputs must be finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: response inputs must be finite");
   }
   if (!(0.0 <= weights.min())) {
-    spdlog::critical("3pcf notebook: Gram weights must be nonnegative");
-    std::exit(1);
+    fail_interactive("3pcf notebook: Gram weights must be nonnegative");
   }
 
   const arma::Col<double> packed_responses = pack_matrix_3pcf(responses);
@@ -148,8 +142,7 @@ arma::Mat<double> connected_gram_cpp_3pcf(
       weights.memptr(), output.memptr());
 
   if (!(output.is_finite())) {
-    spdlog::critical("3pcf notebook: Gram result is not finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: Gram result is not finite");
   }
 
   return unpack_matrix_3pcf(output, nrow, nrow);
@@ -180,19 +173,16 @@ arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
         && pair_zero.n_rows == pair.n_rows
         && pair_zero.n_cols == pair.n_rows
         && radial_weights.n_elem == pair.n_slices)) {
-    spdlog::critical("3pcf notebook: Gaussian covariance axes disagree");
-    std::exit(1);
+    fail_interactive("3pcf notebook: Gaussian covariance axes disagree");
   }
   if (!(pair.is_finite()
         && pair_zero.is_finite()
         && radial_weights.is_finite())) {
-    spdlog::critical("3pcf notebook: Gaussian inputs must be finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: Gaussian inputs must be finite");
   }
   if (!(0.0 <= radial_weights.min())) {
-    spdlog::critical("3pcf notebook: radial window weights must be "
+    fail_interactive("3pcf notebook: radial window weights must be "
       "nonnegative");
-    std::exit(1);
   }
 
   // Refuse asymmetric correlations before the C call: the kernel
@@ -201,14 +191,12 @@ arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
     for (int second=0; second<first; second++) {
       if (!(symmetric_values_3pcf(pair_zero(first, second),
             pair_zero(second, first)))) {
-        spdlog::critical("3pcf notebook: pair_zero must be symmetric");
-        std::exit(1);
+        fail_interactive("3pcf notebook: pair_zero must be symmetric");
       }
       for (int radial=0; radial<nr; radial++) {
         if (!(symmetric_values_3pcf(pair(first, second, radial),
               pair(second, first, radial)))) {
-          spdlog::critical("3pcf notebook: pair must be symmetric");
-          std::exit(1);
+          fail_interactive("3pcf notebook: pair must be symmetric");
         }
       }
     }
@@ -226,8 +214,7 @@ arma::Mat<double> gaussian_aperture_covariance_cpp_3pcf(
       radial_weights.memptr(), output.memptr());
 
   if (!(output.is_finite())) {
-    spdlog::critical("3pcf notebook: Gaussian result is not finite");
-    std::exit(1);
+    fail_interactive("3pcf notebook: Gaussian result is not finite");
   }
 
   return unpack_matrix_3pcf(output, nrow, nrow);

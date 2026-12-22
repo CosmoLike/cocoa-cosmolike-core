@@ -1,6 +1,7 @@
 #ifndef COSMOLIKE_THREEPCF_INTERFACE_HPP
 #define COSMOLIKE_THREEPCF_INTERFACE_HPP
 
+#include "../interactive_failure.hpp"
 #include <carma.h>
 #include <armadillo>
 #include <algorithm>
@@ -80,21 +81,18 @@ inline size_t input_count_3pcf(
 
   for (const auto length : shape) {
     if (!(0 < length && INT_MAX >= length)) {
-      spdlog::critical("3pcf interface: invalid array dimension");
-      std::exit(1);
+      fail_interactive("3pcf interface: invalid array dimension");
     }
     if (!(static_cast<size_t>(length) <= SIZE_MAX/product)) {
-      spdlog::critical("3pcf interface: array dimension product "
+      fail_interactive("3pcf interface: array dimension product "
         "overflows");
-      std::exit(1);
     }
     product *= static_cast<size_t>(length);
   }
 
   if (!(product <= static_cast<size_t>(PY_SSIZE_T_MAX)
         /sizeof(double))) {
-    spdlog::critical("3pcf interface: array byte count overflows");
-    std::exit(1);
+    fail_interactive("3pcf interface: array byte count overflows");
   }
 
   return product;
@@ -156,7 +154,7 @@ inline array_3pcf checked_float_3pcf(const pybind11::object& supplied)
 // Notebook real-valued inputs keep float and integer NumPy dtypes,
 // including arrays made from lists, while refusing masks and non-real kinds.
 inline pybind11::array real_notebook_array_3pcf(
-    const pybind11::object& supplied)
+    const pybind11::handle supplied)
 {
   reject_masked_3pcf(supplied);
   const pybind11::array original = pybind11::array::ensure(supplied);
@@ -167,8 +165,12 @@ inline pybind11::array real_notebook_array_3pcf(
   if ('f' != kind && 'i' != kind && 'u' != kind) {
     throw pybind11::type_error("3pcf input must be a real numeric array");
   }
-  return pybind11::array_t<double, pybind11::array::forcecast>::ensure(
-      original);
+  const pybind11::array converted =
+      pybind11::array_t<double, pybind11::array::forcecast>::ensure(original);
+  if (!converted) {
+    throw pybind11::type_error("3pcf input must be a real numeric array");
+  }
+  return converted;
 }
 
 template <typename Number>
@@ -179,25 +181,28 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
   const bool notebook
 )
 {
-  reject_masked_3pcf(object);
   pybind11::array input;
   if (notebook) {
-    // Convert lists before copying, retaining the original dtype for
-    // the range and type checks below.
-    input = pybind11::array::ensure(object);
+    if constexpr (std::is_integral<Number>::value) {
+      reject_masked_3pcf(object);
+      // Retain the original integer dtype for the range check below.
+      input = pybind11::array::ensure(object);
+    } else {
+      static_assert(std::is_same_v<Number, double>);
+      input = real_notebook_array_3pcf(object);
+    }
     if (!input) {
       throw pybind11::type_error("3pcf notebook input must be an array");
     }
   } else {
+    reject_masked_3pcf(object);
     if (!(pybind11::isinstance<pybind11::array>(object))) {
-      spdlog::critical("3pcf interface: numerical inputs must be "
+      fail_interactive("3pcf interface: numerical inputs must be "
         "NumPy arrays");
-      std::exit(1);
     }
     input = pybind11::reinterpret_borrow<pybind11::array>(object);
   }
-  const pybind11::dtype expected = pybind11::dtype::of<Number>();
-  if (!input.dtype().is(expected)) {
+  if (!pybind11::array_t<Number>::check_(input)) {
     // The notebook route copies its inputs anyway, so an integer array of
     // another width (NumPy's default int64, for example) is converted
     // after a range check, as the other notebook adapters do. Production
@@ -219,9 +224,8 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
                     minimum &&
                 static_cast<double>(std::numeric_limits<Number>::max()) >=
                     maximum)) {
-            spdlog::critical("3pcf interface: integer input exceeds the "
+            fail_interactive("3pcf interface: integer input exceeds the "
               "range of its C type");
-            std::exit(1);
           }
         }
         input = pybind11::reinterpret_borrow<pybind11::array>(
@@ -233,15 +237,13 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
     // Every other mismatch is fatal: a real array of another width, or
     // any dtype mismatch on the borrowing production route.
     if (!converted) {
-      spdlog::critical("3pcf interface: array has the wrong dtype; "
+      fail_interactive("3pcf interface: array has the wrong dtype; "
         "require float64 or int32 as documented");
-      std::exit(1);
     }
   }
 
   if (!(input.ndim() == rank)) {
-    spdlog::critical("3pcf interface: array has the wrong rank");
-    std::exit(1);
+    fail_interactive("3pcf interface: array has the wrong rank");
   }
 
   std::vector<pybind11::ssize_t> shape;
@@ -252,16 +254,14 @@ pybind11::array_t<Number, pybind11::array::c_style> input_array_3pcf(
 
   if (!notebook) {
     if (!(0 != (input.flags() & pybind11::array::c_style))) {
-      spdlog::critical("3pcf interface: production requires "
+      fail_interactive("3pcf interface: production requires "
         "contiguous C-order inputs");
-      std::exit(1);
     }
     // uintptr_t holds a pointer address for the alignment remainder.
     const auto address = reinterpret_cast<std::uintptr_t>(input.data());
     if (!(0 == address%alignof(Number))) {
-      spdlog::critical("3pcf interface: production input is not "
+      fail_interactive("3pcf interface: production input is not "
         "aligned for its C element type");
-      std::exit(1);
     }
     return pybind11::reinterpret_borrow<
         pybind11::array_t<Number, pybind11::array::c_style>>(input);
@@ -299,15 +299,13 @@ inline void rank_3pcf(
   )
 {
   if (values.ndim() != rank) {
-    spdlog::critical("3pcf interface: {} has the wrong rank", name);
-    std::exit(1);
+    fail_interactive("3pcf interface: {} has the wrong rank", name);
   }
 
   for (int axis=0; axis<rank; axis++) {
     if (1 > values.shape(axis)
         || INT_MAX < values.shape(axis)) {
-      spdlog::critical("3pcf interface: {} has an invalid axis", name);
-      std::exit(1);
+      fail_interactive("3pcf interface: {} has an invalid axis", name);
     }
   }
 }
@@ -326,8 +324,7 @@ inline void aligned_3pcf(
   // uintptr_t holds a pointer address for the alignment remainder.
   const auto address = reinterpret_cast<std::uintptr_t>(values.data());
   if (0 != address%alignment) {
-    spdlog::critical("3pcf interface: {} has an unaligned buffer", name);
-    std::exit(1);
+    fail_interactive("3pcf interface: {} has an unaligned buffer", name);
   }
 }
 
@@ -343,8 +340,7 @@ inline void finite_3pcf(
 
   for (py::ssize_t index=0; index<values.size(); index++) {
     if (!std::isfinite(values.data()[index])) {
-      spdlog::critical("3pcf interface: {} must be finite", name);
-      std::exit(1);
+      fail_interactive("3pcf interface: {} must be finite", name);
     }
   }
 }
@@ -363,8 +359,7 @@ inline void lower_bound_3pcf(
     if (!std::isfinite(values.data()[index])
         || !(strict ? values.data()[index] > 0.0
                     : values.data()[index] >= 0.0)) {
-      spdlog::critical("3pcf interface: {} violates its lower bound", name);
-      std::exit(1);
+      fail_interactive("3pcf interface: {} violates its lower bound", name);
     }
   }
 }
@@ -404,8 +399,7 @@ Array notebook_input_3pcf(
   if constexpr (std::is_integral<Element>::value) {
     const char kind = values.dtype().kind();
     if ('i' != kind && 'u' != kind) {
-      spdlog::critical("3pcf interface: triplets must have integer dtype");
-      std::exit(1);
+      fail_interactive("3pcf interface: triplets must have integer dtype");
     }
 
     // The values must fit int32 before astype narrows them.
@@ -413,15 +407,13 @@ Array notebook_input_3pcf(
     const double maximum = py::cast<double>(values.attr("max")());
     if (!(INT_MIN <= minimum
           && INT_MAX >= maximum)) {
-      spdlog::critical("3pcf interface: triplets exceed int32 range");
-      std::exit(1);
+      fail_interactive("3pcf interface: triplets exceed int32 range");
     }
   } else {
     const char kind = values.dtype().kind();
     if ('f' != kind && 'i' != kind && 'u' != kind) {
-      spdlog::critical("3pcf interface: physical inputs must have a real "
+      fail_interactive("3pcf interface: physical inputs must have a real "
         "numeric dtype");
-      std::exit(1);
     }
   }
 
