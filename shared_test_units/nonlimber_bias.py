@@ -281,22 +281,63 @@ def cap_figures(folder):
     return names
 
 
+def _check_seed_settings(
+    saved,  # Fisher configuration saved by the published study
+    current,  # resolved settings of this run, in the same YAML layout
+):
+    """Compare before writing anything to the run's study directory."""
+    previous = saved.read_text()
+    if current == previous:
+        return
+
+    # The old LSST Y1 and Roman Real likelihoods always supplied P_cb.
+    # Recognize that exact configuration only with the switch set to
+    # false. Every other line, including the Fisher resolution, must match.
+    from cobaya.yaml import yaml_load
+
+    resolved = yaml_load(current)
+    settings, = resolved["model"]["likelihood"].values()
+    if settings.get("skip_unused_cb_power") is False:
+        del settings["skip_unused_cb_power"]
+        if yaml_dump(resolved) == previous:
+            return
+    raise ValueError(
+        f"{saved} uses different Fisher settings. Start a new run with --with-fisher."
+    )
+
+
 def seed_study(
     output,  # new folder of the run
     published,  # published study folder
+    fisher_settings=None,  # resolved Fisher YAML, including current defaults
 ):
     """Fill a new run folder with the published inputs of the points stage.
 
     Raises:
       FileExistsError when output exists and is not empty.
     """
+    if fisher_settings is not None:
+        _check_seed_settings(
+            saved=published / "fisher_config.yaml",
+            current=fisher_settings,
+        )
     if output.exists() and any(output.iterdir()):
-        raise FileExistsError(f"{output} is not empty; choose a new folder.")
+        raise FileExistsError(
+            f"{output} is not empty. To repeat this step of a run, delete the folder. "
+            "To keep it, choose a new --output folder.")
     output.mkdir(parents=True, exist_ok=True)
     # the per-cap figures are records of the points, like STUDY_POINT_RECORDS
     skipped = set(STUDY_POINT_RECORDS) | set(cap_figures(published))
     skipped.add("bounded_samples.npz")
     for path in sorted(published.iterdir()):
+        # The Fisher belongs to the saved draw. Each projection engine
+        # writes its own configuration from the current run's settings.
+        if path.name.endswith("_config.yaml"):
+            if "fisher_config.yaml" != path.name:
+                continue
+            if fisher_settings is not None:
+                (output / path.name).write_text(fisher_settings)
+                continue
         if path.is_file() and path.name not in skipped:
             shutil.copyfile(path, output / path.name)
     print(f"Seeded {output} from {published}", flush=True)
@@ -2668,7 +2709,10 @@ class BiasStudy:
         Returns:
           nothing; the selected stage may write records under ``--output``.
         """
-        parser = argparse.ArgumentParser(description=__doc__)
+        parser = argparse.ArgumentParser(
+            description=__doc__,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
         stages = [
             "preflight",
             "steps",
@@ -2831,7 +2875,14 @@ class BiasStudy:
         if 0 == rank:
             try:
                 if args.seed_published:
-                    seed_study(output=output, published=Path(published))
+                    # Check before copying so a refused seed leaves a fresh
+                    # directory empty and the next attempt can use it.
+                    info, center, _ = self.configuration(u, "fisher")
+                    seed_study(
+                        output=output,
+                        published=Path(published),
+                        fisher_settings=describe(info, center),
+                    )
                 output.mkdir(parents=True, exist_ok=True)
             except Exception as exc:
                 setup_exception = exc

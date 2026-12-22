@@ -1071,18 +1071,30 @@ def evaluate_chi2(
       AssertionError when the chi2 is not finite, which is how an
       out-of-prior or rejected point shows up.
     """
+    posterior = model.logposterior(point, cached=False)
+    return _checked_chi2(posterior=posterior, point=point)
+
+
+def _checked_chi2(
+    posterior,  # Cobaya evaluation with or without cached theory results
+    point,  # parameters to report when the model rejects the point
+):
+    """Distinguish a prior rejection from a failed likelihood calculation."""
     import numpy as np
 
-    # logposterior runs the full pipeline (theory + likelihood) at the
-    # point; cached=False forces recomputation (see docstring)
-    posterior = model.logposterior(point, cached=False)
+    if not np.isfinite(posterior.logprior):
+        raise AssertionError(
+            f"point outside a prior or a hard cut: log-priors "
+            f"{posterior.logpriors} at point {point}")
     # loglikes = one ln L per likelihood component, in model order
     if 1 != len(posterior.loglikes):
         raise RuntimeError(
             f"expected exactly one likelihood: {posterior.loglikes}")
     chi2 = -2.0 * posterior.loglikes[0]
     if not np.isfinite(chi2):
-        raise AssertionError(f"non-finite chi2 at point {point}")
+        raise AssertionError(
+            f"non-finite chi2 at point {point}: a theory block or the likelihood "
+            "rejected it. Run again with COBAYA_DEBUG=1 to print the reason.")
     # float() converts the numpy scalar into a plain python float,
     # which json can store and print cleanly
     return float(chi2)
@@ -1112,16 +1124,8 @@ def _evaluate_cached(
       RuntimeError on more than one likelihood; AssertionError on a
       non-finite chi2 (an out-of-prior or rejected point).
     """
-    import numpy as np
-
     posterior = model.logposterior(point, cached=True)
-    if 1 != len(posterior.loglikes):
-        raise RuntimeError(
-            f"expected exactly one likelihood: {posterior.loglikes}")
-    chi2 = -2.0 * posterior.loglikes[0]
-    if not np.isfinite(chi2):
-        raise AssertionError(f"non-finite chi2 at point {point}")
-    return float(chi2)
+    return _checked_chi2(posterior=posterior, point=point)
 
 
 def _load_datavector(path):

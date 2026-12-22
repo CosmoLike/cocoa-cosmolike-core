@@ -2203,6 +2203,8 @@ def publish(
     if not (run / "summary.txt").is_file() or not (run / "yamls").is_dir():
         raise ValueError(f"{run} is missing its summary or working inputs")
     from .nonlimber_checks import require_current_record
+    from .publication_guard import changed_paths
+    from . import reference_store
 
     require_current_record(project=project, run=run)
     tests = project / "tests"
@@ -2213,6 +2215,16 @@ def publish(
         for path in sorted(run.glob(pattern)):
             if path.is_dir():
                 outputs.append((path, tests / folder / path.name))
+    changed = changed_paths(
+        project=project,
+        run=run,
+        extra_outputs=outputs[2:],
+    )
+    store = Path(reference_store.STORE_SUBFOLDER)
+    reference_store.publish_store(
+        run_store=run / "tests" / store,
+        committed=tests / store,
+    )
     for source, target in outputs:
         for path in sorted(source.rglob("*")):
             if not path.is_file() or path.is_symlink():
@@ -2222,6 +2234,10 @@ def publish(
                              "table1_paired.md", "table1_paired.json") or path.suffix in (".py", ".pyc"):
                 continue
             destination = target / path.relative_to(source)
+            if source == run / "tests" and store in path.relative_to(source).parents:
+                continue
+            if str(destination.relative_to(project)) not in changed:
+                continue
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, destination)
 

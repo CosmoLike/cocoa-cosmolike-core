@@ -2931,6 +2931,8 @@ def compare_matter_emulator_fisher_accuracy(
     This test's default tolerance is one percent, not a universal scientific
     requirement. Priors, fiducial, data rows and covariance remain fixed.
     A small fourth-difference estimate alone never passes this gate.
+    Return four FoMs per target, in target order. Each group contains
+    h and h/2 at the base accuracy, then h and h/2 at the refined one.
     """
     from pathlib import Path
     import numpy as np
@@ -2943,40 +2945,60 @@ def compare_matter_emulator_fisher_accuracy(
     score = matter_emulator_fisher_noise(second, reference=first)
     if not np.isfinite(tolerance) or 0. >= tolerance:
         raise ValueError("FoM convergence tolerance must be positive and finite.")
-    names, pair = score["names"], score["pair"]
-    # The convergence table lists h and h/2 at the base accuracy first,
-    # followed by the same two steps at the refined accuracy.
-    figures_of_merit = []
-    for record in (first, second):
-        for key in ("fisher_coarse", "fisher_fine"):
-            matrix = record[key]
-            fom = cf.figure_of_merit(
-                matrix,
-                names=names,
-                pair=pair,
-            )
-            figures_of_merit.append(fom)
-    values = np.array(figures_of_merit)
-    changes = np.array(
-        [
-            values[1]/values[0]-1.,
-            values[3]/values[2]-1.,
-            values[2]/values[0]-1.,
-            values[3]/values[1]-1.,
-        ],
-    )
+    names = score["names"]
+    # Keep one four-row block per target. The last column tells plotting
+    # and reporting tools which plane each row describes.
+    table = []
+    planes = []
+    for index, (label, target) in enumerate(score["targets"].items()):
+        # Fixing dark energy removes those coordinates from F before
+        # inversion. All other parameters remain marginalized.
+        kept = target["kept"]
+        sub = np.ix_(kept, kept)
+        kept_names = [names[row] for row in kept]
+        pair = target["pair"]
+        planes.append(f"{index}={label} {pair}")
+        foms = []
+        for record in (first, second):
+            for key in ("fisher_coarse", "fisher_fine"):
+                foms.append(cf.figure_of_merit(
+                    record[key][sub],
+                    names=kept_names,
+                    pair=pair,
+                ))
+        # Hold the integration accuracy fixed for the first two ratios,
+        # then hold the derivative step fixed for the last two.
+        shifts = [
+            foms[1]/foms[0]-1.,
+            foms[3]/foms[2]-1.,
+            foms[2]/foms[0]-1.,
+            foms[3]/foms[1]-1.,
+        ]
+        for row, change in enumerate(shifts):
+            table.append((row, foms[row], change, index))
+
+    table = np.asarray(table)
+    values = table[:, 1]
+    changes = table[:, 2]
     passed = bool(np.all(np.isfinite(changes)) and np.all(np.abs(changes) < tolerance))
+    description = ", ".join(planes)
     np.savetxt(
         refined/"fom_convergence.txt",
-        np.c_[np.arange(4), values, changes],
-        header="row FoM relative_change; FoMs=base_h,base_h2,refined_h,refined_h2; "
-                      "changes=base_step,refined_step,accuracy_h,accuracy_h2",
+        table,
+        header="row FoM relative_change target\n"
+               "FoMs=base_h,base_h2,refined_h,refined_h2\n"
+               "changes=base_step,refined_step,accuracy_h,accuracy_h2\n"
+               f"target indices: {description}",
     )
+    note = score["target_note"]
+    if note:
+        note += "\n"
     (refined/"fom_convergence_status.txt").write_text(
-        f"pair={pair}; relative_tolerance={tolerance}; passed={passed}\n"
+        f"targets={description}; relative_tolerance={tolerance}; passed={passed}\n"
+        f"{note}"
         f"Compared settings: {base}/numerical_settings.txt and {refined}/numerical_settings.txt\n"
-        "The full Fisher retains all selected nuisance parameters and priors.\n"
-        "The noise screen is diagnostic; correlated errors can evade it.\n",
+        "Every target keeps its selected nuisance parameters and priors.\n"
+        "The noise screen can miss correlated errors.\n",
     )
     # E5 uses the ellipse to select test cosmologies. A finite shift in
     # its area is reported even when the requested accuracy is missed.

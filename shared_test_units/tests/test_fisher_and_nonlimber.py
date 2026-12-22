@@ -2279,10 +2279,41 @@ def test_published_seed_omits_large_sampling_cloud(tmp_path):
     published = tmp_path / "published"
     published.mkdir()
     (published / "fisher.npz").write_bytes(b"small input")
+    (published / "fisher_config.yaml").write_text("fixed: true")
+    for engine in ("fkem", "svd16_cap600", "mixed_svd16"):
+        (published / f"{engine}_config.yaml").write_text("stale: true")
     (published / "bounded_samples.npz").write_bytes(b"obsolete cloud")
     target = tmp_path / "seeded"
     seed_study(output=target, published=published)
-    assert sorted(path.name for path in target.iterdir()) == ["fisher.npz"]
+    assert sorted(path.name for path in target.iterdir()) == [
+        "fisher.npz",
+        "fisher_config.yaml",
+    ]
+
+
+def test_bias_seed_checks_fisher_before_creating_output(tmp_path):
+    """The old full cold-matter input is compatible only with explicit false."""
+    published = tmp_path / "published"
+    published.mkdir()
+    saved = "model:\n  likelihood:\n    survey:\n      accuracyboost: 2\n"
+    (published / "fisher_config.yaml").write_text(saved)
+    output = tmp_path / "points"
+    for incompatible in ("      skip_unused_cb_power: true\n", "      lmax: 2000\n"):
+        with pytest.raises(ValueError, match="--with-fisher"):
+            seed_study(
+                output=output,
+                published=published,
+                fisher_settings=saved + incompatible,
+            )
+        assert not output.exists()
+    current = saved + "      skip_unused_cb_power: false\n"
+    seed_study(
+        output=output,
+        published=published,
+        fisher_settings=current,
+    )
+    assert (output / "fisher_config.yaml").read_text() == current
+    assert (published / "fisher_config.yaml").read_text() == saved
 
 
 def test_fresh_legacy_receipt_still_requires_bounded_redraw():
