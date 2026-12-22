@@ -2240,13 +2240,21 @@ class W0waAccuracyCore:
           nothing when everything matches.
 
         Raises:
-          ValueError naming the first control, or the prior/physics hash, that
-          differs.
+          ValueError listing each changed control or naming a different
+          prior and physics fingerprint.
         """
         differences = self.selection_differences(info, like, record)
         if differences:
-            block, key, _, _ = differences[0]
-            raise ValueError(f'Production {block} {key} differs from the saved selection')
+            lines = ["The example differs from the saved selection."]
+            for (
+                block,
+                key,
+                current,
+                selected,
+            ) in differences:
+                lines.append(f"  {block} {key} = {current}, selection {selected}")
+            lines.append("Set these values in the YAML or repeat the selection.")
+            raise ValueError("\n".join(lines))
         from mcmc_w0wa_fisher import mcmc_support_hash
         shipped = mcmc_support_hash(probe, mcmc=mcmc)
         if record['provenance']['prior_physics_sha256'] != shipped:
