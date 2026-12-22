@@ -401,10 +401,7 @@ class IP {
 class PointMass
 {
   public:
-    static PointMass& get_instance() { // the one instance of the process
-      static PointMass instance;
-      return instance;
-    }
+    static PointMass& get_instance();
     ~PointMass() = default;
 
     // The caller may lend a NumPy buffer for this call. The singleton

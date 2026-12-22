@@ -2415,6 +2415,14 @@ matrix compute_baryon_pcas(vector (*predict)())
 // ---------------------------------------------------------------------------
 // Class PointMass MEMBER FUNCTIONS
 // ---------------------------------------------------------------------------
+// Each compiled survey module must own its point masses. An inline
+// definition can share this static object across modules on Linux.
+PointMass& PointMass::get_instance()
+{
+  static PointMass instance;
+  return instance;
+}
+
 // Point-mass contribution to gamma_t(theta) for lens bin zl, source bin zs:
 //
 //   pm = 4 pi (G/c^2) B_zl 1e13 g_tomo(a_l, zs) / (theta^2 chi_l a_l^3)
