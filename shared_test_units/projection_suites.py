@@ -459,9 +459,9 @@ def photoz_conventions_suite(
             _, dv_return = results[settings[-1][0]]
             self.assertTrue(
                 np.array_equal(dv_return, dv_default),
-                "returning to the default settings did not reproduce "
-                "the default data vector bit for bit; the n(z) cache "
-                "did not rebuild cleanly on the way back",
+                "returning to the default settings changed the default data "
+                "vector within its nine printed digits; the n(z) cache did "
+                "not rebuild cleanly on the way back",
             )
 
             if write_record:
@@ -2401,6 +2401,58 @@ W_GG_SCALE_CUT_LIMBER_KMAX = 0.3   # h/Mpc at z = 0, the notebooks' panel
 W_GG_SCALE_CUT_ELL_CHUNK = 2048
 
 
+def _check_uv_cut(
+    cuts,  # dictionary returned by one native cut function
+    alpha,  # UV fraction at which a bin is removed
+    from_end,  # True for angles, where the largest angles are kept first
+):
+    """Rebuild the UV fraction and the kept bins at every k_max.
+
+    A mask can be nested and still follow another threshold. This check
+    repeats the rule in NumPy from the returned full and IR spectra. It
+    keeps consecutive bins while |UV|/(|UV| + |IR|) < alpha, starting at
+    the lowest multipole or at the largest angle. A bin that a larger
+    k_max removes is also removed at every smaller k_max.
+
+    Arguments:
+      cuts     = mapping with full (spectrum, bin) and ir, uv_fraction and
+                 mask (spectrum, bin, cut).
+      alpha    = UV fraction at which a bin is removed.
+      from_end = True when the kept bins are the last ones.
+
+    Raises:
+      AssertionError when the fraction or the mask does not follow the rule.
+    """
+    import numpy as np
+
+    ir = np.array(cuts["ir"])
+    uv = np.array(cuts["full"])[:, :, None] - ir
+    total = np.abs(uv) + np.abs(ir)
+    fraction = np.divide(
+        np.abs(uv),
+        total,
+        out=np.zeros_like(total),
+        where=0.0 < total,
+    )
+    np.testing.assert_allclose(
+        actual=np.asarray(cuts["uv_fraction"]),
+        desired=fraction,
+        rtol=1.e-13,
+        atol=0.,
+    )
+
+    # cumprod stays 1 until the first failing bin and is 0 after it.
+    passed = fraction < alpha
+    if from_end:
+        passed = passed[:, ::-1]
+    keep = np.cumprod(passed, axis=1)
+    if from_end:
+        keep = keep[:, ::-1]
+    # The minimum over all larger cuts makes the masks nested in k_max.
+    keep = np.minimum.accumulate(keep[:, :, ::-1], axis=2)[:, :, ::-1]
+    np.testing.assert_array_equal(np.array(cuts["mask"]), keep)
+
+
 def _w_gg_scale_cut_kmax():
     """The cut grid of the w(theta) checks, ascending, in h/Mpc at z = 0.
 
@@ -2719,6 +2771,17 @@ def w_gg_scale_cut_suite(
             uv = np.array(cuts["uv_fraction"])
             theta_min = np.array(cuts["theta_min"])   # (nbin, nk)
             mask = np.array(cuts["mask"])             # (nbin, ntheta, nk)
+            _check_uv_cut(
+                cuts=cuts,
+                alpha=W_GG_SCALE_CUT_ALPHA,
+                from_end=True,
+            )
+            # An empty selection stores the upper edge, beyond the last center.
+            theta = np.ravel(cuts["theta"])
+            kept = mask.any(axis=1)
+            first = np.argmax(mask, axis=1)
+            np.testing.assert_array_equal(theta_min[kept], theta[first[kept]])
+            self.assertTrue(np.all(theta_min[~kept] > theta[-1]))
             self.assertTrue(np.all((0 <= uv) & (uv <= 1)), f"{engine}: invalid UV fraction")
             # Check the fractions and mask independently. A broken mask
             # that drops extra bins must not hide an incorrect UV fraction.
@@ -3350,6 +3413,13 @@ def fourier_ss_gs_scale_cut_suite(
 
             lmax = np.array(cuts["lmax"])     # (nspec, nk)
             mask = np.array(cuts["mask"])     # (nspec, nell, nk)
+            _check_uv_cut(
+                cuts=cuts,
+                alpha=SS_GS_SCALE_CUT_ALPHA,
+                from_end=False,
+            )
+            centers = np.ravel(cuts["ell"])[None, :, None]
+            np.testing.assert_array_equal(lmax, np.max(mask*centers, axis=1))
             pairs = np.array(cuts["pairs"])   # (nspec, 2)
             for s in range(lmax.shape[0]):
                 print(
