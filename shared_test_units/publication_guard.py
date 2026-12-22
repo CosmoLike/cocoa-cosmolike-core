@@ -212,23 +212,35 @@ def check_replacement(
     replaces the whole directory.
     """
     project = Path(project).resolve()
+    source = Path(source).resolve()
+    target = Path(target)
     run = source.parent
     if not (run / "tests").is_dir() and not (run / SNAPSHOT).exists():
         return
-    if not target.resolve().is_relative_to(project / "tests"):
+    if target.is_symlink():
+        raise ValueError(f"Cannot replace linked publication target {target}.")
+    target = target.resolve()
+    if not target.is_relative_to(project / "tests"):
         return
     snapshot = run / SNAPSHOT
     before = json.loads(snapshot.read_text()) if snapshot.exists() else None
     commit = None if before is not None else _start_commit(run)
-    paths = [path for path in target.rglob("*") if path.is_file()]
+    paths = [path for path in target.rglob("*") if path.is_file() or path.is_symlink()]
     image = source / "fisher" / "emulator_fisher.png"
-    if figure is not None and image.is_file() and figure.is_file():
-        paths.append(figure)
+    if figure is not None:
+        figure = Path(figure)
+        figure = figure.parent.resolve() / figure.name
+        if not figure.parent.is_relative_to(project):
+            raise ValueError(f"Figure target is outside the project: {figure}")
+        if image.is_file() and (figure.is_file() or figure.is_symlink()):
+            paths.append(figure)
     for path in paths:
         relative = path.relative_to(project)
         incoming = image if path == figure else source / path.relative_to(target)
         if path.is_symlink() or path.suffix in (".py", ".pyc"):
             raise ValueError(f"Cannot replace {target} containing {relative}.")
+        if path.name == ".DS_Store":
+            continue
         if incoming.is_file() and _digest(path) == _digest(incoming):
             continue
         if before is None:

@@ -5402,6 +5402,63 @@ def test_replacement_preserves_later_records(tmp_path):
         check_replacement(project=project, source=source, target=target)
 
 
+def test_replacement_resolves_checkout_alias_and_ignores_ds_store(tmp_path):
+    """An alias to the checkout and Finder metadata do not block a run."""
+    project, run = _working_copies(tmp_path)
+    alias = tmp_path / "project_alias"
+    alias.symlink_to(project, target_is_directory=True)
+    target = alias / "tests/data_vector/figures/e5_shear"
+    source = run / "e5_shear"
+    (source / "fisher").mkdir(parents=True)
+    (source / "result.txt").write_text("start")
+    (target / ".DS_Store").write_bytes(b"Finder metadata")
+    figure = alias / "tests/data_vector/figures/e5_shear.png"
+    figure.write_bytes(b"same image")
+    (source / "fisher/emulator_fisher.png").write_bytes(b"same image")
+    check_replacement(
+        project=alias, source=source, target=target, figure=figure,
+    )
+    check_replacement(
+        project=alias,
+        source=Path(os.path.relpath(source)),
+        target=Path(os.path.relpath(target)),
+        figure=Path(os.path.relpath(figure)),
+    )
+
+
+def test_replacement_refuses_links_before_resolving_targets(tmp_path):
+    """Broken, directory and top-level links cannot hide a replacement."""
+    project, run = _working_copies(tmp_path)
+    target = project / "tests/data_vector/figures/e5_shear"
+    source = run / "e5_shear"
+    source.mkdir()
+    (source / "result.txt").write_text("start")
+    linked = target / "broken.txt"
+    linked.symlink_to(tmp_path / "absent")
+    with pytest.raises(ValueError, match="Cannot replace"):
+        check_replacement(project=project, source=source, target=target)
+    linked.unlink()
+
+    linked = target / "directory"
+    linked.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="Cannot replace"):
+        check_replacement(project=project, source=source, target=target)
+    linked.unlink()
+
+    (source / "fisher").mkdir()
+    (source / "fisher/emulator_fisher.png").write_bytes(b"image")
+    figure = target.parent / "e5_shear.png"
+    figure.symlink_to(tmp_path / "absent-image")
+    with pytest.raises(ValueError, match="Cannot replace"):
+        check_replacement(project=project, source=source, target=target, figure=figure)
+    figure.unlink()
+
+    alias = project / "tests/data_vector/figures/linked_e5"
+    alias.symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match="linked publication target"):
+        check_replacement(project=project, source=source, target=alias)
+
+
 def test_legacy_lfs_pointer_and_missing_summary(tmp_path):
     """Older runs compare with the start commit and the LFS data it names."""
     import hashlib
