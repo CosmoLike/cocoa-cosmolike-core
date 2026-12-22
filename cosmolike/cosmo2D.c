@@ -2360,8 +2360,8 @@ static double amax_lens_nz(const int ni)
 // One rule over the whole range (create_cosmo_nodes) remains when
 //   - the bin has no magnification: amax_lens = a_nz, nothing to split,
 //     and the nodes are bitwise those of the unsplit design;
-//   - the foreground is empty: the source sample starts behind a_nz, so
-//     amax_lens is the nearer bound;
+//   - the foreground is empty: the padded lens n(z) reaches closer to the
+//     observer than amax_lens (z of at most 0.01);
 //   - COSMO2D_LENS_SINGLE_RULE is defined: every bin, the reference for
 //     debugging the split.
 //
@@ -3088,7 +3088,8 @@ void C_ss_tomo_limber_nointerp_ells(
 
   // Akima establishes the source support during the serial warm-up.
   (void) nz_source_photoz(0., 0);
-  const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
+  const double amax = 1./(1. +
+      fmin(fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6), 0.01));
 
   cosmo_nodes cn = shear_nodes(amax, w);
 
@@ -3241,7 +3242,7 @@ void dC_ss_dlnk_tomo_limber_work(
   (void) nz_source_photoz(0., 0); // establish the support first
   const double amin = 1./(zmax_source_photoz() + 1.); // shifted support
   const double amax =
-      1./(1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6));
+      1./(1. + fmin(fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6), 0.01));
 
   // -----------------------------------------------------------------------
   // Warm up all functions that lazily initialize internal static tables.
@@ -3855,7 +3856,8 @@ double C_ss_tomo_limber(
   {
     // Akima establishes the source support during the serial warm-up.
     (void) nz_source_photoz(0., 0);
-    const double amax = 1./(1.+fmax(redshift.shear_zdist_zall[RANGE_MIN],1e-6));
+    const double amax = 1./(1. +
+        fmin(fmax(redshift.shear_zdist_zall[RANGE_MIN], 1e-6), 0.01));
 
     cosmo_nodes cn = shear_nodes(amax, w);
 

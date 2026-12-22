@@ -354,24 +354,26 @@ double amin_source(int ni)
 // Upper scale-factor bound for line-of-sight integrals over the source
 // sample.
 //
-//   a_max = 1 / (1 + max(zmin_all, 0.001))
+//   a_max = 1 / (1 + min(max(zmin_all, 0.001), 0.01))
 //
-// where zmin_all = redshift.shear_zdist_zall[RANGE_MIN], the lower edge of the
-// tabulated source n(z) range; the z >= 0.001 floor keeps a_max strictly
-// below 1. The bin argument is unused: the bound is common to all bins.
+// The first redshift in the source table is zmin_all. The floor of
+// 0.001 keeps a_max below 1. Foreground matter lenses even a distant
+// source, so integrate down to at least z = 0.01 even if the source
+// table starts later. The source density itself is zero there.
 //
 // Parameters:
 //   i - source tomographic bin index; unused (the bound is bin-independent).
 //
 // Returns:
-//   largest scale factor with source n(z) support.
+//   largest scale factor for the source projection.
 // ---------------------------------------------------------------------------
 double amax_source(int i __attribute__((unused))) 
 {
   if (redshift.shear_nbin > 0 && NULL != redshift.shear_zdist_table) {
     (void) nz_source_photoz(0., 0);
   }
-  return 1. / (1. + fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001));
+  return 1. / (1. + fmin(fmax(redshift.shear_zdist_zall[RANGE_MIN], 0.001),
+                         0.01));
 }
 
 // ---------------------------------------------------------------------------
@@ -383,7 +385,7 @@ double amax_source(int i __attribute__((unused)))
 //   ni - source tomographic bin index (0 .. shear_nbin-1)
 //
 // Returns:
-//   1 / (1 + max(redshift.shear_zdist_zall[RANGE_MIN], 0.001)).
+//   1 / (1 + min(max(zmin_all, 0.001), 0.01)), as in amax_source.
 // ---------------------------------------------------------------------------
 double amax_source_IA(int ni) 
 {
@@ -463,7 +465,7 @@ double amin_lens(int ni)
 // When magnification bias is active for the bin (gbmag(0, ni) != 0), the
 // kernel W_mag has support well in front of the lens galaxies, and the
 // bound widens to the source-sample value
-// 1 / (1 + max(shear_zdist_zall[RANGE_MIN], 0.001)) (same as amax_source).
+// 1 / (1 + min(max(zmin_all, 0.001), 0.01)), as in amax_source.
 //
 // Parameters:
 //   ni - lens tomographic bin index (0 .. clustering_nbin-1)
