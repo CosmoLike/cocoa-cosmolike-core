@@ -2619,6 +2619,24 @@ def _comparison_provenance(
         for key, path in networks.items():
             files.add(Path((candidate_extra_args or {}).get(key, path)))
         files.update((code_dir / "emulmps").rglob("*.py"))
+        if use_emulator_switch:
+            pending = []
+            for theory in ("emulbaosn", "emulrdrag"):
+                block = run.emul2_example["theory"].get(theory) or {}
+                record.write(f"{theory}={block}\n")
+                theory_dir = root / (block.get("path") or "cobaya/cobaya/theories") / theory
+                if theory_dir.is_dir():
+                    files.update(theory_dir.glob("*.py"))
+                    files.update(theory_dir.glob("*.yaml"))
+                pending.append(block)
+            while pending:
+                value = pending.pop()
+                if isinstance(value, dict):
+                    pending.extend(value.values())
+                elif isinstance(value, list):
+                    pending.extend(value)
+                elif isinstance(value, str) and value and (root / value).is_file():
+                    files.add(root / value)
         for path in sorted(files):
             record.write(f"{source_label(path)} {sha256_of(path)}\n")
         record_only = []
