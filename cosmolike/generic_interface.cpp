@@ -2273,7 +2273,7 @@ vector compute_3x2pt(Space space)
 //    (retained rows only).
 // 4. Singular value decomposition L^-1 D = U Sigma V^T: the columns u_i
 //    of U, ordered by decreasing Sigma_i, are the whitened directions.
-// 5. PC_i = L u_i, back in data units, for the first nscenarios columns.
+// 5. PC_i = L u_i, back in data units, for each singular value.
 // 6. Each PC is expanded to the full layout, with zeros at masked rows.
 //
 // Side effects:
@@ -2289,15 +2289,15 @@ vector compute_3x2pt(Space space)
 // the predictions keep the full CosmoLike team.
 //
 // Validation: critical() + exit(1) when predict is null, no scenarios are
-// set, the scenario count is not in [1, retained rows] (a measurement must
-// be loaded), or the Cholesky factor, its inverse or the SVD fails.
+// set, there are no retained rows, or the Cholesky factor, its inverse
+// or the SVD fails.
 //
 // Parameters:
 //   predict - function returning the full-length model data vector of the
 //             current setup (for example compute_3x2pt in real space)
 //
 // Returns:
-//   (get_ndata x nscenarios) matrix; column i is PC_i
+//   get_ndata rows and min(ndata_sqzd, nscenarios) PC columns
 // ---------------------------------------------------------------------------
 matrix compute_baryon_pcas(vector (*predict)())
 {
@@ -2311,8 +2311,7 @@ matrix compute_baryon_pcas(vector (*predict)())
     exit(1);
   }
   const int nscenarios = bs.nscenarios();
-  if (nscenarios <= 0 || ndata_sqzd <= 0 ||
-      nscenarios > ndata_sqzd) [[unlikely]] {
+  if (nscenarios <= 0 || ndata_sqzd <= 0) [[unlikely]] {
     critical("{}: invalid PCA dimensions: {} scenarios, {} retained rows",
              fname, nscenarios, ndata_sqzd);
     exit(1);
@@ -2404,9 +2403,10 @@ matrix compute_baryon_pcas(vector (*predict)())
 
   // --- 6. EXPAND TO THE FULL LAYOUT ---
 
-  // Only the first nscenarios columns of L U are kept; masked rows get 0.
-  matrix pcs_full = matrix(ndata, nscenarios);
-  for (int i=0; i<nscenarios; i++) {
+  // U has only ndata_sqzd columns, even with more simulations than data.
+  const int npcs = std::min(ndata_sqzd, nscenarios);
+  matrix pcs_full(ndata, npcs);
+  for (int i=0; i<npcs; i++) {
     pcs_full.col(i) = ip.expand_theory_data_vector_from_sqzd(pcs_sqzd.col(i));
   }
   return pcs_full;
