@@ -125,6 +125,10 @@ int fpt_output_nodes(void)
 // bias operator (FPTBIAS_D1P3 in FPTbias.tab, filled by get_FPT_bias).
 // A fixed table: it does not change with cosmology.
 //
+// Normalization: 2 (32/315) sigma_3^2(k) P_lin(k), with sigma_3^2 the
+// integral of Saito et al. 2014 (arXiv:1405.1447). FAST-PT calls the same
+// quantity sig3nl. It multiplies b3 = (315/32) b3nl (gb3 in bias.c).
+//
 // The consumers use it as the a = 1 spectrum, in the units of the other
 // rows ((c/H0)^3), and scale it by D(a)^4.
 //

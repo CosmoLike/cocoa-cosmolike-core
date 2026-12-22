@@ -3026,7 +3026,8 @@ static void bind_threepcf_physics_impl(py::module_& module, const bool include_p
     "distance integral, "
     "lens[nbin,nlos] the lensing efficiency kernel (fastnc's g), and "
     "shape[nbin,nlos] the radial weight of the intrinsic shapes "
-    "(fastnc's W_g).");
+    "(fastnc's W_g). Both kernels are stored divided by chi (1 + z), "
+    "in (h/Mpc)^2; multiply by chi (1 + z) for the physical kernel.");
 
   // --- 7. SUBMODULE ALIASES ----------------------------------------------
   // threepcf_interface.cpp creates the production and notebook

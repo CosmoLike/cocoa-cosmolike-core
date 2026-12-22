@@ -283,7 +283,9 @@ struct physics_model_3pcf {
   double* los_dchi;     // Gauss-Legendre weights in chi [nlos]
   double* los_lens;     // kernel_lens resampled on LOS nodes
                         // [nbin,nlos] (same divided convention)
-  double* los_shape;    // NLA kernel resampled on LOS nodes [nbin,nlos]
+  double* los_shape;    // source-grid shape kernel over chi (1+z) on the
+                        // LOS nodes [nbin,nlos], for the TATT residual;
+                        // the NLA baseline reads kernel_shape
   physics_power_row* los_power; // [mode,nlos], fixed redshift brackets
 };
 
@@ -846,9 +848,8 @@ static double trapezoid(
 //   3. los_z, los_chi and los_dchi: the line-of-sight nodes, their
 //      comoving distances and their integration weights in chi, from
 //      a Gauss-Legendre rule in the scale factor (see the code below).
-//   4. los_lens and los_shape: both kernels resampled by cubic
-//      spline onto the LOS nodes, where the projection weights read
-//      them.
+//   4. los_lens and los_shape: kernel_lens and the source-grid shape
+//      kernel, resampled by cubic spline onto the LOS nodes.
 //
 // The combined lensing + alignment kernel of the NLA baseline carries
 // a common factor chi (1 + z) that physically belongs to the lensing

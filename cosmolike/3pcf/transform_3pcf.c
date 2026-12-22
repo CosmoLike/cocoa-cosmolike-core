@@ -1531,16 +1531,16 @@ struct transform_plan_3pcf {
 
 
 // ---------------------------------------------------------------------------
-// Squared unit phase of one centroid-to-vertex direction.
+// Spin-2 phase of one centroid-to-vertex direction.
 //
-// A shear is a spin-2 quantity: projecting it along a direction at
-// angle beta from the x axis multiplies it by exp(-2i*beta), so
-// converting an x-projected shear to this direction costs the phase
-// exp(2i*beta).
+// A shear is a spin-2 quantity: measured against a direction at the
+// counterclockwise angle beta, it is multiplied by exp(-2i*beta).
 //
-// Dividing the complex side by its length gives the unit direction
-// exp(i*beta); squaring that unit gives exactly the spin-2 phase. The
-// length drops out, so callers may scale the direction arbitrarily,
+// The caller draws the mirror image of the triangle, so a direction at
+// angle beta arrives here at angle -beta. Its unit vector is exp(-i*beta),
+// and the square of that unit vector is the phase exp(-2i*beta).
+//
+// The length drops out, so callers may scale the direction arbitrarily,
 // and an overall sign of the direction drops out with it. A zero or
 // nonfinite length leaves the direction undefined, so the helper stops
 // instead of guessing one.
@@ -1820,31 +1820,35 @@ transform_plan_3pcf* transform_create_3pcf(
 
   // --- 6. PROJECTION PHASES ---
   // PHYSICAL DERIVATION & LOGIC FLOW
-  // The transform works in the x projection, where every shear is
-  // measured against one fixed axis. Published correlators instead
-  // project each shear onto the direction from the triangle's
-  // centroid to its own vertex. The conversion is one phase per
-  // component, fixed by geometry alone, so the constructor stores it
-  // once per triangle.
+  // The transform works in the x projection of arXiv:2407.01798. Each
+  // vertex has its own reference direction. With varphi_1 and varphi_2
+  // the polar angles of side 1 and side 2, these directions are
   //
-  // Build the triangle in the complex plane. The first side lies on
-  // the real axis, side1 = theta1/scale, and the second side sits at
-  // side2 = (theta2/scale)*exp(-i*phi), so the opening angle turns
-  // clockwise from side 1 to side 2.
+  //   vertex 1, where the two sides meet: (varphi_1 + varphi_2)/2,
+  //   vertex 2, the far end of side 1:    varphi_1,
+  //   vertex 3, the far end of side 2:    varphi_2.
   //
-  // The aperture kernels of threepcf.c draw the same opening angle
-  // counterclockwise because they follow TreeCorr, whose angle is
-  // minus the fastnc one (arXiv:2407.01798). At equal
-  // (theta1,theta2,phi) arguments the two conventions differ only by
-  // the component order and sign of the TreeCorr conversion, so each
-  // drawing is right in its own file.
+  // Published correlators instead project each shear onto the direction
+  // from the triangle's centroid to its own vertex. The conversion is
+  // one phase per component, fixed by geometry alone, so the constructor
+  // stores it once per triangle.
+  //
+  // In the true triangle side 1 lies on the real axis and side 2 at angle
+  // +phi, counterclockwise, as in the aperture kernels of threepcf.c. The
+  // code below draws the mirror image, side1 = theta1/scale and
+  // side2 = (theta2/scale)*exp(-i*phi), because the squared unit vector of
+  // a mirrored direction is the phase exp(-2i*beta) that is needed.
+  //
+  // threepcf.c uses the component order and sign of TreeCorr. At equal
+  // (theta1,theta2,phi) this is the only difference between the files.
   //
   // Dividing both sides by scale = max(theta1,theta2) keeps the
   // squares below well inside double range for any angular unit; the
   // scale drops out because spin_phase_3pcf normalizes its argument.
   //
-  // For the triangle whose vertex separations obey x_1 - x_2 = 3*side1
-  // and x_1 - x_3 = 3*side2, the centroid-to-vertex offsets are
+  // For the mirrored triangle, whose vertex separations obey
+  // x_1 - x_2 = 3*side1 and x_1 - x_3 = 3*side2, the centroid-to-vertex
+  // offsets are
   //
   //   q_1 = side1 + side2,
   //   q_2 = -2*side1 + side2,
@@ -1853,7 +1857,7 @@ transform_plan_3pcf* transform_create_3pcf(
   // and they sum to zero, as offsets from a centroid must. The common
   // factor 3 and any overall sign drop out in the squared unit phase.
   // spin_phase_3pcf turns each offset into the spin-2 phase
-  // phase_k = exp(2i*beta_k) of its direction.
+  // phase_k = exp(-2i*beta_k), with beta_k its angle in the true triangle.
   //
   // Each component's stored phase multiplies the three vertex phases,
   // with the conjugated vertex's phase conjugated, by a power of
@@ -1864,9 +1868,12 @@ transform_plan_3pcf* transform_create_3pcf(
   //   Gamma_2:  phase1        conj(phase2)  phase3        rotation^3
   //   Gamma_3:  phase1        phase2        conj(phase3)  rotation^-1
   //
-  // The rotation powers are fastnc's convention for the x-projected
-  // multipoles (fastnc.py, file head); the code reproduces them as
-  // given.
+  // The rotation powers undo the x projection. With side 1 on the real
+  // axis and side 2 at angle phi, that projection multiplied the shears at
+  // vertices 1, 2 and 3 by exp(-i*phi), 1 and exp(-2i*phi). A conjugated
+  // shear has the conjugate factor. The products for Gamma_0 to Gamma_3
+  // are rotation^-3, rotation^-1, rotation^-3 and rotation, and the powers
+  // above are their inverses.
   //
   // projection selects the stored value:
   //

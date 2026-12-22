@@ -1970,9 +1970,13 @@ enum { LIMBER_ELL_BLOCK = 256 };
 // random fields with the same name and would lose the positive-semidefinite
 // construction.
 //
-// These are the core C_ell conventions. Converting to observed shear
-// spectra for unit-normalized spin kernels is a separate per-field
-// rescaling; never apply that signal rescaling to white shape noise.
+// The source rows already are spectra of the observed shear: the factor
+// sqrt[(ell-1) ell (ell+1) (ell+2)]/(ell+1/2)^2 above is its spin-2 factor.
+// Use them unchanged with the standard kernels d^ell_(2,+-2), d^ell_(2,0).
+//
+// The real-space kernels of cosmo2D.c contain one more factor per source
+// leg, R_ell = sqrt[(ell-1)(ell+2)/(ell(ell+1))] (gaussian_cov.c). Multiply
+// by R_ell only to reproduce those kernels, never for white shape noise.
 //
 // Parameters:
 //   radial - current snapshot from radial_inputs_cov

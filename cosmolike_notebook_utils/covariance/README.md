@@ -144,7 +144,7 @@ Before it prepares any input, `command_line.py` checks that the yaml's
 | `command_line.py` | Read a Cobaya-style evaluate YAML, select the production backend and save the G, SSC, cNG and total matrices. |
 | `kernels.py`, accuracy controls | Refine interpolation grids and multipole cutoffs with `accuracy_boost`; choose quadrature rules independently with `integration_accuracy`. |
 | `kernels.py`, geometry and noise | Convert number densities to noise powers, read raw survey-mask power and pair counts, construct a spherical-cap spectrum, and resolve nearly opposite wavevectors with a planar angular quadrature. |
-| `kernels.py`, Gaussian spectra and blocks | Batched all-pairs Limber spectra, every Wick pairing, conversion of source spectra to observed shear, rectangular Gaussian projection, and real-space pair noise. `shear_gaussian` is the shared small single-source example. |
+| `kernels.py`, Gaussian spectra and blocks | Batched all-pairs Limber spectra, every Wick pairing, the extra source-leg factor of the core xi kernels, rectangular Gaussian projection, and real-space pair noise. `shear_gaussian` is the shared small single-source example. |
 | `kernels.py`, halo terms | Arrange physical power and halo moments for the five trispectrum contributions and isotropic density response. The combined matter prescription requires massless neutrinos. |
 | `kernels.py`, power tables | `refine_power_tables`: fill nested, dense linear/nonlinear/cb log-power tables with natural cubic interpolation before C linear lookups. |
 | `kernels.py`, `DenseLogTable` | Coarse exact samples, then a cubic construction of a dense uniform log-k table, then linear lookup by arithmetic index. Signed quantities remain signed. |

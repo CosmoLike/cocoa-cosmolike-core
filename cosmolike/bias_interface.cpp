@@ -24,7 +24,7 @@ namespace cosmolike_interface
 //   gb[0][i]: linear galaxy bias b1
 //   gb[1][i]: nonlinear (quadratic) galaxy bias b2
 //   gb[2][i]: leading-order tidal galaxy bias bs2
-//   gb[3][i]: nonlinear third-order galaxy bias b3 (b3nl)
+//   gb[3][i]: third-order galaxy bias b3 = (315/32) b3nl (gb3 in bias.c)
 //   gb[4][i]: amplitude of magnification bias
 //   gb[5][i]: nonlocal galaxy bias bK, the coefficient of k^2 P(k)
 //   gb[6][i]: redshift-space counterterm alpha_2
@@ -294,8 +294,9 @@ void set_nuisance_magnification_bias(const vector& B_MAG)
 }
 
 // ---------------------------------------------------------------------------
-// Set the per-bin third-order bias b3nl = nuisance.gb[GB_B3NL][i] and nonlocal
-// bias bK = nuisance.gb[GB_BK][i].
+// Set the per-bin third-order bias b3 = nuisance.gb[GB_B3NL][i] and nonlocal
+// bias bK = nuisance.gb[GB_BK][i]. b3 is (315/32) times the b3nl of the
+// literature (gb3 in bias.c).
 //
 // Cache invalidation:
 // bumps nuisance.random_galaxy_bias when any value
@@ -327,7 +328,7 @@ static void set_nuisance_nonlocal_bias(
     exit(1);
   }
 
-  // store each changed b3nl (row 3) and bK (row 5); a nonfinite entry stops
+  // store each changed b3 (row 3) and bK (row 5); a nonfinite entry stops
   int cache_update = 0;
   for (int i=0; i<redshift.clustering_nbin; i++) {
     if (!std::isfinite(B3nl(i)) || !std::isfinite(BK(i))) [[unlikely]] {
@@ -352,7 +353,7 @@ static void set_nuisance_nonlocal_bias(
 }
 
 // ---------------------------------------------------------------------------
-// Sampler-facing bias update: b1, b2 (+ derived bs2), b_mag, then b3nl/bK.
+// Sampler-facing bias update: b1, b2 (+ derived bs2), b_mag, then b3/bK.
 // Each stage bumps nuisance.random_galaxy_bias only on change.
 //
 // ---------------------------------------------------------------------------

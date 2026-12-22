@@ -15,7 +15,7 @@ void init_include_HOD_GX(
 void init_bias(arma::Col<double> bias_z_evol_model);
 
 // Sampler update of every clustering bin: b1, b2 (bs2 derived from b1),
-// b_mag, b3nl and bK; all dimensionless except bK, in (c/H0)^2
+// b_mag, b3 and bK; all dimensionless except bK, in (c/H0)^2
 void set_nuisance_bias_fastpt(
     const arma::Col<double>& B1,    // linear bias per lens bin
     const arma::Col<double>& B2,    // quadratic bias per lens bin

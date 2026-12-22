@@ -511,9 +511,20 @@ void physics_aperture_full_3pcf(
 // The covariance shares the same physical tables through these
 // borrowed arrays, valid for the model's lifetime. z holds the LOS
 // nodes in increasing order and dchi their Gauss-Legendre weights in
-// comoving distance; lens and shape are the lensing efficiency
-// g and the source kernel W_g of the fastnc convention, each
-// [nbin,nlos].
+// comoving distance.
+//
+// lens and shape are [nbin,nlos] and are stored divided by chi (1 + z),
+// in (h/Mpc)^2:
+//
+//   lens  = W_kappa/[chi (1 + z)]
+//         = (3/2) Omega_m (H0/c)^2 <1 - chi/chi_s>,
+//   shape = [n(z) dz/dchi]/[chi (1 + z)].
+//
+// < > is the mean over the sources behind chi, with sources in front of
+// it counted as zero. n(z) dz/dchi has unit integral over chi.
+//
+// Multiply a row by chi (1 + z) to get the physical kernel, in h/Mpc,
+// before using it in an integral over dchi.
 void physics_radial_3pcf(
     const physics_model_3pcf* model,  // owner of every exposed array
     int* nbin,                        // source-bin count, output
@@ -521,8 +532,8 @@ void physics_radial_3pcf(
     const double** z,                 // borrowed LOS redshifts [nlos]
     const double** chi,               // borrowed LOS distances [nlos]
     const double** dchi,              // borrowed Gauss-Legendre weights in chi [nlos]
-    const double** lens,              // borrowed lensing kernel rows [nbin,nlos]
-    const double** shape              // borrowed shape kernel rows [nbin,nlos]
+    const double** lens,              // W_kappa/[chi (1+z)] [nbin,nlos]
+    const double** shape              // [n dz/dchi]/[chi (1+z)] [nbin,nlos]
   );
 
 double physics_omega_m_3pcf(const physics_model_3pcf* model);

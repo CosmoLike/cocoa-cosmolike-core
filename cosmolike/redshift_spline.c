@@ -406,10 +406,18 @@ double amax_source_IA(int ni)
 //
 // with stretch sigma_ni =
 // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_STRETCH][ni] and shift
-// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]. The bound
-// covers the shifted and stretched support of nz_lens_photoz.
+// dz_ni = nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni].
 // One |dz_ni| covers either sign of the shift. The second provides
 // a margin beyond that edge.
+//
+// With photoz_histogram_akima = 1 the tabulated edge is the upper edge of
+// the bin's last cell, so the bound covers the shifted and stretched
+// support of nz_lens_photoz.
+//
+// With photoz_histogram_akima = 0 it is the z of the last row that holds
+// galaxies of the bin, and the curve falls to zero beyond it. A bin with a
+// sharp upper edge loses up to about one cell of galaxies when the z column
+// holds left bin edges (Z_LOW), half a cell when it holds centers (Z_MID).
 //
 // Parameters:
 //   ni - lens tomographic bin index (0 .. clustering_nbin-1)
@@ -447,6 +455,10 @@ double amin_lens(int ni)
 // nuisance.photoz[PHOTOZ_LENS][PHOTOZ_SHIFT][ni]. As in amin_lens,
 // one |dz_ni| covers either sign of the shift. The second provides
 // a margin beyond that edge.
+//
+// With photoz_histogram_akima = 0 the tabulated edge is the z of the first
+// row that holds galaxies of the bin. A bin with a sharp lower edge loses
+// up to about 1/8 of a cell there (Z_LOW) or half a cell (Z_MID).
 //
 // When magnification bias is active for the bin (gbmag(0, ni) != 0), the
 // kernel W_mag has support well in front of the lens galaxies, and the

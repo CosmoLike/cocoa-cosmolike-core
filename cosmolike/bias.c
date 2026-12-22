@@ -209,13 +209,18 @@ double gbs2(
 //   B3_PER_BIN   b3 = gb[3][ni]
 //   B3_FROM_B1   b3 = b1 - 1,  b1 = gb1(z, ni)
 //
-// The coevolution value of Saito et al. 2014 (arXiv:1405.1447) is
-// b3nl = (32/315)(b1 - 1). The 32/315 is not applied here, and the
-// consumers in cosmo2D.c multiply b3 by the Pd1p3 row of FPTbias.tab
-// with no such factor.
+// Convention. The bias expansion contains (b3/2) psi_3, and P_d1p3 is
+// the spectrum of delta with psi_3. The P_d1p3 row of FPTbias.tab already
+// contains the factor 32/315 of Saito et al. 2014 (arXiv:1405.1447):
 //
-// The normalization of that fixed row (tab_d1d3 in pt_cfastpt.c)
-// therefore decides which of the two conventions the product follows.
+//   P_d1p3(k) = 2 (32/315) sigma_3^2(k) P_lin(k),
+//
+// with sigma_3^2(k) the integral of that paper. The coevolution value of
+// the paper is b3nl = (32/315)(b1 - 1), so the number returned here is
+//
+//   b3 = (315/32) b3nl,   with coevolution value b1 - 1.
+//
+// Multiply a b3nl from the literature by 315/32 before setting it.
 //
 // Returns:
 //   b3, dimensionless

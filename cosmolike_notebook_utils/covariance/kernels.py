@@ -25,7 +25,7 @@ a comment at the start of each section defines its terms.
        angular_rule               angle quadrature of the tree-level terms
   3. Gaussian blocks
        limber_spectra             every field cross spectrum, in batches
-       observed_spectra           source legs in the shear convention
+       observed_spectra           source legs times the extra xi factor
        gaussian_block             one AB-by-CD Gaussian block
        realspace_block            add the exact pair noise in real space
        shear_gaussian             xi+/xi- example for one source bin
@@ -1060,7 +1060,16 @@ def observed_spectra(
     ell,  # float [nell] multipoles >= 2
     nlens,  # count of leading scalar galaxy fields
 ):
-    """Convert core source legs into the shear convention of spin operators.
+    """Multiply each source leg by the extra factor of the core xi kernels.
+
+    The input spectra already describe the observed shear. The real-space
+    kernels of the core contain one more factor per source leg,
+
+        R = sqrt((ell-1)(ell+2)/(ell(ell+1))).
+
+    Use this function only when standard spin-2 kernels must reproduce the
+    core xi+, xi- and gamma_t. Band powers use the input spectra unchanged.
+    White shape-noise powers must not receive this factor.
 
     Arguments:
         spectra = float [nell,nfield,nfield] core spectra; lenses first.
@@ -1068,12 +1077,8 @@ def observed_spectra(
         nlens   = count of leading scalar galaxy fields.
 
     Returns:
-        owned float64 array of the same shape, with one spin-conversion
-        factor per source leg. Input spectra are not modified.
-
-    A spin-2 shear leg differs from the core convention by
-    sqrt((ell-1)(ell+2)/(ell(ell+1))). White shape-noise powers already
-    describe the measured shear and must not receive this factor.
+        owned float64 array of the same shape, with one factor R per
+        source leg. Input spectra are not modified.
     """
     # The public function never changes an input, including an array view.
     values = np.array(spectra, dtype=float, order="C", copy=True)
@@ -1086,7 +1091,7 @@ def _scale_source_legs(
     ell,     # one multipole for every leading row
     nlens,   # number of scalar fields before the first shear field
 ):
-    """Convert an owned spectrum to the real-space spin convention."""
+    """Multiply the source legs of an owned spectrum by the extra xi factor."""
     modes = np.asarray(a=ell, dtype=float)
 
     # One square field matrix per multipole, and ell >= 2: the spin factor

@@ -2668,11 +2668,10 @@ void aperture_weights_3pcf(
         // from the first. phi stays the fastest-changing index, so the
         // flat triangle index below matches the layout of threepcf.h.
         //
-        // transform_3pcf.c draws the same angle clockwise because it
-        // follows fastnc, whose angle is minus TreeCorr's (Sugiyama et
-        // al. (2024), arXiv:2407.01798). The correlations that meet
-        // these weights arrive in the TreeCorr component order and
-        // sign, so each file draws its own convention.
+        // transform_3pcf.c draws the mirror image of this triangle to
+        // form its centroid phases; phi is the same angle in both files.
+        // The correlations that meet these weights arrive in the TreeCorr
+        // component order and sign.
         for (int angle=0; angle<nphi; angle++) {
           const double complex other = other_length
             *(cos(phi[angle]) + I*sin(phi[angle]));

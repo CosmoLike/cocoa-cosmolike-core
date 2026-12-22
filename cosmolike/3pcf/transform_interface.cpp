@@ -215,7 +215,7 @@ static int worker_count_transform()
 
 
 // Map a phase-convention name onto the C plan's integer code: "X"
-// selects the X-mode projection (0), "centroid" and "centroid_tatt"
+// selects the x projection (0), "centroid" and "centroid_tatt"
 // both select the TATT reference centroid phase (1), and
 // "centroid_main" selects its explicit conjugate (2). Other names abort.
 static int projection_transform(
@@ -2173,7 +2173,8 @@ void bind_threepcf_transform(
            "never interpolates to a nearest node. projection names the "
            "phase convention: centroid and centroid_tatt give the TATT "
            "reference centroid phase, centroid_main its explicit "
-           "conjugate, and X the X-mode projection. dphi > 0 averages the "
+           "conjugate, and X the x projection of arXiv:2407.01798, where "
+           "each vertex has its own reference direction. dphi > 0 averages the "
            "X modes over the opening-angle bin before the plan applies "
            "the centroid phase at the bin center. ordered_legs=True keeps "
            "a general b_L with ordered multipole legs; False assumes b_L "
