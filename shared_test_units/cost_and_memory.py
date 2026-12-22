@@ -1752,7 +1752,7 @@ def refine(
         if cross_thread_drift >= 1e-8:
             raise RuntimeError(
                 f"The local×{first_factor:g} vectors at {threads} and "
-                f"{accuracy_only_threads} threads differ: "
+                f"{anchor_metadata['omp_threads']} threads differ: "
                 f"Δχ²={cross_thread_drift:g}"
             )
     if unverified:
