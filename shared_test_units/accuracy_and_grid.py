@@ -3246,22 +3246,13 @@ class NativeAccuracy:
             return 0
         print(
             "CHANGED: native postprocessing setting "
-            f"{dict(zip(keys, new))}; previously {old}. The README conclusion of "
-            "'The 17-setting scan' quotes the setting.",
+            f"{dict(zip(keys, new))}; previously {old}. Update the README text that "
+            "quotes this setting.",
             flush=True,
         )
         return 0
 
 
-    @pytest.mark.parametrize(
-        "family",
-        [
-            "shear_nla",
-            "shear_tatt",
-            "3x2pt_nla",
-            "3x2pt_tatt",
-        ],
-    )
     def test_focused_native_accuracy(
         self,
         family,  # survey probe and intrinsic-alignment prescription
@@ -3573,11 +3564,6 @@ class NativeAccuracy:
         return 0
 
 
-    @pytest.mark.skipif(
-        "1" != os.environ.get("COCOA_NATIVE_COST_SEARCH"),
-        reason="set COCOA_NATIVE_COST_SEARCH=1 to time quadrature refinements",
-    )
-    @pytest.mark.parametrize("probe", ["shear", "3x2pt"])
     def test_native_cost_search(
         self,
         probe,  # survey data vector, evaluated under NLA and TATT
@@ -3809,6 +3795,23 @@ class NativeAccuracy:
             raise SystemExit(self.check_reference_store(dry_run=args.dry_run))
         else:
             unittest.main(verbosity=2)
+
+
+def native_pytest_functions(study):
+    @pytest.mark.parametrize(
+        "family", ["shear_nla", "shear_tatt", "3x2pt_nla", "3x2pt_tatt"])
+    def test_focused_native_accuracy(family):
+        study.test_focused_native_accuracy(family=family)
+
+    @pytest.mark.skipif(
+        "1" != os.environ.get("COCOA_NATIVE_COST_SEARCH"),
+        reason="set COCOA_NATIVE_COST_SEARCH=1 to time quadrature refinements",
+    )
+    @pytest.mark.parametrize("probe", ["shear", "3x2pt"])
+    def test_native_cost_search(probe):
+        study.test_native_cost_search(probe=probe)
+
+    return test_focused_native_accuracy, test_native_cost_search
 
 
 def fourier_focused_test(
