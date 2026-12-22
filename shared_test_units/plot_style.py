@@ -15,7 +15,12 @@ so matplotlib restores the caller's settings when it finishes.
 
 from functools import wraps
 
-from cosmolike_notebook_utils.plot_style import set_figure_style
+
+def set_figure_style():
+    """Apply the shared figure defaults of cosmolike_notebook_utils.plot_style."""
+    from cosmolike_notebook_utils.plot_style import set_figure_style as apply_style
+
+    apply_style()
 
 
 def close_created_figures(function):

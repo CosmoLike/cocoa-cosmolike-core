@@ -2119,9 +2119,10 @@ def test_startup_before_numerical_imports(script):
     A Fisher driver still has to set thread limits when the wrapper starts.
     A site package imported by the wrapper can initialize BLAS too early.
     """
-    # -S omits site-packages. A fresh interpreter catches imports hidden by
-    # the test process, where NumPy has already initialized its libraries.
-    command = [sys.executable, "-S", str(PROCESS_CORE / "shared_test_units" / script)]
+    # -S omits site-packages and -E ignores PYTHONPATH, where Cocoa keeps
+    # NumPy. A fresh interpreter catches imports hidden by the test process.
+    command = [sys.executable, "-B", "-S", "-E",
+               str(PROCESS_CORE / "shared_test_units" / script)]
     run_worker(args=command + ["--help"], capture_output=True, check=True)
 
 
