@@ -843,7 +843,9 @@ def selected_windows(
         "density": density,
         "derivative": derivative,
         "window": np.ascontiguousarray(window),
-        "bias": np.tile(bias, (ncluster_z, 1)),
+        # With a single redshift bin, tile can keep the column order of
+        # the transpose. The covariance interface reads contiguous rows.
+        "bias": np.ascontiguousarray(np.tile(bias, (ncluster_z, 1))),
         "number_per_sr": per_sr,
         "ncluster_z": ncluster_z,
         "nrichness": nrichness,
@@ -1295,9 +1297,10 @@ def _count_variance(
             f"Worst {location}: V_count={result[worst]:.9g}, "
             f"V_cross=V_2pt={variance[worst]:.9g}, "
             f"V_count/V_2pt={np.min(ratio):.8g}. "
-            f"The count area is {area[worst]*(180.0/np.pi)**2:.1f} deg^2 and the two-point area is "
-            f"{area_sr*(180.0/np.pi)**2:.1f} deg^2 on that shell. This code has no input for the "
-            "cross-spectrum of two masks. Resolve the two footprints before you use a joint covariance."
+            f"The count area is {area[worst]*(180.0/np.pi)**2:.1f} deg^2 and the "
+            f"two-point area is {area_sr*(180.0/np.pi)**2:.1f} deg^2 on that shell. "
+            "This code has no input for the cross-spectrum of two masks. "
+            "Resolve the two footprints before using a joint covariance."
         )
     return result
 
