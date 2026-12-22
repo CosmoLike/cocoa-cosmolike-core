@@ -3321,6 +3321,7 @@ def check_rows(
 def lcdm_time_texts(
     cost,  # parsed cost-search record and path
     case,  # selected cost-search case
+    cap,  # non-Limber cap shown in the settings column
 ):
     """Return measured post to MCMC time ratios for one cost case.
 
@@ -3341,7 +3342,12 @@ def lcdm_time_texts(
                 texts.append("–")
                 continue
             raise ValueError(f"{path}: no {kind} of {case!r} or 'ordinary'")
-        texts.append(ratio_text(post_time / mcmc_time))
+        text = ratio_text(post_time / mcmc_time)
+        controls = data["results"][case].get("actual_controls", {})
+        measured = controls.get("lmax_nonlimber")
+        if measured is not None and measured != cap and "mean_camb_seconds" != kind:
+            text += f" (at MCMC non-Limber, cap {measured:g})"
+        texts.append(text)
     return tuple(texts)
 
 
@@ -3480,7 +3486,11 @@ def table_recommended_settings(
         if probe == "shear":
             lcdm_times = ("–", "–", "–")
         else:
-            lcdm_times = lcdm_time_texts(cost=cost, case=case)
+            lcdm_times = lcdm_time_texts(
+                cost=cost,
+                case=case,
+                cap=lcdm["likelihood"]["lmax_nonlimber"],
+            )
         fisher = fisher_setting(records=records, probe=probe, mcmc=mcmc,
                                 read_radial=fisher_radial_from_ladder)
         check_rows(mcmc=mcmc, post=fisher, probe=probe, column="Fisher", rows=rows)
