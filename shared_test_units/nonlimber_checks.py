@@ -3423,7 +3423,7 @@ def summarize(
             f"Joint refinement of the non-Limber cap and the integration level of "
             f"the {study.project} {study.probe} MCMC setting. Rows 1-{len(sample)} "
             f"are the {sample_kind} points; rows {len(sample) + 1}-{n_points} are "
-            "boundary points near the upper edge of the Omega_m prior, excluded "
+            "the boundary points described in sources.boundary_points, excluded "
             f"from the {len(sample)}-row statistics."),
         "units": (
             "All distances are delta chi2 = d^T C^-1 d with the masked inverse "
@@ -4072,13 +4072,13 @@ def main(
                         "output_dir": os.path.abspath(args.output_dir),
                     },
                 )
-            except Exception:
+            except Exception as error:
                 if communicator is None:
                     raise
                 traceback.print_exc()
-                status = -1
+                status = f"{type(error).__name__}: {error}"
         if communicator is not None:
             status = communicator.bcast(status, root=0)
-    if 0 > status:
-        raise RuntimeError("rank 0 could not write the records (traceback above)")
+    if isinstance(status, str):
+        raise RuntimeError(f"the joint refinement failed: {status}")
     return status

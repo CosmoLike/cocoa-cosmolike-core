@@ -348,7 +348,7 @@ def raised_controls(
     reference = field(scan, name, path)
     if field(reference, "camb", f"{path} {name}") != field(mcmc, "camb",
                                                           f"{path} mcmc_controls"):
-        raise ValueError(f"{path}: {name} changes CAMB; Table 19 states CAMB "
+        raise ValueError(f"{path}: {name} changes CAMB; the table native_w0wa states CAMB "
                          "at the MCMC settings")
     likelihood = field(reference, "likelihood", f"{path} {name}")
     mcmc_likelihood = field(mcmc, "likelihood", f"{path} mcmc_controls")
@@ -2669,9 +2669,12 @@ def table_cost_search(records):
         rows.append([label, dchi2_text(delta), dchi2_text(delta_finer),
                      f"{100.0 * entry_wall / wall:.0f}%",
                      f"{100.0 * entry_cosmolike / cosmolike:.0f}%"])
+    finer_header = f"Δχ² vs ×{decimal_setting_text(finer_factor)} finer reference"
+    finer_camb = refinement.get("finer_camb")
+    if finer_camb and "lAccuracyBoost" in finer_camb:
+        finer_header += f", CAMB `lAccuracyBoost={finer_camb['lAccuracyBoost']:g}`"
     header = ["Configuration", f"Δχ² vs ×{decimal_setting_text(factor)} reference",
-              f"Δχ² vs ×{decimal_setting_text(finer_factor)} finer reference", "Full time",
-              "CosmoLike time"]
+              finer_header, "Full time", "CosmoLike time"]
     return markdown_table(header=header, align=["left", "right", "right", "right", "right"],
                           rows=rows)
 
@@ -2881,7 +2884,7 @@ def table_nmodels_settings(
         if to_number(value=readback[key], where=f"{cost_path} {key}") != expected:
             raise ValueError(f"{cost_path}: the cost search's reference has {key} = "
                              f"{readback[key]}, the N-models reference ({path}) {expected}; "
-                             "it is not the finer reference of Table 16")
+                             "it is not the finer reference of the table nmodels_settings")
 
     # Step 2: the rows; (label, (block, key) or None for a group title,
     # whether cosmic shear reads the key)

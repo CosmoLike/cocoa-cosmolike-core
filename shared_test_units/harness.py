@@ -4254,8 +4254,8 @@ def conftest_addoption(
             action="store",
             default="frozen",
             choices=tuple(mask_choices),
-            help="the scale-cut mask of the CFASTPT-vs-FASTPT "
-                 "comparison: frozen (the contract mask, the "
+            help="the scale-cut mask of the CFASTPT-vs-FASTPT and "
+                 "Halofit-vs-EE2 comparisons: frozen (the contract mask, "
                  "default) or another mask this project offers",
         )
     except ValueError:

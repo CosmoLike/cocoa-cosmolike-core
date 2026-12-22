@@ -928,10 +928,9 @@ def accuracy_suite(
                     above,
                     msg="models with |delta chi2| >= "
                         f"{nmodels_limit}: " + ", ".join(
-                            f"{index} (seed {seed + index}): "
-                            f"{delta:+.4f}"
+                            f"{index}: {delta:+.4f}"
                             for index, delta in above
-                        ),
+                        ) + f". Their parameters are these rows of values in {path}",
                 )
 
         return test_ax99_nmodels

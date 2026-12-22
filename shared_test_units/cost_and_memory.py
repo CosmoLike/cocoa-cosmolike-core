@@ -1751,7 +1751,8 @@ def refine(
         cross_thread_drift = distance(first_reference[0], anchor[0])
         if cross_thread_drift >= 1e-8:
             raise RuntimeError(
-                f"Two- versus four-thread local×{first_factor:g} vectors differ: "
+                f"The local×{first_factor:g} vectors at {threads} and "
+                f"{accuracy_only_threads} threads differ: "
                 f"Δχ²={cross_thread_drift:g}"
             )
     if unverified:

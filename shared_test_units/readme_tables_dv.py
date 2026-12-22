@@ -535,7 +535,7 @@ RECOMMENDED_ROWS = (
     ),
     (
         "lmax_nonlimber",
-        "highest multipole of the non-Limber calculation",
+        "first Limber multipole; the non-Limber calculation covers those below",
         "[Transition](#nonlimber_projection)",
     ),
     (
