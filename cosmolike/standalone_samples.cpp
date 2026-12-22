@@ -225,11 +225,15 @@ void bind_nuisance(py::module_& m)
   m.def("init_include_HOD_GX", [](int x) {
     require(!x || !get_use_lowrank_DD_GG(), "Disable low-rank gg before HOD");
     init_include_HOD_GX(toggle(x));
-  });
-  m.def("init_include_halo_IA", [](int x) { init_include_halo_IA(toggle(x)); });
+  }, arg("include_HOD_GX"));
+  m.def("init_include_halo_IA", [](int x) {
+    init_include_halo_IA(toggle(x));
+  }, arg("include_halo_IA"));
   m.def("init_IA", [](int model, int evolution, int code) {
-    require(evolution >= NO_IA && evolution <= IA_REDSHIFT_EVOLUTION,
-            "Invalid intrinsic alignment redshift model");
+    require(evolution == NO_IA || evolution == IA_REDSHIFT_BINNING ||
+            evolution == IA_REDSHIFT_EVOLUTION,
+            "IA evolution needs 0, 2, or 3; value 1 needs a missing "
+            "luminosity function");
     init_IA_fastpt(toggle(model), evolution, toggle(code));
   }, arg("ia_model"), arg("ia_redshift_evolution"), arg("ia_code"));
   m.def("set_nuisance_ia", [](py::handle a1, py::handle a2, py::handle bta) {

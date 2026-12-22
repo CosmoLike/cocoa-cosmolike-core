@@ -11,8 +11,9 @@ void init_include_halo_IA(
   );
 
 // IA model (IA_MODEL_NLA or IA_MODEL_TATT), redshift dependence (NO_IA,
-// IA_NLA_LF, IA_REDSHIFT_BINNING or IA_REDSHIFT_EVOLUTION of IA.h) and
+// IA_REDSHIFT_BINNING or IA_REDSHIFT_EVOLUTION of IA.h) and
 // FAST-PT code (0 = C-FAST-PT, 1 = Python FAST-PT through set_IA_PS)
+// Changing the law clears the amplitudes. Call set_nuisance_IA again.
 void init_IA_fastpt(
     const int IA_MODEL,         // NLA or TATT intrinsic-alignment model
     const int IA_REDSHIFT_EVOL, // intrinsic-alignment redshift law

@@ -981,10 +981,8 @@ void threepcf_bridge_ia_from_core(
   // silently collapsing it to bin 0.
   //
   // Under IA_REDSHIFT_EVOLUTION the setter writes slot 0 only, so
-  // untouched slots hold their reset zeros. threepcf_core_init_ia zeroes
-  // the rows on every mode change, so its own route never leaves such a
-  // table; the check guards installers that do not reset (the full
-  // core's init_IA).
+  // untouched slots hold their reset zeros. Both IA initializers clear
+  // the rows on a mode change. This check is a second safeguard.
   for (int i=1; i<redshift.shear_nbin; i++) {
     if (0.0 != nuisance.ia[2][i]
         && nuisance.ia[2][i] != nuisance.ia[2][0]) {

@@ -58,7 +58,7 @@ void init_include_halo_IA(const int include_halo_IA)
 // Select the intrinsic-alignment model.
 //
 // Writes nuisance.IA_MODEL (0 = IA_MODEL_NLA, 1 = IA_MODEL_TATT),
-// nuisance.IA (redshift dependence: NO_IA, IA_NLA_LF, IA_REDSHIFT_BINNING
+// nuisance.IA (redshift dependence: NO_IA, IA_REDSHIFT_BINNING
 // or IA_REDSHIFT_EVOLUTION, see IA.h) and nuisance.IA_code (0 = CFASTPT,
 // 1 = python FAST-PT fed through set_IA_PS).
 //
@@ -100,11 +100,31 @@ void init_IA_fastpt(
     exit(1);
   }
 
+  if (IA_NLA_LF == IA_REDSHIFT_EVOL) [[unlikely]] {
+    critical("{}: the luminosity-function amplitude (1) has no inputs in "
+             "this version. Use 2 (one amplitude per source bin) or 3 "
+             "(power law in 1+z)", fname);
+    exit(1);
+  }
   if (IA_REDSHIFT_EVOL == NO_IA                   ||
-      IA_REDSHIFT_EVOL == IA_NLA_LF               ||
       IA_REDSHIFT_EVOL == IA_REDSHIFT_BINNING     ||
       IA_REDSHIFT_EVOL == IA_REDSHIFT_EVOLUTION)
   {
+    // A slot can represent a bin amplitude under one law and a power-law
+    // exponent under another. This also clears the 3PCF C_t in ia[1][2].
+    if (nuisance.IA != IA_REDSHIFT_EVOL) {
+      bool had_amplitudes = false;
+      for (int row : {IA_ROW_A1, IA_ROW_A2, IA_ROW_BTA}) {
+        for (int i=0; i<MAX_SIZE_ARRAYS; i++) {
+          had_amplitudes |= 0.0 != nuisance.ia[row][i];
+          nuisance.ia[row][i] = 0.0;
+        }
+      }
+      if (had_amplitudes && NO_IA != IA_REDSHIFT_EVOL) {
+        spdlog::warn("{}: the IA redshift law changed, so the IA amplitudes "
+                     "were set to 0. Call set_nuisance_IA again", fname);
+      }
+    }
     nuisance.IA = IA_REDSHIFT_EVOL;
   }
   else [[unlikely]] {
@@ -132,8 +152,8 @@ void init_IA_fastpt(
 // ia[0][0..1] = (A_ia, eta_ia), ia[1][0..1] = (A2_ia, eta_ia_tt),
 // ia[2][0] = b_TA, and the pivot nuisance.oneplusz0_ia = 1.62.
 //
-// Every call enforces nuisance.c1rhocrit_ia = 0.01389. The other IA modes
-// (NO_IA, IA_NLA_LF) change nothing else.
+// Every call enforces nuisance.c1rhocrit_ia = 0.01389. With NO_IA it
+// changes nothing else.
 //
 // The constants: c1rhocrit_ia is the dimensionless product Cbar1 rho_crit
 // of the SuperCOSMOS normalization of the linear alignment amplitude
@@ -185,9 +205,7 @@ void set_nuisance_IA(
 
   // INTRINSIC ALIGNMENT -----------------------------------------
   // This setter writes only the IA_REDSHIFT_BINNING and
-  // IA_REDSHIFT_EVOLUTION slots of the header. The IA_NLA_LF slots
-  // ia[0][2..9] (Joachimi et al. 2011, arXiv:1008.3491) are listed with
-  // the full layout at the top of IA.c; this setter leaves them alone.
+  // IA_REDSHIFT_EVOLUTION slots of the header.
   //
   // ia[1][2] = C_t (IA_REDSHIFT_EVOLUTION) is the velocity-shear
   // amplitude of the three-point function (Gomes et al.,
