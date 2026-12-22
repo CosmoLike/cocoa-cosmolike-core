@@ -424,9 +424,16 @@ def fiducial_parameters(project):
     """Read the evaluation point and fixed cosmological inputs from example 1."""
     from pathlib import Path
     from cobaya.yaml import yaml_load_file
+    from shared_test_units.baseline_yamls import BASELINE_SUBFOLDER, yaml_path
 
     root = Path(__file__).resolve().parents[4]
-    path = root / "projects" / project / "EXAMPLE_EVALUATE1.yaml"
+    folder = root / "projects" / project
+    committed = folder / "tests" / BASELINE_SUBFOLDER / "EXAMPLE_EVALUATE1.yaml"
+    if committed.is_file():
+        path = Path(yaml_path(tests_dir=folder / "tests",
+                              relative="EXAMPLE_EVALUATE1.yaml"))
+    else:
+        path = folder / "EXAMPLE_EVALUATE1.yaml"
     info = yaml_load_file(str(path))
     point = dict(info["sampler"]["evaluate"]["override"])
     for name in ("w", "wa", "w0pwa", "mnu"):
