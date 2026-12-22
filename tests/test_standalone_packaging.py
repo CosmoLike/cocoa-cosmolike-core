@@ -187,6 +187,23 @@ def test_errors_leave_the_notebook_usable():
     np.testing.assert_array_equal(raw.get_binning_fourier_space(), [10., 80., 130.])
 
 
+def test_covariance_refusal_then_success():
+    with pytest.raises(ValueError, match="unsupported quadrature rule"):
+        raw.covariance_integration_rule(100)
+    rule = raw.covariance_integration_rule(64)
+    assert rule.shape == (2, 64)
+    assert np.isfinite(rule).all()
+
+
+def test_threepcf_refusal_then_success():
+    coupling = raw.threepcf.notebook.legendre_coupling
+    with pytest.raises(ValueError, match="rank"):
+        coupling(np.array([[0.1, 0.2]]), lmax=2, mmax=2, npsi=0)
+    result = coupling(np.array([0.1, 0.2]), lmax=2, mmax=2, npsi=0)
+    assert result.size > 0
+    assert np.isfinite(result).all()
+
+
 def test_excluded_pairs_respect_the_two_sample_sizes():
     """A bad lens or source bin must raise before the native state changes."""
     cl.initialize(1)
@@ -223,8 +240,6 @@ def test_samples_and_owning_arrays():
     with pytest.raises(ValueError):
         raw.set_source_sample(nz[:, :2])
     # Mutate the actual caller-owned buffers before requesting the means.
-    # The source mean integrates the smoothed n(z) directly. The lens
-    # mean divides by its integral, so compare each tracer with itself.
     sources[:] = 0.
     lens.clear()
     source_mean, lens_mean = raw.zmean_source(), raw.zmean_lens()
@@ -238,6 +253,53 @@ def test_samples_and_owning_arrays():
     raw.init_ntomo_powerspectra()
     np.testing.assert_array_equal(source_mean, raw.zmean_source())
     np.testing.assert_array_equal(lens_mean, raw.zmean_lens())
+
+
+@pytest.mark.parametrize("interpolation, akima", [(0, 0), (1, 0), (2, 0), (1, 1)])
+def test_means_follow_the_shifted_distribution(interpolation, akima):
+    """A uniform bin makes clipping and normalization analytically visible."""
+    cl.initialize(1)
+    raw.init_photoz_conventions(interpolation, 1)
+    raw.init_photoz_histogram_akima(akima)
+    nz = np.column_stack((np.linspace(.4, .6, 21), np.ones(21)))
+    raw.init_lens_sample_size(1)
+    raw.init_source_sample_size(1)
+    raw.set_lens_sample(nz)
+    raw.set_source_sample(nz)
+    raw.set_nuisance_shear_photoz([.05])
+    raw.set_nuisance_clustering_photoz([.05], [1.1])
+    np.testing.assert_allclose(raw.zmean_lens(), [.55], atol=1.e-12, rtol=0.)
+    np.testing.assert_allclose(raw.zmean_source(), [.55], atol=1.e-12, rtol=0.)
+    # Shift the center to z = 0. Only the upper half remains. Akima
+    # reconstructs the full cells, extending the last center by half a bin.
+    raw.set_nuisance_clustering_photoz([-.5], [1.])
+    expected = .0525 if akima else .05
+    np.testing.assert_allclose(raw.zmean_lens(), [expected], atol=1.e-12, rtol=0.)
+    raw.set_nuisance_clustering_photoz([-1.])
+    with pytest.raises(ValueError, match="no finite mean"):
+        raw.zmean_lens()
+    raw.set_nuisance_clustering_photoz([0.])
+    np.testing.assert_allclose(raw.zmean_lens(), [.5], atol=1.e-12, rtol=0.)
+
+
+def test_bias_requires_consistent_tidal_model():
+    """Free and derived tidal bias are distinct parameterizations."""
+    cl.initialize(1)
+    raw.init_lens_sample_size(2)
+    b1, b2, zero = [1.2, .8], [.5, .5], [0., 0.]
+    for model in (3, 4):
+        raw.init_bias([model, 0, 0, 1, 0, 0])
+        raw.set_nuisance_bias(b1, zero, zero, zero, zero)
+        with pytest.raises(ValueError, match="bs2 code"):
+            raw.set_nuisance_bias(b1, b2, zero, zero, zero)
+        raw.set_nuisance_bias_tidal(b1, b2, zero, zero, zero, zero)
+        raw.init_bias([model, 1, 0, 1, 0, 0])
+        with pytest.raises(ValueError, match="bs2 code"):
+            raw.set_nuisance_bias(b1, zero, zero, zero, zero)
+        raw.init_bias([model, 0, 1, 1, 0, 0])
+        with pytest.raises(ValueError, match="per-bin tidal"):
+            raw.set_nuisance_bias_tidal(b1, b2, zero, zero, zero, zero)
+        raw.set_nuisance_bias(b1, b2, zero, zero, zero)
 
 
 def test_default_reader_rejects_irregular_histograms_and_mode_flip():
@@ -332,6 +394,35 @@ def test_native_spectra_and_reset():
     np.testing.assert_array_equal(ee, original)
     with pytest.raises(RuntimeError):
         raw.C_ss_tomo_limber(ell)
+
+
+def test_source_only_shear_and_scale_cut():
+    """Dropping every lens bin must leave the same shear calculation."""
+    c = y1.FIDUCIAL_COSMOLOGY
+    _, sources, tables = y1.setup_lsst_y1_analytic(
+        c, n_threads=1, power_refinement=1,
+    )
+    ell = [20., 100., 350.]
+    raw.init_binning_fourier_ells(ell, 1500)
+    full = raw.C_ss_kwindow_tomo(.35)
+
+    cl.initialize(1)
+    raw.init_probes("xi")
+    raw.init_cosmo_runmode(False)
+    raw.init_binning_fourier_ells(ell, 1500)
+    raw.init_photoz_conventions(1, 1)
+    raw.init_source_sample_size(y1.NSOURCE)
+    raw.set_source_sample(sources)
+    raw.init_ntomo_powerspectra()
+    raw.init_IA(0, 3, 0)
+    raw.set_cosmology(**{k: c[k] for k in ("omegam", "omegab", "H0")}, **tables)
+    raw.set_nuisance_ia([.5, 0.], [0., 0.], [0.])
+    np.testing.assert_array_equal(full, raw.C_ss_kwindow_tomo(.35))
+    high = raw.C_ss_kwindow_tomo(.35, 0)
+    np.testing.assert_allclose(full + high, raw.C_ss_kwindow_tomo(0.), rtol=3.e-13)
+    raw.init_probes("3x2pt")
+    with pytest.raises(ValueError, match="lens sample"):
+        raw.init_ntomo_powerspectra()
 
 
 @pytest.mark.parametrize("connected", [False, True])
