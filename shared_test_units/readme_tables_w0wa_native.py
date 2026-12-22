@@ -170,6 +170,11 @@ def compact_integration(values):
     return integration_text(values).replace(" ", "")
 
 
+def three_control_label(three):
+    """Match the three-control rung label written by cosmolike_post_settings."""
+    return "+".join(f"{key}={value}" for key, value in three.items())
+
+
 def three_text(three):
     """Return the raised controls of the combined rows as README text.
 
@@ -259,7 +264,12 @@ def selected_description(
     if section in ("combined", "nonlimber_combined"):
         base = three_text(field(scan, "three", path)) + " and " + base
     elif "rungs" == section:
-        base = field(row, "control", f"{path} row {index}") + " and " + base
+        control = field(row, "control", f"{path} row {index}")
+        three = field(scan, "three", path)
+        if control == three_control_label(three):
+            base = three_text(three) + " and " + base
+        else:
+            base = control + " and " + base
     elif section not in ("candidates", "nonlimber"):
         raise ValueError(f"{path}: unexpected section {section!r} for {label!r}")
     return {"base": base, "cap": cap}
@@ -573,10 +583,7 @@ def table_native_w0wa(
             raise ValueError(f"the probes raise different controls: "
                              f"{paths['shear']} three = {scans['shear']['three']}, "
                              f"{paths[probe]} three = {three}")
-        parts = []
-        for key, value in three.items():
-            parts.append(f"{key}={value}")
-        control = "+".join(parts)
+        control = three_control_label(three)
         three_rows[probe] = None
         for row in field(scans[probe], "rungs", paths[probe]):
             if control == row.get("control"):

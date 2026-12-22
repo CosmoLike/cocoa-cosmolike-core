@@ -28,7 +28,8 @@ def test_reflection_matches_both_signed_modes(window):
     multipoles = (-0.2)**np.arange(4)[:, None, None] * (0.5*(plane + plane.T))
     settings = dict(
         ell=ell, phi=np.array([0.4, 1.1, 2.5]),
-        indices=np.array([7, 11, 15], dtype=np.int32),
+        # Even and odd indices exercise both signs of the Nyquist correction.
+        indices=np.array([7, 10, 15], dtype=np.int32),
         lmax=3, mmax=5, npsi=0, projection="centroid", ordered_legs=True,
         window=window, window_width=0.25, nu1=1.01,
     )

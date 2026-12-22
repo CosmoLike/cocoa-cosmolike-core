@@ -46,6 +46,29 @@ def test_supported_versions():
             assert "2.0" not in requirement.specifier
 
 
+@pytest.mark.parametrize("version", ["1.5", "1.5.0", "1.6.7", "1.6.7+local"])
+def test_supported_camb_releases(version):
+    """A local build of a supported release can provide the same tables."""
+    cl._check_camb_version(version)
+
+
+@pytest.mark.parametrize("version", [
+    "1.4.9",
+    "1.5.dev0",
+    "1.5a1",
+    "1.5b1",
+    "1.5rc1",
+    "1.5foo",
+    "1.x",
+    "2.0rc1",
+    "2.0",
+])
+def test_unsupported_camb_versions(version):
+    """Reject unsupported or malformed versions before requesting any tables."""
+    with pytest.raises(RuntimeError, match=r"camb>=1[.]5,<2"):
+        cl._check_camb_version(version)
+
+
 @pytest.mark.parametrize("first", [True, False])
 def test_independent_imports(tmp_path, first):
     # Import each native library first in a new interpreter. A crash at

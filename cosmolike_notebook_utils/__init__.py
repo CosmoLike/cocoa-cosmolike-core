@@ -172,12 +172,12 @@ def set_notebook_accuracy(
     DESI, accepts only ``None`` for the FAST-PT request.
 
     Arguments:
-      interface = the project's compiled module with init_accuracy_boost.
-      accuracy_boost = positive finite global sampling factor.
+      interface            = the project's compiled module with init_accuracy_boost.
+      accuracy_boost       = positive finite global sampling factor.
       integration_accuracy = native integration order level.
       internal_accuracyboost = positive finite FAST-PT fraction, or None
-        when the interface has no FAST-PT grid control.
-      **probe_multipliers = positive finite integration_accuracy_* factors.
+          when the interface has no FAST-PT grid control.
+      **probe_multipliers  = positive finite integration_accuracy_* factors.
 
     Raises:
       ValueError if a factor is invalid.
@@ -189,18 +189,18 @@ def set_notebook_accuracy(
     from math import isfinite
 
     boost = float(accuracy_boost)
-    if not (boost > 0 and isfinite(boost)):
+    if not (0 < boost and isfinite(boost)):
         raise ValueError(f"accuracy_boost={accuracy_boost!r} must be finite and positive")
     if internal_accuracyboost is not None:
         fraction = float(internal_accuracyboost)
-        if not (fraction > 0 and isfinite(fraction) and isfinite(boost * fraction)):
+        if not (0 < fraction and isfinite(fraction) and isfinite(boost * fraction)):
             raise ValueError(
                 f"internal_accuracyboost={internal_accuracyboost!r} must be finite "
                 "and positive with a finite boosted value"
             )
     for name, value in probe_multipliers.items():
         factor = float(value)
-        if not (factor > 0 and isfinite(factor)):
+        if not (0 < factor and isfinite(factor)):
             raise ValueError(f"{name}={value!r} must be finite and positive")
         probe_multipliers[name] = factor
 

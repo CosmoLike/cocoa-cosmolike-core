@@ -15,7 +15,6 @@ inputs change. Reusable transform plans own their FFT scratch.
 """
 
 import math
-import re
 import sys
 
 from cosmolike_notebook_utils import covariance, fisher
@@ -39,6 +38,34 @@ _CAMB_TABLE_KEYS = (
     "log10k_2D", "z_2D", "lnP_linear", "lnP_nonlinear", "G",
     "z_G", "z_1D", "chi", "omegan2", "lnP_linear_cb",
 )
+
+
+def _check_camb_version(version):
+    """Require a released CAMB version in the same range as the pip extra.
+
+    A release candidate such as 1.5rc1 precedes 1.5. Comparing only the
+    first two numbers would also admit malformed suffixes such as 1.5foo.
+
+    Arguments:
+      version = the version string from the imported CAMB module.
+
+    Raises:
+      RuntimeError if the version is malformed or unsupported.
+    """
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import InvalidVersion, Version
+
+    required = SpecifierSet(">=1.5,<2", prereleases=False)
+    try:
+        installed = Version(version)
+    except (InvalidVersion, TypeError) as error:
+        raise RuntimeError(
+            f"Invalid CAMB version {version!r}. Install camb>=1.5,<2."
+        ) from error
+    if installed not in required:
+        raise RuntimeError(
+            f"Unsupported CAMB version {version!r}. Install a release of camb>=1.5,<2."
+        )
 
 
 def get_camb_cosmology(
@@ -65,18 +92,7 @@ def get_camb_cosmology(
         raise ValueError("w0pwa and wa must agree with w0pwa = w + wa")
     try:
         import camb
-        version_match = re.match(r"^(\d+)\.(\d+)", camb.__version__)
-        if version_match is None:
-            raise RuntimeError(
-                f"CAMB version {camb.__version__!r} has no numeric major.minor; "
-                "install camb>=1.5,<2"
-            )
-        version = (int(version_match.group(1)), int(version_match.group(2)))
-        if not (1, 5) <= version < (2, 0):
-            raise RuntimeError(
-                f"CAMB version {camb.__version__!r} is unsupported; "
-                "install camb>=1.5,<2"
-            )
+        _check_camb_version(camb.__version__)
         values = _get_camb_tables(
             omegam=omegam, omegab=omegab, H0=H0, ns=ns, As_1e9=As_1e9,
             w=w, w0pwa=w0pwa, mnu=mnu, **options,

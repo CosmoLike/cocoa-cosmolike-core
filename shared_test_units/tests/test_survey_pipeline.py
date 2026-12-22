@@ -5049,6 +5049,7 @@ def test_survey_fourier_bands_read_dual_space_vector():
 
 @pytest.mark.parametrize("section,control,cap", [
     ("rungs", "accuracyboost=2", None),
+    ("rungs", "accuracyboost=3+internal_accuracyboost=2+lmax=200000", None),
     ("nonlimber", "non-Limber 400", 400),
 ])
 def test_w0wa_selected_single_control_rows(section, control, cap):
@@ -5070,11 +5071,70 @@ def test_w0wa_selected_single_control_rows(section, control, cap):
         row["cap"] = cap
     scan[section].append(row)
     description = selected_description(scan=scan, path="scan.json")
-    if cap is None:
-        assert control in description["base"]
-    else:
+    if cap is not None:
         assert control not in description["base"]
+    elif "+" in control:
+        # The two probes can choose the same controls from different
+        # sections. Their descriptions must agree for a shared table row.
+        scan["post_label"] = "all three + (0,1,1,1)"
+        scan["post"] = 1
+        scan["combined"].append({
+            "control": scan["post_label"],
+            "integration": row["integration"],
+        })
+        assert description == selected_description(scan=scan, path="scan.json")
+    else:
+        assert control in description["base"]
     assert cap == description["cap"]
+
+
+def test_w0wa_post_groups_keep_incomplete_rules_standalone(tmp_path):
+    """Only fully specified integration rules may share a CAMB prediction."""
+    from shared_test_units.w0wa_scoring import post_groups, post_schedule, worker_jobs
+
+    complete = {
+        "integration_accuracy": 0,
+        "integration_accuracy_ss": 1,
+        "integration_accuracy_gs": 1,
+        "integration_accuracy_gg": 1,
+    }
+    jobs = []
+    for index in range(4):
+        native = complete.copy()
+        if index in (1, 2):
+            native.pop("integration_accuracy_gg")
+        if 3 == index:
+            native["integration_accuracy_ss"] = 2
+        jobs.append({
+            "probe": "3x2pt",
+            "rows": [0, 1],
+            "target": tmp_path / f"rule_{index}.npz",
+            "setting": {"likelihood": native, "camb": {"kmax": 10}},
+        })
+
+    assert post_groups(jobs=jobs) == [[0, 3], [1], [2]]
+    indices, owners = post_schedule(
+        jobs=jobs,
+        weights=[1.0] * 4,
+        size=1,
+    )
+    assert owners == [[0, 0]] * 4
+    work = worker_jobs(
+        jobs=[jobs[index] for index in indices],
+        owners=[row_owners[0] for row_owners in owners],
+        rank=0,
+    )
+    # Only the complete settings at indices 0 and 3 share an evaluation.
+    by_target = {item["target"]: item for item in work}
+    assert set(by_target) == {job["target"] for job in jobs[:3]}
+    leader = by_target[jobs[0]["target"]]
+    assert leader["trials"] == [(str(jobs[3]["target"]), {
+        "integration_accuracy_ss": 2,
+        "integration_accuracy_gs": 1,
+        "integration_accuracy_gg": 1,
+    })]
+    for job in jobs[1:3]:
+        assert "trials" not in by_target[job["target"]]
 
 
 def test_readme_duplicate_results_marker_is_refused(tmp_path):

@@ -26,7 +26,7 @@ Examples = "https://github.com/CosmoLike/cocoa-cosmolike-core/tree/lowrank_fftlo
 Issues = "https://github.com/CosmoLike/cocoa-cosmolike-core/issues"
 
 [project.optional-dependencies]
-camb = ["camb>=1.5,<2"]
+camb = ["camb>=1.5,<2", "packaging>=24,<27"]
 plot = ["matplotlib>=3.7,<3.11", "getdist>=1.4,<1.8"]
 dev = ["packaging>=24,<27", "pytest>=8,<10", "camb>=1.5,<2", "h5py>=3.9,<3.17"]
 

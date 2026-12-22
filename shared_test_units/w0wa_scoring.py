@@ -563,8 +563,11 @@ def post_groups(jobs):
     for index, job in enumerate(jobs):
         setting = job["setting"]
         native = setting["likelihood"].copy()
+        # A shared trial must specify every multiplier so the worker can
+        # apply its integration rule and then restore the original one.
         if (native["integration_accuracy"] not in (0, 1)
-                or native.get("use_baryon_pca", False)):
+                or native.get("use_baryon_pca", False)
+                or any(key not in native for key in MULTIPLIERS)):
             groups.append([index])
             signatures.append(None)
             continue
@@ -572,7 +575,7 @@ def post_groups(jobs):
         # Remove only quadrature multipliers from the copy. A difference in CAMB, the
         # probe or the ordered points requires its own group.
         for key in MULTIPLIERS:
-            native.pop(key, None)
+            native.pop(key)
         signature = (job["probe"], setting["camb"], native, job["rows"])
         if signature in signatures:
             group = signatures.index(signature)
