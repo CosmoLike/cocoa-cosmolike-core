@@ -332,15 +332,16 @@ def get_ddv_dkit(
 
     derivkit fits a polynomial of degree equal to the derivative order
     (a straight line for a first derivative) through adaptively chosen
-    sample points and differentiates the fit. Numerical noise in the
-    data vector averages out over the fitted points instead of entering
-    the derivative at full strength, as it does through the fixed step
-    of a finite-difference stencil.
+    sample points and differentiates the fit.
 
-    Its inverse-distance weights pin the line to the center sample, so
-    the slope is the mean of the symmetric central differences. Points
-    are pruned only when a relative residual exceeds the 5% fit
-    tolerance, far above the residuals smooth data vectors produce.
+    The center sample cancels from the fitted slope when sample points
+    are symmetric. The inverse-distance weights are squared by the line
+    fit, so pairs at different distances contribute nearly equally to
+    the slope despite their very different steps. For a fiducial above
+    1e-3 in magnitude, samples are about 1% to 5% away. Near zero,
+    derivkit instead uses absolute steps near 1e-6 to 4e-5. Numerical
+    differences at those steps can add false Fisher information. Use
+    get_ddv with a tested absolute step for such a parameter.
 
     Arguments:
       dv            = the data-vector function (see get_ddv).
@@ -3519,7 +3520,11 @@ def stable_inverse(
     A parameter with no information at all (a zero row and column, F_ii =
     0) cannot be scaled to unit diagonal; it keeps unit scale, so its zero
     eigenvalue is dropped like any other null direction and the
-    constrained parameters are inverted as usual.
+    constrained parameters are inverted as usual. The diagonal of the
+    pseudo-inverse is not a parameter variance when that parameter has a
+    nonzero entry in a dropped direction (`null`). Such a parameter is
+    unconstrained even if its diagonal entry is small. Check `null` before
+    quoting an error; parameter_covariance refuses this case.
 
     Arguments:
       F    = 2D symmetric array, the Fisher matrix (nonnegative diagonal).
