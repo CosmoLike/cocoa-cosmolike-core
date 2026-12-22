@@ -2,11 +2,18 @@
 
 #include <carma.h>
 #include <armadillo>
+#include <cstddef>
 #include <string>
 #include <pybind11/pytypes.h>
 
 namespace cosmolike_interface
 {
+// First row outside the default reader's uniform z grid, or rows if all pass.
+std::size_t first_uneven_redshift_row(const double* z, std::size_t rows);
+
+// Reason that a reader switch cannot reload the current tables, or nullptr.
+const char* histogram_reload_error(int enabled);
+
 // Optional histogram/Akima curve. Preparation stays fixed at 3x, 5x or 7x
 // when numerical accuracy changes; omitted factor retains the 3x model.
 void init_photoz_histogram_akima(

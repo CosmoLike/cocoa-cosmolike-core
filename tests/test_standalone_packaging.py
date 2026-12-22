@@ -240,6 +240,53 @@ def test_samples_and_owning_arrays():
     np.testing.assert_array_equal(lens_mean, raw.zmean_lens())
 
 
+def test_default_reader_rejects_irregular_histograms_and_mode_flip():
+    """An uneven z grid fails at input and before a loaded mode switch."""
+    cl.initialize(1)
+    raw.init_lens_sample_size(1)
+    raw.init_source_sample_size(1)
+    regular = np.array([[0.0, 0.0], [0.1, 1.0],
+                        [0.2, 1.0], [0.3, 0.0]])
+    irregular = regular.copy()
+    irregular[1, 0] = 0.05
+    with pytest.raises(ValueError, match="uniform z rows"):
+        raw.set_lens_sample(irregular)
+    with pytest.raises(ValueError, match="uniform z rows"):
+        raw.set_source_sample(irregular)
+    raw.set_lens_sample(regular)
+    raw.set_source_sample(regular)
+    raw.init_photoz_histogram_akima(1, 3)
+    raw.set_lens_sample(irregular)
+    raw.set_source_sample(irregular)
+    with pytest.raises(ValueError, match="uniform z rows"):
+        raw.init_photoz_histogram_akima(0, 3)
+    raw.set_lens_sample(irregular)
+    raw.set_source_sample(irregular)
+
+
+@pytest.mark.parametrize("bins", [4, 6])
+@pytest.mark.parametrize("sample", ["source", "lens"])
+def test_reader_change_requires_replacement_histogram(bins, sample):
+    """The z row follows the five stored bins until new data arrive."""
+    cl.initialize(1)
+    size = getattr(raw, f"init_{sample}_sample_size")
+    load = getattr(raw, f"set_{sample}_sample")
+    size(5)
+    raw.init_photoz_histogram_akima(1, 3)
+    z = np.arange(8)*0.1
+    density = np.array([0., 0.1, 0.3, 0.9, 0.8, 0.4, 0.1, 0.])
+    load(np.column_stack([z] + [density]*5))
+    size(bins)
+    raw.init_photoz_histogram_akima(1, 3)
+    with pytest.raises(ValueError, match="Load the new n"):
+        raw.init_photoz_histogram_akima(0)
+    with pytest.raises(ValueError, match="Load the new n"):
+        raw.init_photoz_histogram_akima(1, 5)
+    load(np.column_stack([z] + [density]*bins))
+    raw.init_photoz_histogram_akima(0)
+    cl.initialize(1)
+
+
 def test_native_spectra_and_reset():
     _, _, tables = y1.setup_lsst_y1_analytic(
         y1.FIDUCIAL_COSMOLOGY, ia_model="TATT", A2=0.4, B_TA=0.7,

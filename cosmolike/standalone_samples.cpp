@@ -10,6 +10,7 @@
 #include "cosmolike/generic_interface.hpp"
 #include "cosmolike/standalone_inputs.hpp"
 #include "cosmolike/standalone_checks.hpp"
+#include "cosmolike/redshift_spline_interface.hpp"
 
 namespace cosmolike_interface {
 namespace py = pybind11;
@@ -59,6 +60,11 @@ arma::mat histogram(py::handle input, bool source)
   const arma::vec z = data.col(0);
   require(z.min() >= 0.0 && z.is_sorted("strictascend"),
           "Redshifts must be nonnegative and strictly increasing");
+  if (0 == Ntable.photoz_histogram_akima) {
+    require(first_uneven_redshift_row(z.memptr(), z.n_elem) == z.n_elem,
+            "The default n(z) reader needs uniform z rows. Resample on a "
+            "uniform z grid or set photoz_histogram_akima: 1");
+  }
   for (int j = 1; j <= bins; ++j) {
     const auto density = data.col(j);
     // Use the same support threshold as validate_redshift_table.
@@ -173,7 +179,16 @@ void bind_samples(py::module_& m)
   }, arg("interpolation_type"), arg("zmid_convention"));
   m.def("init_photoz_histogram_akima", [](int flag, int factor) {
     require(factor == 3 || factor == 5 || factor == 7, "Expected factor 3, 5 or 7");
-    init_photoz_histogram_akima(toggle(flag), factor);
+    flag = toggle(flag);
+    // Repeating the current choice reloads nothing. In particular a
+    // notebook may still be preparing a different number of bins.
+    if (flag != Ntable.photoz_histogram_akima ||
+        factor != Ntable.photoz_histogram_akima_factor) {
+      if (const char* reason = histogram_reload_error(flag)) {
+        throw py::value_error(reason);
+      }
+      init_photoz_histogram_akima(flag, factor);
+    }
   }, arg("enabled"), arg("preparation_factor") = 3);
   m.def("init_source_sample_size", [](int n) { set_source_sample_size(sample_size(n)); },
         arg("Ntomo"));

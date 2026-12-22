@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import tempfile
+import sys
 from pathlib import Path
 import argparse
 import time
@@ -26,6 +27,7 @@ import numpy as np
 from cobaya.yaml import yaml_load_file
 import pytest
 
+from .worker_process import run_worker
 from .survey_reporting import load as load_survey_settings
 
 
@@ -1272,7 +1274,7 @@ def build_nz_cache_tests(ci):
     def test_post_load_boost(akima, tmp_path):
         """The lens stretch pivot must agree with a freshly refined grid."""
         library = _compiled_readers(ci)
-        filename = _write_histogram(tmp_path, irregular=True)
+        filename = _write_histogram(tmp_path, irregular=bool(akima))
 
         def load(boost, level):
             ci.initial_setup()
@@ -1313,8 +1315,27 @@ def build_nz_cache_tests(ci):
         tmp_path,  # isolated test folder
     ):
         """Z_LOW <-> Z_MID flips rebuild curves and means, and restore bitwise."""
-        library = _compiled_readers(ci)
         filename = _write_histogram(tmp_path, irregular)
+        if irregular and 0 == mode:
+            # The native file reader exits on a bad grid. Isolate it so
+            # the test can check that the message identifies the remedy.
+            check = """
+import importlib, sys
+sys.path.insert(0, sys.argv[1])
+ci = importlib.import_module(sys.argv[2])
+ci.initial_setup()
+ci.init_redshift_distributions_from_files(sys.argv[3], 2, sys.argv[3], 2)
+"""
+            result = run_worker(
+                args=[sys.executable, "-c", check, str(Path(ci.__file__).parent),
+                      ci.__name__, str(filename)],
+                capture_output=True,
+                text=True,
+            )
+            assert 1 == result.returncode
+            assert "photoz_histogram_akima: 1" in result.stdout + result.stderr
+            return
+        library = _compiled_readers(ci)
         try:
             ci.initial_setup()
             ci.init_accuracy_boost(accuracy_boost=1, integration_accuracy=0)
@@ -1395,7 +1416,8 @@ def build_nz_cache_tests(ci):
         """Reconstruction and factor switches take effect and restore bitwise."""
         # Switching interpolation must alter the vector and restoration must be bitwise.
         library = _compiled_readers(ci)
-        filename = _write_histogram(tmp_path, irregular=True)
+        filename = _write_histogram(tmp_path,
+                                    irregular=bool(first[0] and second[0]))
         try:
             ci.initial_setup()
             ci.init_accuracy_boost(accuracy_boost=1, integration_accuracy=0)
@@ -1423,7 +1445,7 @@ def build_nz_cache_tests(ci):
     def test_interpolant_round_trip(tmp_path):
         """The midpoint curve's stage-1 interpolant switch restores bitwise."""
         library = _compiled_readers(ci)
-        filename = _write_histogram(tmp_path, irregular=True)
+        filename = _write_histogram(tmp_path, irregular=False)
         try:
             ci.initial_setup()
             ci.init_accuracy_boost(accuracy_boost=1, integration_accuracy=0)

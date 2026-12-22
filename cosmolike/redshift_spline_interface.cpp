@@ -24,6 +24,49 @@ using spdlog::critical;
 
 namespace cosmolike_interface
 {
+// The default reader reconstructs the uniform grid from the endpoints.
+// Return the first misplaced row, or rows if all positions agree within
+// a tenth of a cell. Call after checking that z has at least two entries.
+std::size_t first_uneven_redshift_row(const double* z, std::size_t rows)
+{
+  const double dz = (z[rows-1] - z[0])/(rows - 1.0);
+  for (std::size_t i=0; i<rows; i++) {
+    if (std::fabs(z[i] - (z[0] + i*dz)) > 0.1*dz) {
+      return i;
+    }
+  }
+  return rows;
+}
+
+// Check both samples before changing the reader. A notebook can declare
+// a new bin count before supplying its new histogram. The z row belongs
+// to the stored table, so the new count cannot index it safely.
+// Return the first error for the caller to report, or nullptr on success.
+const char* histogram_reload_error(int enabled)
+{
+  for (int sample=0; sample<2; sample++) {
+    const bool source = 0 == sample;
+    double** table = source ? redshift.shear_zdist_table
+                            : redshift.clustering_zdist_table;
+    if (nullptr == table) {
+      continue;
+    }
+    const int bins = source ? redshift.shear_zdist_table_nbin
+                            : redshift.clustering_zdist_table_nbin;
+    if (bins != (source ? redshift.shear_nbin : redshift.clustering_nbin)) {
+      return "Bin count changed. Load the new n(z) before changing readers.";
+    }
+    const int rows = source ? Ntable.shear_nzbins : Ntable.clustering_nzbins;
+    if (0 == enabled && rows >= 2 &&
+        first_uneven_redshift_row(table[bins], rows) !=
+            static_cast<std::size_t>(rows)) {
+      return "The default n(z) reader needs uniform z rows. Resample on a "
+             "uniform z grid or set photoz_histogram_akima: 1";
+    }
+  }
+  return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // Re-feed the loaded source and lens histograms through the sample setters.
 //
@@ -126,6 +169,7 @@ static void reload_loaded_redshift_samples()
 // dependent kernels through the redshift stamps, including on 1 -> 0
 // and on a factor change with Akima still enabled. Called before loading
 // any samples, this only records the selection.
+// An already loaded uneven z grid cannot switch to the default reader.
 // ---------------------------------------------------------------------------
 void init_photoz_histogram_akima(
     const int enabled,            // 0: midpoint, 1: histogram + Akima
@@ -149,6 +193,11 @@ void init_photoz_histogram_akima(
   if (Ntable.photoz_histogram_akima == enabled &&
       Ntable.photoz_histogram_akima_factor == preparation_factor) {
     return;
+  }
+
+  if (const char* reason = histogram_reload_error(enabled)) {
+    critical("{}", reason);
+    exit(1);
   }
 
   Ntable.photoz_histogram_akima = enabled;
@@ -231,6 +280,7 @@ void init_photoz_conventions(
 // Validation, each failure critical() + exit(1):
 //   - 2 <= rows <= INT_MAX and at least nbins + 1 columns;
 //   - a finite, nonnegative, strictly increasing z column;
+//   - z rows within 0.1 cell of a uniform grid in the default reader;
 //   - in every bin, finite densities, a positive maximum and a support
 //     of positive width.
 //
@@ -260,6 +310,19 @@ static void validate_redshift_table(
     if (!std::isfinite(z[i]) || z[i] < 0.0 ||
         (i > 0 && z[i] <= z[i-1])) {
       critical("bad n(z) file (z vector not monotonic)");
+      exit(1);
+    }
+  }
+  // The default reader reconstructs row positions from only the first z,
+  // last z and row count; Akima keeps each row's supplied z.
+  if (0 == Ntable.photoz_histogram_akima) {
+    const std::size_t bad = first_uneven_redshift_row(z, table.n_rows);
+    if (bad != table.n_rows) {
+      const double dz = (z[table.n_rows-1] - z[0])/(table.n_rows - 1.0);
+      critical("{}: n(z) row {} has z = {}, but evenly spaced rows need "
+               "z = {}. Resample the file on a uniform z grid or set "
+               "photoz_histogram_akima: 1",
+               fname, bad, z[bad], z[0] + bad*dz);
       exit(1);
     }
   }
@@ -303,7 +366,8 @@ static void validate_redshift_table(
 // histograms (read_table format, "#" comment lines allowed).
 //
 // Validation: non-empty filename, 0 < Ntomo <= MAX_SIZE_ARRAYS and a
-// monotonically increasing z column, else critical() + exit(1).
+// monotonically increasing z column (uniform in the default reader),
+// else critical() + exit(1).
 //
 // Returns:
 //   the parsed (nz x (Ntomo+1)) table
