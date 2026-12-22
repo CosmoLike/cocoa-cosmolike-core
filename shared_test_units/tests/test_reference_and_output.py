@@ -4640,6 +4640,23 @@ def test_report_names_unmeasured_inheritance(tmp_path, capsys):
             f"{tmp_path / 'likelihood/shear.yaml'}") in output
 
 
+def test_report_recognizes_selected_sibling_through_checkout_alias(tmp_path, capsys):
+    """An explicit 2x2pt recommendation suppresses the sibling warning."""
+    _project(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    report = tmp_path / "recommended_settings.tsv"
+    rows = ["file\tblock\tkey\tcurrent\trecommended\tselection"]
+    for probe, boost in (("3x2pt", 2), ("2x2pt", 3)):
+        path = alias / f"likelihood/combo_{probe}.yaml"
+        path.write_text("accuracyboost: 1\n")
+        rows.append(f"{path}\t(top level)\taccuracyboost\t1\t{boost}\tselection")
+    report.write_text("\n".join(rows) + "\n")
+    made, refused = settings.apply_report(report=report, project=alias)
+    assert len(made) == 2 and not refused
+    assert "NOTE:" not in capsys.readouterr().out
+
+
 def test_report_notes_unselected_sibling_class(tmp_path, capsys):
     """Warn about a public class sibling after updating the 3x2pt class."""
     _project(tmp_path)

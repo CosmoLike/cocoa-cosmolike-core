@@ -881,7 +881,7 @@ def apply_report(
             "file", "block", "key", "current", "recommended"]:
         raise ValueError(f"{report} is not a report of recommended settings "
                          "(or recommends nothing)")
-    report_targets = {os.path.abspath(row.split("\t", 1)[0]) for row in rows[1:]}
+    report_targets = {str(Path(row.split("\t", 1)[0]).resolve()) for row in rows[1:]}
     # (file, block, selection) -> {key: value}, in the order of the report
     groups = {}
     refused = set()
