@@ -5219,5 +5219,117 @@ def test_install_diagnostic_records_source_reference_hash(tmp_path):
     assert (target / "reference_stability.npz").is_file()
 
 
+def test_saved_score_noise_bound():
+    """Keep expected process noise while refusing changed accuracy scores."""
+    from shared_test_units.survey_reporting import _saved_score_matches
+
+    assert _saved_score_matches(0.050001, 0.05)
+    assert _saved_score_matches(1000.00005, 1000.0)
+    assert not _saved_score_matches(1.0, 0.9)
+    assert not _saved_score_matches(1.e-6, 1.e-4)
+    assert not _saved_score_matches(float("nan"), 0.05)
+    assert not _saved_score_matches(-1.0, 1.0)
+
+
+def test_table1_current_setting_digests():
+    """Keep the two covariance postprocessing setting digests stable."""
+    from shared_test_units import covariance_fom_and_checks as common
+    from shared_test_units.w0wa_scoring import table1_setting
+    from projects.lsst_y1.tests.data_vector.test_w0wa_accuracy import accuracy_driver as y1
+    from projects.roman_real.tests.data_vector.test_w0wa_accuracy import accuracy_driver as roman
+
+    for project, driver, expected in (
+        ("lsst_y1", y1, "0e997c6c270f43f8b98f7307ef424c5f9b60009e6178f5ee6777fde81d289aa8"),
+        ("roman_real", roman, "16abc1980f655b826cb57db213c946c4154286844406673d938e0d18757a8c0d"),
+    ):
+        output = Path(__file__).resolve().parents[5] / "projects" / project / "tests/data_vector/w0wa_accuracy"
+        _, _, _, _, digest = common.table1_selection(
+            accuracy=driver, table1_setting=table1_setting,
+            output_root=output, probe="3x2pt",
+        )
+        assert digest == expected
+
+
+def test_table1_keeps_equal_integer_controls(tmp_path):
+    """Keep equal numeric controls' JSON types and reject invalid boosts."""
+    from shared_test_units.w0wa_scoring import table1_setting
+
+    folder = tmp_path / "3x2pt"
+    folder.mkdir()
+    path = folder / "cosmolike_postprocessing.json"
+    row = {"accuracyboost": 1.0, "integration_accuracy": 3.0}
+    path.write_text(json.dumps({"post_controls": {"likelihood": row},
+                                "post_label": "selected"}))
+    high = {"likelihood": {"accuracyboost": 1, "integration_accuracy": 3,
+                            "kmax_boltzmann": 40}, "camb": {}}
+    setting, _ = table1_setting(probe="3x2pt", ladder=[("high", high)],
+                                output_root=tmp_path)
+    assert type(setting["likelihood"]["integration_accuracy"]) is int
+    assert setting["likelihood"]["kmax_boltzmann"] == 40
+    row["accuracyboost"] = 0
+    path.write_text(json.dumps({"post_controls": {"likelihood": row},
+                                "post_label": "selected"}))
+    with pytest.raises(ValueError, match="finite and positive"):
+        table1_setting(probe="3x2pt", ladder=[("high", high)],
+                       output_root=tmp_path)
+    row["accuracyboost"] = 1
+    path.write_text(json.dumps({"post_controls": {"likelihood": row},
+                                "post_label": "selected"}))
+    high["likelihood"]["accuracyboost"] = 0
+    with pytest.raises(ValueError, match="finite and positive"):
+        table1_setting(probe="3x2pt", ladder=[("high", high)],
+                       output_root=tmp_path)
+
+
+def test_post_rung_accepts_float_round_trip():
+    """Preserve the physical CAMB range across a one-ULP round trip."""
+    from projects.lsst_y1.tests.data_vector.test_w0wa_accuracy import accuracy_driver
+
+    mcmc = {"likelihood": {"kmax_boltzmann": 50, "accuracyboost": 1},
+            "camb": {}}
+    post = accuracy_driver.post_rung(mcmc, {"accuracyboost": 1.2})
+    assert post["likelihood"]["kmax_boltzmann"] * 1.2 == pytest.approx(50)
+    assert mcmc["likelihood"]["kmax_boltzmann"] == 50
+    mcmc["likelihood"]["accuracyboost"] = 0
+    with pytest.raises(ValueError, match="MCMC accuracyboost.*finite positive"):
+        accuracy_driver.post_rung(mcmc, {"accuracyboost": 1.2})
+
+
+def test_cost_table_optional_finer_camb_header(tmp_path):
+    """Name the finer CAMB boost only when the record supplies that key."""
+    from shared_test_units.readme_tables_w0wa_native import table_cost_search
+
+    path = tmp_path / "diagnostic.json"
+    entry = {"actual_controls": {"integration_accuracy": 3},
+             "delta_chi2": 0.1, "delta_chi2_finer": 0.2,
+             "mean_wall_seconds": 1.0, "mean_likelihood_seconds": 0.5}
+    record = {"native_scan_choice": {"case_name": "post",
+                                      "high_controls_case_name": "raised"},
+              "results": {name: entry for name in ("ordinary", "post", "raised", "reference")},
+              "reference_refinement": {"local_factor": 4, "finer_local_factor": 8,
+                                       "finer_camb": {}}}
+    path.write_text(json.dumps(record))
+    assert "CAMB `lAccuracyBoost=" not in table_cost_search(lambda _: path)
+    record["reference_refinement"]["finer_camb"]["lAccuracyBoost"] = 3
+    path.write_text(json.dumps(record))
+    assert "CAMB `lAccuracyBoost=3`" in table_cost_search(lambda _: path)
+
+
+def test_count_window_refusal_names_footprints():
+    """Report both survey areas when the joint SSC approximation fails."""
+    from cosmolike_notebook_utils.covariance.forecast_cluster import _count_variance
+
+    class SmallerVariance:
+        def covariance_ssc_mask_variance(self, mask_cl, area_sr, distance, power):
+            """Supply a finite count variance below the two-point variance."""
+            return np.full(distance.shape, 0.5)
+
+    with pytest.raises(ValueError, match="count area is .* two-point area is"):
+        _count_variance(interface=SmallerVariance(), area=np.array([2.0]), area_sr=1.0,
+                        variance=np.array([1.0]), distance=np.array([1.0]),
+                        long_power=np.ones((1, 2)), mask_ell_max=1,
+                        redshift=np.array([0.5]))
+
+
 if "__main__" == __name__:
     raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))
